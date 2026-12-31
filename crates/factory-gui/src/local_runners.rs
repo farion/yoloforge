@@ -1,7 +1,10 @@
 //! Durable, owner-verified desktop runner processes. Closing the GUI never stops them.
 use anyhow::{bail, ensure, Context, Result};
 use factory_core::*;
-use factory_protocol::{client::{ClientError, FactoryClient}, *};
+use factory_protocol::{
+    client::{ClientError, FactoryClient},
+    *,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -47,7 +50,9 @@ impl LocalRunner {
                 .join(self.id.to_string());
             if cfg!(windows) && !old.try_exists()? {
                 factory_platform::runner_paths::root(self.id)?
-            } else { old }
+            } else {
+                old
+            }
         })
     }
 }
@@ -69,8 +74,13 @@ pub enum Outcome {
     Finished(Option<String>),
     ClaudeConsentSaved(String),
     Waiting(String),
-    RetryRestore { server: String },
-    Failed { diagnostic: String, message: Option<String> },
+    RetryRestore {
+        server: String,
+    },
+    Failed {
+        diagnostic: String,
+        message: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -89,7 +99,9 @@ impl std::error::Error for CatalogBusy {}
 
 impl std::fmt::Display for CatalogBusy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(crate::tr!("Lokale Runner werden bereits von einer anderen GUI verwaltet"))
+        f.write_str(crate::tr!(
+            "Lokale Runner werden bereits von einer anderen GUI verwaltet"
+        ))
     }
 }
 
@@ -105,9 +117,11 @@ impl std::fmt::Display for RestoreDeferred {
 
 pub(crate) fn builtin_start_error(error: anyhow::Error) -> Option<String> {
     // The catalog will be reconciled after connecting to the healthy local Factory.
-    (!error.is::<ConfirmationPending>() && !error.is::<RestoreDeferred>()
-        && !error.is::<CatalogBusy>() && !factory_temporarily_unavailable(&error))
-        .then(|| format!("{error:#}"))
+    (!error.is::<ConfirmationPending>()
+        && !error.is::<RestoreDeferred>()
+        && !error.is::<CatalogBusy>()
+        && !factory_temporarily_unavailable(&error))
+    .then(|| format!("{error:#}"))
 }
 
 fn config_dir() -> Result<PathBuf> {
@@ -135,7 +149,7 @@ pub fn load() -> Result<Vec<LocalRunner>> {
 }
 
 mod startup;
-pub(crate) use startup::{Startup,reconcile};
+pub(crate) use startup::{reconcile, Startup};
 
 fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let dir = path.parent().context(crate::tr!("Verzeichnis fehlt"))?;
@@ -147,10 +161,18 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 fn claude_agent_consent(settings: &Path, login: &Path) -> Result<serde_json::Value> {
-    ensure!(login.is_absolute(), crate::tr!("Der Ordner der Claude-Code-Anmeldung muss absolut sein."));
+    ensure!(
+        login.is_absolute(),
+        crate::tr!("Der Ordner der Claude-Code-Anmeldung muss absolut sein.")
+    );
     let mut value: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
-    value.as_object_mut().context(crate::tr!("Die Runner-Einstellungen sind ungültig."))?
-        .insert("claude_agent_config_dir".into(), serde_json::to_value(login)?);
+    value
+        .as_object_mut()
+        .context(crate::tr!("Die Runner-Einstellungen sind ungültig."))?
+        .insert(
+            "claude_agent_config_dir".into(),
+            serde_json::to_value(login)?,
+        );
     Ok(value)
 }
 
@@ -164,25 +186,46 @@ fn save_claude_consent(root: &Path, login: &Path) -> Result<()> {
 fn claude_restart_pending(root: &Path, id: RunnerId, running: bool) -> Result<bool> {
     // A stopped process loads saved consent on startup. Its old configuration
     // must not interrupt running sessions merely to apply provider configuration.
-    if !running { return Ok(false); }
+    if !running {
+        return Ok(false);
+    }
     let settings = root.join("managed-opencode.json");
-    if !settings.is_file() { return Ok(false); }
+    if !settings.is_file() {
+        return Ok(false);
+    }
     let settings: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
-    let Some(login) = settings["claude_agent_config_dir"].as_str() else { return Ok(false); };
-    let runtime = if factory_platform::runner_paths::compact(root) { root.join("o") }
-        else if cfg!(windows) && root.ends_with("local") { factory_platform::runner_paths::root(id)?.join("o") }
-        else { root.join(format!("opencode-{id}")) };
+    let Some(login) = settings["claude_agent_config_dir"].as_str() else {
+        return Ok(false);
+    };
+    let runtime = if factory_platform::runner_paths::compact(root) {
+        root.join("o")
+    } else if cfg!(windows) && root.ends_with("local") {
+        factory_platform::runner_paths::root(id)?.join("o")
+    } else {
+        root.join(format!("opencode-{id}"))
+    };
     let config = runtime.join("config/opencode/opencode.jsonc");
-    if !config.is_file() { return Ok(false); } // First startup already loads consent.
+    if !config.is_file() {
+        return Ok(false);
+    } // First startup already loads consent.
     let active: serde_json::Value = serde_json::from_slice(&fs::read(config)?)?;
-    let allowed = active["policies"].as_array().and_then(|rules| rules.iter().rev()
-        .find(|rule| rule["action"] == "provider.use" && rule["resource"] == "claude-agent"))
+    let allowed = active["policies"]
+        .as_array()
+        .and_then(|rules| {
+            rules
+                .iter()
+                .rev()
+                .find(|rule| rule["action"] == "provider.use" && rule["resource"] == "claude-agent")
+        })
         .is_some_and(|rule| rule["effect"] == "allow");
     Ok(!allowed || active["providers"]["claude-agent"]["settings"]["configDir"] != login)
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/support/claude_agent_consent_keeps_the_runner_settings.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/local_runners/support/claude_agent_consent_keeps_the_runner_settings.rs"
+));
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/support/claude_consent_restarts_only_until_process_configuration_matches.rs"));
@@ -197,7 +240,7 @@ fn lock(dir: &Path) -> Result<fs::File> {
     }
     let file = options.open(dir.join("local-runners.lock"))?;
     match file.try_lock() {
-        Ok(()) => {},
+        Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => return Err(CatalogBusy.into()),
         Err(fs::TryLockError::Error(error)) => return Err(error.into()),
     }
@@ -227,8 +270,9 @@ fn runner_locks_released(root: &Path) -> Result<bool> {
         match lock.try_lock() {
             Ok(()) => locks.push(lock),
             Err(fs::TryLockError::WouldBlock) => return Ok(false),
-            Err(fs::TryLockError::Error(error)) =>
-                return Err(error).with_context(|| path.display().to_string()),
+            Err(fs::TryLockError::Error(error)) => {
+                return Err(error).with_context(|| path.display().to_string())
+            }
         }
     }
     Ok(true)
@@ -244,7 +288,8 @@ async fn await_runner_unlock(root: &Path) -> Result<()> {
 async fn wait_for_runner_release(root: &Path) -> Result<()> {
     // Let other catalog operations proceed while the old process drains.
     tokio::time::timeout(Duration::from_secs(5), await_runner_unlock(root))
-        .await.map_err(|_| RestoreDeferred)?
+        .await
+        .map_err(|_| RestoreDeferred)?
 }
 
 #[cfg(test)]
@@ -254,21 +299,38 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/support/
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/support/replacement_checks_journal_without_requiring_a_control_file.rs"));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/support/runner_lock_io_errors_are_not_reported_as_release.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/local_runners/support/runner_lock_io_errors_are_not_reported_as_release.rs"
+));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/support/restart_wait_remains_pending_until_control_release.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/local_runners/support/restart_wait_remains_pending_until_control_release.rs"
+));
 
 async fn restart(runner: &LocalRunner) -> Result<()> {
-    ensure!(!runner.removing, crate::tr!("Dieser Runner wird gerade entfernt"));
+    ensure!(
+        !runner.removing,
+        crate::tr!("Dieser Runner wird gerade entfernt")
+    );
     let root = runner.root()?;
     // Validate all local prerequisites before stopping an existing process.
     runner_executable()?;
-    ensure!(root.join("runner.token").is_file(), crate::tr!("Gespeicherter Runner-Zugang fehlt"));
-    let instance:InstanceId=runner.restarting.context(crate::tr!("Neustartauftrag fehlt"))?.to_string().parse()?;
+    ensure!(
+        root.join("runner.token").is_file(),
+        crate::tr!("Gespeicherter Runner-Zugang fehlt")
+    );
+    let instance: InstanceId = runner
+        .restarting
+        .context(crate::tr!("Neustartauftrag fehlt"))?
+        .to_string()
+        .parse()?;
     // Resume an interrupted local restart without stopping the replacement again.
-    if control_endpoint(runner,&root)?.is_some_and(|endpoint|
-        restart_confirmed(&endpoint,Some(instance)) && endpoint.request("ping").is_ok()) {
+    if control_endpoint(runner, &root)?.is_some_and(|endpoint| {
+        restart_confirmed(&endpoint, Some(instance)) && endpoint.request("ping").is_ok()
+    }) {
         return Ok(());
     }
     stop(runner).await?;
@@ -278,8 +340,13 @@ async fn restart(runner: &LocalRunner) -> Result<()> {
     Ok(())
 }
 
-fn restart_confirmed(endpoint: &factory_platform::runner_control::Endpoint, expected: Option<InstanceId>) -> bool {
-    expected.is_none_or(|expected|endpoint.instance_id.as_deref()==Some(expected.to_string().as_str()))
+fn restart_confirmed(
+    endpoint: &factory_platform::runner_control::Endpoint,
+    expected: Option<InstanceId>,
+) -> bool {
+    expected.is_none_or(|expected| {
+        endpoint.instance_id.as_deref() == Some(expected.to_string().as_str())
+    })
 }
 
 async fn create(client: &FactoryClient, runner: &mut LocalRunner) -> Result<()> {
@@ -328,8 +395,13 @@ fn validate_runner_device(runner: RunnerId, device: &Device) -> Result<()> {
 
 fn validate_runner_credential(runner: RunnerId, credential: &DeviceCredential) -> Result<()> {
     validate_runner_device(runner, &credential.device)?;
-    ensure!((32..=100).contains(&credential.token.len()) && credential.token.bytes().all(|byte| byte.is_ascii_graphic()),
-        crate::tr!("Gespeicherter Runner-Zugang ist beschädigt. Unter Settings die Geräte/Zugänge prüfen."));
+    ensure!(
+        (32..=100).contains(&credential.token.len())
+            && credential.token.bytes().all(|byte| byte.is_ascii_graphic()),
+        crate::tr!(
+            "Gespeicherter Runner-Zugang ist beschädigt. Unter Settings die Geräte/Zugänge prüfen."
+        )
+    );
     Ok(())
 }
 
@@ -338,9 +410,16 @@ fn read_runner_token(path: &Path) -> Result<Option<String>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
         Ok(metadata) => {
-            ensure!(metadata.is_file() && metadata.len() <= 130, crate::tr!("Runner-Zugang muss eine private reguläre Datei sein."));
+            ensure!(
+                metadata.is_file() && metadata.len() <= 130,
+                crate::tr!("Runner-Zugang muss eine private reguläre Datei sein.")
+            );
             factory_platform::ensure_private(path)?;
-            Ok(Some(fs::read_to_string(path)?.trim_end_matches(['\n', '\r']).to_owned()))
+            Ok(Some(
+                fs::read_to_string(path)?
+                    .trim_end_matches(['\n', '\r'])
+                    .to_owned(),
+            ))
         }
     }
 }
@@ -360,16 +439,38 @@ fn write_runner_token(path: &Path, token: &str) -> Result<()> {
 /// Migrate only those known generated paths, never a user's custom key/configuration.
 fn migrate_builtin_model_key(root: &Path, managed: &Path) -> Result<()> {
     let mut settings: serde_json::Value = serde_json::from_slice(&fs::read(managed)?)?;
-    let configured = settings.get("model_key_file").and_then(serde_json::Value::as_str).map(PathBuf::from);
+    let configured = settings
+        .get("model_key_file")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from);
     let target = root.join("runner.token");
-    let legacy = [root.join("token"), root.join("factory.sqlite3.opencode/model.key")];
-    let same_path = |a: &Path, b: &Path| a == b || a.canonicalize().ok().zip(b.canonicalize().ok())
-        .is_some_and(|(a, b)| a == b);
-    if configured.as_ref().is_some_and(|path| same_path(path, &target)) { return Ok(()); }
-    if configured.as_ref().is_some_and(|path| !legacy.iter().any(|known| same_path(path, known))) {
+    let legacy = [
+        root.join("token"),
+        root.join("factory.sqlite3.opencode/model.key"),
+    ];
+    let same_path = |a: &Path, b: &Path| {
+        a == b
+            || a.canonicalize()
+                .ok()
+                .zip(b.canonicalize().ok())
+                .is_some_and(|(a, b)| a == b)
+    };
+    if configured
+        .as_ref()
+        .is_some_and(|path| same_path(path, &target))
+    {
         return Ok(());
     }
-    ensure!(settings.is_object(), crate::tr!("Ungültige lokale Runner-Konfiguration"));
+    if configured
+        .as_ref()
+        .is_some_and(|path| !legacy.iter().any(|known| same_path(path, known)))
+    {
+        return Ok(());
+    }
+    ensure!(
+        settings.is_object(),
+        crate::tr!("Ungültige lokale Runner-Konfiguration")
+    );
     settings["model_key_file"] = serde_json::json!(target);
     atomic_json(managed, &settings)
 }
@@ -386,10 +487,22 @@ async fn remove(
     atomic_json(catalog, &runners)?;
     if let Err(error) = client.remove_runner(runners[index].id).await {
         use factory_protocol::client::ClientError;
-        let never_enrolled = runners[index].device.is_none() && matches!(&error,
-            ClientError::Http { code: Some(ErrorCode::NotFound), .. });
+        let never_enrolled = runners[index].device.is_none()
+            && matches!(
+                &error,
+                ClientError::Http {
+                    code: Some(ErrorCode::NotFound),
+                    ..
+                }
+            );
         if !never_enrolled {
-            if matches!(&error, ClientError::Http { code: Some(ErrorCode::WorkConflict), .. }) {
+            if matches!(
+                &error,
+                ClientError::Http {
+                    code: Some(ErrorCode::WorkConflict),
+                    ..
+                }
+            ) {
                 runners[index].removing = false;
                 atomic_json(catalog, &runners)?;
             }
@@ -404,33 +517,35 @@ async fn remove(
 }
 
 pub async fn perform_restart(server: &str, id: RunnerId) -> Report {
-    let result=async {
-        let dir=config_dir()?;
-        let catalog=dir.join("local-runners.json");
-        let mut pending=None;
+    let result = async {
+        let dir = config_dir()?;
+        let catalog = dir.join("local-runners.json");
+        let mut pending = None;
         loop {
-            let guard=match lock(&dir) {
+            let guard = match lock(&dir) {
                 Err(error) if pending.is_some() && error.is::<CatalogBusy>() => {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }
                 result => result?,
             };
-            let mut runners=read_catalog(&dir)?;
-            let index=runners.iter().position(|runner|runner.id==id && runner.visible(server))
+            let mut runners = read_catalog(&dir)?;
+            let index = runners
+                .iter()
+                .position(|runner| runner.id == id && runner.visible(server))
                 .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
-            if pending.is_some() && pending!=runners[index].restarting {
+            if pending.is_some() && pending != runners[index].restarting {
                 // Another GUI completed or superseded this request while we waited.
                 return Ok(None);
             }
             if runners[index].restarting.is_none() {
-                runners[index].restarting=Some(RequestId::new());
-                atomic_json(&catalog,&runners)?;
+                runners[index].restarting = Some(RequestId::new());
+                atomic_json(&catalog, &runners)?;
             }
             match restart(&runners[index]).await {
                 Err(error) if error.root_cause().is::<RestoreDeferred>() => {
-                    pending=runners[index].restarting;
-                    let root=runners[index].root()?;
+                    pending = runners[index].restarting;
+                    let root = runners[index].root()?;
                     drop(guard);
                     // Manual restarts also run offline. Wait locally without
                     // resending stop or holding the catalog during a long drain.
@@ -438,27 +553,36 @@ pub async fn perform_restart(server: &str, id: RunnerId) -> Report {
                 }
                 result => {
                     result?;
-                    runners[index].restarting=None;
-                    atomic_json(&catalog,&runners)?;
+                    runners[index].restarting = None;
+                    atomic_json(&catalog, &runners)?;
                     return Ok(None);
                 }
             }
         }
-    }.await;
-    let mut runners=load().ok();
-    if let Some(runner)=runners.iter_mut().flatten().find(|r|r.id==id && r.visible(server)) {
-        runner.startup=Some(Startup::confirmed(runner,result.as_ref().err()));
     }
-    Report {runners,
-        outcome:action_outcome(result,server,false,true)}
+    .await;
+    let mut runners = load().ok();
+    if let Some(runner) = runners
+        .iter_mut()
+        .flatten()
+        .find(|r| r.id == id && r.visible(server))
+    {
+        runner.startup = Some(Startup::confirmed(runner, result.as_ref().err()));
+    }
+    Report {
+        runners,
+        outcome: action_outcome(result, server, false, true),
+    }
 }
 
 pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Report {
-    if let Action::Restart {id}=action {return perform_restart(server,id).await;}
+    if let Action::Restart { id } = action {
+        return perform_restart(server, id).await;
+    }
     let restoring = matches!(&action, Action::Restore);
     let granting_claude = matches!(&action, Action::GrantClaude { .. });
     let starts_runner = restoring || matches!(&action, Action::Add | Action::Restart { .. });
-    let mut starts=std::collections::BTreeMap::new();
+    let mut starts = std::collections::BTreeMap::new();
     let result = async {
         if let Action::RemoveRemote(id) = action {
             client.remove_runner(id).await?;
@@ -591,7 +715,9 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
     .await;
     Report {
         runners: load().ok().map(|mut runners| {
-            for runner in &mut runners {runner.startup=starts.remove(&runner.id);}
+            for runner in &mut runners {
+                runner.startup = starts.remove(&runner.id);
+            }
             runners
         }),
         outcome: if granting_claude {
@@ -599,19 +725,32 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                 Ok(Some(message)) => Outcome::ClaudeConsentSaved(message),
                 result => action_outcome(result, server, restoring, starts_runner),
             }
-        } else { action_outcome(result, server, restoring, starts_runner) },
+        } else {
+            action_outcome(result, server, restoring, starts_runner)
+        },
     }
 }
 
-fn action_outcome(result: Result<Option<String>>, server: &str, restoring: bool, starts_runner: bool) -> Outcome {
+fn action_outcome(
+    result: Result<Option<String>>,
+    server: &str,
+    restoring: bool,
+    starts_runner: bool,
+) -> Outcome {
     match result {
         Ok(message) => Outcome::Finished(message),
         Err(error) if error.is::<RestoreDeferred>() || (restoring && error.is::<CatalogBusy>()) => {
-            Outcome::RetryRestore { server: server.into() }
+            Outcome::RetryRestore {
+                server: server.into(),
+            }
         }
-        Err(error) if error.is::<ConfirmationPending>() => {
-            Outcome::Waiting(error.downcast_ref::<ConfirmationPending>().unwrap().0.clone())
-        }
+        Err(error) if error.is::<ConfirmationPending>() => Outcome::Waiting(
+            error
+                .downcast_ref::<ConfirmationPending>()
+                .unwrap()
+                .0
+                .clone(),
+        ),
         Err(error) => Outcome::Failed {
             message: runner_action_message(starts_runner, &error),
             diagnostic: format!("{error:#}"),
@@ -706,34 +845,37 @@ pub async fn ensure_builtin(client: &FactoryClient, server: &str, root: &Path) -
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/support/fixture.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/local_runners/support/fixture.rs"
+));
 
 #[cfg(test)]
 #[path = "../tests/unit/local_runners/tests.rs"]
 mod tests;
 
-#[path = "local_runners/process_identity.rs"]
-mod process_identity;
 #[path = "local_runners/lifecycle.rs"]
 mod lifecycle;
-#[cfg(target_os = "linux")]
-#[cfg(test)]
-use process_identity::process;
-#[cfg(target_os = "linux")]
-#[cfg(test)]
-use process_identity::start_ticks;
-#[cfg(any(target_os = "linux", test))]
-#[cfg(test)]
-use process_identity::arguments_match;
-#[cfg(target_os = "linux")]
-use process_identity::owns_process;
-use process_identity::runner_executable;
-use process_identity::find_process;
-use process_identity::control_endpoint;
-use lifecycle::start_instance;
-use lifecycle::start_and_confirm;
-use lifecycle::factory_temporarily_unavailable;
+#[path = "local_runners/process_identity.rs"]
+mod process_identity;
 use lifecycle::confirm_start;
+use lifecycle::factory_temporarily_unavailable;
+use lifecycle::start_and_confirm;
+use lifecycle::start_instance;
 #[cfg(test)]
 use lifecycle::startup_diagnostic;
 use lifecycle::stop;
+#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
+use process_identity::arguments_match;
+use process_identity::control_endpoint;
+use process_identity::find_process;
+#[cfg(target_os = "linux")]
+use process_identity::owns_process;
+#[cfg(target_os = "linux")]
+#[cfg(test)]
+use process_identity::process;
+use process_identity::runner_executable;
+#[cfg(target_os = "linux")]
+#[cfg(test)]
+use process_identity::start_ticks;

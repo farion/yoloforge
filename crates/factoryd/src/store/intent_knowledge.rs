@@ -9,12 +9,18 @@ pub(super) fn submission_setting(new: bool, setting: Option<bool>) -> Option<boo
 }
 
 pub(super) fn enabled(tx: &Connection, ticket: TicketId) -> Result<bool> {
-    Ok(tx.query_row("SELECT project_knowledge_enabled FROM tickets WHERE id=$1",
-        [ticket.to_string()], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT project_knowledge_enabled FROM tickets WHERE id=$1",
+        [ticket.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 pub(super) fn configure(tx: &Transaction<'_>, ticket: TicketId, enabled: bool) -> Result<()> {
-    tx.execute("UPDATE tickets SET project_knowledge_enabled=$2 WHERE id=$1", params![ticket.to_string(), enabled])?;
+    tx.execute(
+        "UPDATE tickets SET project_knowledge_enabled=$2 WHERE id=$1",
+        params![ticket.to_string(), enabled],
+    )?;
     Ok(())
 }
 
@@ -80,35 +86,73 @@ fn scope(db: &Connection, command: CommandId, require_knowledge: bool) -> Result
 
 fn authorized_scope(rows: Vec<(Scope, bool, bool, bool)>) -> Option<Scope> {
     // A shared native history cannot safely carry notes for any one Intent.
-    let [(scope, enabled, true, true)] = rows.as_slice() else { return None; };
-    if scope.ticket.is_some() && !enabled { return None; }
-    Some(Scope { project: scope.project.clone(), ticket: scope.ticket.clone(), branch: scope.branch.clone() })
+    let [(scope, enabled, true, true)] = rows.as_slice() else {
+        return None;
+    };
+    if scope.ticket.is_some() && !enabled {
+        return None;
+    }
+    Some(Scope {
+        project: scope.project.clone(),
+        ticket: scope.ticket.clone(),
+        branch: scope.branch.clone(),
+    })
 }
 
-pub(super) fn active_root(db: &Connection, runner: RunnerId, command: CommandId) -> Result<Option<CommandId>> {
+pub(super) fn active_root(
+    db: &Connection,
+    runner: RunnerId,
+    command: CommandId,
+) -> Result<Option<CommandId>> {
     let root: Option<String> = db.query_row("SELECT COALESCE(a.continuation_root,c.id)
         FROM commands c JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
         JOIN active_projects p ON p.id=s.project_id
         WHERE c.id=$1 AND c.runner_id=$2 AND c.state='accepted' AND c.kind='run_agent'
           AND s.runner_id=c.runner_id AND s.ownership_epoch=c.ownership_epoch",
         params![command.to_string(),runner.to_string()], |r| r.get(0)).optional()?;
-    root.map(|id| id.parse().map_err(|_| StoreError::Internal)).transpose()
+    root.map(|id| id.parse().map_err(|_| StoreError::Internal))
+        .transpose()
 }
 
-fn active_scope_with_policy(db: &Connection, runner: RunnerId, command: CommandId, require_knowledge: bool) -> Result<Option<(CommandId, Scope)>> {
-    let Some(root) = active_root(db, runner, command)? else { return Ok(None); };
-    let Some(current) = scope(db, command, require_knowledge)? else { return Ok(None); };
-    if root != command && scope(db, root, require_knowledge)?.as_ref() != Some(&current) { return Ok(None); }
+fn active_scope_with_policy(
+    db: &Connection,
+    runner: RunnerId,
+    command: CommandId,
+    require_knowledge: bool,
+) -> Result<Option<(CommandId, Scope)>> {
+    let Some(root) = active_root(db, runner, command)? else {
+        return Ok(None);
+    };
+    let Some(current) = scope(db, command, require_knowledge)? else {
+        return Ok(None);
+    };
+    if root != command && scope(db, root, require_knowledge)?.as_ref() != Some(&current) {
+        return Ok(None);
+    }
     Ok(Some((root, current)))
 }
 
-fn active_scope(db: &Connection, runner: RunnerId, command: CommandId) -> Result<Option<(CommandId, Scope)>> {
+fn active_scope(
+    db: &Connection,
+    runner: RunnerId,
+    command: CommandId,
+) -> Result<Option<(CommandId, Scope)>> {
     active_scope_with_policy(db, runner, command, true)
 }
 
-pub(super) fn value_scope(db: &Connection, runner: RunnerId, command: CommandId) -> Result<Option<(CommandId, ProjectId)>> {
-    active_scope_with_policy(db, runner, command, false)?.map(|(root, scope)|
-        Ok((root, scope.project.parse().map_err(|_| StoreError::Internal)?))).transpose()
+pub(super) fn value_scope(
+    db: &Connection,
+    runner: RunnerId,
+    command: CommandId,
+) -> Result<Option<(CommandId, ProjectId)>> {
+    active_scope_with_policy(db, runner, command, false)?
+        .map(|(root, scope)| {
+            Ok((
+                root,
+                scope.project.parse().map_err(|_| StoreError::Internal)?,
+            ))
+        })
+        .transpose()
 }
 
 impl Store {
@@ -116,41 +160,93 @@ impl Store {
         self.issue_knowledge_grant(super::factory_merger::actor(), None, command)
     }
 
-    pub(crate) fn issue_knowledge_grant(&self, runner: RunnerId, registration: Option<RegistrationId>, command: CommandId) -> Result<Option<Grant>> {
+    pub(crate) fn issue_knowledge_grant(
+        &self,
+        runner: RunnerId,
+        registration: Option<RegistrationId>,
+        command: CommandId,
+    ) -> Result<Option<Grant>> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction()?;
-        let Some((session_root, scope)) = active_scope(&tx, runner, command)? else { return Ok(None); };
-        let token = format!("{}{}", RequestId::new().0.simple(), RequestId::new().0.simple());
+        let Some((session_root, scope)) = active_scope(&tx, runner, command)? else {
+            return Ok(None);
+        };
+        let token = format!(
+            "{}{}",
+            RequestId::new().0.simple(),
+            RequestId::new().0.simple()
+        );
         tx.execute("INSERT INTO project_knowledge_grants(command_id,registration_id,token_hash,scope_hash) VALUES($1,$2,$3,$4)
             ON CONFLICT(command_id) DO UPDATE SET registration_id=excluded.registration_id,token_hash=excluded.token_hash,scope_hash=excluded.scope_hash",
             params![command.to_string(), registration.map(|id| id.to_string()), Sha256::digest(token.as_bytes()).to_vec(), scope.hash()?])?;
         tx.commit()?;
-        Ok(Some(Grant { token, session_root }))
+        Ok(Some(Grant {
+            token,
+            session_root,
+        }))
     }
 
-    pub(crate) fn lookup_agent_knowledge(&self, runner: RunnerId, registration: Option<RegistrationId>,
-        command: CommandId, token: &str, body: Lookup) -> Result<Vec<Reference>> {
+    pub(crate) fn lookup_agent_knowledge(
+        &self,
+        runner: RunnerId,
+        registration: Option<RegistrationId>,
+        command: CommandId,
+        token: &str,
+        body: Lookup,
+    ) -> Result<Vec<Reference>> {
         let query = match (body.query.as_deref().map(str::trim), body.id) {
-            (Some(q), None) if !q.is_empty() && q.len() <= 512 && !q.chars().any(char::is_control) => Some(q),
+            (Some(q), None)
+                if !q.is_empty() && q.len() <= 512 && !q.chars().any(char::is_control) =>
+            {
+                Some(q)
+            }
             (None, Some(_)) => None,
-            _ => return Err(StoreError::Invalid("Supply either a query (1–512 UTF-8 bytes) or a note ID")),
+            _ => {
+                return Err(StoreError::Invalid(
+                    "Supply either a query (1–512 UTF-8 bytes) or a note ID",
+                ))
+            }
         };
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let pinned_scope: Option<Vec<u8>> = tx.query_row("SELECT scope_hash FROM project_knowledge_grants
+        let pinned_scope: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT scope_hash FROM project_knowledge_grants
             WHERE command_id=$1 AND registration_id IS NOT DISTINCT FROM $2 AND token_hash=$3",
-            params![command.to_string(), registration.map(|id| id.to_string()), Sha256::digest(token.as_bytes()).to_vec()], |r| r.get(0)).optional()?;
-        let Some(pinned_scope) = pinned_scope else { return Err(StoreError::NotFound); };
-        let Some((_, scope)) = active_scope(&tx, runner, command)? else { return Err(StoreError::NotFound); };
-        if scope.hash()? != pinned_scope { return Err(StoreError::NotFound); }
-        let notes = super::catalog_storage::query_knowledge(&tx,
+                params![
+                    command.to_string(),
+                    registration.map(|id| id.to_string()),
+                    Sha256::digest(token.as_bytes()).to_vec()
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(pinned_scope) = pinned_scope else {
+            return Err(StoreError::NotFound);
+        };
+        let Some((_, scope)) = active_scope(&tx, runner, command)? else {
+            return Err(StoreError::NotFound);
+        };
+        if scope.hash()? != pinned_scope {
+            return Err(StoreError::NotFound);
+        }
+        let notes = super::catalog_storage::query_knowledge(
+            &tx,
             "WHERE k.project_id=$1 AND k.retired=0 AND k.superseded_by IS NULL
              AND (k.ticket_id IS NULL OR k.ticket_id=$2) AND (k.branch IS NULL OR k.branch=$3)
              AND ($4::text IS NULL OR k.id=$4) AND ($5::text IS NULL
                  OR strpos(lower(k.title),lower($5))>0 OR strpos(lower(k.content),lower($5))>0)
              ORDER BY (strpos(lower(k.title),lower($5))>0) DESC NULLS LAST,
                  k.priority DESC,k.rowid DESC,k.id LIMIT $6",
-            params![scope.project, scope.ticket, scope.branch, body.id.map(|id| id.to_string()), query, MAX_RESULTS as i64])?;
+            params![
+                scope.project,
+                scope.ticket,
+                scope.branch,
+                body.id.map(|id| id.to_string()),
+                query,
+                MAX_RESULTS as i64
+            ],
+        )?;
         Ok(budget(notes))
     }
 }
@@ -158,21 +254,39 @@ impl Store {
 fn budget(notes: Vec<KnowledgeNote>) -> Vec<Reference> {
     let mut result = Vec::new();
     for (i, note) in notes.into_iter().take(MAX_RESULTS).enumerate() {
-        let mut item = Reference { id: note.id, title: note.title, content: note.content,
-            source: note.source, source_command: note.source_command, truncated: false };
+        let mut item = Reference {
+            id: note.id,
+            title: note.title,
+            content: note.content,
+            source: note.source,
+            source_command: note.source_command,
+            truncated: false,
+        };
         // Budget the actual JSON, including escaping, punctuation and provenance.
-        let remaining = MAX_BYTES - serde_json::to_vec(&result).expect("reference JSON").len() - usize::from(i != 0);
+        let remaining = MAX_BYTES
+            - serde_json::to_vec(&result).expect("reference JSON").len()
+            - usize::from(i != 0);
         if serde_json::to_vec(&item).expect("reference JSON").len() > remaining {
             item.truncated = true;
-            while !item.content.is_empty() && serde_json::to_vec(&item).expect("reference JSON").len() > remaining {
+            while !item.content.is_empty()
+                && serde_json::to_vec(&item).expect("reference JSON").len() > remaining
+            {
                 let mut end = item.content.len().saturating_sub(128);
-                while !item.content.is_char_boundary(end) { end -= 1; }
+                while !item.content.is_char_boundary(end) {
+                    end -= 1;
+                }
                 item.content.truncate(end);
             }
         }
-        if serde_json::to_vec(&item).expect("reference JSON").len() > remaining { break; }
+        if serde_json::to_vec(&item).expect("reference JSON").len() > remaining {
+            break;
+        }
         result.push(item);
-        if result.last().is_some_and(|item| item.truncated) || serde_json::to_vec(&result).expect("reference JSON").len() >= MAX_BYTES - 1 { break; }
+        if result.last().is_some_and(|item| item.truncated)
+            || serde_json::to_vec(&result).expect("reference JSON").len() >= MAX_BYTES - 1
+        {
+            break;
+        }
     }
     result
 }

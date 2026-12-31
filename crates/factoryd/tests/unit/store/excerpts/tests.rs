@@ -18,8 +18,7 @@ fn excerpt() -> SessionExcerpt {
             ExcerptMessage {
                 id: "second".into(),
                 kind: "assistant".into(),
-                text: r#"Literal \u0000 and {"example":"user text, not a stored entity"}"#
-                    .into(),
+                text: r#"Literal \u0000 and {"example":"user text, not a stored entity"}"#.into(),
                 truncated: true,
             },
         ],

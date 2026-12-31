@@ -1,35 +1,64 @@
 use super::*;
 
 impl TranscriptCache {
-    pub(crate) fn project(&mut self, rows: &Arc<Vec<TranscriptRow>>, versions: bool,
-        snapshot: Option<&factory_protocol::Snapshot>) -> Arc<Projection> {
-        self.projection.get_or_insert_with(|| {
-            let _span = crate::render_profile::Span::new("history.project");
-            let revision = crate::model::hash_of(rows.iter().map(TranscriptRow::key).collect::<Vec<_>>());
-            let display = yoke::Yoke::<Projected<'static>, _>::attach_to_cart(rows.clone(),
-                |rows| Projected(display_rows_with_execution(rows, versions, snapshot)));
-            Arc::new(Projection { display, revision })
-        }).clone()
+    pub(crate) fn project(
+        &mut self,
+        rows: &Arc<Vec<TranscriptRow>>,
+        versions: bool,
+        snapshot: Option<&factory_protocol::Snapshot>,
+    ) -> Arc<Projection> {
+        self.projection
+            .get_or_insert_with(|| {
+                let _span = crate::render_profile::Span::new("history.project");
+                let revision =
+                    crate::model::hash_of(rows.iter().map(TranscriptRow::key).collect::<Vec<_>>());
+                let display =
+                    yoke::Yoke::<Projected<'static>, _>::attach_to_cart(rows.clone(), |rows| {
+                        Projected(display_rows_with_execution(rows, versions, snapshot))
+                    });
+                Arc::new(Projection { display, revision })
+            })
+            .clone()
     }
 
     // A replacement of the final, unfinished prose message cannot change
     // activity groups, folded outcomes or question placement. Its starting
     // position stays valid; VirtualList measures its live height when visible.
     fn update_tail(&mut self, sources: &[(CommandId, Arc<ArchivedMessage>)]) -> bool {
-        let Some((last, prefix)) = sources.split_last() else { return false; };
-        let Some((old, previous)) = self.sources.split_last() else { return false; };
-        let Some(TranscriptRow::Message(command, entry)) = self.rows.last() else { return false; };
-        if prefix.len() != previous.len() || *command != last.0 || old.0 != last.0
-            || !Arc::ptr_eq(entry, &old.1) || last.1.sequence < old.1.sequence
+        let Some((last, prefix)) = sources.split_last() else {
+            return false;
+        };
+        let Some((old, previous)) = self.sources.split_last() else {
+            return false;
+        };
+        let Some(TranscriptRow::Message(command, entry)) = self.rows.last() else {
+            return false;
+        };
+        if prefix.len() != previous.len()
+            || *command != last.0
+            || old.0 != last.0
+            || !Arc::ptr_eq(entry, &old.1)
+            || last.1.sequence < old.1.sequence
             || message_identity(entry) != message_identity(&last.1)
-            || !prefix.iter().zip(previous).all(|((id, a), (other, b))| id == other && Arc::ptr_eq(a,b))
-        { return false; }
-        for value in [&entry.message, &last.1.message] {
-            if !native_blocks::recovered(value) || activity_turn_complete(value)
-                || !parts(value).iter().all(|p| matches!(p, Part::Text(_) | Part::Reasoning(_)))
-            { return false; }
+            || !prefix
+                .iter()
+                .zip(previous)
+                .all(|((id, a), (other, b))| id == other && Arc::ptr_eq(a, b))
+        {
+            return false;
         }
-        *Arc::make_mut(&mut self.rows).last_mut().unwrap() = TranscriptRow::Message(last.0, last.1.clone());
+        for value in [&entry.message, &last.1.message] {
+            if !native_blocks::recovered(value)
+                || activity_turn_complete(value)
+                || !parts(value)
+                    .iter()
+                    .all(|p| matches!(p, Part::Text(_) | Part::Reasoning(_)))
+            {
+                return false;
+            }
+        }
+        *Arc::make_mut(&mut self.rows).last_mut().unwrap() =
+            TranscriptRow::Message(last.0, last.1.clone());
         true
     }
 
@@ -48,10 +77,15 @@ impl TranscriptCache {
             _ => false,
         };
         let same_sources = self.sources.len() == sources.len()
-            && self.sources.iter().zip(&sources).all(|((id, old), (next_id, next))|
-                id == next_id && Arc::ptr_eq(old, next));
-        let stable = self.context == Some(context) && same_snapshot
-            && self.positions == *positions && self.questions == *questions;
+            && self
+                .sources
+                .iter()
+                .zip(&sources)
+                .all(|((id, old), (next_id, next))| id == next_id && Arc::ptr_eq(old, next));
+        let stable = self.context == Some(context)
+            && same_snapshot
+            && self.positions == *positions
+            && self.questions == *questions;
         if stable && !same_sources && !context.3 && self.update_tail(&sources) {
             self.sources = sources;
         } else if !stable || !same_sources {
@@ -68,9 +102,9 @@ impl TranscriptCache {
     }
 }
 
-pub(super) fn message_identity(entry: &ArchivedMessage) -> (Option<&str>,u64) {
-    let id=entry.message["id"].as_str().filter(|id|!id.is_empty());
-    (id,if id.is_none(){entry.sequence}else{0})
+pub(super) fn message_identity(entry: &ArchivedMessage) -> (Option<&str>, u64) {
+    let id = entry.message["id"].as_str().filter(|id| !id.is_empty());
+    (id, if id.is_none() { entry.sequence } else { 0 })
 }
 
 impl DisplayRow<'_> {
@@ -79,23 +113,32 @@ impl DisplayRow<'_> {
     pub(crate) fn source_key(&self) -> egui::Id {
         match self {
             Self::Original(_) => self.anchor_key(false),
-            Self::MessageSlice(_, entry, _, _) => egui::Id::new(("message",message_identity(entry))),
-            Self::Activity(items) => egui::Id::new(("message",message_identity(items[0].entry))),
+            Self::MessageSlice(_, entry, _, _) => {
+                egui::Id::new(("message", message_identity(entry)))
+            }
+            Self::Activity(items) => egui::Id::new(("message", message_identity(items[0].entry))),
         }
     }
 
     pub(crate) fn contains_anchor(&self, key: egui::Id, versions: bool) -> bool {
-        self.anchor_key(versions) == key || matches!(self, Self::Activity(items) if items.iter().any(|item|
+        self.anchor_key(versions) == key
+            || matches!(self, Self::Activity(items) if items.iter().any(|item|
             item.expansion_key() == key || egui::Id::new(("activity", message_identity(item.entry), item.part)) == key))
     }
 
     pub fn anchor_key(&self, versions: bool) -> egui::Id {
         match self {
-            Self::Original(TranscriptRow::Message(_, entry)) if versions => egui::Id::new(("revision", entry.sequence)),
-            Self::Original(TranscriptRow::Message(_, entry)) => egui::Id::new(("message", message_identity(entry))),
+            Self::Original(TranscriptRow::Message(_, entry)) if versions => {
+                egui::Id::new(("revision", entry.sequence))
+            }
+            Self::Original(TranscriptRow::Message(_, entry)) => {
+                egui::Id::new(("message", message_identity(entry)))
+            }
             Self::Original(TranscriptRow::Question(q)) => egui::Id::new(("question", q.id)),
             Self::Original(TranscriptRow::Factory(step)) => egui::Id::new(("factory", step.key())),
-            Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", message_identity(entry), range.start)),
+            Self::MessageSlice(_, entry, range, _) => {
+                egui::Id::new(("slice", message_identity(entry), range.start))
+            }
             Self::Activity(items) => {
                 // Prepending can extend a group at its beginning, not its end.
                 let last = items.last().unwrap();
@@ -104,25 +147,38 @@ impl DisplayRow<'_> {
         }
     }
 
-    pub(crate) fn expanded_anchor_rect(&self, ui:&egui::Ui, key:egui::Id)->Option<egui::Rect> {
-        if matches!(self,Self::Activity(items) if items.iter().any(|item|item.expansion_key()==key)) {
-            ui.data(|data|data.get_temp::<egui::Rect>(key.with("rect")))
-        } else {None}
+    pub(crate) fn expanded_anchor_rect(&self, ui: &egui::Ui, key: egui::Id) -> Option<egui::Rect> {
+        if matches!(self,Self::Activity(items) if items.iter().any(|item|item.expansion_key()==key))
+        {
+            ui.data(|data| data.get_temp::<egui::Rect>(key.with("rect")))
+        } else {
+            None
+        }
     }
 }
 
 impl Activity<'_> {
     pub(super) fn expansion_key(&self) -> egui::Id {
-        egui::Id::new(("session-activity", self.command, message_identity(self.entry), self.part))
+        egui::Id::new((
+            "session-activity",
+            self.command,
+            message_identity(self.entry),
+            self.part,
+        ))
     }
 
     pub(super) fn running(&self) -> bool {
-        if self.background_result.is_some() { return false; }
+        if self.background_result.is_some() {
+            return false;
+        }
         let shell = matches!(tool_name(self.value), "shell" | "bash")
             || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell");
-        self.background_running || ((!self.turn_complete || shell)
-            && (self.part.is_some() || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell"))
-            && tool_running(self.value))
+        self.background_running
+            || ((!self.turn_complete || shell)
+                && (self.part.is_some()
+                    || self.value["type"].as_str().or(self.value["role"].as_str())
+                        == Some("shell"))
+                && tool_running(self.value))
     }
 }
 
@@ -135,21 +191,30 @@ pub fn ordered_messages(
 ) -> Vec<(CommandId, Arc<ArchivedMessage>)> {
     let mut entries: Vec<_> = entries.collect();
     entries.sort_by_key(|(_, entry)| entry.sequence);
-    if versions { return entries; }
+    if versions {
+        return entries;
+    }
     let mut latest = BTreeMap::new();
     let mut first_seen = BTreeMap::new();
     for (command, entry) in entries {
-        let id=entry.message["id"].as_str().filter(|id|!id.is_empty());
+        let id = entry.message["id"].as_str().filter(|id| !id.is_empty());
         // Unknown native shapes without an ID are not revisions of one shared
         // empty ID. Keep every source row and provide the plain-text fallback.
-        let key=(id.map(str::to_owned),if id.is_none(){entry.sequence}else{0});
+        let key = (
+            id.map(str::to_owned),
+            if id.is_none() { entry.sequence } else { 0 },
+        );
         first_seen.entry(key.clone()).or_insert_with(|| {
-            id.and_then(|id|message_positions.and_then(|positions|positions.get(id)))
-                .copied().unwrap_or(entry.sequence)
+            id.and_then(|id| message_positions.and_then(|positions| positions.get(id)))
+                .copied()
+                .unwrap_or(entry.sequence)
         });
         latest.insert(key, (command, entry));
     }
-    let mut ordered: Vec<_> = latest.into_iter().map(|(key, entry)| (first_seen[&key], entry)).collect();
+    let mut ordered: Vec<_> = latest
+        .into_iter()
+        .map(|(key, entry)| (first_seen[&key], entry))
+        .collect();
     ordered.sort_by_key(|(sequence, _)| *sequence);
     // Keep archive order by default. Not every native row has a reliable clock.
     ordered.into_iter().map(|(_, entry)| entry).collect()
@@ -163,34 +228,68 @@ pub(crate) fn restore_manual_prompt_history(
     snapshot: &factory_protocol::Snapshot,
     root: CommandId,
 ) {
-    let mut present: BTreeSet<_> = entries.iter()
-        .filter_map(|(_, entry)| entry.message["id"].as_str().map(str::to_owned)).collect();
-    for command in snapshot.commands.iter().filter(|command| command.session_root() == root
-        && matches!(command.state, CommandState::Succeeded | CommandState::Failed)) {
-        let Some(spec) = command.agent_spec.as_ref().filter(|spec| spec.manual_turn) else { continue; };
-        if spec.prompt.trim().is_empty() && spec.user_prompt.as_deref().is_none_or(|text| text.trim().is_empty())
-            && spec.images.is_empty() && spec.files.is_empty() { continue; }
+    let mut present: BTreeSet<_> = entries
+        .iter()
+        .filter_map(|(_, entry)| entry.message["id"].as_str().map(str::to_owned))
+        .collect();
+    for command in snapshot.commands.iter().filter(|command| {
+        command.session_root() == root
+            && matches!(
+                command.state,
+                CommandState::Succeeded | CommandState::Failed
+            )
+    }) {
+        let Some(spec) = command.agent_spec.as_ref().filter(|spec| spec.manual_turn) else {
+            continue;
+        };
+        if spec.prompt.trim().is_empty()
+            && spec
+                .user_prompt
+                .as_deref()
+                .is_none_or(|text| text.trim().is_empty())
+            && spec.images.is_empty()
+            && spec.files.is_empty()
+        {
+            continue;
+        }
         let id = agent_message_id(command.id);
-        if !present.insert(id.clone()) { continue; }
-        let attachments: Vec<_> = spec.images.iter().map(|file| file.name.as_str())
+        if !present.insert(id.clone()) {
+            continue;
+        }
+        let attachments: Vec<_> = spec
+            .images
+            .iter()
+            .map(|file| file.name.as_str())
             .chain(spec.files.iter().map(|file| file.name.as_str()))
-            .map(|name| serde_json::json!({"type":"file","name":name})).collect();
-        let fallback=(command.id, Arc::new(ArchivedMessage {
-            sequence: 0, sample_revision: 0, captured_unix_ms: command.created_unix_ms,
-            message: serde_json::json!({
-                "id":id, "type":"user",
-                "text":spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()).unwrap_or(&spec.prompt),
-                "parts":attachments,
-                "factory_prompt_fallback":true,
-                "factory_prompt_state":command.state,
-                "time":{"created":command.created_unix_ms},
+            .map(|name| serde_json::json!({"type":"file","name":name}))
+            .collect();
+        let fallback = (
+            command.id,
+            Arc::new(ArchivedMessage {
+                sequence: 0,
+                sample_revision: 0,
+                captured_unix_ms: command.created_unix_ms,
+                message: serde_json::json!({
+                    "id":id, "type":"user",
+                    "text":spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()).unwrap_or(&spec.prompt),
+                    "parts":attachments,
+                    "factory_prompt_fallback":true,
+                    "factory_prompt_state":command.state,
+                    "time":{"created":command.created_unix_ms},
+                }),
             }),
-        }));
+        );
         // Insert only the missing request; do not sort native rows by clocks.
-        let position=entries.iter().position(|(_,entry)|
-            entry.message["time"]["created"].as_u64().unwrap_or(entry.captured_unix_ms)>command.created_unix_ms)
+        let position = entries
+            .iter()
+            .position(|(_, entry)| {
+                entry.message["time"]["created"]
+                    .as_u64()
+                    .unwrap_or(entry.captured_unix_ms)
+                    > command.created_unix_ms
+            })
             .unwrap_or(entries.len());
-        entries.insert(position,fallback);
+        entries.insert(position, fallback);
     }
 }
 
@@ -223,17 +322,27 @@ impl ActivityKind {
 /// Coalesce consecutive activity even across native messages, without moving it
 /// across prose, answers, or execution boundaries.
 pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_>> {
-    display_rows_at_boundaries(rows,versions,&BTreeSet::new())
+    display_rows_at_boundaries(rows, versions, &BTreeSet::new())
 }
 
-pub(super) fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions: bool, boundaries: &BTreeSet<usize>) -> Vec<DisplayRow<'a>> {
+pub(super) fn display_rows_at_boundaries<'a>(
+    rows: &'a [TranscriptRow],
+    versions: bool,
+    boundaries: &BTreeSet<usize>,
+) -> Vec<DisplayRow<'a>> {
     let completed = completed_activity_turns(rows);
     let mut display = Vec::new();
-    let projected_scripts=rows.iter().filter_map(|row| match row {
-        TranscriptRow::Factory(crate::project_merger_view::TimelineStep::NativeScript(entry,index,_))=>
-            Some((message_identity(entry),*index)),
-        _=>None,
-    }).collect::<BTreeSet<_>>();
+    let projected_scripts = rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::Factory(crate::project_merger_view::TimelineStep::NativeScript(
+                entry,
+                index,
+                _,
+            )) => Some((message_identity(entry), *index)),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
     let mut pending: Vec<Activity<'_>> = Vec::new();
     fn flush<'a>(display: &mut Vec<DisplayRow<'a>>, pending: &mut Vec<Activity<'a>>) {
         if !pending.is_empty() {
@@ -241,11 +350,16 @@ pub(super) fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions
         }
     }
     for (row_index, row) in rows.iter().enumerate() {
-        if boundaries.contains(&row_index) { flush(&mut display,&mut pending); }
+        if boundaries.contains(&row_index) {
+            flush(&mut display, &mut pending);
+        }
         if let TranscriptRow::Message(command, entry) = row {
             let message = &entry.message;
             if !versions {
-                if pending.last().is_some_and(|activity| activity.command != *command) {
+                if pending
+                    .last()
+                    .is_some_and(|activity| activity.command != *command)
+                {
                     flush(&mut display, &mut pending);
                 }
                 let kind = match message["type"].as_str().or(message["role"].as_str()) {
@@ -267,8 +381,17 @@ pub(super) fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions
                     _ => None,
                 };
                 if let Some(kind) = kind {
-                    pending.push(Activity { command: *command, entry, part: None, value: message, kind,
-                        turn_complete: completed[row_index], background_running: false, background_result: None, merged: false });
+                    pending.push(Activity {
+                        command: *command,
+                        entry,
+                        part: None,
+                        value: message,
+                        kind,
+                        turn_complete: completed[row_index],
+                        background_running: false,
+                        background_result: None,
+                        merged: false,
+                    });
                     continue;
                 }
             }
@@ -289,23 +412,40 @@ pub(super) fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions
                             if let Part::Tool(tool) = part {
                                 if let Some(start) = start.take() {
                                     flush(&mut display, &mut pending);
-                                    display.push(DisplayRow::MessageSlice(*command, entry, start..index, false));
+                                    display.push(DisplayRow::MessageSlice(
+                                        *command,
+                                        entry,
+                                        start..index,
+                                        false,
+                                    ));
                                 }
-                                if projected_scripts.contains(&(message_identity(entry),index)) {
-                                    flush(&mut display,&mut pending);
-                                } else if matches!(tool_name(tool),"question" | "form" | "permission")
-                                    || subagent_results::is_spawn(tool) {
+                                if projected_scripts.contains(&(message_identity(entry), index)) {
+                                    flush(&mut display, &mut pending);
+                                } else if matches!(
+                                    tool_name(tool),
+                                    "question" | "form" | "permission"
+                                ) || subagent_results::is_spawn(tool)
+                                {
                                     // A native question and its result belong in the
                                     // transcript, not inside a collapsed generic tool group.
-                                    flush(&mut display,&mut pending);
-                                    display.push(DisplayRow::MessageSlice(*command,entry,index..index+1,false));
+                                    flush(&mut display, &mut pending);
+                                    display.push(DisplayRow::MessageSlice(
+                                        *command,
+                                        entry,
+                                        index..index + 1,
+                                        false,
+                                    ));
                                 } else {
                                     pending.push(Activity {
-                                        command: *command, entry, part: Some(index), value: tool,
+                                        command: *command,
+                                        entry,
+                                        part: Some(index),
+                                        value: tool,
                                         kind: ActivityKind::tool(tool),
                                         turn_complete: completed[row_index],
                                         background_running: false,
-                                        background_result: None, merged: false,
+                                        background_result: None,
+                                        merged: false,
                                     });
                                 }
                             } else if !matches!(part, Part::EncryptedReasoning) {
@@ -314,7 +454,12 @@ pub(super) fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions
                         }
                         if start.is_some() || has_tail {
                             flush(&mut display, &mut pending);
-                            display.push(DisplayRow::MessageSlice(*command, entry, start.unwrap_or(parts.len())..parts.len(), true));
+                            display.push(DisplayRow::MessageSlice(
+                                *command,
+                                entry,
+                                start.unwrap_or(parts.len())..parts.len(),
+                                true,
+                            ));
                         }
                     } else if has_tail || !encrypted_reasoning_only(&parts) {
                         flush(&mut display, &mut pending);
@@ -330,7 +475,9 @@ pub(super) fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions
     flush(&mut display, &mut pending);
     project_background_shells(&mut display);
     for row in &mut display {
-        if let DisplayRow::Activity(items) = row { items.retain(|item| !item.merged); }
+        if let DisplayRow::Activity(items) = row {
+            items.retain(|item| !item.merged);
+        }
     }
     display.retain(|row| !matches!(row, DisplayRow::Activity(items) if items.is_empty()));
     display
@@ -339,11 +486,16 @@ pub(super) fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions
 /// A completed tool invocation can have handed off a still-running process.
 /// Match its later harness result in execution order; never alter native data.
 pub(super) fn project_background_shells(display: &mut [DisplayRow<'_>]) {
-    let mut items: Vec<_> = display.iter_mut().filter_map(|row| match row {
-        DisplayRow::Activity(items) => Some(items.iter_mut()),
-        _ => None,
-    }).flatten().collect();
-    let mut pending: BTreeMap<(CommandId, String), std::collections::VecDeque<usize>> = BTreeMap::new();
+    let mut items: Vec<_> = display
+        .iter_mut()
+        .filter_map(|row| match row {
+            DisplayRow::Activity(items) => Some(items.iter_mut()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let mut pending: BTreeMap<(CommandId, String), std::collections::VecDeque<usize>> =
+        BTreeMap::new();
     for index in 0..items.len() {
         let item = &items[index];
         if item.part.is_some() && background_shell_started(item.value) {
@@ -357,9 +509,13 @@ pub(super) fn project_background_shells(display: &mut [DisplayRow<'_>]) {
             let id = background_shell_attribute(item.value, "id");
             let launch = pending.get_mut(&key).and_then(|queue| {
                 if let Some(id) = id {
-                    let position = queue.iter().position(|index| background_shell_task_id(items[*index].value).as_deref() == Some(id))?;
+                    let position = queue.iter().position(|index| {
+                        background_shell_task_id(items[*index].value).as_deref() == Some(id)
+                    })?;
                     queue.remove(position)
-                } else { queue.pop_front() }
+                } else {
+                    queue.pop_front()
+                }
             });
             if let Some(launch) = launch {
                 items[launch].background_running = false;
@@ -375,17 +531,28 @@ pub(super) fn background_shell_started(part: &Value) -> bool {
 }
 
 pub(super) fn background_shell_task_id(part: &Value) -> Option<String> {
-    if !matches!(tool_name(part), "shell" | "bash") { return None; }
+    if !matches!(tool_name(part), "shell" | "bash") {
+        return None;
+    }
     let output = tool_output(part);
-    output.trim_start().strip_prefix("Command moved to the background (shell ID: ")?
-        .split_once(')').map(|(id, _)| id.to_owned())
+    output
+        .trim_start()
+        .strip_prefix("Command moved to the background (shell ID: ")?
+        .split_once(')')
+        .map(|(id, _)| id.to_owned())
 }
 
 pub(super) fn background_shell_attribute<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
-    let text = parts(value).into_iter().find_map(|part| match part { Part::Text(text) => Some(text), _ => None })?;
+    let text = parts(value).into_iter().find_map(|part| match part {
+        Part::Text(text) => Some(text),
+        _ => None,
+    })?;
     let header = text.split("command=").next()?;
     let (_, attribute) = header.split_once(&format!(" {name}="))?;
-    let quote = attribute.chars().next().filter(|quote| matches!(quote, '\'' | '"'))?;
+    let quote = attribute
+        .chars()
+        .next()
+        .filter(|quote| matches!(quote, '\'' | '"'))?;
     attribute[1..].split_once(quote).map(|(value, _)| value)
 }
 
@@ -393,17 +560,26 @@ pub(super) fn background_shell_attribute<'a>(value: &'a Value, name: &str) -> Op
 /// A Factory execution result says nothing about a shell process's lifetime.
 /// This changes presentation only, never native data.
 pub fn display_rows_with_execution<'a>(
-    rows: &'a [TranscriptRow], versions: bool, snapshot: Option<&factory_protocol::Snapshot>,
+    rows: &'a [TranscriptRow],
+    versions: bool,
+    snapshot: Option<&factory_protocol::Snapshot>,
 ) -> Vec<DisplayRow<'a>> {
-    display_rows_with_execution_boundaries(rows,versions,snapshot,&BTreeSet::new())
+    display_rows_with_execution_boundaries(rows, versions, snapshot, &BTreeSet::new())
 }
 
 pub(crate) fn display_rows_with_execution_boundaries<'a>(
-    rows: &'a [TranscriptRow], versions: bool, snapshot: Option<&factory_protocol::Snapshot>, boundaries: &BTreeSet<usize>,
+    rows: &'a [TranscriptRow],
+    versions: bool,
+    snapshot: Option<&factory_protocol::Snapshot>,
+    boundaries: &BTreeSet<usize>,
 ) -> Vec<DisplayRow<'a>> {
     let mut display = display_rows_at_boundaries(rows, versions, boundaries);
-    let finished: BTreeSet<_> = snapshot.into_iter().flat_map(|snapshot| &snapshot.commands)
-        .filter(|command| agent_execution_finished(command)).map(|command| command.id).collect();
+    let finished: BTreeSet<_> = snapshot
+        .into_iter()
+        .flat_map(|snapshot| &snapshot.commands)
+        .filter(|command| agent_execution_finished(command))
+        .map(|command| command.id)
+        .collect();
     for row in &mut display {
         if let DisplayRow::Activity(items) = row {
             for item in items {
@@ -416,54 +592,86 @@ pub(crate) fn display_rows_with_execution_boundaries<'a>(
 
 pub(super) fn activity_turn_complete(message: &Value) -> bool {
     let role = message["type"].as_str().or(message["role"].as_str());
-    (role == Some("idle") && matches!(message["outcome"].as_str(), Some("succeeded" | "failed" | "interrupted")))
-        || (role == Some("assistant") && (
-            activity_turn_complete(&message["_factory_turn_marker"])
+    (role == Some("idle")
+        && matches!(
+            message["outcome"].as_str(),
+            Some("succeeded" | "failed" | "interrupted")
+        ))
+        || (role == Some("assistant")
+            && (activity_turn_complete(&message["_factory_turn_marker"])
                 || response_footer(message, &parts(message)).is_some()
                 || (message["time"]["completed"].is_number()
-                    && matches!(message["finish"].as_str(), Some("stop" | "length" | "content-filter" | "error")))))
+                    && matches!(
+                        message["finish"].as_str(),
+                        Some("stop" | "length" | "content-filter" | "error")
+                    ))))
 }
 
 pub(super) fn completed_activity_turns(rows: &[TranscriptRow]) -> Vec<bool> {
     let mut completed = vec![false; rows.len()];
     let mut turns: BTreeMap<CommandId, Vec<usize>> = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {
-        let TranscriptRow::Message(command, entry) = row else { continue; };
+        let TranscriptRow::Message(command, entry) = row else {
+            continue;
+        };
         let turn = turns.entry(*command).or_default();
-        if entry.message["type"].as_str().or(entry.message["role"].as_str()) == Some("user")
-            && subagent_results::result(&entry.message).is_none() {
+        if entry.message["type"]
+            .as_str()
+            .or(entry.message["role"].as_str())
+            == Some("user")
+            && subagent_results::result(&entry.message).is_none()
+        {
             // A later prompt is an execution boundary even if the previous
             // turn's idle marker was not archived.
-            for index in turn.drain(..) { completed[index] = true; }
+            for index in turn.drain(..) {
+                completed[index] = true;
+            }
         }
         turn.push(index);
         if activity_turn_complete(&entry.message) {
-            for index in turn.drain(..) { completed[index] = true; }
+            for index in turn.drain(..) {
+                completed[index] = true;
+            }
         }
     }
     completed
 }
 
 pub(super) fn encrypted_reasoning_only(parts: &[Part<'_>]) -> bool {
-    !parts.is_empty() && parts.iter().all(|part| matches!(part, Part::EncryptedReasoning))
+    !parts.is_empty()
+        && parts
+            .iter()
+            .all(|part| matches!(part, Part::EncryptedReasoning))
 }
 
 pub(super) fn has_response_tail(message: &Value, parts: &[Part<'_>]) -> bool {
     response_footer(message, parts).is_some()
-        || !message["error"].is_null() || !message["retry"].is_null()
+        || !message["error"].is_null()
+        || !message["retry"].is_null()
         || !message["_factory_turn_marker"]["error"].is_null()
-        || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
+        || message[ARCHIVE_FILES_KEY]
+            .as_array()
+            .is_some_and(|files| !files.is_empty())
         || has_archive_inline_files(message)
 }
 
 pub(super) fn activity_summary(items: &[Activity<'_>]) -> String {
-    let kinds = [ActivityKind::Read, ActivityKind::Command, ActivityKind::Edit, ActivityKind::Tool, ActivityKind::Instruction];
+    let kinds = [
+        ActivityKind::Read,
+        ActivityKind::Command,
+        ActivityKind::Edit,
+        ActivityKind::Tool,
+        ActivityKind::Instruction,
+    ];
     let mut counts = [0; 5];
     for item in items {
         counts[item.kind as usize] += 1;
     }
-    kinds.into_iter().zip(counts)
+    kinds
+        .into_iter()
+        .zip(counts)
         .filter(|(_, count)| *count != 0)
         .map(|(kind, count)| kind.count(count))
-        .collect::<Vec<_>>().join(", ")
+        .collect::<Vec<_>>()
+        .join(", ")
 }

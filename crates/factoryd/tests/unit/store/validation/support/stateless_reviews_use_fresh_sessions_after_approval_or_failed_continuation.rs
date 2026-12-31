@@ -7,21 +7,28 @@ fn stateless_reviews_use_fresh_sessions_after_approval_or_failed_continuation() 
         "agent_spec": {"prompt": "Review", "profile": ExecutionProfile::default(),
             "role": "reviewer", "read_only": true, "review_of": ticket, "review_source": CommandId::new()}
     })).unwrap();
-    previous.result = Some(CommandOutput::Agent { agent: AgentProgress {
-        session_id: previous.session_id(), message_id: agent_message_id(previous.id),
-        phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
-    }});
+    previous.result = Some(CommandOutput::Agent {
+        agent: AgentProgress {
+            session_id: previous.session_id(),
+            message_id: agent_message_id(previous.id),
+            phase: AgentPhase::Succeeded,
+            summary: r#"{"action":"approve"}"#.into(),
+        },
+    });
     for failed in [false, true] {
         if failed {
             previous.state = CommandState::Failed;
-            let Some(CommandOutput::Agent { agent }) = &mut previous.result else { unreachable!() };
+            let Some(CommandOutput::Agent { agent }) = &mut previous.result else {
+                unreachable!()
+            };
             agent.phase = AgentPhase::Failed;
             agent.summary = factory_protocol::releases::CONTINUATION_NOT_SENT.into();
         }
         let mut next = previous.clone();
         next.id = CommandId::new();
         next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
-            root_command_id: previous.session_root(), previous_command_id: previous.id,
+            root_command_id: previous.session_root(),
+            previous_command_id: previous.id,
         });
         let source = CommandId::new();
         configure_review(&mut next, ticket, source).unwrap();

@@ -14,7 +14,10 @@ fn engineer_cleanup_skips_native_delete_only_for_an_unstarted_root() {
 
     let root = command.id;
     command.id = CommandId::new();
-    command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation { root_command_id: root, previous_command_id: root });
+    command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+        root_command_id: root,
+        previous_command_id: root,
+    });
     assert!(!engineer_session_never_created(&command, None));
     assert!(!engineer_session_never_created(&command, Some(false)));
 }

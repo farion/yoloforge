@@ -1,7 +1,7 @@
 #[path = "../support/task_submission.rs"]
 mod task_submission_support;
-use task_submission_support::task_submission;
 use super::*;
+use task_submission_support::task_submission;
 
 #[test]
 pub(super) fn recovery_retries_once_durably_and_resumes_original_task() {
@@ -50,58 +50,137 @@ pub(super) fn return_to_draft_fences_the_session_until_the_original_runner_confi
     let path = dir.path().join("db");
     let (s, id, failed, evaluation) = fixture(&path);
     let original = s.task_payload(id).unwrap();
-    let retried = s.retry_task(id, RetryTask {
-        request_id: RequestId::new(), expected_revision: original.revision, previous_command: failed.id,
-    }).unwrap();
-    let prepare = s.pending(failed.runner_id).unwrap().into_iter()
-        .find(|c| Some(c.id) == retried.execution_command).unwrap();
+    let retried = s
+        .retry_task(
+            id,
+            RetryTask {
+                request_id: RequestId::new(),
+                expected_revision: original.revision,
+                previous_command: failed.id,
+            },
+        )
+        .unwrap();
+    let prepare = s
+        .pending(failed.runner_id)
+        .unwrap()
+        .into_iter()
+        .find(|c| Some(c.id) == retried.execution_command)
+        .unwrap();
     prepared(&s, &prepare);
-    decision(&s, &evaluation, r#"{"action":"escalate","reason":"Superseded"}"#);
+    decision(
+        &s,
+        &evaluation,
+        r#"{"action":"escalate","reason":"Superseded"}"#,
+    );
     s.scheduler_tick().unwrap();
-    let worker = s.pending(failed.runner_id).unwrap().into_iter()
-        .find(|c| c.stream_id == failed.stream_id && c.kind == CommandKind::RunAgent).unwrap();
-    let followup = s.submit_task(task_submission(SaveTask {
-        request_id: RequestId::new(), id:None,project_id:original.project_id,expected_revision:Revision(0),
-        requested_session:Some(worker.session_root()),prompt: "Later work".into(), images: vec![],
-    })).unwrap();
-    complete(&s, &worker, CommandOutput::Agent { agent: AgentProgress {
-        session_id: worker.session_id(), message_id: agent_message_id(worker.id),
-        phase: AgentPhase::Failed, summary: "Work incomplete".into(),
-    }});
+    let worker = s
+        .pending(failed.runner_id)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.stream_id == failed.stream_id && c.kind == CommandKind::RunAgent)
+        .unwrap();
+    let followup = s
+        .submit_task(task_submission(SaveTask {
+            request_id: RequestId::new(),
+            id: None,
+            project_id: original.project_id,
+            expected_revision: Revision(0),
+            requested_session: Some(worker.session_root()),
+            prompt: "Later work".into(),
+            images: vec![],
+        }))
+        .unwrap();
+    complete(
+        &s,
+        &worker,
+        CommandOutput::Agent {
+            agent: AgentProgress {
+                session_id: worker.session_id(),
+                message_id: agent_message_id(worker.id),
+                phase: AgentPhase::Failed,
+                summary: "Work incomplete".into(),
+            },
+        },
+    );
     let before = s.task_payload(id).unwrap();
     let request = ReturnIntentToDraft {
-        request_id: RequestId::new(), expected_revision: before.revision, previous_command: worker.id,
+        request_id: RequestId::new(),
+        expected_revision: before.revision,
+        previous_command: worker.id,
     };
-    assert!(s.return_intent_to_draft(id, request.clone()).is_err(), "No final archive");
-    s.report_archive(worker.runner_id, worker.id, ReportArchive {
-        ownership_epoch: worker.ownership_epoch,
-        batch: ArchiveBatch { session_id: worker.session_id(), revision: 1, captured_unix_ms: 1,
-            final_scan_complete: true, messages: vec![] },
-    }).unwrap();
+    assert!(
+        s.return_intent_to_draft(id, request.clone()).is_err(),
+        "No final archive"
+    );
+    s.report_archive(
+        worker.runner_id,
+        worker.id,
+        ReportArchive {
+            ownership_epoch: worker.ownership_epoch,
+            batch: ArchiveBatch {
+                session_id: worker.session_id(),
+                revision: 1,
+                captured_unix_ms: 1,
+                final_scan_complete: true,
+                messages: vec![],
+            },
+        },
+    )
+    .unwrap();
     let reset = s.return_intent_to_draft(id, request.clone()).unwrap();
     assert!(!s.task_payload(id).unwrap().draft);
     let later = s.task_payload(followup.id).unwrap();
     assert_eq!(later.requested_session, None);
     assert_eq!(later.session_prompt_request, None);
     assert_eq!(later.prompt, followup.prompt);
-    assert_eq!(s.session_closure(worker.id).unwrap().unwrap().reason, DISCARDED_SESSION_REASON);
-    assert!(s.prompt_session(worker.session_root(), PromptSession {
-        request_id: RequestId::new(), prompt: "Must not reopen".into(), images: vec![], files: vec![],
-    }).is_err());
-    assert!(s.confirm_draft_reset(RunnerId::new(), reset.request_id).is_err());
+    assert_eq!(
+        s.session_closure(worker.id).unwrap().unwrap().reason,
+        DISCARDED_SESSION_REASON
+    );
+    assert!(s
+        .prompt_session(
+            worker.session_root(),
+            PromptSession {
+                request_id: RequestId::new(),
+                prompt: "Must not reopen".into(),
+                images: vec![],
+                files: vec![],
+            }
+        )
+        .is_err());
+    assert!(s
+        .confirm_draft_reset(RunnerId::new(), reset.request_id)
+        .is_err());
     drop(s);
     let s = Store::open_test(&path).unwrap();
     assert_eq!(s.return_intent_to_draft(id, request).unwrap(), reset);
-    assert_eq!(s.pending_draft_reset(worker.runner_id).unwrap(), Some(reset.clone()));
-    let draft = s.confirm_draft_reset(worker.runner_id, reset.request_id).unwrap();
-    assert_eq!(s.confirm_draft_reset(worker.runner_id, reset.request_id).unwrap(), draft);
+    assert_eq!(
+        s.pending_draft_reset(worker.runner_id).unwrap(),
+        Some(reset.clone())
+    );
+    let draft = s
+        .confirm_draft_reset(worker.runner_id, reset.request_id)
+        .unwrap();
+    assert_eq!(
+        s.confirm_draft_reset(worker.runner_id, reset.request_id)
+            .unwrap(),
+        draft
+    );
     assert!(s.pending_draft_reset(worker.runner_id).unwrap().is_none());
     assert!(draft.draft);
     assert_eq!(draft.status, TicketState::Draft);
     assert_eq!(draft.execution_command, None);
     assert_eq!(draft.requested_session, None);
-    assert_eq!((&draft.prompt, &draft.images, &draft.files), (&before.prompt, &before.images, &before.files));
-    assert!(s.snapshot().unwrap().commands.iter().any(|c| c.id == worker.id));
+    assert_eq!(
+        (&draft.prompt, &draft.images, &draft.files),
+        (&before.prompt, &before.images, &before.files)
+    );
+    assert!(s
+        .snapshot()
+        .unwrap()
+        .commands
+        .iter()
+        .any(|c| c.id == worker.id));
 }
 
 #[test]
@@ -109,41 +188,80 @@ pub(super) fn proposed_workspace_solution_waits_for_current_operator_approval() 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let (s, tid, failed, evaluation) = fixture(&path);
-    decision(&s, &evaluation, r#"{"action":"propose","reason":"Retry once after the operator confirms the network is back."}"#);
-    for _ in 0..3 { s.scheduler_tick().unwrap(); }
+    decision(
+        &s,
+        &evaluation,
+        r#"{"action":"propose","reason":"Retry once after the operator confirms the network is back."}"#,
+    );
+    for _ in 0..3 {
+        s.scheduler_tick().unwrap();
+    }
     assert!(s.pending(failed.runner_id).unwrap().is_empty());
     let snapshot = s.desktop_snapshot().unwrap();
-    assert_eq!(snapshot.intent_problems[0].solution, Some(IntentSolution::RetryWorkspace));
+    assert_eq!(
+        snapshot.intent_problems[0].solution,
+        Some(IntentSolution::RetryWorkspace)
+    );
     let ticket = s.task_payload(tid).unwrap();
     assert_eq!(ticket.status, TicketState::RecoveryQueued);
     let approval = AcceptIntentSolution {
-        request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: failed.id,
+        request_id: RequestId::new(),
+        expected_revision: ticket.revision,
+        previous_command: failed.id,
     };
-    assert!(s.accept_intent_solution(tid, AcceptIntentSolution {
-        request_id: RequestId::new(), expected_revision: Revision(ticket.revision.0 - 1),
-        ..approval.clone()
-    }).is_err());
-    assert!(s.accept_intent_solution(tid, AcceptIntentSolution {
-        request_id: RequestId::new(), previous_command: evaluation.id, ..approval.clone()
-    }).is_err());
+    assert!(s
+        .accept_intent_solution(
+            tid,
+            AcceptIntentSolution {
+                request_id: RequestId::new(),
+                expected_revision: Revision(ticket.revision.0 - 1),
+                ..approval.clone()
+            }
+        )
+        .is_err());
+    assert!(s
+        .accept_intent_solution(
+            tid,
+            AcceptIntentSolution {
+                request_id: RequestId::new(),
+                previous_command: evaluation.id,
+                ..approval.clone()
+            }
+        )
+        .is_err());
     assert!(s.pending(failed.runner_id).unwrap().is_empty());
     drop(s);
     let s = Store::open_test(&path).unwrap();
     let accepted = s.accept_intent_solution(tid, approval.clone()).unwrap();
     assert_ne!(accepted.execution_command, Some(failed.id));
-    assert_eq!(s.accept_intent_solution(tid, approval.clone()).unwrap(), accepted);
-    assert!(s.accept_intent_solution(tid, AcceptIntentSolution {
-        request_id: RequestId::new(), ..approval
-    }).is_err());
-    assert!(s.desktop_snapshot().unwrap().intent_problems.is_empty(),
-        "Accepting the solution closes its active problem");
+    assert_eq!(
+        s.accept_intent_solution(tid, approval.clone()).unwrap(),
+        accepted
+    );
+    assert!(s
+        .accept_intent_solution(
+            tid,
+            AcceptIntentSolution {
+                request_id: RequestId::new(),
+                ..approval
+            }
+        )
+        .is_err());
+    assert!(
+        s.desktop_snapshot().unwrap().intent_problems.is_empty(),
+        "Accepting the solution closes its active problem"
+    );
     let pending = s.pending(failed.runner_id).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].workspace_spec, failed.workspace_spec);
     assert_eq!(pending[0].kind, CommandKind::PrepareWorkspace);
     prepared(&s, &pending[0]);
     s.scheduler_tick().unwrap();
-    assert!(s.pending(failed.runner_id).unwrap().iter().any(|c| c.kind == CommandKind::RunAgent && c.stream_id == failed.stream_id));
+    assert!(s
+        .pending(failed.runner_id)
+        .unwrap()
+        .iter()
+        .any(|c| c.kind == CommandKind::RunAgent && c.stream_id == failed.stream_id));
 }
 
 #[test]
@@ -160,8 +278,11 @@ pub(super) fn recovery_commissions_one_scoped_repair_and_does_not_recursively_re
     let snap = s.snapshot().unwrap();
     assert_eq!(snap.tickets.len(), 2);
     let repair = snap.tickets.iter().find(|t| t.id != tid).unwrap();
-    assert_eq!(repair.intent_title.as_deref(),Some(repair.title.as_str()),
-        "An internally named repair must not wait for an unrelated title-generation turn");
+    assert_eq!(
+        repair.intent_title.as_deref(),
+        Some(repair.title.as_str()),
+        "An internally named repair must not wait for an unrelated title-generation turn"
+    );
     assert!(repair.prompt.as_ref().unwrap().contains("Never reset"));
     assert!(repair
         .prompt
@@ -281,14 +402,36 @@ pub(super) fn approved_repair_does_not_retry_original_before_confirmed_target_ma
     decision(&s, worker, "Verified safe repair completed");
     s.scheduler_tick().unwrap();
     let reviewing = s.snapshot().unwrap();
-    assert_eq!(reviewing.tickets.iter().find(|t| t.id == repair).unwrap().status, TicketState::ValidationQueued);
-    let reviewer = reviewing.commands.iter().find(|c| c.state == CommandState::Pending
-        && c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
+    assert_eq!(
+        reviewing
+            .tickets
+            .iter()
+            .find(|t| t.id == repair)
+            .unwrap()
+            .status,
+        TicketState::ValidationQueued
+    );
+    let reviewer = reviewing
+        .commands
+        .iter()
+        .find(|c| {
+            c.state == CommandState::Pending
+                && c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")
+        })
+        .unwrap();
     decision(&s, reviewer, r#"{"action":"approve"}"#);
     s.scheduler_tick().unwrap();
     let snap = s.snapshot().unwrap();
-    assert!(!snap.tickets.iter().find(|t| t.id == repair).unwrap().status.completed(),
-        "Reviewer approval alone cannot confirm target-main delivery");
+    assert!(
+        !snap
+            .tickets
+            .iter()
+            .find(|t| t.id == repair)
+            .unwrap()
+            .status
+            .completed(),
+        "Reviewer approval alone cannot confirm target-main delivery"
+    );
     assert_eq!(
         snap.commands
             .iter()

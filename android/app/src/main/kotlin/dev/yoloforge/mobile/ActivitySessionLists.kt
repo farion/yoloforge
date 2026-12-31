@@ -1,18 +1,12 @@
 package dev.yoloforge.mobile
 
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ImageSpan
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.Space
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.ImageAttachments.thumbnail
 import dev.yoloforge.mobile.ModelLabels.label
-import dev.yoloforge.mobile.OpenCodeTranscript
 import dev.yoloforge.mobile.PromptDelivery.target
 import dev.yoloforge.mobile.PromptDeliveryNotices.changed
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.stream.Collectors
@@ -21,14 +15,13 @@ import org.json.JSONObject
 
 internal fun MainActivity.intentIntegrationData(owner: JSONObject?): JSONObject? {
     val context = IntentFlow.child(snapshot, "_intent_context")
-    return if (owner != null && IntentFlow.field(
-            owner,
-            "id"
-        ) == IntentFlow.field(IntentFlow.child(context, "intent"), "id")
+    return if (
+        owner != null &&
+            IntentFlow.field(owner, "id") ==
+                IntentFlow.field(IntentFlow.child(context, "intent"), "id")
     )
         IntentFlow.child(context, "integration")
-    else
-        null
+    else null
 }
 
 internal fun MainActivity.intentIntegrationLabel(target: LinearLayout, text: String, color: Int) {
@@ -42,7 +35,7 @@ internal fun MainActivity.intentDetailBlankLine(target: LinearLayout) {
 internal fun MainActivity.intentDetailToggle(
     target: LinearLayout,
     name: String?,
-    enabled: Boolean
+    enabled: Boolean,
 ) {
     val label = name.orEmpty() + ": " + if (enabled) "Aktiviert" else "Deaktiviert"
     collectionContent(target, listOf(label)) { TranscriptDetailToggle(name.orEmpty(), enabled) }
@@ -52,23 +45,33 @@ internal fun MainActivity.promptImageThumbnails(
     target: LinearLayout,
     images: MutableList<JSONObject>,
     inset: Boolean,
-    changed: Runnable? = null
+    changed: (() -> Unit)? = null,
 ) {
     if (images.isEmpty()) return
     val strip = HorizontalScrollView(this)
-    if (inset) OpenCodeTranscript.Companion.insetLog(strip)
+    if (inset) OpenCodeTranscript.insetLog(strip)
     val tiles = LinearLayout(this)
     strip.addView(tiles)
     val size = dp(80)
     for (image in images) {
-        val tile = thumbnail(
-            this, image, Callable { promptImageBytes(image) },
-            Runnable {
-                previewImage(image, true, if (changed == null) null else Runnable {
-                    images.remove(image)
-                    changed.run()
-                })
-            })
+        val tile =
+            thumbnail(
+                this,
+                image,
+                Callable { promptImageBytes(image) },
+                {
+                    previewImage(
+                        image,
+                        true,
+                        if (changed == null) null
+                        else
+                            fun() {
+                                images.remove(image)
+                                changed()
+                            },
+                    )
+                },
+            )
         val params = LinearLayout.LayoutParams(size, size)
         params.setMarginEnd(dp(8))
         tiles.addView(tile, params)
@@ -92,25 +95,28 @@ internal fun MainActivity.sessionTitle(command: JSONObject): String {
 }
 
 internal fun MainActivity.sessionClosed(command: JSONObject): Boolean {
-    for (closure in records(array("session_closures"))) if (sessionRoot(command) == closure.optString(
-            "root_command_id"
-        )
-    ) return true
-    for (direct in records(array("directs"))) if (command.optString("id") == direct.optString("current_command_id")) return "archived" == direct.optString(
-        "state"
+    for (closure in records(array("session_closures"))) if (
+        sessionRoot(command) == closure.optString("root_command_id")
     )
+        return true
+    for (direct in records(array("directs"))) if (
+        command.optString("id") == direct.optString("current_command_id")
+    )
+        return "archived" == direct.optString("state")
     return false
 }
 
-internal fun MainActivity.createDirect(project: String? = projectId, initialPrompt: String? = null) {
+internal fun MainActivity.createDirect(
+    project: String? = projectId,
+    initialPrompt: String? = null,
+) {
     if (!online || project == null) return
     try {
         write(
             "POST",
             "/v1/directs",
-            JSONObject().put("request_id", UUID.randomUUID().toString())
-                .put("project_id", project),
-            initialChatPrompt = initialPrompt
+            JSONObject().put("request_id", UUID.randomUUID().toString()).put("project_id", project),
+            initialChatPrompt = initialPrompt,
         )
     } catch (e: Exception) {
         toast("Chat konnte nicht angelegt werden.")
@@ -122,23 +128,27 @@ internal fun MainActivity.sessionList() {
     section = Section.SESSIONS
     if (chatListShell == null) {
         sectionScreen("Chats")
-        chatListShell = ChatListShell(this) { archived ->
-            if (sessionArchive != archived) {
-                sessionArchive = archived
-                sessionList()
-            }
-        }.also { page!!.addView(it.view) }
+        chatListShell =
+            ChatListShell(this) { archived ->
+                    if (sessionArchive != archived) {
+                        sessionArchive = archived
+                        sessionList()
+                    }
+                }
+                .also { page.addView(it.view) }
     }
     val shell = requireNotNull(chatListShell)
     shell.filters(sessionArchive, loadedView?.response?.optJSONObject("direct_counts"))
-    if (!scopedView(
+    if (
+        !scopedView(
             "sessions",
             "",
             "directs",
             sessionArchive,
             "active",
-            Runnable { this.sessionList() },
-            retainedRows = shell.rows)
+            { this.sessionList() },
+            retainedRows = shell.rows,
+        )
     ) {
         shell.loading()
         return
@@ -146,15 +156,18 @@ internal fun MainActivity.sessionList() {
     shell.rows.removeAllViews()
     val project = find("projects", projectId)
     if (project == null) {
-        collectionContent(shell.rows, listOf("Wähle im Menü ein Projekt aus.")) { CollectionMessage("Wähle im Menü ein Projekt aus.") }
+        collectionContent(shell.rows, listOf("Wähle im Menü ein Projekt aus.")) {
+            CollectionMessage("Wähle im Menü ein Projekt aus.")
+        }
         return
     }
-    val directs: MutableList<JSONObject> = records(array("directs")).stream()
-        .filter { d ->
-            projectId == d!!.optString("project_id") && !d.optBoolean(
-                "release_agent"
-            )
-        }.collect(Collectors.toList())
+    val directs: MutableList<JSONObject> =
+        records(array("directs"))
+            .stream()
+            .filter { d ->
+                projectId == d!!.optString("project_id") && !d.optBoolean("release_agent")
+            }
+            .collect(Collectors.toList())
     val flow = intentFlow()
     val list = shell.rows
     var empty = true
@@ -163,31 +176,42 @@ internal fun MainActivity.sessionList() {
         val run = find("commands", IntentFlow.field(direct, "current_command_id"))
         val status = flow.directActivity(direct, run, online, false, false)
         val spec = IntentFlow.spec(run)
-        val prompt = if (spec != null && spec.has("user_prompt")) IntentFlow.field(
-            spec,
-            "user_prompt"
-        ) else IntentFlow.field(spec, "prompt")
+        val prompt =
+            if (spec != null && spec.has("user_prompt")) IntentFlow.field(spec, "user_prompt")
+            else IntentFlow.field(spec, "prompt")
         sessionListCard(
             list,
             IntentFlow.field(direct, "reference"),
             flow.directTitle(direct),
             prompt,
             "Chat",
-            status.label(),
+            status.label,
             status.color(),
             IntentFlow.field(direct, "root_command_id"),
             run,
             direct.optLong("created_unix_ms"),
-            Runnable { directSession(direct) }, infrastructureObservations.connections.chat(flow, direct, run, status.color()))
+            { directSession(direct) },
+            infrastructureObservations.connections.chat(flow, direct, run, status.color()),
+        )
         empty = false
     }
     if (empty) emptyList(list, "Keine Chats in dieser Ansicht.")
-    pageNavigation(Runnable { this.sessionList() }, list)
+    pageNavigation({ this.sessionList() }, list)
 }
 
 internal fun MainActivity.sessionListCard(
-    list: LinearLayout, reference: String, title: String?, preview: String, role: String,
-    status: String?, color: Int, root: String, run: JSONObject?, created: Long, open: Runnable, runner: RunnerPresentation
+    list: LinearLayout,
+    reference: String,
+    title: String?,
+    preview: String,
+    role: String,
+    status: String?,
+    color: Int,
+    root: String,
+    run: JSONObject?,
+    created: Long,
+    open: () -> Unit,
+    runner: RunnerPresentation,
 ) {
     val tokens = TokenTotals.label(snapshot, "by_session", root)
     var activity = created
@@ -202,14 +226,26 @@ internal fun MainActivity.sessionListCard(
     if (!role.isEmpty()) metadata.add(role)
     if (activity > 0) metadata.add("Zuletzt aktiv " + date(activity))
     val card = WorkCardView(this)
-    card.show(WorkCard(title.orEmpty(), reference, status.orEmpty(), color,
-        runner = runner, preview = IntentFlow.listPreview(preview).orEmpty(), metadata = metadata.joinToString(" · "), tokens = tokens), open::run)
+    card.show(
+        WorkCard(
+            title.orEmpty(),
+            reference,
+            status.orEmpty(),
+            color,
+            runner = runner,
+            preview = IntentFlow.listPreview(preview).orEmpty(),
+            metadata = metadata.joinToString(" · "),
+            tokens = tokens,
+        ),
+        open,
+    )
     list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 }
 
 internal fun MainActivity.rememberOverviewScroll() {
-    if (overviewScrolls != null) for (i in overviewScrolls!!.indices) {
-        val scroll = overviewScrolls!![i]
-        if (scroll!!.isLaidOut()) overviewScrollY!![i] = scroll!!.getScrollY()
-    }
+    if (overviewScrolls != null)
+        for (i in overviewScrolls!!.indices) {
+            val scroll = overviewScrolls!![i]
+            if (scroll!!.isLaidOut()) overviewScrollY!![i] = scroll.getScrollY()
+        }
 }

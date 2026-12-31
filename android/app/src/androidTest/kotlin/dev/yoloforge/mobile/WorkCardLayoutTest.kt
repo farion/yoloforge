@@ -21,49 +21,98 @@ class WorkCardLayoutTest {
 
     @Test fun narrowOverviewReservesTheEntireAcceptanceButton() = checkLayout(240, 1f, false)
 
-    @Test fun largeTextAndBlockedAcceptanceKeepTheButtonInsideTheLane() = checkLayout(280, 1.6f, true)
+    @Test
+    fun largeTextAndBlockedAcceptanceKeepTheButtonInsideTheLane() = checkLayout(280, 1.6f, true)
 
-    @Test fun overviewWithMilestonesKeepsAcceptanceSeparateFromTheCard() = checkLayout(360, 1f, false)
+    @Test
+    fun overviewWithMilestonesKeepsAcceptanceSeparateFromTheCard() = checkLayout(360, 1f, false)
 
-    @Test fun previewAndMilestonesKeepTheEntireActionBesideTheCard() = checkLayout(240, 1f, false, true)
+    @Test
+    fun previewAndMilestonesKeepTheEntireActionBesideTheCard() = checkLayout(240, 1f, false, true)
 
-    @Test fun cardsWithoutAcceptanceUseTheWholeLane() = checkLayout(240, 1f, false, canAccept = false)
+    @Test
+    fun cardsWithoutAcceptanceUseTheWholeLane() = checkLayout(240, 1f, false, canAccept = false)
 
     private fun checkLayout(
-        width: Int, fontScale: Float, blocked: Boolean, preview: Boolean = false, canAccept: Boolean = true,
+        width: Int,
+        fontScale: Float,
+        blocked: Boolean,
+        preview: Boolean = false,
+        canAccept: Boolean = true,
     ) {
         var density = 1f
         var accepts = 0
         var opens = 0
         compose.setContent {
             density = LocalDensity.current.density
-            AndroidView(modifier = Modifier.width(width.dp).height(600.dp), factory = { base ->
-                val configuration = android.content.res.Configuration(base.resources.configuration)
-                configuration.fontScale = fontScale
-                val context = base.createConfigurationContext(configuration)
-                OverviewLane(context).apply {
-                    cards.addView(WorkCardView(context).apply {
-                        show(WorkCard("Abnahme-Kachel", "DEMO-123", "Wartet auf Abnahme",
-                            FactoryStyle.PURPLE, compact = true, canAccept = canAccept,
-                            footer = "Runner · Modell",
-                            milestones = List(5) {
-                                WorkMilestone(R.drawable.ic_check_circle, "Meilenstein $it", FactoryStyle.GREEN, false)
+            AndroidView(
+                modifier = Modifier.width(width.dp).height(600.dp),
+                factory = { base ->
+                    val configuration =
+                        android.content.res.Configuration(base.resources.configuration)
+                    configuration.fontScale = fontScale
+                    val context = base.createConfigurationContext(configuration)
+                    OverviewLane(context).apply {
+                        cards.addView(
+                            WorkCardView(context).apply {
+                                show(
+                                    WorkCard(
+                                        "Abnahme-Kachel",
+                                        "DEMO-123",
+                                        "Wartet auf Abnahme",
+                                        FactoryStyle.PURPLE,
+                                        compact = true,
+                                        canAccept = canAccept,
+                                        footer = "Runner · Modell",
+                                        milestones =
+                                            List(5) {
+                                                WorkMilestone(
+                                                    R.drawable.ic_check_circle,
+                                                    "Meilenstein $it",
+                                                    FactoryStyle.GREEN,
+                                                    false,
+                                                )
+                                            },
+                                        acceptBlocked =
+                                            if (blocked) "Keine Verbindung zur Factory." else null,
+                                    ),
+                                    { opens++ },
+                                    { accepts++ },
+                                )
+                                if (preview)
+                                    preview(
+                                        listOf(
+                                            OpenCodeTranscript.PreviewLine(
+                                                "Aktueller Session-Text",
+                                                FactoryStyle.TEXT,
+                                                false,
+                                            )
+                                        )
+                                    )
                             },
-                            acceptBlocked = if (blocked) "Keine Verbindung zur Factory." else null),
-                             { opens++ }, { accepts++ })
-                        if (preview) preview(listOf(
-                            OpenCodeTranscript.PreviewLine("Aktueller Session-Text", FactoryStyle.TEXT, false)))
-                    }, android.widget.LinearLayout.LayoutParams(-1, -2))
-                    cards.addView(WorkCardView(context).apply {
-                        show(WorkCard("Nächste Kachel", "", "Bereit", FactoryStyle.GREEN), {})
-                    }, android.widget.LinearLayout.LayoutParams(-1, -2))
-                }
-            })
+                            android.widget.LinearLayout.LayoutParams(-1, -2),
+                        )
+                        cards.addView(
+                            WorkCardView(context).apply {
+                                show(
+                                    WorkCard("Nächste Kachel", "", "Bereit", FactoryStyle.GREEN),
+                                    {},
+                                )
+                            },
+                            android.widget.LinearLayout.LayoutParams(-1, -2),
+                        )
+                    }
+                },
+            )
         }
         val card = compose.onNodeWithContentDescription("Abnahme-Kachel").assertIsDisplayed()
         // Each WorkCardView owns a Compose root; compare different cards in window coordinates.
         val body = card.fetchSemanticsNode().boundsInWindow
-        val next = compose.onNodeWithContentDescription("Nächste Kachel").fetchSemanticsNode().boundsInWindow
+        val next =
+            compose
+                .onNodeWithContentDescription("Nächste Kachel")
+                .fetchSemanticsNode()
+                .boundsInWindow
         val action = compose.onNodeWithContentDescription(IntentAction.Accept.label)
         if (!canAccept) {
             action.assertDoesNotExist()
@@ -81,12 +130,18 @@ class WorkCardLayoutTest {
         assertEquals(body.top, button.top, 1f)
         assertEquals(body.bottom, button.bottom, 1f)
         assertTrue("Action extends past the lane", button.right <= next.right + 1f)
-        assertTrue("Next card overlaps the acceptance action: body=$body button=$button next=$next",
-            next.top >= button.bottom - 1f)
+        assertTrue(
+            "Next card overlaps the acceptance action: body=$body button=$button next=$next",
+            next.top >= button.bottom - 1f,
+        )
         assertTrue("Card content has no remaining width", body.width > 100f * density)
-        if (blocked) action.assertIsNotEnabled() else {
+        if (blocked) action.assertIsNotEnabled()
+        else {
             action.performClick()
-            compose.runOnIdle { assertEquals(1, accepts); assertEquals(0, opens) }
+            compose.runOnIdle {
+                assertEquals(1, accepts)
+                assertEquals(0, opens)
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reconcile release sources with GitHub, then push only the verified commit/tag."""
+
 import argparse
 from contextlib import contextmanager
 import json
@@ -45,53 +46,84 @@ def github_git():
             '"$YOLOFORGE_GITHUB_CREDENTIALS"\n'
         )
         helper.chmod(0o700)
-        env.update(GIT_ASKPASS="/bin/false", GIT_TERMINAL_PROMPT="0",
-                   YOLOFORGE_GITHUB_CREDENTIALS=str(credentials),
-                   YOLOFORGE_GITHUB_PYTHON=sys.executable)
-        yield ["git", "-c", "credential.helper=", "-c",
-               "credential.helper=!" + shlex.quote(str(helper))], env
+        env.update(
+            GIT_ASKPASS="/bin/false",
+            GIT_TERMINAL_PROMPT="0",
+            YOLOFORGE_GITHUB_CREDENTIALS=str(credentials),
+            YOLOFORGE_GITHUB_PYTHON=sys.executable,
+        )
+        yield (
+            [
+                "git",
+                "-c",
+                "credential.helper=",
+                "-c",
+                "credential.helper=!" + shlex.quote(str(helper)),
+            ],
+            env,
+        )
 
 
 def prepare_release():
     """Reconcile the private release checkout before choosing/building a version."""
     with github_git() as (git, env):
         # Fetch main explicitly; tag fetching must not replace its FETCH_HEAD.
-        subprocess.run([*git, "fetch", "--no-tags", REPOSITORY, "refs/heads/main"],
-                       env=env, check=True)
+        subprocess.run(
+            [*git, "fetch", "--no-tags", REPOSITORY, "refs/heads/main"], env=env, check=True
+        )
         # Track GitHub tags separately, just like remote branches. Historical
         # local tags are immutable and may differ from GitHub's tag objects.
         # Force/prune applies only to this remote snapshot, never refs/tags.
-        subprocess.run([*git, "fetch", "--atomic", "--prune", "--no-tags",
-                        "--no-write-fetch-head", REPOSITORY,
-                        "+refs/tags/*:refs/remotes/github-release/tags/*"],
-                       env=env, check=True)
+        subprocess.run(
+            [
+                *git,
+                "fetch",
+                "--atomic",
+                "--prune",
+                "--no-tags",
+                "--no-write-fetch-head",
+                REPOSITORY,
+                "+refs/tags/*:refs/remotes/github-release/tags/*",
+            ],
+            env=env,
+            check=True,
+        )
         # Native Git handles fast-forward and divergent histories. Conflicts stop
         # here, before any version commit, release gate, tag or publication.
-        subprocess.run([*git, "merge", "--no-edit", "--no-stat", "FETCH_HEAD"],
-                       env=env, check=True)
+        subprocess.run([*git, "merge", "--no-edit", "--no-stat", "FETCH_HEAD"], env=env, check=True)
 
 
 def push_release(commit, tag, tag_object):
-    if not all(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid)
-               for oid in (commit, tag_object)):
+    if not all(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) for oid in (commit, tag_object)):
         raise ValueError("Release-Commit und Tag-Objekt müssen vollständige Git-Objekt-IDs sein.")
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError("Release-Tag im Format vX.Y.Z angeben.")
     with github_git() as (git, env):
-        subprocess.run([sys.executable, "scripts/preflight.py", "--commit", commit],
-                       env=env, check=True)
+        subprocess.run(
+            [sys.executable, "scripts/preflight.py", "--commit", commit], env=env, check=True
+        )
         print(f"GitHub-Push: Release {tag} → farion/yoloforge (main und Tag)", flush=True)
         subprocess.run(
-            [*git, "push", "--atomic", REPOSITORY,
-             f"{commit}:refs/heads/main", f"{tag_object}:refs/tags/{tag}"],
-            env=env, check=True,
+            [
+                *git,
+                "push",
+                "--atomic",
+                REPOSITORY,
+                f"{commit}:refs/heads/main",
+                f"{tag_object}:refs/tags/{tag}",
+            ],
+            env=env,
+            check=True,
         )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepare", action="store_true",
-                        help="Fetch GitHub main/tags and merge before release preparation")
+    parser.add_argument(
+        "--prepare",
+        action="store_true",
+        help="Fetch GitHub main/tags and merge before release preparation",
+    )
     parser.add_argument("--commit")
     parser.add_argument("--tag")
     parser.add_argument("--tag-object")
@@ -108,7 +140,10 @@ def main():
     except ValueError as error:
         parser.exit(1, f"{error}\n")
     except subprocess.CalledProcessError as error:
-        parser.exit(1, f"GitHub-Push abgebrochen: {error.cmd[0]} fehlgeschlagen (Exit {error.returncode}).\n")
+        parser.exit(
+            1,
+            f"GitHub-Push abgebrochen: {error.cmd[0]} fehlgeschlagen (Exit {error.returncode}).\n",
+        )
 
 
 if __name__ == "__main__":

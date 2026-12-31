@@ -33,26 +33,46 @@ pub(super) async fn remove_access(
     // Complete local revocation and credential cleanup even if the UI closes.
     tokio::spawn(async move {
         let pending = gateway.0.pending.lock().await;
-        if pending.get(&alias).is_some_and(|p| p.completing || p.expires > crate::unix_ms()) {
-            return error(StatusCode::CONFLICT, "Die Anmeldung für diesen Modellzugang läuft noch.");
+        if pending
+            .get(&alias)
+            .is_some_and(|p| p.completing || p.expires > crate::unix_ms())
+        {
+            return error(
+                StatusCode::CONFLICT,
+                "Die Anmeldung für diesen Modellzugang läuft noch.",
+            );
         }
         let db = store.clone();
-        let (settings, credential) = match tokio::task::spawn_blocking(move || db.remove_model_access(&alias)).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(err)) => return crate::db_error(err, factory_core::RequestId::new()),
-            Err(_) => return crate::db_error(crate::store::StoreError::Internal, factory_core::RequestId::new()),
-        };
+        let (settings, credential) =
+            match tokio::task::spawn_blocking(move || db.remove_model_access(&alias)).await {
+                Ok(Ok(result)) => result,
+                Ok(Err(err)) => return crate::db_error(err, factory_core::RequestId::new()),
+                Err(_) => {
+                    return crate::db_error(
+                        crate::store::StoreError::Internal,
+                        factory_core::RequestId::new(),
+                    )
+                }
+            };
         drop(pending);
         let mut credential_removed = true;
         if let Some(credential) = credential {
             credential_removed = clean_credential(&gateway, &credential).await;
             if credential_removed {
-                let _ = tokio::task::spawn_blocking(move || store.finish_model_credential_cleanup(&credential)).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    store.finish_model_credential_cleanup(&credential)
+                })
+                .await;
             }
         }
         private_json(json!({"settings":settings,"credential_removed":credential_removed}))
-    }).await.unwrap_or_else(|_| {
-        crate::db_error(crate::store::StoreError::Internal, factory_core::RequestId::new())
+    })
+    .await
+    .unwrap_or_else(|_| {
+        crate::db_error(
+            crate::store::StoreError::Internal,
+            factory_core::RequestId::new(),
+        )
     })
 }
 
@@ -62,14 +82,22 @@ pub(super) async fn active_attempt(
     gateway: Option<axum::Extension<Gateway>>,
     Path((alias, provider)): Path<(String, String)>,
 ) -> Response {
-    if provider != oauth_integration(&alias) { return error(StatusCode::NOT_FOUND, "Unknown OAuth provider"); }
+    if provider != oauth_integration(&alias) {
+        return error(StatusCode::NOT_FOUND, "Unknown OAuth provider");
+    }
     let (gateway, _) = match login_context(app, principal, gateway) {
         Ok(ctx) => ctx,
         Err(response) => return response,
     };
     let attempts = gateway.0.pending.lock().await;
-    let Some(active) = attempts.get(&alias).filter(|p| p.completing || p.expires > crate::unix_ms()) else {
-        return error(StatusCode::NOT_FOUND, "Für diesen Modellzugang läuft keine Anmeldung.");
+    let Some(active) = attempts
+        .get(&alias)
+        .filter(|p| p.completing || p.expires > crate::unix_ms())
+    else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "Für diesen Modellzugang läuft keine Anmeldung.",
+        );
     };
     private_json(json!(active.prompt))
 }
@@ -112,9 +140,10 @@ pub(super) async fn begin_named(
     };
     let name = body.name.trim();
     if !crate::valid_text(name, 120)
-        || !(is_copilot_access(&alias) || alias
-            .strip_prefix("factory-openai-")
-            .is_some_and(|id| id.parse::<factory_core::RequestId>().is_ok()))
+        || !(is_copilot_access(&alias)
+            || alias
+                .strip_prefix("factory-openai-")
+                .is_some_and(|id| id.parse::<factory_core::RequestId>().is_ok()))
     {
         return error(
             StatusCode::BAD_REQUEST,
@@ -160,8 +189,11 @@ async fn begin_attempt(
         );
     }
     let previous = if let Some(id) = gateway.binding(store.clone(), alias.clone()).await {
-        let account = match gateway.entries().await.and_then(|entries| entries.into_iter()
-            .find(|e| e.id == id && e.integration_id == oauth_integration(&alias))) {
+        let account = match gateway.entries().await.and_then(|entries| {
+            entries
+                .into_iter()
+                .find(|e| e.id == id && e.integration_id == oauth_integration(&alias))
+        }) {
             Some(entry) => oauth_account(&gateway, &entry).await,
             None => None,
         };
@@ -183,9 +215,16 @@ async fn begin_attempt(
         );
     }
     let copilot = is_copilot_access(&alias);
-    let method = if copilot { "device" } else { "chatgpt-headless" };
+    let method = if copilot {
+        "device"
+    } else {
+        "chatgpt-headless"
+    };
     if !wait_for_oauth_method(&gateway, oauth_integration(&alias), method).await {
-        return error(StatusCode::SERVICE_UNAVAILABLE, "OpenCode bietet diese Anmeldung noch nicht an. Bitte erneut versuchen.");
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "OpenCode bietet diese Anmeldung noch nicht an. Bitte erneut versuchen.",
+        );
     }
     let label = format!("{alias}-{}", factory_core::RequestId::new());
     let mut input = json!({"methodID":method,"label":label});
@@ -201,8 +240,11 @@ async fn begin_attempt(
     let Ok(response) = response.and_then(reqwest::Response::error_for_status) else {
         return error(
             StatusCode::BAD_GATEWAY,
-            if copilot { "Die GitHub-Anmeldung konnte nicht gestartet werden. Bitte erneut versuchen." }
-            else { "Die ChatGPT-Anmeldung konnte nicht gestartet werden. Bitte erneut versuchen." },
+            if copilot {
+                "Die GitHub-Anmeldung konnte nicht gestartet werden. Bitte erneut versuchen."
+            } else {
+                "Die ChatGPT-Anmeldung konnte nicht gestartet werden. Bitte erneut versuchen."
+            },
         );
     };
     #[derive(Deserialize)]
@@ -221,11 +263,18 @@ async fn begin_attempt(
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         || prompt.attempt_id.is_empty()
         || !matches!(prompt.mode.as_str(), "auto" | "code")
-        || !Url::parse(&prompt.url)
-            .is_ok_and(|url| url.scheme() == "https" && url.username().is_empty()
+        || !Url::parse(&prompt.url).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.username().is_empty()
                 && url.password().is_none()
-                && url.host_str() == Some(if copilot { "github.com" } else { "auth.openai.com" })
-                && (!copilot || url.path() == "/login/device"))
+                && url.host_str()
+                    == Some(if copilot {
+                        "github.com"
+                    } else {
+                        "auth.openai.com"
+                    })
+                && (!copilot || url.path() == "/login/device")
+        })
     {
         return error(StatusCode::BAD_GATEWAY, "Unexpected OpenCode OAuth prompt");
     }
@@ -262,7 +311,8 @@ async fn wait_for_oauth_method(gateway: &Gateway, integration: &str, method: &st
         data: Integration,
     }
     let url = format!(
-        "{}/api/integration/{integration}", gateway.0.central.url.trim_end_matches('/')
+        "{}/api/integration/{integration}",
+        gateway.0.central.url.trim_end_matches('/')
     );
     let wait = async {
         loop {
@@ -324,7 +374,6 @@ async fn discovered_models(gateway: &Gateway, credential: &str) -> Option<Vec<St
 }
 
 pub(super) async fn status(
-    State(app): State<super::App>,
     gateway: Option<axum::Extension<Gateway>>,
     Path(alias): Path<String>,
 ) -> Response {
@@ -334,7 +383,7 @@ pub(super) async fn status(
             "Factory model gateway not configured",
         );
     };
-    private_json(gateway.observed_access_status(app.store, alias).await)
+    private_json(gateway.observed_access_status(alias).await)
 }
 
 #[derive(Deserialize)]
@@ -349,16 +398,24 @@ pub(super) async fn completion_status(
     gateway: Option<axum::Extension<Gateway>>,
     Path((alias, provider, attempt)): Path<(String, String, String)>,
 ) -> Response {
-    if provider != oauth_integration(&alias) { return error(StatusCode::NOT_FOUND, "Unknown OAuth provider"); }
+    if provider != oauth_integration(&alias) {
+        return error(StatusCode::NOT_FOUND, "Unknown OAuth provider");
+    }
     if principal.role != factory_core::DeviceRole::Admin {
-        return error(StatusCode::FORBIDDEN, "Nur Factory-Admins können Modellzugänge verbinden");
+        return error(
+            StatusCode::FORBIDDEN,
+            "Nur Factory-Admins können Modellzugänge verbinden",
+        );
     }
     // A committed receipt remains readable even when the model gateway is down.
     let pending = match &gateway {
         Some(axum::Extension(gateway)) => Some(gateway.0.pending.lock().await),
         None => None,
     };
-    let live = pending.as_ref().and_then(|p| p.get(&alias)).filter(|p| p.attempt == attempt);
+    let live = pending
+        .as_ref()
+        .and_then(|p| p.get(&alias))
+        .filter(|p| p.attempt == attempt);
     let a = alias.clone();
     let id = attempt.clone();
     let store = app.store;
@@ -366,9 +423,16 @@ pub(super) async fn completion_status(
         Ok(Ok(Some(Some(receipt)))) => receipt,
         Ok(Ok(Some(None))) if live.is_some_and(|p| p.completing) => json!({"state":"completing"}),
         Ok(Ok(Some(None))) => json!({"state":"interrupted"}),
-        Ok(Ok(None)) if live.is_some_and(|p| p.expires > crate::unix_ms()) => json!({"state":"not_started"}),
+        Ok(Ok(None)) if live.is_some_and(|p| p.expires > crate::unix_ms()) => {
+            json!({"state":"not_started"})
+        }
         Ok(Ok(None)) => json!({"state":"expired"}),
-        _ => return error(StatusCode::SERVICE_UNAVAILABLE, "OAuth completion status unavailable"),
+        _ => {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "OAuth completion status unavailable",
+            )
+        }
     };
     private_json(json!({"attempt_id":attempt,"access_id":alias,"outcome":status}))
 }
@@ -393,7 +457,10 @@ pub(super) async fn cancel(
     };
     let a = alias.clone();
     let id = body.attempt_id.clone();
-    let _ = tokio::task::spawn_blocking(move || store.record_oauth_outcome(&a, &id, &json!({"cancelled":true}))).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        store.record_oauth_outcome(&a, &id, &json!({"cancelled":true}))
+    })
+    .await;
     attempt.cancel.notify_one();
     let attempt = pending.remove(&alias).expect("validated attempt").attempt;
     drop(pending);
@@ -402,7 +469,8 @@ pub(super) async fn cancel(
         .client
         .delete(format!(
             "{}/api/integration/{}/connect/oauth/{attempt}",
-            gateway.0.central.url.trim_end_matches('/'), oauth_integration(&alias)
+            gateway.0.central.url.trim_end_matches('/'),
+            oauth_integration(&alias)
         ))
         .basic_auth("opencode", Some(&gateway.0.central.password))
         .timeout(Duration::from_secs(5))
@@ -446,9 +514,19 @@ pub(super) async fn finish(
         let a = alias.clone();
         let id = body.attempt_id.clone();
         match tokio::task::spawn_blocking(move || db.begin_oauth_completion(&a, &id)).await {
-            Ok(Ok(true)) => {},
-            Ok(Ok(false)) => return error(StatusCode::CONFLICT, "OAuth completion was already submitted"),
-            _ => return error(StatusCode::SERVICE_UNAVAILABLE, "OAuth completion could not be recorded"),
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => {
+                return error(
+                    StatusCode::CONFLICT,
+                    "OAuth completion was already submitted",
+                )
+            }
+            _ => {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "OAuth completion could not be recorded",
+                )
+            }
         }
         found.completing = true;
         (
@@ -484,7 +562,9 @@ pub(super) async fn finish(
         let entry = if completed {
             gateway.entries().await.and_then(|entries| {
                 entries.into_iter().find(|e| {
-                    e.integration_id == oauth_integration(&alias) && e.label == label && e.value["type"] == "oauth"
+                    e.integration_id == oauth_integration(&alias)
+                        && e.label == label
+                        && e.value["type"] == "oauth"
                 })
             })
         } else {
@@ -494,9 +574,9 @@ pub(super) async fn finish(
         let result = if let Some(entry) = entry {
             let id = alias.clone();
             let account = oauth_account(&gateway, &entry).await;
-            wrong_account = previous
-                .as_ref()
-                .is_some_and(|(_, previous_account)| account.as_deref() != Some(previous_account.as_str()));
+            wrong_account = previous.as_ref().is_some_and(|(_, previous_account)| {
+                account.as_deref() != Some(previous_account.as_str())
+            });
             if !wrong_account && account.is_some() && name.is_some() {
                 let models = tokio::select! {
                     biased;
@@ -573,8 +653,17 @@ pub(super) async fn finish(
             if result.is_none() {
                 let a = alias.clone();
                 let id = body.attempt_id.clone();
-                let state = if wrong_account { "wrong_account" } else if completed { "not_imported" } else { "provider_unresolved" };
-                let _ = tokio::task::spawn_blocking(move || receipts.record_oauth_outcome(&a, &id, &json!({"state":state}))).await;
+                let state = if wrong_account {
+                    "wrong_account"
+                } else if completed {
+                    "not_imported"
+                } else {
+                    "provider_unresolved"
+                };
+                let _ = tokio::task::spawn_blocking(move || {
+                    receipts.record_oauth_outcome(&a, &id, &json!({"state":state}))
+                })
+                .await;
             }
             pending.remove(&alias);
         }
@@ -598,7 +687,10 @@ async fn oauth_account(gateway: &Gateway, entry: &Entry) -> Option<String> {
     if entry.integration_id == COPILOT_INTEGRATION {
         copilot::account(gateway, entry).await
     } else {
-        entry.value["metadata"]["accountID"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)
+        entry.value["metadata"]["accountID"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
     }
 }
 
@@ -607,7 +699,8 @@ async fn wait_for_oauth_result(gateway: &Gateway, alias: &str, attempt: &str) ->
     // POST /complete would start a second callback on OpenCode 2.4.1.
     let url = format!(
         "{}/api/integration/{}/connect/oauth/{attempt}",
-        gateway.0.central.url.trim_end_matches('/'), oauth_integration(alias)
+        gateway.0.central.url.trim_end_matches('/'),
+        oauth_integration(alias)
     );
     let wait = async {
         loop {
@@ -639,4 +732,3 @@ async fn wait_for_oauth_result(gateway: &Gateway, alias: &str, attempt: &str) ->
         .await
         .unwrap_or(false)
 }
-

@@ -50,52 +50,88 @@ internal open class OutputDialogWindow(
     private val fullScreen: Boolean = false,
 ) : ComponentDialog(context) {
     private val activity = context as? Activity
-    protected val scroll = ScrollView(context).apply { setBackgroundColor(android.graphics.Color.BLACK) }
-    protected val log = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        if (inset) setPadding(FactoryStyle.dp(context, contentInsetDp), FactoryStyle.dp(context, 8),
-            FactoryStyle.dp(context, contentInsetDp), FactoryStyle.dp(context, contentInsetDp))
-    }
+    protected val scroll =
+        ScrollView(context).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+    protected val log =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            if (inset)
+                setPadding(
+                    FactoryStyle.dp(context, contentInsetDp),
+                    FactoryStyle.dp(context, 8),
+                    FactoryStyle.dp(context, contentInsetDp),
+                    FactoryStyle.dp(context, contentInsetDp),
+                )
+        }
     private var revision = 0L
     private var heading by mutableStateOf(title)
-    private var refresh by mutableStateOf<Pair<String, Runnable>?>(null)
+    private var refresh by mutableStateOf<Pair<String, () -> Unit>?>(null)
 
     init {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setTitle(title)
         setCanceledOnTouchOutside(!fullScreen)
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = FactoryStyle.fill(context, FactoryStyle.PANEL, if (fullScreen) 0 else 8)
-            clipToOutline = true
-            if (fullScreen) ActivityContainer.applyInsets(this)
-        }
-        val header = ComposeView(context).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-            setContent {
-                YoloTheme {
-                    Row(Modifier.fillMaxWidth().padding(start = if (fullScreen) 4.dp else 24.dp, top = 12.dp, end = 8.dp),
-                         verticalAlignment = Alignment.CenterVertically) {
-                        if (fullScreen) {
-                            IconButton(onClick = ::dismiss) {
-                                Icon(painterResource(R.drawable.ic_x), closeLabel, tint = Color.White)
+        val body =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background =
+                    FactoryStyle.fill(context, FactoryStyle.PANEL, if (fullScreen) 0 else 8)
+                clipToOutline = true
+                if (fullScreen) ActivityContainer.applyInsets(this)
+            }
+        val header =
+            ComposeView(context).apply {
+                setViewCompositionStrategy(
+                    ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+                )
+                setContent {
+                    YoloTheme {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .padding(
+                                    start = if (fullScreen) 4.dp else 24.dp,
+                                    top = 12.dp,
+                                    end = 8.dp,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (fullScreen) {
+                                IconButton(onClick = ::dismiss) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_x),
+                                        closeLabel,
+                                        tint = Color.White,
+                                    )
+                                }
                             }
-                        }
-                        Text(heading, Modifier.weight(1f).semantics { heading() }, color = Color(FactoryStyle.TEXT), fontSize = 20.sp)
-                        refresh?.let { (label, action) ->
-                            IconButton(onClick = action::run) {
-                                Icon(painterResource(R.drawable.ic_arrow_clockwise), label, tint = Color.White)
+                            Text(
+                                heading,
+                                Modifier.weight(1f).semantics { heading() },
+                                color = Color(FactoryStyle.TEXT),
+                                fontSize = 20.sp,
+                            )
+                            refresh?.let { (label, action) ->
+                                IconButton(onClick = action) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_arrow_clockwise),
+                                        label,
+                                        tint = Color.White,
+                                    )
+                                }
                             }
-                        }
-                        if (!fullScreen) {
-                            IconButton(onClick = ::dismiss) {
-                                Icon(painterResource(R.drawable.ic_x), closeLabel, tint = Color.White)
+                            if (!fullScreen) {
+                                IconButton(onClick = ::dismiss) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_x),
+                                        closeLabel,
+                                        tint = Color.White,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
         body.addView(header, LinearLayout.LayoutParams(-1, -2))
         scroll.addView(log)
         body.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -108,8 +144,13 @@ internal open class OutputDialogWindow(
         val viewport = activity?.findViewById<View>(android.R.id.content)
         val width = viewport?.width?.takeIf { it > 0 } ?: metrics.widthPixels
         val height = viewport?.height?.takeIf { it > 0 } ?: metrics.heightPixels
-        val bounds = OutputDialogBounds.fit(width, height, FactoryStyle.dp(context, 32),
-            maxWidthDp?.let { FactoryStyle.dp(context, it) } ?: Int.MAX_VALUE)
+        val bounds =
+            OutputDialogBounds.fit(
+                width,
+                height,
+                FactoryStyle.dp(context, 32),
+                maxWidthDp?.let { FactoryStyle.dp(context, it) } ?: Int.MAX_VALUE,
+            )
         window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             setLayout(if (fullScreen) -1 else bounds.width, if (fullScreen) -1 else bounds.height)
@@ -117,11 +158,15 @@ internal open class OutputDialogWindow(
     }
 
     protected fun atEnd(): Boolean = !scroll.canScrollVertically(1)
+
     protected fun heading(title: String) {
         heading = title
         setTitle(title)
     }
-    protected fun refreshAction(label: String, action: Runnable) { refresh = label to action }
+
+    protected fun refreshAction(label: String, action: () -> Unit) {
+        refresh = label to action
+    }
 
     protected fun replaceContent(view: View, follow: Boolean, restore: Boolean = true) {
         val request = OutputScrollRestore(scroll.scrollY, follow)
@@ -129,18 +174,22 @@ internal open class OutputDialogWindow(
         log.removeAllViews()
         log.addView(view, LinearLayout.LayoutParams(-1, -2))
         if (!restore) return
-        val apply = Runnable {
+        val apply: () -> Unit = {
             OneShotPreDrawListener.add(scroll) {
                 if (revision == expected) scroll.scrollTo(0, request.target(log.height))
             }
         }
-        if (scroll.isAttachedToWindow) apply.run()
-        else scroll.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) {
-                view.removeOnAttachStateChangeListener(this)
-                apply.run()
-            }
-            override fun onViewDetachedFromWindow(view: View) = Unit
-        })
+        if (scroll.isAttachedToWindow) apply()
+        else
+            scroll.addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(view: View) {
+                        view.removeOnAttachStateChangeListener(this)
+                        apply()
+                    }
+
+                    override fun onViewDetachedFromWindow(view: View) = Unit
+                }
+            )
     }
 }

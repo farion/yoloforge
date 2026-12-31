@@ -4,9 +4,7 @@ fn snapshot() -> Snapshot {
     let app = crate::tests::fixture();
     let mut s = (**app.snapshot.as_ref().unwrap()).clone();
     s.server_version = "0.1.5".into();
-    s.server_capabilities = vec![
-        TARGET_GIT_CAPABILITY.into(),
-    ];
+    s.server_capabilities = vec![TARGET_GIT_CAPABILITY.into()];
     s.runners[0].version = "0.1.5".into();
     s.runners[0].capabilities = vec![
         TARGET_GIT_CAPABILITY.into(),

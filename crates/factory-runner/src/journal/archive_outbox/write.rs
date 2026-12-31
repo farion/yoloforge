@@ -76,12 +76,7 @@ pub(super) fn guard(record: &Record, previous: &Cursor) -> Result<()> {
         record.archive.blobs.len() >= previous.blobs.len(),
         "Command {id}: archive blobs cannot be removed; restore the original journal"
     );
-    for (position, (old, new)) in previous
-        .blobs
-        .iter()
-        .zip(&record.archive.blobs)
-        .enumerate()
-    {
+    for (position, (old, new)) in previous.blobs.iter().zip(&record.archive.blobs).enumerate() {
         ensure!(
             old.file == new.file && old.path == new.path,
             "Command {id}: archive blob {position} identity changed; restore the original journal"
@@ -156,9 +151,7 @@ pub(super) fn save_outbox(tx: &Transaction<'_>, record: &Record, previous: &Curs
             .map(str::to_owned)
             .unwrap_or_else(|| format!("#{ordinal}"));
         let unsupported = |error: &dyn std::fmt::Display| {
-            anyhow!(
-                "Command {id}, message {identity}: {error}; original retained by rollback"
-            )
+            anyhow!("Command {id}, message {identity}: {error}; original retained by rollback")
         };
         let mut value = message.clone();
         let object = value
@@ -238,7 +231,10 @@ pub(super) fn save_blobs(tx: &Transaction<'_>, record: &Record, previous: &Curso
                 exact(file.source_revision),
                 exact(file.captured_unix_ms),
                 ordered(pending.offset),
-                pending.path.to_str().context("Non-UTF8 archive spool path")?,
+                pending
+                    .path
+                    .to_str()
+                    .context("Non-UTF8 archive spool path")?,
             ],
         )?;
     }

@@ -26,10 +26,18 @@ pub struct ResourceUsage {
 
 impl ResourceUsage {
     pub fn valid(&self) -> bool {
-        self.workspace_error.as_ref().is_none_or(|message| !message.is_empty() && message.len() <= 2048)
-            && self.host_cpu_percent.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v))
-            && self.process_cpu_percent.is_none_or(|v| v.is_finite() && v >= 0.0)
-            && self.own_process_memory_bytes.is_none_or(|bytes| bytes <= self.process_memory_bytes)
+        self.workspace_error
+            .as_ref()
+            .is_none_or(|message| !message.is_empty() && message.len() <= 2048)
+            && self
+                .host_cpu_percent
+                .is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v))
+            && self
+                .process_cpu_percent
+                .is_none_or(|v| v.is_finite() && v >= 0.0)
+            && self
+                .own_process_memory_bytes
+                .is_none_or(|bytes| bytes <= self.process_memory_bytes)
             && self.host_memory_used_bytes <= self.host_memory_total_bytes
             && self.logical_cpus.is_none_or(|v| v > 0)
     }

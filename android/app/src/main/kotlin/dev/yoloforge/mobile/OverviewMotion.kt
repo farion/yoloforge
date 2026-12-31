@@ -12,44 +12,39 @@ import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.View.OnAttachStateChangeListener
 import android.view.ViewGroup
-import androidx.core.view.OneShotPreDrawListener
 import androidx.core.graphics.withSave
+import androidx.core.view.OneShotPreDrawListener
 import kotlin.math.max
 
-/** Animates a live board update without changing the selected pager page.  */
+/** Animates a live board update without changing the selected pager page. */
 internal class OverviewMotion(private val board: ViewGroup, private val laneCount: Int) {
-    internal data class Position(val lane: Int, val x: Int, val y: Int) {
-        fun lane() = lane
-        fun x() = x
-        fun y() = y
-    }
+    internal data class Position(val lane: Int, val x: Int, val y: Int)
 
     internal data class Snapshot(
         val lanes: MutableMap<String, Int>?,
         val positions: MutableMap<String, Position>?,
         val views: MutableMap<String, View>?,
-        val opacity: MutableMap<String, Float>?
+        val opacity: MutableMap<String, Float>?,
     ) {
-        fun lanes() = lanes
-        fun positions() = positions
-        fun views() = views
-        fun opacity() = opacity
         private var holds = 0
+
         fun retain() {
             holds++
-            views?.values?.distinct()?.filterIsInstance<WorkCardView>()?.forEach { it.retainAnimation() }
+            views?.values?.distinct()?.filterIsInstance<WorkCardView>()?.forEach {
+                it.retainAnimation()
+            }
         }
+
         fun release() {
             if (holds == 0) return
             holds--
-            views?.values?.distinct()?.filterIsInstance<WorkCardView>()?.forEach { it.releaseAnimation() }
+            views?.values?.distinct()?.filterIsInstance<WorkCardView>()?.forEach {
+                it.releaseAnimation()
+            }
         }
     }
 
-    private data class Card(val lane: Int, val view: View) {
-        fun lane() = lane
-        fun view() = view
-    }
+    private data class Card(val lane: Int, val view: View)
 
     private data class Move(
         val view: View?,
@@ -57,17 +52,10 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
         val to: Position?,
         val ghost: Ghost?,
         val fromAlpha: Float,
-        val toAlpha: Float
-    ) {
-        fun view() = view
-        fun from() = from
-        fun to() = to
-        fun ghost() = ghost
-        fun fromAlpha() = fromAlpha
-        fun toAlpha() = toAlpha
-    }
+        val toAlpha: Float,
+    )
 
-    private val lanes: MutableMap<String, Int> = HashMap<String, Int>()
+    val lanes: MutableMap<String, Int> = HashMap<String, Int>()
     private val cards: MutableMap<String, Card> = LinkedHashMap<String, Card>()
     private val ghosts: MutableMap<String, Ghost> = HashMap<String, Ghost>()
     private val entering: MutableSet<String?> = HashSet<String?>()
@@ -76,12 +64,15 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
     private var pendingSnapshot: Snapshot? = null
 
     init {
-        board.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) {}
-            override fun onViewDetachedFromWindow(view: View) {
-                finish()
+        board.addOnAttachStateChangeListener(
+            object : OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) {}
+
+                override fun onViewDetachedFromWindow(view: View) {
+                    finish()
+                }
             }
-        })
+        )
     }
 
     // Phase changes in collapsed cards can still move their visible neighbors.
@@ -109,13 +100,15 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
         val opacity: MutableMap<String, Float> = HashMap<String, Float>()
         cards.forEach { (id: String?, card: Card?) ->
             views.put(id!!, card!!.view)
-            opacity.put(id!!, card.view.getAlpha())
+            opacity.put(id, card.view.getAlpha())
         }
         ghosts.forEach { (id: String?, ghost: Ghost?) ->
             views.put(id!!, ghost!!.card)
-            opacity.put(id!!, ghost!!.ghostAlpha / 255f)
+            opacity.put(id, ghost.ghostAlpha / 255f)
         }
-        return Snapshot(HashMap<String, Int>(lanes), positions(), views, opacity).also { it.retain() }
+        return Snapshot(HashMap<String, Int>(lanes), positions(), views, opacity).also {
+            it.retain()
+        }
     }
 
     private fun positions(): MutableMap<String, Position> {
@@ -134,7 +127,7 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
                 card.view.getLocationInWindow(location)
                 positions.put(
                     id!!,
-                    Position(card.lane, location[0] - origin[0], location[1] - origin[1])
+                    Position(card.lane, location[0] - origin[0], location[1] - origin[1]),
                 )
             }
         }
@@ -150,96 +143,115 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
         finish()
         previous.retain()
         pendingSnapshot = previous
-        pending = OneShotPreDrawListener.add(board, Runnable add@{
-            pending = null
-            pendingSnapshot = null
-            try {
-            val next = positions()
-            val changed: BooleanArray = Companion.changedLanes(previous.lanes!!, lanes, laneCount)
-            for (id in entering) if (lanes.containsKey(id)) changed[lanes.get(id)!!] = true
-            val viewport = IntArray(2)
-            val origin = IntArray(2)
-            laneViewport.getLocationInWindow(viewport)
-            board.getLocationInWindow(origin)
-            val top = viewport[1] - origin[1]
-            val moves: MutableList<Move> = ArrayList<Move>()
-            next.forEach { (id: String?, to: Position?) ->
-                var from = previous.positions!!.get(id)
-                val view = cards.get(id)!!.view
-                val enter = entering.contains(id) && from == null
-                if (enter) from = Position(to!!.lane, to.x + view.getWidth(), to.y)
-                if (from == null || !enter && !changed[to!!.lane] && previous.opacity!!.getOrDefault(
-                        id,
-                        1f
-                    ) == 1f || from == to && previous.opacity!!.getOrDefault(id, 1f) == 1f
-                ) return@forEach
-                var ghost: Ghost? = null
-                if (enter || from.lane != to!!.lane || previous.opacity!!.getOrDefault(
-                        id,
-                        1f
-                    )!! < 1f
-                ) {
-                    // The lane or pager would clip a view translated across columns.
-                    ghost = Ghost(view, top, to!!.lane)
-                    ghosts.put(id!!, ghost)
-                    board.getOverlay().add(ghost)
-                    view.setVisibility(View.INVISIBLE)
-                }
-                moves.add(
-                    OverviewMotion.Move(
-                        view,
-                        from,
-                        to,
-                        ghost,
-                        (if (enter) 0f else previous.opacity!!.getOrDefault(id, 1f))!!,
-                        1f
-                    )
-                )
-            }
-            previous.positions!!.forEach { (id: String?, from: Position?) ->
-                if (next.containsKey(id) || lanes.containsKey(id)) return@forEach
-                val view = previous.views!!.get(id)
-                if (view == null) return@forEach
-                val ghost = Ghost(view, top, from!!.lane)
-                ghosts.put(id!!, ghost)
-                board.getOverlay().add(ghost)
-                moves.add(
-                    OverviewMotion.Move(
-                        view, from, Position(from.lane, from.x + view.getWidth(), from.y),
-                        ghost, previous.opacity!!.getOrDefault(id, 1f)!!, 0f
-                    )
-                )
-            }
-            if (moves.isEmpty()) return@add
-            place(moves, 0f)
-            animator = ValueAnimator.ofFloat(0f, 1f)
-            animator!!.setDuration(650)
-            animator!!.setInterpolator(TimeInterpolator { t: Float -> t * t * (3f - 2f * t) })
-            animator!!.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
-                place(
-                    moves,
-                    a!!.getAnimatedValue() as Float
-                )
-            })
-            animator!!.addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    for (move in moves) {
-                        if (move.ghost != null) {
-                            board.getOverlay().remove(move.ghost)
-                            move.ghost.release()
-                            if (move.toAlpha == 1f) move.view!!.setVisibility(View.VISIBLE)
-                        } else {
-                            move.view!!.setTranslationX(0f)
-                            move.view.setTranslationY(0f)
+        pending =
+            OneShotPreDrawListener.add(
+                board,
+                add@{
+                    pending = null
+                    pendingSnapshot = null
+                    try {
+                        val next = positions()
+                        val changed: BooleanArray =
+                            Companion.changedLanes(previous.lanes!!, lanes, laneCount)
+                        for (id in entering) if (lanes.containsKey(id))
+                            changed[lanes.get(id)!!] = true
+                        val viewport = IntArray(2)
+                        val origin = IntArray(2)
+                        laneViewport.getLocationInWindow(viewport)
+                        board.getLocationInWindow(origin)
+                        val top = viewport[1] - origin[1]
+                        val moves: MutableList<Move> = ArrayList<Move>()
+                        next.forEach { (id: String?, to: Position?) ->
+                            var from = previous.positions!!.get(id)
+                            val view = cards.get(id)!!.view
+                            val enter = entering.contains(id) && from == null
+                            if (enter) from = Position(to!!.lane, to.x + view.getWidth(), to.y)
+                            if (
+                                from == null ||
+                                    !enter &&
+                                        !changed[to!!.lane] &&
+                                        previous.opacity!!.getOrDefault(id, 1f) == 1f ||
+                                    from == to && previous.opacity!!.getOrDefault(id, 1f) == 1f
+                            )
+                                return@forEach
+                            var ghost: Ghost? = null
+                            if (
+                                enter ||
+                                    from.lane != to!!.lane ||
+                                    previous.opacity!!.getOrDefault(id, 1f) < 1f
+                            ) {
+                                // The lane or pager would clip a view translated across columns.
+                                ghost = Ghost(view, top, to!!.lane)
+                                ghosts.put(id!!, ghost)
+                                board.getOverlay().add(ghost)
+                                view.setVisibility(View.INVISIBLE)
+                            }
+                            moves.add(
+                                OverviewMotion.Move(
+                                    view,
+                                    from,
+                                    to,
+                                    ghost,
+                                    (if (enter) 0f else previous.opacity!!.getOrDefault(id, 1f)),
+                                    1f,
+                                )
+                            )
                         }
+                        previous.positions!!.forEach { (id: String?, from: Position?) ->
+                            if (next.containsKey(id) || lanes.containsKey(id)) return@forEach
+                            val view = previous.views!!.get(id)
+                            if (view == null) return@forEach
+                            val ghost = Ghost(view, top, from!!.lane)
+                            ghosts.put(id!!, ghost)
+                            board.getOverlay().add(ghost)
+                            moves.add(
+                                OverviewMotion.Move(
+                                    view,
+                                    from,
+                                    Position(from.lane, from.x + view.getWidth(), from.y),
+                                    ghost,
+                                    previous.opacity!!.getOrDefault(id, 1f),
+                                    0f,
+                                )
+                            )
+                        }
+                        if (moves.isEmpty()) return@add
+                        place(moves, 0f)
+                        animator = ValueAnimator.ofFloat(0f, 1f)
+                        animator!!.setDuration(650)
+                        animator!!.setInterpolator(
+                            TimeInterpolator { t: Float -> t * t * (3f - 2f * t) }
+                        )
+                        animator!!.addUpdateListener(
+                            AnimatorUpdateListener { a: ValueAnimator? ->
+                                place(moves, a!!.getAnimatedValue() as Float)
+                            }
+                        )
+                        animator!!.addListener(
+                            object : AnimatorListenerAdapter() {
+                                override fun onAnimationEnd(animation: Animator) {
+                                    for (move in moves) {
+                                        if (move.ghost != null) {
+                                            board.getOverlay().remove(move.ghost)
+                                            move.ghost.release()
+                                            if (move.toAlpha == 1f)
+                                                move.view!!.setVisibility(View.VISIBLE)
+                                        } else {
+                                            move.view!!.setTranslationX(0f)
+                                            move.view.setTranslationY(0f)
+                                        }
+                                    }
+                                    ghosts.clear()
+                                    animator = null
+                                }
+                            }
+                        )
+                        animator!!.start()
+                    } finally {
+                        previous.release()
                     }
-                    ghosts.clear()
-                    animator = null
-                }
-            })
-            animator!!.start()
-            } finally { previous.release() }
-        })
+                },
+            )
     }
 
     fun isRunning(): Boolean = animator != null
@@ -254,31 +266,32 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
         if (animator != null) animator!!.cancel()
     }
 
-    private class Ghost(val card: View, private val top: Int, val lane: Int) :
-        Drawable() {
-        init { (card as? WorkCardView)?.retainAnimation() }
-        fun release() { (card as? WorkCardView)?.releaseAnimation() }
-        @JvmField
+    private class Ghost(val card: View, private val top: Int, val lane: Int) : Drawable() {
+        init {
+            (card as? WorkCardView)?.retainAnimation()
+        }
+
+        fun release() {
+            (card as? WorkCardView)?.releaseAnimation()
+        }
+
         var ghostAlpha = 255
 
         override fun draw(canvas: Canvas) {
             val bounds = getBounds()
             canvas.withSave {
-                if (canvas.clipRect(
-                        bounds.left,
-                        max(top, bounds.top),
-                        bounds.right,
-                        bounds.bottom
-                    )
+                if (
+                    canvas.clipRect(bounds.left, max(top, bounds.top), bounds.right, bounds.bottom)
                 ) {
                     canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
-                    val layer = canvas.saveLayerAlpha(
-                        0f,
-                        0f,
-                        card.getWidth().toFloat(),
-                        card.getHeight().toFloat(),
-                        ghostAlpha
-                    )
+                    val layer =
+                        canvas.saveLayerAlpha(
+                            0f,
+                            0f,
+                            card.getWidth().toFloat(),
+                            card.getHeight().toFloat(),
+                            ghostAlpha,
+                        )
                     card.draw(canvas)
                     canvas.restoreToCount(layer)
                 }
@@ -300,11 +313,10 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
     }
 
     companion object {
-        @JvmStatic
         fun changedLanes(
             previous: MutableMap<String, Int>,
             next: MutableMap<String, Int>,
-            count: Int
+            count: Int,
         ): BooleanArray {
             val changed = BooleanArray(count)
             next.forEach { (id: String?, to: Int?) ->
@@ -331,9 +343,11 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
                         x,
                         y,
                         x + move.view!!.getWidth(),
-                        y + move.view.getHeight()
+                        y + move.view.getHeight(),
                     )
-                    move.ghost.setAlpha(Math.round(255 * (move.fromAlpha + (move.toAlpha - move.fromAlpha) * t)))
+                    move.ghost.setAlpha(
+                        Math.round(255 * (move.fromAlpha + (move.toAlpha - move.fromAlpha) * t))
+                    )
                     move.ghost.invalidateSelf()
                 } else {
                     move.view!!.setTranslationX(dx)

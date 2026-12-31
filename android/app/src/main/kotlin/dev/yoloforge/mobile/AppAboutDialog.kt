@@ -30,17 +30,22 @@ import androidx.compose.ui.unit.dp
 
 internal fun MainActivity.drawerFooter(rows: LinearLayout) {
     rows.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-    rows.addView(ComposeView(this).apply {
-        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-        setContent {
-            YoloTheme {
-                AppVersionFooter(BuildConfig.VERSION_NAME) {
-                    closeFlyout()
-                    AppAboutDialog(this@drawerFooter).show()
+    rows.addView(
+        ComposeView(this).apply {
+            setViewCompositionStrategy(
+                ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+            )
+            setContent {
+                YoloTheme {
+                    AppVersionFooter(BuildConfig.VERSION_NAME) {
+                        closeFlyout()
+                        AppAboutDialog(this@drawerFooter).show()
+                    }
                 }
             }
-        }
-    }, LinearLayout.LayoutParams(-1, -2))
+        },
+        LinearLayout.LayoutParams(-1, -2),
+    )
 }
 
 @Composable
@@ -54,7 +59,13 @@ internal class AppAboutDialog(context: Context) : OptionPickerDialog(context) {
     init {
         setTitle("About")
         val metrics = context.resources.displayMetrics
-        content { AppAboutScreen(BuildConfig.VERSION_NAME, metrics.heightPixels * .8f / metrics.density, ::dismiss) }
+        content {
+            AppAboutScreen(
+                BuildConfig.VERSION_NAME,
+                metrics.heightPixels * .8f / metrics.density,
+                ::dismiss,
+            )
+        }
     }
 }
 
@@ -64,15 +75,27 @@ internal fun AppAboutScreen(version: String, maxHeight: Float, close: () -> Unit
     Surface(shape = MaterialTheme.shapes.extraLarge) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxHeight.dp).padding(24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("About", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-                IconButton(onClick = close) { Icon(painterResource(R.drawable.ic_x), "About schließen") }
+                Text(
+                    "About",
+                    Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                IconButton(onClick = close) {
+                    Icon(painterResource(R.drawable.ic_x), "About schließen")
+                }
             }
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("YoloForge", style = MaterialTheme.typography.titleLarge)
                 Text("v$version")
                 Text("License GPL v3.0")
-                TextButton(onClick = { uri.openUri("https://github.com/farion/yoloforge") }) { Text("GitHub") }
+                TextButton(onClick = { uri.openUri("https://github.com/farion/yoloforge") }) {
+                    Text("GitHub")
+                }
             }
         }
     }

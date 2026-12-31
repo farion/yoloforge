@@ -16,8 +16,7 @@ impl FactoryPane {
             .show_ui(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = row_spacing;
                 for provider in Provider::available() {
-                    if design::picker_row(ui, provider.label(), provider == self.provider)
-                        .clicked()
+                    if design::picker_row(ui, provider.label(), provider == self.provider).clicked()
                     {
                         if provider != self.provider {
                             self.api_key.clear();
@@ -34,7 +33,9 @@ impl FactoryPane {
 
     pub(super) fn show_key_dialog(&mut self, ctx: &egui::Context, app: &mut App) {
         let claude = self.provider == Provider::ClaudeAgent;
-        if claude { self.refresh_claude_runners(app); }
+        if claude {
+            self.refresh_claude_runners(app);
+        }
         let provider = match self.provider {
             Provider::Key(provider) => Some(provider),
             Provider::OpenCodeFree | Provider::ClaudeAgent => None,
@@ -229,6 +230,8 @@ impl FactoryPane {
                 }
             });
         // Closing the window never cancels a consent operation already being applied.
-        if close || response.should_close() { self.naming = false; }
+        if close || response.should_close() {
+            self.naming = false;
+        }
     }
 }

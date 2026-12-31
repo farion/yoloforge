@@ -18,7 +18,10 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
         client
             .request(method, format!("{url}{path}"))
             .bearer_auth(token)
-            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+            .header(
+                VERSION_HEADER,
+                factory_protocol::PROTOCOL_VERSION.to_string(),
+            )
     };
     let operator = CreateDevice {
         name: "Android".into(),
@@ -28,7 +31,10 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
     assert_eq!(
         request(Method::POST, "/v1/devices", "")
             .json(&operator)
-            .send().await.unwrap().status(),
+            .send()
+            .await
+            .unwrap()
+            .status(),
         StatusCode::UNAUTHORIZED
     );
     let response = request(Method::POST, "/v1/devices", ROOT)
@@ -40,21 +46,33 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
     let credential = response.json::<DeviceCredential>().await.unwrap();
     for path in ["/v1/enroll", "/v1/devices/enrollment"] {
         assert_eq!(
-            request(Method::POST, path, ROOT).send().await.unwrap().status(),
+            request(Method::POST, path, ROOT)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             StatusCode::NOT_FOUND
         );
     }
     assert_eq!(
         request(Method::POST, "/v1/devices", &credential.token)
-            .json(&operator).send().await.unwrap().status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        request(Method::GET, "/v1/desktop/view?view=metadata", &credential.token)
+            .json(&operator)
             .send()
             .await
             .unwrap()
             .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(
+            Method::GET,
+            "/v1/desktop/view?view=metadata",
+            &credential.token
+        )
+        .send()
+        .await
+        .unwrap()
+        .status(),
         StatusCode::OK
     );
     assert_eq!(
@@ -91,11 +109,15 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
     .await
     .unwrap();
     assert_eq!(
-        request(Method::GET, "/v1/desktop/view?view=metadata", &credential.token)
-            .send()
-            .await
-            .unwrap()
-            .status(),
+        request(
+            Method::GET,
+            "/v1/desktop/view?view=metadata",
+            &credential.token
+        )
+        .send()
+        .await
+        .unwrap()
+        .status(),
         StatusCode::UNAUTHORIZED
     );
     let runner = RunnerId::new();
@@ -154,8 +176,19 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
         .status(),
         StatusCode::FORBIDDEN
     );
-    let foreign = format!("/v1/runners/{}/registrations/{}", RunnerId::new(), registration.registration_id);
-    assert_eq!(request(Method::DELETE, &foreign, &token).send().await.unwrap().status(), StatusCode::FORBIDDEN);
+    let foreign = format!(
+        "/v1/runners/{}/registrations/{}",
+        RunnerId::new(),
+        registration.registration_id
+    );
+    assert_eq!(
+        request(Method::DELETE, &foreign, &token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     let poll = request(
         Method::GET,
         &format!("/v1/runners/{runner}/commands?wait_seconds=10"),
@@ -198,7 +231,9 @@ fn restart_preserves_device_keys_without_legacy_enrollment_table() {
         Some(credential.device)
     );
     let stored: String = db
-        .query_row("SELECT token_hash || name || role FROM devices", [], |r| r.get(0))
+        .query_row("SELECT token_hash || name || role FROM devices", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert!(!stored.contains(&credential.token));
     assert_eq!(

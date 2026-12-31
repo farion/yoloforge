@@ -5,12 +5,17 @@ use std::{sync::Arc, time::Duration};
 use tokio_postgres::AsyncMessage;
 use tokio_util::task::AbortOnDropHandle;
 
-pub(super) fn start(url: String, schema: String, setup: String,
-    wakeups: Arc<crate::work_wakeup::Wakeups>) -> tokio::task::JoinHandle<()> {
+pub(super) fn start(
+    url: String,
+    schema: String,
+    setup: String,
+    wakeups: Arc<crate::work_wakeup::Wakeups>,
+) -> tokio::task::JoinHandle<()> {
     driver::runtime().spawn(async move {
         let mut bootstrap = true;
         loop {
-            if let Err(error) = listen(&url, &schema, &setup, wakeups.clone(), &mut bootstrap).await {
+            if let Err(error) = listen(&url, &schema, &setup, wakeups.clone(), &mut bootstrap).await
+            {
                 wakeups.auth.disconnected();
                 eprintln!("Database notifications unavailable: {error}; reconnecting");
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -19,16 +24,25 @@ pub(super) fn start(url: String, schema: String, setup: String,
     })
 }
 
-async fn listen(url: &str, schema: &str, setup: &str,
-    wakeups: Arc<crate::work_wakeup::Wakeups>, bootstrap: &mut bool) -> Result<()> {
+async fn listen(
+    url: &str,
+    schema: &str,
+    setup: &str,
+    wakeups: Arc<crate::work_wakeup::Wakeups>,
+    bootstrap: &mut bool,
+) -> Result<()> {
     let (client, mut connection) = driver::config(url)?.connect(driver::tls()?).await?;
     let notifications = wakeups.clone();
     let schema = schema.to_owned();
     let mut transport = AbortOnDropHandle::new(tokio::spawn(async move {
         loop {
             match futures_util::future::poll_fn(|cx| connection.poll_message(cx)).await {
-                Some(Ok(AsyncMessage::Notification(message))) =>
-                    dispatch(&notifications, &schema, message.channel(), message.payload()),
+                Some(Ok(AsyncMessage::Notification(message))) => dispatch(
+                    &notifications,
+                    &schema,
+                    message.channel(),
+                    message.payload(),
+                ),
                 Some(Ok(_)) => {}
                 Some(Err(error)) => return Err(super::Error::from(error)),
                 None => return Err(super::Error::Closed),
@@ -36,7 +50,9 @@ async fn listen(url: &str, schema: &str, setup: &str,
         }
     }));
     client.batch_execute(setup).await?;
-    client.batch_execute("LISTEN factory_background; LISTEN factory_events").await?;
+    client
+        .batch_execute("LISTEN factory_background; LISTEN factory_events")
+        .await?;
     if *bootstrap {
         client.batch_execute("INSERT INTO background_work(kind,project_id)
             SELECT kind,id FROM active_projects CROSS JOIN
@@ -68,16 +84,26 @@ fn dispatch(wakeups: &crate::work_wakeup::Wakeups, schema: &str, channel: &str, 
             return;
         }
         if let Some(kind) = payload.strip_prefix(&format!("{schema}:queue:")) {
-            wakeups.background(&format!("queue:{kind}")).notify_waiters();
+            wakeups
+                .background(&format!("queue:{kind}"))
+                .notify_waiters();
             return;
         }
-        if let Some(runner) = payload.strip_prefix(&format!("{schema}:interrupt:"))
-            .and_then(|id| id.parse().ok()) {
+        if let Some(runner) = payload
+            .strip_prefix(&format!("{schema}:interrupt:"))
+            .and_then(|id| id.parse().ok())
+        {
             wakeups.interrupts.wake(runner);
             return;
         }
-        if payload == format!("{schema}:models") { wakeups.models.signal(); return; }
-        if payload == schema { wakeups.events.notify_waiters(); return; }
+        if payload == format!("{schema}:models") {
+            wakeups.models.signal();
+            return;
+        }
+        if payload == schema {
+            wakeups.events.notify_waiters();
+            return;
+        }
     }
     if let Some(kind) = payload.strip_prefix(&format!("{schema}:")) {
         if crate::background::KINDS.contains(&kind) || kind == "model-credential-cleanup" {

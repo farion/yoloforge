@@ -7,7 +7,6 @@ import android.widget.LinearLayout
 internal object HeaderNavigation {
     private const val OVERFLOW = "header-overflow"
 
-    @JvmStatic
     fun addAction(header: LinearLayout, action: View, overflow: Boolean) {
         if (overflow) action.tag = OVERFLOW
         val menu = header.findViewWithTag<View>(OVERFLOW)

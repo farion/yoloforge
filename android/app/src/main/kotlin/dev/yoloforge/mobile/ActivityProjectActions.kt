@@ -1,8 +1,6 @@
 package dev.yoloforge.mobile
 
 import androidx.core.view.isEmpty
-
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import java.util.Arrays
 import org.json.JSONObject
 
@@ -11,26 +9,38 @@ internal fun MainActivity.project() {
     section = Section.INTENTS
     if (intentListShell == null) {
         sectionScreen("Intents")
-        intentListShell = IntentListShell(this, { index ->
-            if (intentBucket != index) {
-                intentBucket = index
-                project()
-            }
-        }, { query ->
-            intentQuery = query
-            project()
-        }).also { page.addView(it.view) }
+        intentListShell =
+            IntentListShell(
+                    this,
+                    { index ->
+                        if (intentBucket != index) {
+                            intentBucket = index
+                            project()
+                        }
+                    },
+                    { query ->
+                        intentQuery = query
+                        project()
+                    },
+                )
+                .also { page.addView(it.view) }
     }
     val shell = requireNotNull(intentListShell)
-    shell.filters(intentBucket, intentQuery, listOf("active", "draft", "archive").map { intentCount(it) })
-    if (!scopedView(
+    shell.filters(
+        intentBucket,
+        intentQuery,
+        listOf("active", "draft", "archive").map { intentCount(it) },
+    )
+    if (
+        !scopedView(
             "tasks",
             intentQuery,
             "",
             false,
             arrayOf<String>("active", "draft", "archive")[intentBucket],
-            Runnable { this.project() },
-            retainedRows = shell.rows)
+            { this.project() },
+            retainedRows = shell.rows,
+        )
     ) {
         shell.loading()
         return
@@ -38,7 +48,9 @@ internal fun MainActivity.project() {
     shell.rows.removeAllViews()
     val p = find("projects", projectId)
     if (p == null) {
-        collectionContent(shell.rows, listOf("Wähle im Menü ein Projekt aus.")) { CollectionMessage("Wähle im Menü ein Projekt aus.") }
+        collectionContent(shell.rows, listOf("Wähle im Menü ein Projekt aus.")) {
+            CollectionMessage("Wähle im Menü ein Projekt aus.")
+        }
         return
     }
     val list = shell.rows
@@ -47,35 +59,36 @@ internal fun MainActivity.project() {
         Arrays.asList<MutableList<JSONObject>?>(
             ArrayList<JSONObject>(),
             ArrayList<JSONObject>(),
-            ArrayList<JSONObject>()
+            ArrayList<JSONObject>(),
         )
     for (ticket in flow.list("tickets")) {
-        if (projectId == ticket.optString("project_id")) buckets.get(flow.bucket(ticket))!!
-            .add(ticket)
+        if (projectId == ticket.optString("project_id"))
+            buckets.get(flow.bucket(ticket))!!.add(ticket)
     }
-    val render = Runnable {
+    val render: () -> Unit = {
         list.removeAllViews()
         val query = intentQuery.trim { it <= ' ' }.lowercase()
         for (ticket in buckets.get(intentBucket)!!) {
             intentCard(list, flow, ticket, false)
         }
-        if (list.isEmpty()) emptyList(
-            list,
-            if (query.isEmpty()) "Keine Intents in dieser Ansicht." else "Keine passenden Intents."
-        )
+        if (list.isEmpty())
+            emptyList(
+                list,
+                if (query.isEmpty()) "Keine Intents in dieser Ansicht."
+                else "Keine passenden Intents.",
+            )
     }
-    render.run()
-    pageNavigation(Runnable { this.project() }, list)
+    render()
+    pageNavigation({ this.project() }, list)
 }
 
 internal fun MainActivity.intentCount(bucket: String?): Int {
     val counts = loadedView?.response?.optJSONArray("counts")
-    if (counts != null) for (i in 0..<counts.length()) {
-        val count = counts.optJSONObject(i)
-        if (count != null && projectId == count.optString("project_id")) return count.optInt(
-            bucket,
-            -1
-        )
-    }
+    if (counts != null)
+        for (i in 0..<counts.length()) {
+            val count = counts.optJSONObject(i)
+            if (count != null && projectId == count.optString("project_id"))
+                return count.optInt(bucket, -1)
+        }
     return -1
 }

@@ -9,7 +9,7 @@ const LEASE_MS: u64 = 45_000;
 const ADMISSION_LEASE_MS: u64 = 30_000;
 
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {
-    super::relational::load_project(db,id)
+    super::relational::load_project(db, id)
 }
 
 fn release_checkout(project: &Project) -> Checkout {
@@ -32,9 +32,11 @@ pub(super) fn locked(db: &Connection, id: ProjectId) -> Result<bool> {
 }
 
 pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
-    let mut stmt = db.prepare("SELECT sequence, project_id FROM events
+    let mut stmt = db.prepare(
+        "SELECT sequence, project_id FROM events
         WHERE kind='release.finished' AND entity_state='failed' AND project_id IS NOT NULL
-        ORDER BY sequence DESC LIMIT 40")?;
+        ORDER BY sequence DESC LIMIT 40",
+    )?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
     rows.map(|row| {
         let (sequence, project) = row?;
@@ -46,35 +48,50 @@ pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
     .collect()
 }
 
-fn busy(db: &Connection, id: ProjectId) -> Result<bool> {
+fn busy(paused: bool, release_locked: impl FnOnce() -> Result<bool>) -> Result<bool> {
     // Release scripts have private refs and no remote to the project cache.
     // Only another release can compete for their external tags/publication.
-    locked(db, id)
+    Ok(paused || release_locked()?)
 }
 
 fn pinned_commit(observed: &str, confirmed: Option<&str>) -> Option<String> {
-    (valid_object(observed) && confirmed == Some(observed))
-        .then(|| observed.to_owned())
+    (valid_object(observed) && confirmed == Some(observed)).then(|| observed.to_owned())
 }
 
-pub(crate) const WAIT_RUNNER: &str = "No connected Runner refreshed its release observation within the release-start retry window";
+pub(crate) const WAIT_RUNNER: &str =
+    "No connected Runner refreshed its release observation within the release-start retry window";
 pub(crate) const WAIT_SYNC: &str = "Runner project cache has not synchronized the confirmed commit within the release-start retry window";
 pub(crate) fn retry_admission(message: &str) -> bool {
     matches!(message, WAIT_RUNNER | WAIT_SYNC)
 }
 
-fn candidate_error(candidate: &AvailableRunner, body: &Start, bound: &Checkout,
-    confirmed: Option<&str>) -> Option<&'static str> {
-    if candidate.checkout != *bound { return Some(WAIT_SYNC); }
-    if pinned_commit(&candidate.checks.commit, confirmed).is_none() { return Some(WAIT_SYNC); }
+fn candidate_error(
+    candidate: &AvailableRunner,
+    body: &Start,
+    bound: &Checkout,
+    confirmed: Option<&str>,
+) -> Option<&'static str> {
+    if candidate.checkout != *bound {
+        return Some(WAIT_SYNC);
+    }
+    if pinned_commit(&candidate.checks.commit, confirmed).is_none() {
+        return Some(WAIT_SYNC);
+    }
     match &candidate.configuration {
         Configuration::Missing => Some("The confirmed project commit has no .factory/release.sh"),
-        Configuration::Invalid => Some("The confirmed project release script or manifest is invalid"),
+        Configuration::Invalid => {
+            Some("The confirmed project release script or manifest is invalid")
+        }
         Configuration::Ready(def) => {
-            if def.script != body.script { Some("Release script changed on the confirmed commit; review the refreshed configuration before starting") }
-            else if def.manifest_blob != body.manifest_blob { Some("Release manifest changed on the confirmed commit; review the refreshed form before starting") }
-            else if def.manifest.runner_selection != body.runner.is_some() { Some("Release Runner selection does not match the confirmed manifest") }
-            else { None }
+            if def.script != body.script {
+                Some("Release script changed on the confirmed commit; review the refreshed configuration before starting")
+            } else if def.manifest_blob != body.manifest_blob {
+                Some("Release manifest changed on the confirmed commit; review the refreshed form before starting")
+            } else if def.manifest.runner_selection != body.runner.is_some() {
+                Some("Release Runner selection does not match the confirmed manifest")
+            } else {
+                None
+            }
         }
     }
 }
@@ -83,86 +100,138 @@ fn candidate_error(candidate: &AvailableRunner, body: &Start, bound: &Checkout,
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/releases/support/stateless_release_admission_distinguishes_sync_script_and_manifest.rs"));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/releases/support/stateless_release_pins_only_verified_objects.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/releases/support/stateless_release_pins_only_verified_objects.rs"
+));
 
 fn hide_engineer_validation(run: &factory_protocol::project_checks::Run, through: u64) -> bool {
-    !matches!(run.state.as_str(), "queued" | "running") && run.finished_ms.unwrap_or(run.started_ms) <= through
+    !matches!(run.state.as_str(), "queued" | "running")
+        && run.finished_ms.unwrap_or(run.started_ms) <= through
 }
 
-fn hide_engineer_handoff(handoff: &factory_protocol::project_checks::Handoff, through: u64, release_running: impl FnOnce(RequestId) -> bool) -> bool {
+fn hide_engineer_handoff(
+    handoff: &factory_protocol::project_checks::Handoff,
+    through: u64,
+    release_running: impl FnOnce(RequestId) -> bool,
+) -> bool {
     handoff.at_ms <= through && !handoff.release.is_some_and(release_running)
 }
 
 fn timeline_cutoff(db: &Connection, project: ProjectId) -> Result<Option<u64>> {
-    Ok(db.query_row("SELECT through_ms FROM project_engineer_timeline_cleanup WHERE project_id=$1",
-        [project.to_string()], |r| r.get(0)).optional()?)
+    Ok(db
+        .query_row(
+            "SELECT through_ms FROM project_engineer_timeline_cleanup WHERE project_id=$1",
+            [project.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 fn trim_engineer_timeline(overview: &mut Overview, through: u64) {
-    overview.validations.retain(|run| !hide_engineer_validation(run, through));
-    overview.handoffs.retain(|handoff| !hide_engineer_handoff(handoff, through, |id|
-        overview.history.iter().any(|release| release.id == id && release.status == Status::Running)));
+    overview
+        .validations
+        .retain(|run| !hide_engineer_validation(run, through));
+    overview.handoffs.retain(|handoff| {
+        !hide_engineer_handoff(handoff, through, |id| {
+            overview
+                .history
+                .iter()
+                .any(|release| release.id == id && release.status == Status::Running)
+        })
+    });
 }
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/releases/support/stateless_engineer_cleanup_trims_only_old_factory_timeline_rows.rs"));
 
 impl Store {
-    
-
-    pub(super) fn active_release_runners_in(&self, db: &Connection) -> Result<std::collections::BTreeSet<(RunnerId, RegistrationId)>> {
-        let mut stmt = db.prepare("SELECT DISTINCT runner_id, registration FROM project_releases
-            WHERE active=1 AND lease_until>$1")?;
+    pub(super) fn active_release_runners_in(
+        &self,
+        db: &Connection,
+    ) -> Result<std::collections::BTreeSet<(RunnerId, RegistrationId)>> {
+        let mut stmt = db.prepare(
+            "SELECT DISTINCT runner_id, registration FROM project_releases
+            WHERE active=1 AND lease_until>$1",
+        )?;
         let rows = stmt.query_map([crate::unix_ms()], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         rows.map(|row| {
             let (runner, registration) = row?;
-            Ok((runner.parse().map_err(|_| StoreError::Internal)?,
-                registration.parse().map_err(|_| StoreError::Internal)?))
-        }).collect()
+            Ok((
+                runner.parse().map_err(|_| StoreError::Internal)?,
+                registration.parse().map_err(|_| StoreError::Internal)?,
+            ))
+        })
+        .collect()
     }
 
     pub(crate) fn release_checkouts(&self, _runner: RunnerId) -> Result<Vec<Checkout>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let mut stmt=db.prepare("SELECT id,base_branch FROM projects WHERE NOT deleted ORDER BY rowid")?;
-        Ok(stmt.query_map([],|row|Ok(Checkout {
-            project:row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
-            branch:row.get(1)?,path:PROJECT_CHECKOUT.into(),
-        }))?.collect::<pg::Result<Vec<_>>>()?)
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        let mut stmt =
+            db.prepare("SELECT id,base_branch FROM projects WHERE NOT deleted ORDER BY rowid")?;
+        Ok(stmt
+            .query_map([], |row| {
+                Ok(Checkout {
+                    project: row
+                        .get::<_, String>(0)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    branch: row.get(1)?,
+                    path: PROJECT_CHECKOUT.into(),
+                })
+            })?
+            .collect::<pg::Result<Vec<_>>>()?)
     }
 
-    
-
-    pub(crate) fn release_overview_page(&self,id:ProjectId,runners:Vec<AvailableRunner>,before:Option<RequestId>) -> Result<Overview> {
+    pub(crate) fn release_overview_page(
+        &self,
+        id: ProjectId,
+        runners: Vec<AvailableRunner>,
+        before: Option<RequestId>,
+    ) -> Result<Overview> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
         let mut rows = super::catalog_storage::release_metadata(
             &db,
             "WHERE project_id=$1 AND ($2::text IS NULL OR rowid<
                 (SELECT rowid FROM project_releases WHERE id=$2 AND project_id=$1))
              ORDER BY rowid DESC NULLS LAST LIMIT 33",
-            params![id.to_string(),before.map(|id|id.to_string())],
+            params![id.to_string(), before.map(|id| id.to_string())],
         )?;
-        let next_before=if rows.len()>32 {rows.pop();rows.last().map(|row|row.id)} else {None};
+        let next_before = if rows.len() > 32 {
+            rows.pop();
+            rows.last().map(|row| row.id)
+        } else {
+            None
+        };
         let through = timeline_cutoff(&db, id)?;
         let mut overview = Overview {
             next_before,
-            handoffs:super::project_checks::handoffs(&db,id,true)?,
-            validations:super::project_checks::runs_metadata(&db,id,through)?,
-            busy: p.paused || busy(&db, id)?,
+            handoffs: super::project_checks::handoffs(&db, id, true)?,
+            validations: super::project_checks::runs_metadata(&db, id, through)?,
+            busy: busy(p.paused, || locked(&db, id))?,
             runners,
             history: rows,
         };
-        if let Some(through) = through { trim_engineer_timeline(&mut overview, through); }
+        if let Some(through) = through {
+            trim_engineer_timeline(&mut overview, through);
+        }
         Ok(overview)
     }
 
     pub(crate) fn release_detail(&self, project_id: ProjectId, id: RequestId) -> Result<Detail> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         project(&db, project_id)?;
         detail(&db, project_id, id)
     }
@@ -178,7 +247,7 @@ impl Store {
             let p = project(tx, id)?;
             // The release pins a confirmed commit in a private checkout.
             // Intent publication recovery does not own that checkout or its refs.
-            if p.paused || busy(tx, id)? { return Err(StoreError::WorkConflict); }
+            if busy(p.paused,|| locked(tx,id))? { return Err(StoreError::WorkConflict); }
             let verified_head=tx.query_row("SELECT head FROM project_sync WHERE project_id=$1",
                 [id.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
             let mut reason = WAIT_RUNNER;
@@ -242,7 +311,13 @@ impl Store {
         Ok((release, dispatch))
     }
 
-    pub(crate) fn claim_release_github(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, submitted_checkout: Option<&str>) -> Result<GithubClaim> {
+    pub(crate) fn claim_release_github(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        id: RequestId,
+        submitted_checkout: Option<&str>,
+    ) -> Result<GithubClaim> {
         use factory_protocol::settings_values::{Input, Kind};
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -251,18 +326,42 @@ impl Store {
             WHERE r.id=$1 AND r.runner_id=$2 AND r.registration=$3 AND r.active=1 AND r.lease_until>$4",
             params![id.to_string(),runner.to_string(),registration.to_string(),crate::unix_ms()],
             |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?,r.get::<_,bool>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,bool>(6)?))).optional()?;
-        let Some((project_id,token,tag,started,cancelled,checkout,verified)) = row else { return Ok(GithubClaim::None); };
-        if started { return Ok(GithubClaim::InProgress); }
-        if cancelled { return Ok(GithubClaim::Cancelled); }
-        if !verified || checkout.is_none() || submitted_checkout.is_some_and(|c| checkout.as_deref() != Some(c)) {
+        let Some((project_id, token, tag, started, cancelled, checkout, verified)) = row else {
+            return Ok(GithubClaim::None);
+        };
+        if started {
+            return Ok(GithubClaim::InProgress);
+        }
+        if cancelled {
+            return Ok(GithubClaim::Cancelled);
+        }
+        if !verified
+            || checkout.is_none()
+            || submitted_checkout.is_some_and(|c| checkout.as_deref() != Some(c))
+        {
             return Err(StoreError::WorkConflict);
         }
         let project_id = project_id.parse().map_err(|_| StoreError::Internal)?;
-        let project = project(&tx,project_id)?;
-        let step = GithubStep { token: Input { key: token, kind: Kind::Secret }, tag: Input { key: tag, kind: Kind::Value } };
-        let input = self.release_github_inputs(&tx,&project,&step);
-        tx.execute("UPDATE release_github_steps SET started=true WHERE release_id=$1", [id.to_string()])?;
-        tx.execute("UPDATE project_releases SET lease_until=$2 WHERE id=$1", params![id.to_string(),crate::unix_ms()+LEASE_MS])?;
+        let project = project(&tx, project_id)?;
+        let step = GithubStep {
+            token: Input {
+                key: token,
+                kind: Kind::Secret,
+            },
+            tag: Input {
+                key: tag,
+                kind: Kind::Value,
+            },
+        };
+        let input = self.release_github_inputs(&tx, &project, &step);
+        tx.execute(
+            "UPDATE release_github_steps SET started=true WHERE release_id=$1",
+            [id.to_string()],
+        )?;
+        tx.execute(
+            "UPDATE project_releases SET lease_until=$2 WHERE id=$1",
+            params![id.to_string(), crate::unix_ms() + LEASE_MS],
+        )?;
         tx.commit()?;
         Ok(GithubClaim::Claimed(input))
     }
@@ -287,7 +386,7 @@ impl Store {
     ) -> Result<Directive> {
         if update.log.len() > 64 * 1024
             || update.finish == Some(Status::Running)
-            || (update.failure.is_some() && update.finish!=Some(Status::Failed))
+            || (update.failure.is_some() && update.finish != Some(Status::Failed))
             || update
                 .checkout
                 .as_ref()
@@ -300,23 +399,41 @@ impl Store {
         if update.log.is_empty() && update.checkout.is_none() && update.finish.is_none() {
             // A lease-only report needs neither the log nor manifest inputs.
             // Check expiry and read cancellation under the same row lock.
-            let now=crate::unix_ms();
-            let row=tx.query_row("UPDATE project_releases SET lease_until=$4,last_report_id=$5
+            let now = crate::unix_ms();
+            let row = tx
+                .query_row(
+                    "UPDATE project_releases SET lease_until=$4,last_report_id=$5
                 WHERE id=$1 AND registration=$2 AND active=1 AND lease_until>$3
                 RETURNING runner_id,cancelled<>0",
-                params![id.to_string(),registration.to_string(),now,now+LEASE_MS,
-                    update.report_id.map(|id|id.to_string())],
-                |row|Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?))).optional()?;
-            let Some((owner,cancel))=row else {return Ok(Directive::Stop);};
-            if owner!=runner.to_string() {return Err(StoreError::NotFound);}
+                    params![
+                        id.to_string(),
+                        registration.to_string(),
+                        now,
+                        now + LEASE_MS,
+                        update.report_id.map(|id| id.to_string())
+                    ],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+                )
+                .optional()?;
+            let Some((owner, cancel)) = row else {
+                return Ok(Directive::Stop);
+            };
+            if owner != runner.to_string() {
+                return Err(StoreError::NotFound);
+            }
             tx.commit()?;
-            return Ok(if cancel {Directive::Cancel} else {Directive::Continue});
+            return Ok(if cancel {
+                Directive::Cancel
+            } else {
+                Directive::Continue
+            });
         }
         let row = super::catalog_storage::query_releases(
             &tx,
             "WHERE id=$1 AND registration=$2 AND active=1 AND lease_until>$3",
             params![id.to_string(), registration.to_string(), crate::unix_ms()],
-        )?.pop();
+        )?
+        .pop();
         let Some((mut release, mut log, cancel)) = row else {
             return Ok(Directive::Stop);
         };
@@ -327,7 +444,9 @@ impl Store {
         if let (Some(expected), Some((commit, _))) =
             (release.checkout_commit.as_deref(), update.checkout.as_ref())
         {
-            if expected != commit { return Err(StoreError::WorkConflict); }
+            if expected != commit {
+                return Err(StoreError::WorkConflict);
+            }
         }
         if update.finish == Some(Status::Cancelled) && !cancel {
             return Err(StoreError::Invalid("Release was not cancelled"));
@@ -335,14 +454,19 @@ impl Store {
         if let Some(report_id) = update.report_id {
             let previous: Option<String> = tx.query_row(
                 "SELECT last_report_id FROM project_releases WHERE id=$1",
-                [id.to_string()], |row| row.get(0),
+                [id.to_string()],
+                |row| row.get(0),
             )?;
             if same_report(previous.as_deref(), report_id) {
                 // Refresh the lease and re-read cancellation, but never append
                 // output twice when the first response was lost in transit.
                 save(&tx, &release, &log)?;
                 tx.commit()?;
-                return Ok(if cancel { Directive::Cancel } else { Directive::Continue });
+                return Ok(if cancel {
+                    Directive::Cancel
+                } else {
+                    Directive::Continue
+                });
             }
         }
         if release.checkout_commit.is_none() {
@@ -350,26 +474,35 @@ impl Store {
                 release.checkout_commit = Some(commit);
                 release.checkout_dirty = Some(dirty);
             }
-        }
-        else if let Some((commit,dirty))=update.checkout.as_ref() {
-            if release.checkout_commit.as_deref()!=Some(commit) {return Err(StoreError::WorkConflict);}
-            release.checkout_dirty=Some(*dirty);
+        } else if let Some((commit, dirty)) = update.checkout.as_ref() {
+            if release.checkout_commit.as_deref() != Some(commit) {
+                return Err(StoreError::WorkConflict);
+            }
+            release.checkout_dirty = Some(*dirty);
         }
         append(&mut log, &update.log);
         if let Some(finish) = update.finish {
             release.finish(finish, crate::unix_ms());
         }
         save(&tx, &release, &log)?;
-        if update.finish==Some(Status::Failed) {
-            tx.execute("UPDATE project_releases SET failure_kind=$2 WHERE id=$1",
-                params![id.to_string(),update.failure.map(|kind|match kind {
-                    FailureKind::Product=>"product",FailureKind::Infrastructure=>"infrastructure",
-                })])?;
+        if update.finish == Some(Status::Failed) {
+            tx.execute(
+                "UPDATE project_releases SET failure_kind=$2 WHERE id=$1",
+                params![
+                    id.to_string(),
+                    update.failure.map(|kind| match kind {
+                        FailureKind::Product => "product",
+                        FailureKind::Infrastructure => "infrastructure",
+                    })
+                ],
+            )?;
         }
-        tx.execute("UPDATE project_releases SET last_report_id=$2 WHERE id=$1",
-            params![id.to_string(), update.report_id.map(|id| id.to_string())])?;
-        if FailureKind::permits_repair(update.finish,update.failure) {
-            super::project_checks::request_release_repair(&tx,release.project,release.id)?;
+        tx.execute(
+            "UPDATE project_releases SET last_report_id=$2 WHERE id=$1",
+            params![id.to_string(), update.report_id.map(|id| id.to_string())],
+        )?;
+        if FailureKind::permits_repair(update.finish, update.failure) {
+            super::project_checks::request_release_repair(&tx, release.project, release.id)?;
         }
         tx.commit()?;
         if release.status != Status::Running {
@@ -386,14 +519,14 @@ impl Store {
         self.expire_releases_in(None)
     }
 
-    pub(crate) fn expire_project_releases(&self,project:ProjectId)->Result<()> {
+    pub(crate) fn expire_project_releases(&self, project: ProjectId) -> Result<()> {
         self.expire_releases_in(Some(project))
     }
 
-    fn expire_releases_in(&self,project:Option<ProjectId>)->Result<()> {
+    fn expire_releases_in(&self, project: Option<ProjectId>) -> Result<()> {
         let mut db = self.0.background("orchestration")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = fail_active_in(&tx, Some(crate::unix_ms()),project)?;
+        let changed = fail_active_in(&tx, Some(crate::unix_ms()), project)?;
         tx.commit()?;
         if changed {
             self.wake_scheduler();
@@ -403,7 +536,10 @@ impl Store {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/releases/support/impl_Store.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/releases/support/impl_Store.rs"
+));
 
 fn same_report(previous: Option<&str>, report_id: RequestId) -> bool {
     previous == Some(report_id.to_string().as_str())
@@ -418,7 +554,9 @@ pub(crate) enum GithubClaim {
 
 pub(super) fn cancel_on_removal(tx: &Transaction<'_>, runner: RunnerId) -> Result<()> {
     for (mut release, mut log, _) in super::catalog_storage::query_releases(
-        tx, "WHERE runner_id=$1 AND active=1", [runner.to_string()],
+        tx,
+        "WHERE runner_id=$1 AND active=1",
+        [runner.to_string()],
     )? {
         release.finish(Status::Cancelled, crate::unix_ms());
         append(&mut log, "\nRelease abgebrochen: Runner entfernt.\n");
@@ -428,14 +566,20 @@ pub(super) fn cancel_on_removal(tx: &Transaction<'_>, runner: RunnerId) -> Resul
 }
 
 pub(super) fn fail_active(tx: &Transaction<'_>, expired_at: Option<u64>) -> Result<bool> {
-    fail_active_in(tx,expired_at,None)
+    fail_active_in(tx, expired_at, None)
 }
 
-fn fail_active_in(tx:&Transaction<'_>,expired_at:Option<u64>,project:Option<ProjectId>)->Result<bool> {
+fn fail_active_in(
+    tx: &Transaction<'_>,
+    expired_at: Option<u64>,
+    project: Option<ProjectId>,
+) -> Result<bool> {
     let rows = super::catalog_storage::query_releases(
         tx,
-        &format!("WHERE {} AND active=1 AND ($1::bigint IS NULL OR lease_until<=$1)",
-            crate::background::project_scope(project,"project_id")),
+        &format!(
+            "WHERE {} AND active=1 AND ($1::bigint IS NULL OR lease_until<=$1)",
+            crate::background::project_scope(project, "project_id")
+        ),
         [expired_at],
     )?;
     let changed = !rows.is_empty();
@@ -464,7 +608,9 @@ fn detail(db: &Connection, project: ProjectId, id: RequestId) -> Result<Detail> 
         db,
         "WHERE project_id=$1 AND id=$2",
         params![project.to_string(), id.to_string()],
-    )?.pop().ok_or(StoreError::NotFound)?;
+    )?
+    .pop()
+    .ok_or(StoreError::NotFound)?;
     release.tag = reported_tag(&log).map(str::to_owned);
     Ok(Detail { release, log })
 }
@@ -473,13 +619,15 @@ fn detail(db: &Connection, project: ProjectId, id: RequestId) -> Result<Detail> 
 // arbitrary versions mentioned by build output. The log remains the source of truth.
 fn reported_tag(log: &str) -> Option<&str> {
     log.lines().find_map(|line| {
-        let (tag, resume) = line.strip_prefix("Release ")?.split_once(
-            ": Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=",
-        )?;
+        let (tag, resume) = line
+            .strip_prefix("Release ")?
+            .split_once(": Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=")?;
         let version = tag.strip_prefix('v')?;
         (resume.strip_suffix(" wiederholen.") == Some(tag)
             && version.split('.').count() == 3
-            && version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
+            && version
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
         .then_some(tag)
     })
 }
@@ -509,13 +657,15 @@ fn save(tx: &Transaction<'_>, run: &Release, log: &str) -> Result<()> {
 }
 
 pub(super) fn append_return_log(tx: &Transaction<'_>, id: RequestId, message: &str) -> Result<()> {
-    let (release,mut log,_)=super::catalog_storage::query_releases(tx,"WHERE id=$1",[id.to_string()])?
-        .pop().ok_or(StoreError::NotFound)?;
-    append(&mut log,message);
+    let (release, mut log, _) =
+        super::catalog_storage::query_releases(tx, "WHERE id=$1", [id.to_string()])?
+            .pop()
+            .ok_or(StoreError::NotFound)?;
+    append(&mut log, message);
     // Keep deployment status and its original checkout receipt unchanged.
     // Project integration events refresh both clients; do not emit a second
     // release.finished event for a delayed source-result return.
-    super::catalog_storage::update_release_row(tx,false,0,&release,&log)
+    super::catalog_storage::update_release_row(tx, false, 0, &release, &log)
 }
 #[cfg(test)]
 #[path = "../../tests/unit/store/releases/tests.rs"]

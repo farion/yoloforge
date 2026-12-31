@@ -62,7 +62,9 @@ impl Store {
 
     pub fn project_skills(&self, project: ProjectId) -> Result<ProjectSkills> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         check_project(&db, project)?;
         Ok(settings(&db, project)?.unwrap_or(ProjectSkills {
             revision: Revision(0),
@@ -146,13 +148,22 @@ impl SkillProfile {
         let repo = match (&spec.repo_skills, &self.repo) {
             (None, None) => None,
             (None, Some(_)) => Some(Vec::new()),
-            (Some(pinned), grants) if pinned.iter().all(|id| grants.as_ref().is_some_and(|ids| ids.contains(id))) => {
+            (Some(pinned), grants)
+                if pinned
+                    .iter()
+                    .all(|id| grants.as_ref().is_some_and(|ids| ids.contains(id))) =>
+            {
                 Some(pinned.clone())
             }
             _ => return None,
         };
-        spec.factory_skills.iter().all(|skill| self.factory.contains(skill))
-            .then(|| Self { repo, factory: spec.factory_skills.clone() })
+        spec.factory_skills
+            .iter()
+            .all(|skill| self.factory.contains(skill))
+            .then(|| Self {
+                repo,
+                factory: spec.factory_skills.clone(),
+            })
     }
 
     pub(super) fn can_continue(&self, spec: &AgentSpec) -> bool {

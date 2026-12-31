@@ -1,8 +1,5 @@
 package dev.yoloforge.mobile
 
-import org.junit.runner.RunWith
-
-import android.app.Activity
 import android.content.Intent
 import android.graphics.Rect
 import android.os.SystemClock
@@ -15,6 +12,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume
 import org.junit.Test
+import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AppFlowTest : AppFlowFixture() {
@@ -28,12 +26,10 @@ class AppFlowTest : AppFlowFixture() {
         val vault = Vault(context)
         vault.put("credentials", null)
         vault.put("pending", null)
-        activity = instrument.startActivitySync(
-            Intent(
-                context,
-                MainActivity::class.java
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        activity =
+            instrument.startActivitySync(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         try {
             fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
             fill("Zugangsschlüssel", requireNotNull(key))
@@ -58,7 +54,7 @@ class AppFlowTest : AppFlowFixture() {
             click("Projekt fortsetzen")
             waitForProjectPause(requireNotNull(endpoint), key, false)
         } finally {
-            instrument.runOnMainSync(Runnable { activity.finish() })
+            instrument.runOnMainSync({ activity.finish() })
         }
     }
 
@@ -72,12 +68,10 @@ class AppFlowTest : AppFlowFixture() {
         val vault = Vault(context)
         vault.put("credentials", null)
         vault.put("pending", null)
-        activity = instrument.startActivitySync(
-            Intent(
-                context,
-                MainActivity::class.java
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        activity =
+            instrument.startActivitySync(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         try {
             fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
             fill("Zugangsschlüssel", requireNotNull(key))
@@ -97,7 +91,7 @@ class AppFlowTest : AppFlowFixture() {
             click("Entwurf")
             click("Android draft parity")
             assertEquals("Android draft parity", compose.intentText())
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 assertFalse(hasLabel(activity.getWindow().getDecorView(), "Verlauf"))
             })
             fill("Was soll bearbeitet werden?", "Unsent Android edit")
@@ -107,7 +101,7 @@ class AppFlowTest : AppFlowFixture() {
             openAndDismissCompactIntentDeleteDialog()
             assertEquals("Unsent Android edit", compose.intentText())
         } finally {
-            instrument.runOnMainSync(Runnable { activity.finish() })
+            instrument.runOnMainSync({ activity.finish() })
         }
     }
 
@@ -123,12 +117,10 @@ class AppFlowTest : AppFlowFixture() {
         val vault = Vault(context)
         vault.put("credentials", null)
         vault.put("pending", null)
-        activity = instrument.startActivitySync(
-            Intent(
-                context,
-                MainActivity::class.java
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        activity =
+            instrument.startActivitySync(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         try {
             fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
             fill("Zugangsschlüssel", requireNotNull(key))
@@ -136,8 +128,12 @@ class AppFlowTest : AppFlowFixture() {
             click("Navigation öffnen")
             selectProject("Projekt auswählen", "Android acceptance")
             val api = Api(requireNotNull(endpoint), key)
-            val project = api.view(JSONObject().put("view", "metadata")).snapshot.getJSONArray("projects")
-                .getJSONObject(0).getString("id")
+            val project =
+                api.view(JSONObject().put("view", "metadata"))
+                    .snapshot
+                    .getJSONArray("projects")
+                    .getJSONObject(0)
+                    .getString("id")
             val releasePath = "/v1/projects/" + project + "/releases"
             val taskPath = "/v1/tasks/" + id
             val initial = api.request("GET", taskPath, null).getLong("revision")
@@ -162,30 +158,41 @@ class AppFlowTest : AppFlowFixture() {
             val back = dialogNode("Zurück")
             assertEquals(
                 0,
-                api.request("GET", releasePath, null).getJSONArray("history").length().toLong()
+                api.request("GET", releasePath, null).getJSONArray("history").length().toLong(),
             )
             assertTrue(back.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             assertEquals(
                 0,
-                api.request("GET", releasePath, null).getJSONArray("history").length().toLong()
+                api.request("GET", releasePath, null).getJSONArray("history").length().toLong(),
             )
             click("Release starten")
             assertTrue(dialogNode("Starten").performAction(AccessibilityNodeInfo.ACTION_CLICK))
             dialogNode("Release-Log")
             for (i in 0..5) {
                 val history = api.request("GET", releasePath, null).getJSONArray("history")
-                if (history.length() == 1 && "succeeded" == history.getJSONObject(0)
-                        .optString("status")
-                ) break
+                if (
+                    history.length() == 1 &&
+                        "succeeded" == history.getJSONObject(0).optString("status")
+                )
+                    break
                 Thread.sleep(200)
             }
-            assertTrue(dialogNode("Release aktualisieren").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue(
+                dialogNode("Release aktualisieren")
+                    .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            )
             dialogNode("SIMULATED: no script executed\n")
-            assertTrue(dialogNode("Release-Log schließen").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue(
+                dialogNode("Release-Log schließen")
+                    .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            )
             waitLabel("Release-Verlauf")
             click("Kein Tag gesetzt")
             dialogNode("SIMULATED: no script executed\n")
-            assertTrue(dialogNode("Release-Log schließen").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue(
+                dialogNode("Release-Log schließen")
+                    .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            )
 
             Thread.sleep(kotlin.math.max(0, expires.toLong() - System.currentTimeMillis() + 200))
             click("Navigation öffnen")
@@ -198,7 +205,7 @@ class AppFlowTest : AppFlowFixture() {
             click("Entwurf")
             waitView("Android after lock expiry", false)
         } finally {
-            instrument.runOnMainSync(Runnable { activity.finish() })
+            instrument.runOnMainSync({ activity.finish() })
         }
     }
 
@@ -212,12 +219,10 @@ class AppFlowTest : AppFlowFixture() {
         val vault = Vault(context)
         vault.put("credentials", null)
         vault.put("pending", null)
-        activity = instrument.startActivitySync(
-            Intent(
-                context,
-                MainActivity::class.java
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        activity =
+            instrument.startActivitySync(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         try {
             fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
             fill("Zugangsschlüssel", "invalid-test-key")
@@ -233,10 +238,10 @@ class AppFlowTest : AppFlowFixture() {
             compose.waitForProjectOption("Android acceptance")
             assertTrue(
                 "The verified key must be stored in the vault",
-                key == requireNotNull(vault.get("credentials")).getString("token")
+                key == requireNotNull(vault.get("credentials")).getString("token"),
             )
         } finally {
-            instrument.runOnMainSync(Runnable { activity.finish() })
+            instrument.runOnMainSync({ activity.finish() })
         }
     }
 
@@ -250,12 +255,10 @@ class AppFlowTest : AppFlowFixture() {
         val vault = Vault(context)
         vault.put("credentials", null)
         vault.put("pending", null)
-        activity = instrument.startActivitySync(
-            Intent(
-                context,
-                MainActivity::class.java
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        activity =
+            instrument.startActivitySync(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         try {
             fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
             fill("Zugangsschlüssel", requireNotNull(key))
@@ -300,7 +303,7 @@ class AppFlowTest : AppFlowFixture() {
             click("+ Intent")
             assertEquals("Prompt from Android UI", compose.intentText())
             val monitor = instrument.addMonitor(MainActivity::class.java.getName(), null, false)
-            instrument.runOnMainSync(Runnable { activity.recreate() })
+            instrument.runOnMainSync({ activity.recreate() })
             val replacement = instrument.waitForMonitorWithTimeout(monitor, 10000)
             instrument.removeMonitor(monitor)
             assertNotNull("Activity must be recreated", replacement)
@@ -317,16 +320,18 @@ class AppFlowTest : AppFlowFixture() {
             var created = false
             for (i in 0..<snapshot.getJSONArray("questions").length()) {
                 val q = snapshot.getJSONArray("questions").getJSONObject(i)
-                if (q.optJSONObject("answer") != null && "Android UI proof" == q.getJSONObject("answer")
-                        .optString("name")
-                ) answered = true
+                if (
+                    q.optJSONObject("answer") != null &&
+                        "Android UI proof" == q.getJSONObject("answer").optString("name")
+                )
+                    answered = true
             }
             for (t in view.flow().list("tickets")) {
                 if ("Prompt from Android UI" == t.optString("preview")) {
                     created = true
                     assertFalse(
                         "Runner choice must survive saved draft",
-                        t.isNull("requested_runner")
+                        t.isNull("requested_runner"),
                     )
                 }
             }
@@ -342,14 +347,15 @@ class AppFlowTest : AppFlowFixture() {
             archive.getBoundsInScreen(bounds)
             val now = SystemClock.uptimeMillis()
             for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                val event = MotionEvent.obtain(
-                    now,
-                    now,
-                    action,
-                    bounds.centerX().toFloat(),
-                    bounds.centerY().toFloat(),
-                    0
-                )
+                val event =
+                    MotionEvent.obtain(
+                        now,
+                        now,
+                        action,
+                        bounds.centerX().toFloat(),
+                        bounds.centerY().toFloat(),
+                        0,
+                    )
                 try {
                     assertTrue(instrument.getUiAutomation().injectInputEvent(event, true))
                 } finally {
@@ -363,7 +369,7 @@ class AppFlowTest : AppFlowFixture() {
             waitView("Anhang speichern: proof.bin", false)
         } finally {
             context.stopService(Intent(context, EventService::class.java))
-            instrument.runOnMainSync(Runnable { activity.finish() })
+            instrument.runOnMainSync({ activity.finish() })
         }
     }
 }

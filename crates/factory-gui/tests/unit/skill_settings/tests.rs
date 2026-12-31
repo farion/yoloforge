@@ -189,13 +189,7 @@ fn project_skill_pane_keeps_saved_data_and_unsaved_selection_without_writes() {
     );
     let ctx = app.backend.context().clone();
     let output = ctx.run(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(950.0, 620.0),
-            )),
-            ..Default::default()
-        },
+        crate::tests::frame_input(egui::vec2(950.0, 620.0), vec![]),
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| settings.show(ui, &mut app, 410.0));
         },
@@ -210,7 +204,13 @@ fn project_skill_pane_keeps_saved_data_and_unsaved_selection_without_writes() {
         )
     });
     assert!((pane.right() - save.right()).abs() < 2.0);
-    let bottom = ctx.data_mut(|d| d.get_temp::<f32>(egui::Id::new("test-project-footer-bottom")).unwrap());
-    assert!((-1.0..=12.0).contains(&(bottom - save.bottom())), "{bottom} {save:?}");
+    let bottom = ctx.data_mut(|d| {
+        d.get_temp::<f32>(egui::Id::new("test-project-footer-bottom"))
+            .unwrap()
+    });
+    assert!(
+        (-1.0..=12.0).contains(&(bottom - save.bottom())),
+        "{bottom} {save:?}"
+    );
     assert!(app.settings.pending.is_empty());
 }

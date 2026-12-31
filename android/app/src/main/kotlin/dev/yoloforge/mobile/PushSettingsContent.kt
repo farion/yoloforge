@@ -16,13 +16,19 @@ import androidx.lifecycle.ViewModel
 /** Separate Factory endpoints never share an unsaved topic draft. */
 internal class PushSettingsViewModel : ViewModel() {
     private val drafts = HashMap<String, TextFieldState>()
-    fun draft(base: String, saved: String): TextFieldState = drafts.getOrPut(base) { TextFieldState(saved) }
+
+    fun draft(base: String, saved: String): TextFieldState =
+        drafts.getOrPut(base) { TextFieldState(saved) }
 }
 
 @Composable
 internal fun PushSettingsInput(state: TextFieldState) {
     val title = "ntfy-Topic-Adresse (HTTPS)"
-    OutlinedTextField(state, modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
-        label = { Text(title) }, lineLimits = TextFieldLineLimits.SingleLine,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+    OutlinedTextField(
+        state,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
+        label = { Text(title) },
+        lineLimits = TextFieldLineLimits.SingleLine,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+    )
 }

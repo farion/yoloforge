@@ -10,12 +10,18 @@ pub(super) fn prompt_may_be_on_older_page(page: &Value) -> bool {
 }
 
 /// The current turn only. Do not expose prompts, reasoning, tool inputs or outputs.
-pub(super) fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bool) -> Option<String> {
+pub(super) fn activity(
+    page: &Value,
+    prompt_id: &str,
+    older_prompt_confirmed: bool,
+) -> Option<String> {
     let items = page["data"].as_array()?;
     let turn = items.iter().take_while(|item| item["type"] != "user");
     // A continuation may initially return the previous turn. Require proof that
     // the current prompt exists even when it has paged out of the excerpt.
-    let belongs_to_turn = items.iter().find(|item| item["type"] == "user")
+    let belongs_to_turn = items
+        .iter()
+        .find(|item| item["type"] == "user")
         .map_or(older_prompt_confirmed, |user| user["id"] == prompt_id);
     if !belongs_to_turn {
         return None;
@@ -23,15 +29,24 @@ pub(super) fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bo
     const ROWS: usize = 3;
     let mut rows = Vec::new();
     let mut text_rows = |text: &str| {
-        for line in text.lines().rev().map(str::trim).filter(|line| !line.is_empty()) {
+        for line in text
+            .lines()
+            .rev()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+        {
             let mut chars = line.chars().filter(|c| !c.is_control());
             let mut row: String = chars.by_ref().take(SESSION_ACTIVITY_MAX_CHARS).collect();
             if chars.next().is_some() {
                 row.pop();
                 row.push('…');
             }
-            if !row.trim().is_empty() { rows.push(row); }
-            if rows.len() == ROWS { break; }
+            if !row.trim().is_empty() {
+                rows.push(row);
+            }
+            if rows.len() == ROWS {
+                break;
+            }
         }
         rows.len() == ROWS
     };
@@ -42,25 +57,39 @@ pub(super) fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bo
                 Some("text") => {
                     if let Some(text) = part["text"].as_str().filter(|t| !t.trim().is_empty()) {
                         content_text = true;
-                        if text_rows(text) { break 'turn; }
+                        if text_rows(text) {
+                            break 'turn;
+                        }
                     }
                 }
                 Some("tool") => {
-                    let Some(name) = part["name"].as_str() else { continue; };
+                    let Some(name) = part["name"].as_str() else {
+                        continue;
+                    };
                     if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
                         continue;
                     }
-                    let status = part["state"]["status"].as_str()
-                        .filter(|status| matches!(*status, "running" | "streaming" | "completed" | "error"));
-                    let line = status.map_or_else(|| format!("Tool: {name}"), |status| format!("Tool: {name} · {status}"));
-                    if text_rows(&line) { break 'turn; }
+                    let status = part["state"]["status"].as_str().filter(|status| {
+                        matches!(*status, "running" | "streaming" | "completed" | "error")
+                    });
+                    let line = status.map_or_else(
+                        || format!("Tool: {name}"),
+                        |status| format!("Tool: {name} · {status}"),
+                    );
+                    if text_rows(&line) {
+                        break 'turn;
+                    }
                 }
                 _ => {}
             }
         }
-        if !content_text && item["text"].as_str().is_some_and(&mut text_rows) { break; }
+        if !content_text && item["text"].as_str().is_some_and(&mut text_rows) {
+            break;
+        }
     }
-    if rows.is_empty() { return None; }
+    if rows.is_empty() {
+        return None;
+    }
     let limit = (SESSION_ACTIVITY_MAX_CHARS + 1) / rows.len() - 1;
     for row in &mut rows {
         if let Some((end, _)) = row.char_indices().nth(limit) {
@@ -116,9 +145,16 @@ pub(super) fn project(value: Value) -> Result<(Vec<ExcerptMessage>, bool)> {
             }
             let error = &item["error"];
             if !error.is_null() {
-                if !text.is_empty() { text.push('\n'); }
-                text.push_str(&error["message"].as_str().or_else(|| error.as_str())
-                    .map(str::to_owned).unwrap_or_else(|| error.to_string()));
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(
+                    &error["message"]
+                        .as_str()
+                        .or_else(|| error.as_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| error.to_string()),
+                );
             }
         }
         if let Some(parts) = item["content"].as_array() {

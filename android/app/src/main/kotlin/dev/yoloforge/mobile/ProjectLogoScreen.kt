@@ -19,9 +19,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 
-internal fun projectInitial(name: String): String = name.trim().let {
-    if (it.isEmpty()) "?" else String(Character.toChars(it.codePointAt(0))).uppercase(Locale.ROOT)
-}
+internal fun projectInitial(name: String): String =
+    name.trim().let {
+        if (it.isEmpty()) "?"
+        else String(Character.toChars(it.codePointAt(0))).uppercase(Locale.ROOT)
+    }
 
 @Composable
 internal fun ProjectLogoScreen(bitmap: Bitmap?, name: String, side: Dp) {
@@ -29,8 +31,12 @@ internal fun ProjectLogoScreen(bitmap: Bitmap?, name: String, side: Dp) {
     if (bitmap != null) {
         Image(bitmap.asImageBitmap(), description, Modifier.size(side))
     } else {
-        Box(Modifier.size(side).background(Color(FactoryStyle.LINE), RoundedCornerShape(4.dp))
-            .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(side)
+                .background(Color(FactoryStyle.LINE), RoundedCornerShape(4.dp))
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
             Text(projectInitial(name), color = Color.White, fontSize = (side.value * 0.75f).sp)
         }
     }

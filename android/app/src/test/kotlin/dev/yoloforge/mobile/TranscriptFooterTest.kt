@@ -6,9 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TranscriptFooterTest {
-    private fun message() = JSONObject("""
-        {"model":{"id":"native-model"},"time":{"created":1000,"completed":2500}}
-    """.trimIndent())
+    private fun message() =
+        JSONObject(
+            """
+                {"model":{"id":"native-model"},"time":{"created":1000,"completed":2500}}
+            """
+                .trimIndent()
+        )
 
     @Test
     fun footerRetainsModelDurationAndStreamedTokenRate() {
@@ -17,7 +21,10 @@ class TranscriptFooterTest {
         message.getJSONObject("model").put("name", "Display model")
         message.getJSONObject("time").put("firstToken", 1500).put("streamed", 2000)
         message.put("tokens", JSONObject().put("output", 20))
-        assertEquals("Display model · 1.5 s · 40.0 tok/s", TranscriptFooterProjection.footer(message))
+        assertEquals(
+            "Display model · 1.5 s · 40.0 tok/s",
+            TranscriptFooterProjection.footer(message),
+        )
     }
 
     @Test
@@ -44,12 +51,21 @@ class TranscriptFooterTest {
 
     @Test
     fun missingInvalidOrBackwardsCompletionTimesNeverCreateAFooter() {
-        for (time in listOf(
-            """{}""", """{"created":1}""", """{"completed":2}""",
-            """{"created":2,"completed":1}""", """{"created":1,"completed":null}""",
-            """{"created":"NaN","completed":2}""", """{"created":1,"completed":"Infinity"}""",
-        )) {
-            assertEquals(time, "", TranscriptFooterProjection.footer(JSONObject().put("time", JSONObject(time))))
+        for (time in
+            listOf(
+                """{}""",
+                """{"created":1}""",
+                """{"completed":2}""",
+                """{"created":2,"completed":1}""",
+                """{"created":1,"completed":null}""",
+                """{"created":"NaN","completed":2}""",
+                """{"created":1,"completed":"Infinity"}""",
+            )) {
+            assertEquals(
+                time,
+                "",
+                TranscriptFooterProjection.footer(JSONObject().put("time", JSONObject(time))),
+            )
         }
         assertEquals("", TranscriptFooterProjection.footer(JSONObject()))
     }
@@ -57,7 +73,10 @@ class TranscriptFooterTest {
     @Test
     fun completedToolCallsDoNotPretendToBeFinalAnswerFooters() {
         assertEquals("", TranscriptFooterProjection.footer(message().put("finish", "tool-calls")))
-        assertEquals("native-model · 1.5 s", TranscriptFooterProjection.footer(message().put("finish", "stop")))
+        assertEquals(
+            "native-model · 1.5 s",
+            TranscriptFooterProjection.footer(message().put("finish", "stop")),
+        )
     }
 
     @Test
@@ -109,7 +128,8 @@ class TranscriptFooterTest {
 
     @Test
     fun losslessMarkerRecognitionRejectsUnknownFieldsOrNonemptyMetadata() {
-        val marker = JSONObject("""{"id":"end","type":"idle","outcome":"succeeded","time":{"created":2}}""")
+        val marker =
+            JSONObject("""{"id":"end","type":"idle","outcome":"succeeded","time":{"created":2}}""")
         assertEquals("succeeded", TranscriptFooterProjection.turnOutcome(marker))
         marker.put("future", "Preserve me")
         assertNull(TranscriptFooterProjection.turnOutcome(marker))

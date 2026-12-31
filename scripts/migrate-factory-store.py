@@ -947,7 +947,8 @@ def source_inventory(source):
             "Use the corresponding legacy release to upgrade a separate copy first."
         )
     tables = {
-        row[0] for row in source.execute(
+        row[0]
+        for row in source.execute(
             "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'"
         )
     }
@@ -963,16 +964,22 @@ def source_inventory(source):
         "SELECT name FROM sqlite_schema WHERE type IN ('view','trigger') LIMIT 1"
     ).fetchone()
     if custom:
-        raise ValueError("Source contains custom views/triggers; port those explicitly before importing")
+        raise ValueError(
+            "Source contains custom views/triggers; port those explicitly before importing"
+        )
     return version, sorted(tables)
 
 
 def check_source(source):
     for row in source.execute("PRAGMA quick_check"):
         if row != ("ok",):
-            raise ValueError("Source integrity check failed; restore or repair the backup before importing")
+            raise ValueError(
+                "Source integrity check failed; restore or repair the backup before importing"
+            )
     if source.execute("PRAGMA foreign_key_check").fetchone():
-        raise ValueError("Source contains broken foreign keys; repair a backup copy before importing")
+        raise ValueError(
+            "Source contains broken foreign keys; repair a backup copy before importing"
+        )
 
 
 def backup(args):
@@ -992,7 +999,9 @@ def backup(args):
                 print(f"  Backup pages: {total - remaining:,}/{total:,}", flush=True)
                 last_progress = time.monotonic()
 
-        with tempfile.TemporaryDirectory(prefix=".factory-backup-", dir=destination.parent) as stage:
+        with tempfile.TemporaryDirectory(
+            prefix=".factory-backup-", dir=destination.parent
+        ) as stage:
             path = Path(stage) / "backup"
             with closing(sqlite3.connect(path)) as target:
                 # The backup API includes committed WAL data. A raw main-file
@@ -1023,9 +1032,7 @@ def initialize_target(target, schema):
         cursor.execute("SET LOCAL synchronous_commit=on")
         # Same writer lock as factoryd: startup cannot race this transaction.
         cursor.execute("SELECT pg_advisory_xact_lock(74320001)")
-        cursor.execute(
-            "SELECT n.oid FROM pg_namespace n WHERE n.nspname=%s", (schema,)
-        )
+        cursor.execute("SELECT n.oid FROM pg_namespace n WHERE n.nspname=%s", (schema,))
         found = cursor.fetchone()
         if found:
             cursor.execute(
@@ -1054,7 +1061,8 @@ def target_columns(cursor, schema, table):
         "SELECT column_name,data_type,is_generated,"
         "pg_get_serial_sequence(quote_ident(table_schema)||'.'||quote_ident(table_name),column_name) "
         "FROM information_schema.columns WHERE table_schema=%s AND table_name=%s "
-        "ORDER BY ordinal_position", (schema, table),
+        "ORDER BY ordinal_position",
+        (schema, table),
     )
     return {name: (kind, generated, sequence) for name, kind, generated, sequence in cursor}
 
@@ -1100,9 +1108,7 @@ def digest_row(digest, row):
 
 
 def old_sequence(source, table):
-    if not source.execute(
-        "SELECT 1 FROM sqlite_schema WHERE name='sqlite_sequence'"
-    ).fetchone():
+    if not source.execute("SELECT 1 FROM sqlite_schema WHERE name='sqlite_sequence'").fetchone():
         return 0
     row = source.execute("SELECT seq FROM sqlite_sequence WHERE name=?", (table,)).fetchone()
     return row[0] if row else 0
@@ -1114,7 +1120,8 @@ def restore_sequences(source, cursor, schema, table, columns):
             continue
         cursor.execute(
             sql.SQL("SELECT max({}) FROM {}").format(
-                sql.Identifier(column), sql.Identifier(schema, table),
+                sql.Identifier(column),
+                sql.Identifier(schema, table),
             )
         )
         highest = cursor.fetchone()[0] or 0
@@ -1133,7 +1140,8 @@ def restore_sequences(source, cursor, schema, table, columns):
         # Unlike setval(), RESTART participates in transaction rollback.
         cursor.execute(
             sql.SQL("ALTER SEQUENCE {} RESTART WITH {}").format(
-                sql.Identifier(namespace, name), sql.Literal(next_value),
+                sql.Identifier(namespace, name),
+                sql.Literal(next_value),
             )
         )
 
@@ -1142,10 +1150,10 @@ def copy_table(source, target, schema, table, version):
     with target.cursor() as cursor:
         columns, names, copy_names, query = table_plan(source, cursor, schema, table)
         indexes = [names.index(name) for name in copy_names]
-        retry_index = names.index("next_ms") if table == "delivery_retries" and version == 59 else None
-        expected = source.execute(
-            f"SELECT count(*) FROM {source_identifier(table)}"
-        ).fetchone()[0]
+        retry_index = (
+            names.index("next_ms") if table == "delivery_retries" and version == 59 else None
+        )
+        expected = source.execute(f"SELECT count(*) FROM {source_identifier(table)}").fetchone()[0]
         source_digest, expected_digest = hashlib.sha256(), hashlib.sha256()
         copied, upgraded = 0, 0
         last_progress = time.monotonic()
@@ -1170,9 +1178,7 @@ def copy_table(source, target, schema, table, version):
                     print(f"  {table}: {copied:,}/{expected:,} copied (pending commit)", flush=True)
                     last_progress = time.monotonic()
         if retry_index is not None:
-            cursor.execute(
-                sql.SQL("UPDATE {} SET next_ms=0").format(sql.Identifier(schema, table))
-            )
+            cursor.execute(sql.SQL("UPDATE {} SET next_ms=0").format(sql.Identifier(schema, table)))
         if copied != expected:
             raise ValueError(f"Source row count changed in {table}")
         cursor.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(schema, table)))
@@ -1185,7 +1191,8 @@ def copy_table(source, target, schema, table, version):
         cursor.itersize = 1000
         cursor.execute(
             sql.SQL("SELECT {} FROM {} ORDER BY rowid").format(
-                sql.SQL(",").join(map(sql.Identifier, names)), sql.Identifier(schema, table),
+                sql.SQL(",").join(map(sql.Identifier, names)),
+                sql.Identifier(schema, table),
             )
         )
         for row in cursor:
@@ -1195,7 +1202,8 @@ def copy_table(source, target, schema, table, version):
         raise ValueError(f"Content/order verification failed in {table}; import will roll back")
     print(
         f"{table}: {verified:,} rows verified; source_sha256={source_digest.hexdigest()}; "
-        f"target_sha256={actual_digest.hexdigest()} (pending commit)", flush=True,
+        f"target_sha256={actual_digest.hexdigest()} (pending commit)",
+        flush=True,
     )
     if upgraded:
         print(f"  Applied existing schema-60 retry pacing upgrade to {upgraded:,} rows", flush=True)
@@ -1211,14 +1219,17 @@ def restore_event_cursor(source, target, schema):
         cursor.execute(
             sql.SQL("INSERT INTO {}(singleton,value) VALUES(true,%s)").format(
                 sql.Identifier(schema, "factory_event_cursor")
-            ), (high_water,),
+            ),
+            (high_water,),
         )
         print(f"Event high-water mark restored: {high_water} (pending commit)", flush=True)
 
 
 def migrate(args):
     if psycopg is None:
-        raise ValueError("Install the independent dependency: python3 -m pip install 'psycopg[binary]>=3.2,<4'")
+        raise ValueError(
+            "Install the independent dependency: python3 -m pip install 'psycopg[binary]>=3.2,<4'"
+        )
     url = os.environ.get("DATABASE_URL")
     if not url or not url.strip():
         raise ValueError("Set DATABASE_URL to the destination PostgreSQL database")
@@ -1237,11 +1248,15 @@ def migrate(args):
         check_source(source)
         print(
             f"Source schema {version}, {len(tables)} tables; target schema {TARGET_VERSION}. "
-            "Source is read-only.", flush=True,
+            "Source is read-only.",
+            flush=True,
         )
         print(f"Embedded target schema SHA-256: {SCHEMA_SHA256}", flush=True)
         if version == 59:
-            print("Applying existing upgrades: project_sync table and schema-60 retry pacing.", flush=True)
+            print(
+                "Applying existing upgrades: project_sync table and schema-60 retry pacing.",
+                flush=True,
+            )
         with psycopg.connect(
             url, connect_timeout=10, application_name="factory-store-migration"
         ) as target:
@@ -1261,9 +1276,7 @@ def migrate(args):
             # ANALYZE is transactional and makes planner statistics available at
             # first Factory startup, without waiting for autovacuum.
             for table in tables:
-                target.execute(
-                    sql.SQL("ANALYZE {}").format(sql.Identifier(args.schema, table))
-                )
+                target.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(args.schema, table)))
             try:
                 target.commit()
             except psycopg.Error as error:
@@ -1271,13 +1284,20 @@ def migrate(args):
                     f"Commit was not confirmed (SQLSTATE {error.sqlstate or 'connection error'}). "
                     "Inspect the destination before retrying; the result may already be committed."
                 ) from None
-        print(f"COMMITTED: {total:,} rows; destination schema {args.schema}, version {TARGET_VERSION}.", flush=True)
+        print(
+            f"COMMITTED: {total:,} rows; destination schema {args.schema}, version {TARGET_VERSION}.",
+            flush=True,
+        )
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     commands = parser.add_subparsers(dest="command", required=True)
-    create_backup = commands.add_parser("backup", help="Create a consistent standalone backup without overwriting files")
+    create_backup = commands.add_parser(
+        "backup", help="Create a consistent standalone backup without overwriting files"
+    )
     create_backup.add_argument("--source", type=Path, required=True)
     create_backup.add_argument("--output", type=Path, required=True)
     transfer = commands.add_parser("migrate", help="Create the target schema and import atomically")
@@ -1304,7 +1324,10 @@ def main():
         elif isinstance(error, (OSError, sqlite3.Error, ValueError)):
             print(f"Migration command failed: {error}", file=sys.stderr)
         else:
-            print(f"Migration command failed ({type(error).__name__}); uncommitted changes roll back.", file=sys.stderr)
+            print(
+                f"Migration command failed ({type(error).__name__}); uncommitted changes roll back.",
+                file=sys.stderr,
+            )
         return 1
     return 0
 

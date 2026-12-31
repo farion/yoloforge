@@ -1,7 +1,6 @@
 package dev.yoloforge.mobile
 
 import org.json.JSONObject
-import java.util.function.Consumer
 
 internal object ReleaseFixChat {
     fun prompt(detail: JSONObject): String {
@@ -16,13 +15,17 @@ internal object ReleaseFixChat {
 
 internal fun MainActivity.fixReleaseInChat(project: String, id: String) {
     if (!online) return
-    readRelease("/v1/projects/$project/releases/$id", Consumer { detail ->
-        try {
-            val release = detail.getJSONObject("release")
-            require(release.getString("id") == id && release.getString("project") == project)
-            createDirect(project, ReleaseFixChat.prompt(detail))
-        } catch (_: Exception) {
-            toast("Release-Log konnte nicht geladen werden.")
-        }
-    }, Consumer { toast("Release-Log konnte nicht geladen werden.") })
+    readRelease(
+        "/v1/projects/$project/releases/$id",
+        { detail ->
+            try {
+                val release = detail.getJSONObject("release")
+                require(release.getString("id") == id && release.getString("project") == project)
+                createDirect(project, ReleaseFixChat.prompt(detail))
+            } catch (_: Exception) {
+                toast("Release-Log konnte nicht geladen werden.")
+            }
+        },
+        { toast("Release-Log konnte nicht geladen werden.") },
+    )
 }

@@ -11,7 +11,13 @@ import org.junit.runners.model.Statement
 /** Java layout-contract tests use a real Activity tree for embedded Compose lifecycle owners. */
 class AttachedActivityViews : TestRule {
     private val compose = createAndroidComposeRule<ComponentActivity>()
-    override fun apply(base: Statement, description: Description): Statement = compose.apply(base, description)
+
+    override fun apply(base: Statement, description: Description): Statement =
+        compose.apply(base, description)
+
     fun context(): Context = compose.activity
-    fun attach(view: View) { compose.activity.setContentView(view) }
+
+    fun attach(view: View) {
+        compose.activity.setContentView(view)
+    }
 }

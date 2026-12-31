@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Shared local/CI checks; never starts PostgreSQL or a Factory service."""
+
 import argparse
 import ast
 import errno
@@ -16,6 +17,7 @@ import signal
 import tarfile
 import tempfile
 import tomllib
+
 
 def io_path(path, *, windows=os.name == "nt"):
     """Python filesystem paths retain Win32 long-path support, including UNC."""
@@ -35,8 +37,18 @@ ROOT = PREFLIGHT.parents[1]
 SCOPES = ("source", "native", "android")
 QUICK_TIMEOUT = 9
 CORE_RUST_CHECK = ["cargo", "check", "--locked", "-p", "factory-core", "--all-targets"]
-NATIVE_RELEASE_BUILD = ["cargo", "build", "--locked", "--release",
-                        "-p", "factoryd", "-p", "factory-runner", "-p", "factory-gui"]
+NATIVE_RELEASE_BUILD = [
+    "cargo",
+    "build",
+    "--locked",
+    "--release",
+    "-p",
+    "factoryd",
+    "-p",
+    "factory-runner",
+    "-p",
+    "factory-gui",
+]
 # Legacy integration fixtures exercise a live Factory backed by PostgreSQL.
 # Neither local checks nor CI run these; domain decisions are tested offline.
 POSTGRES_RUNNER_TESTS = (
@@ -51,7 +63,7 @@ def source_checks():
         [python, "android/tools/check_kotlin_size.py"],
         [python, "-m", "unittest", "discover", "-s", "android/tools", "-p", "test_*.py"],
         [python, "scripts/test-loc-histogram.py"],
-        [python, "scripts/loc-histogram.py", "--languages", "Rust", "--check-limit"],
+        [python, "scripts/loc-histogram.py", "--languages", "Rust", "Python", "--check-limit"],
         [python, "scripts/test-event-replay-rust.py"],
         [python, "scripts/generate-event-replay-storage.py", "--check"],
         [python, "scripts/test-read-boundaries.py"],
@@ -67,76 +79,156 @@ def checks(scopes, target=None, *, packages=None, release=False):
     target_args = ["--target", target] if target else []
     result = []
     if "source" in scopes:
-        result.extend((False, command) for command in [
-            [python, "scripts/test-preflight.py"],
-            [python, "scripts/test-cleanup-deployment-cache.py"],
-            [python, "scripts/test-play-release.py"],
-            [python, "scripts/test-push-github-release.py"],
-             [python, "scripts/test-release-runner-local.py"],
-             [python, "scripts/test-release-native.py"],
-            [python, "scripts/test-reuse-ci-packages.py"],
-            [python, "scripts/test-android-signing.py"],
-            [python, "scripts/test-app-icons.py"],
-            *source_checks(),
-        ])
+        result.extend(
+            (False, command)
+            for command in [
+                [python, "scripts/test-preflight.py"],
+                [python, "scripts/test-cleanup-deployment-cache.py"],
+                [python, "scripts/test-play-release.py"],
+                [python, "scripts/test-push-github-release.py"],
+                [python, "scripts/test-release-runner-local.py"],
+                [python, "scripts/test-release-native.py"],
+                [python, "scripts/test-reuse-ci-packages.py"],
+                [python, "scripts/test-android-signing.py"],
+                [python, "scripts/test-app-icons.py"],
+                *source_checks(),
+            ]
+        )
     if "native" in scopes:
-        result.extend((False, command) for command in [
-            [python, "scripts/test-package-release.py"],
-            [python, "scripts/test-cargo-paths.py"],
-            [python, "scripts/test-install-rtk.py"],
-            [*CORE_RUST_CHECK, *target_args],
-             [*cargo, "check", "--locked",
-              *([arg for package in packages for arg in ("-p", package)] if packages else ["--workspace"]),
-              "--all-targets", *target_args],
-            [*cargo, "test", "--locked", "--no-fail-fast", *target_args,
-              "-p", "factory-core", "-p", "factory-protocol", "-p", "factory-platform",
-              "-p", "factory-client-core", "-p", "factory-opencode",
-               *([] if packages else ["-p", "factory-cli", "-p", "factory-gui"]), "--all-targets"],
-            [*cargo, "test", "--locked", *target_args, "-p", "factory-runner",
-             "--bin", "factory-runner", "--",
-             *[arg for name in POSTGRES_RUNNER_TESTS for arg in ("--skip", name)]],
-            [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--lib", "stateless_"],
-             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "stateless_release_"],
-             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "factory_sessions::tests"],
-             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "managed_opencode::tests"],
-            ["node", "--test", "crates/factory-runner/tests/factory_handoff_tool.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/tests/project_knowledge_tool.test.mjs"],
-            ["node", "--test", "crates/factoryd/tests/factory_orchestrator_tools.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/tests/token_saving.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/tests/turn_signal.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/tests/native_access.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/tests/native_provider_runtime.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/tests/model_startup_runtime.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/tests/continuity_runtime.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/runtime/conversation-order.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/runtime/plugin-runtime.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/runtime/event-publication.test.mjs"],
-            ["node", "--test", "crates/factory-opencode/runtime/statistics-capture.test.mjs",
-             "crates/factory-opencode/tests/statistics_runtime.test.mjs",
-             "crates/factory-opencode/tests/interaction_tools_runtime.test.mjs"],
-        ])
+        result.extend(
+            (False, command)
+            for command in [
+                [python, "scripts/test-package-release.py"],
+                [python, "scripts/test-cargo-paths.py"],
+                [python, "scripts/test-install-rtk.py"],
+                [*CORE_RUST_CHECK, *target_args],
+                [
+                    *cargo,
+                    "check",
+                    "--locked",
+                    *(
+                        [arg for package in packages for arg in ("-p", package)]
+                        if packages
+                        else ["--workspace"]
+                    ),
+                    "--all-targets",
+                    *target_args,
+                ],
+                [
+                    *cargo,
+                    "test",
+                    "--locked",
+                    "--no-fail-fast",
+                    *target_args,
+                    "-p",
+                    "factory-core",
+                    "-p",
+                    "factory-protocol",
+                    "-p",
+                    "factory-platform",
+                    "-p",
+                    "factory-client-core",
+                    "-p",
+                    "factory-opencode",
+                    *([] if packages else ["-p", "factory-cli", "-p", "factory-gui"]),
+                    "--all-targets",
+                ],
+                [
+                    *cargo,
+                    "test",
+                    "--locked",
+                    *target_args,
+                    "-p",
+                    "factory-runner",
+                    "--bin",
+                    "factory-runner",
+                    "--",
+                    *[arg for name in POSTGRES_RUNNER_TESTS for arg in ("--skip", name)],
+                ],
+                [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--lib", "stateless_"],
+                # Release delivery lives in the library. All binary tests are service-free.
+                [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd"],
+                ["node", "--test", "crates/factory-runner/tests/factory_handoff_tool.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/tests/project_knowledge_tool.test.mjs"],
+                ["node", "--test", "crates/factoryd/tests/factory_orchestrator_tools.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/tests/token_saving.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/tests/turn_signal.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/tests/native_access.test.mjs"],
+                [
+                    "node",
+                    "--test",
+                    "crates/factory-opencode/tests/native_provider_runtime.test.mjs",
+                ],
+                ["node", "--test", "crates/factory-opencode/tests/model_startup_runtime.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/tests/continuity_runtime.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/runtime/conversation-order.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/runtime/plugin-runtime.test.mjs"],
+                ["node", "--test", "crates/factory-opencode/runtime/event-publication.test.mjs"],
+                [
+                    "node",
+                    "--test",
+                    "crates/factory-opencode/runtime/statistics-capture.test.mjs",
+                    "crates/factory-opencode/tests/statistics_runtime.test.mjs",
+                    "crates/factory-opencode/tests/interaction_tools_runtime.test.mjs",
+                ],
+            ]
+        )
     if "android" in scopes:
-        # Compiled Kotlin/Java interop and all shared states run in IntentStateContractTest.
+        # Run commonTest on the Android host alongside the app's wire-contract tests.
         result.append((False, [python, "scripts/generate-intent-states.py", "--check"]))
         result.append((False, [python, "scripts/check-android-signing.py"]))
-        result.append((True, ["./gradlew", "--no-daemon", ":app:testDebugUnitTest",
-                              ":app:assembleDebug", ":app:lintDebug"]))
+        result.append(
+            (
+                True,
+                [
+                    "./gradlew",
+                    "--no-daemon",
+                    ":shared:testAndroidHostTest",
+                    ":shared:lint",
+                    ":app:testDebugUnitTest",
+                    ":app:compileDebugAndroidTestKotlin",
+                    ":app:assembleDebug",
+                    ":app:lintDebug",
+                ],
+            )
+        )
     if release:
         # Tests already compile the selected native targets. Do not separately
         # compile their metadata first; retain the dedicated core warning gate.
-        result = [(android, command) for android, command in result
-                  if not (command[:3] == ["cargo", "check", "--locked"]
-                          and command[:len(CORE_RUST_CHECK)] != CORE_RUST_CHECK)
-                   and not (packages and "factoryd" not in packages and "factoryd" in command)]
+        result = [
+            (android, command)
+            for android, command in result
+            if not (
+                command[:3] == ["cargo", "check", "--locked"]
+                and command[: len(CORE_RUST_CHECK)] != CORE_RUST_CHECK
+            )
+            and not (packages and "factoryd" not in packages and "factoryd" in command)
+        ]
         if "native" in scopes and not packages:
             # The spike and server integration targets are not compiled by the
             # service-free test commands. Keep their compile coverage, without
             # checking the entire already-tested workspace a second time.
-            result.append((False, [*cargo, "check", "--locked", "-p", "factoryd",
-                                   "-p", "factory-opencode-spike", "--all-targets", *target_args]))
-        result = [(android, [arg for arg in command if arg != ":app:assembleDebug"])
-                  for android, command in result]
+            result.append(
+                (
+                    False,
+                    [
+                        *cargo,
+                        "check",
+                        "--locked",
+                        "-p",
+                        "factoryd",
+                        "-p",
+                        "factory-opencode-spike",
+                        "--all-targets",
+                        *target_args,
+                    ],
+                )
+            )
+        result = [
+            (android, [arg for arg in command if arg != ":app:assembleDebug"])
+            for android, command in result
+        ]
         # The source partition already checks generated intent states.
         if "source" in scopes and "android" in scopes:
             duplicate = (False, [python, "scripts/generate-intent-states.py", "--check"])
@@ -147,14 +239,30 @@ def checks(scopes, target=None, *, packages=None, release=False):
 def check_environment():
     env = dict(os.environ)
     # Never accidentally use an operator's or a developer's real database.
-    for key in ("DATABASE_URL", "TEST_DATABASE_URL", "FACTORY_TEST_DATABASE_URL",
-                "FACTORY_TEST_POSTGRES_URL", "PGHOST", "PGPORT", "PGDATABASE",
-                "PGUSER", "PGPASSWORD", "PGSERVICE", "PGSERVICEFILE"):
+    for key in (
+        "DATABASE_URL",
+        "TEST_DATABASE_URL",
+        "FACTORY_TEST_DATABASE_URL",
+        "FACTORY_TEST_POSTGRES_URL",
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD",
+        "PGSERVICE",
+        "PGSERVICEFILE",
+    ):
         env.pop(key, None)
     # Git hooks export repository-local variables. They must not redirect
     # Git fixture commands or isolated commit checks into the user's checkout.
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+    for key in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ):
         env.pop(key, None)
     return env
 
@@ -175,8 +283,11 @@ def command_directory(path):
 
 
 def python_tool(command):
-    return bool(os.name == "nt" and command and (
-        command[0] == sys.executable or ntpath.basename(command[0]).startswith("python")))
+    return bool(
+        os.name == "nt"
+        and command
+        and (command[0] == sys.executable or ntpath.basename(command[0]).startswith("python"))
+    )
 
 
 def source_command(command, source):
@@ -205,8 +316,11 @@ def integration_source(source, env):
         print(f"\nINTEGRATION VERIFY: {shlex.join(command)}", flush=True)
         result = subprocess.run(command, cwd=source_directory(command, source), env=env)
         if result.returncode:
-            print(f"INTEGRATION VERIFY FAILED: {shlex.join(command)} exited with "
-                  f"{result.returncode}.", flush=True)
+            print(
+                f"INTEGRATION VERIFY FAILED: {shlex.join(command)} exited with "
+                f"{result.returncode}.",
+                flush=True,
+            )
             return 1
         return 0
 
@@ -223,16 +337,25 @@ def integration_contracts(source, env):
     well as the full workspace build/tests. Cold compilation cannot fit the
     integration deadline or the runner's temporary-storage budget reliably.
     """
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=command_directory(source), env=env)
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "-z"], cwd=command_directory(source), env=env
+    )
     manifests = {}
     for name in tracked.decode().split("\0"):
         if name == ".build-cache" or name.startswith(".build-cache/"):
-            raise ValueError(f"{name}: generated build cache must not be tracked; "
-                             "remove it from the Git index and keep it ignored")
-        if re.match(r"^\.factory/(?:(?:[^/]+-)?(?:sdk|jdk)|[^/]+-java-temp|image-runtime|image-tools)(?:/|$)",
-                    name, re.IGNORECASE):
-            raise ValueError(f"{name}: local toolchains and temporary files must not be tracked; "
-                             "install tools outside the checkout and remove them from the Git index")
+            raise ValueError(
+                f"{name}: generated build cache must not be tracked; "
+                "remove it from the Git index and keep it ignored"
+            )
+        if re.match(
+            r"^\.factory/(?:(?:[^/]+-)?(?:sdk|jdk)|[^/]+-java-temp|image-runtime|image-tools)(?:/|$)",
+            name,
+            re.IGNORECASE,
+        ):
+            raise ValueError(
+                f"{name}: local toolchains and temporary files must not be tracked; "
+                "install tools outside the checkout and remove them from the Git index"
+            )
         path = source / name
         if not name or not path.is_file():
             continue
@@ -243,8 +366,11 @@ def integration_contracts(source, env):
         elif path.suffix == ".json" and path.parent == source / ".factory":
             json.loads(path.read_text(encoding="utf-8"))
     workspace_version = manifests["Cargo.toml"]["workspace"]["package"]["version"]
-    locked = {package["name"]: package["version"]
-              for package in manifests["Cargo.lock"]["package"] if "source" not in package}
+    locked = {
+        package["name"]: package["version"]
+        for package in manifests["Cargo.lock"]["package"]
+        if "source" not in package
+    }
     for name, manifest in manifests.items():
         package = manifest.get("package", {})
         if name == "Cargo.lock" or not isinstance(package, dict) or "name" not in package:
@@ -254,8 +380,10 @@ def integration_contracts(source, env):
             version = workspace_version
         if locked.get(package["name"]) != version:
             raise ValueError(f"{name}: package version {version} differs from Cargo.lock")
-    print("INTEGRATION VERIFY: Python/TOML syntax, Factory JSON and workspace lock versions passed.",
-          flush=True)
+    print(
+        "INTEGRATION VERIFY: Python/TOML syntax, Factory JSON and workspace lock versions passed.",
+        flush=True,
+    )
     return 0
 
 
@@ -265,9 +393,12 @@ def integration_step(check, source, env):
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"INTEGRATION VERIFY ERROR: {error}", flush=True)
         if isinstance(error, OSError) and error.errno == errno.ENOSPC:
-            print("INTEGRATION VERIFY ERROR: runner storage is exhausted; "
-                  "restore free disk space/inodes before retrying. "
-                  "No checks were waived.", flush=True)
+            print(
+                "INTEGRATION VERIFY ERROR: runner storage is exhausted; "
+                "restore free disk space/inodes before retrying. "
+                "No checks were waived.",
+                flush=True,
+            )
         return 2
     except (SyntaxError, ValueError, KeyError) as error:
         print(f"INTEGRATION VERIFY FAILED: {error}", flush=True)
@@ -277,8 +408,10 @@ def integration_step(check, source, env):
 def run_integration(source, env):
     # Both branches share the .factory/validate.sh process-group watchdog.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(integration_step, check, source, env)
-                   for check in (integration_source, integration_contracts)]
+        futures = [
+            pool.submit(integration_step, check, source, env)
+            for check in (integration_source, integration_contracts)
+        ]
         status = max(future.result() for future in futures)
     if status == 0:
         print("\nINTEGRATION VERIFY PASSED.", flush=True)
@@ -288,8 +421,10 @@ def run_integration(source, env):
 def failure_excerpt(lines):
     """Keep earlier Cargo failures visible after later gate partitions finish."""
     selected = set()
-    markers = re.compile(r"panicked at|^error(?:\[|:)|^failures:|"
-                         r"^test result: FAILED|^test .* \.\.\. FAILED")
+    markers = re.compile(
+        r"panicked at|^error(?:\[|:)|^failures:|"
+        r"^test result: FAILED|^test .* \.\.\. FAILED"
+    )
     for index, line in enumerate(lines):
         if markers.search(line):
             selected.update(range(max(0, index - 2), min(len(lines), index + 9)))
@@ -299,7 +434,11 @@ def failure_excerpt(lines):
     text = "".join(lines[index] for index in sorted(selected))
     limit = 12000
     if len(text) > limit:
-        text = text[:limit // 2] + "\n[diagnostic excerpt truncated; full output above]\n" + text[-limit // 2:]
+        text = (
+            text[: limit // 2]
+            + "\n[diagnostic excerpt truncated; full output above]\n"
+            + text[-limit // 2 :]
+        )
     return text.rstrip()
 
 
@@ -316,7 +455,8 @@ def product_test_failure(command, lines):
         return bool(re.search(r"^FAILED \(failures=[1-9]\d*\)\s*$", text, re.M))
     if command[:2] == ["node", "--test"]:
         return bool(re.search(r"(?:#|ℹ) fail [1-9]\d*", text)) and (
-            "ERR_ASSERTION" in text or "AssertionError" in text)
+            "ERR_ASSERTION" in text or "AssertionError" in text
+        )
     return False
 
 
@@ -354,19 +494,30 @@ def run_checks(source, scopes, target, env):
                 flags = env.get("CARGO_ENCODED_RUSTFLAGS")
                 if flags is None:
                     flags = "\x1f".join(shlex.split(env.get("RUSTFLAGS", "")))
-                command_env = dict(env, CARGO_ENCODED_RUSTFLAGS=(
-                    flags + "\x1f" if flags else "") + "-Dwarnings", CARGO_INCREMENTAL="0")
-            process = subprocess.Popen(command, cwd=source_directory(command, directory),
-                                       env=command_env, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, text=True,
-                                       encoding="utf-8", errors="replace")
+                command_env = dict(
+                    env,
+                    CARGO_ENCODED_RUSTFLAGS=(flags + "\x1f" if flags else "") + "-Dwarnings",
+                    CARGO_INCREMENTAL="0",
+                )
+            process = subprocess.Popen(
+                command,
+                cwd=source_directory(command, directory),
+                env=command_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             for line in process.stdout:
                 print(line, end="", flush=True)
                 lines.append(line)
             code = process.wait()
             # A renamed Rust test filter must not silently turn a gate green.
             if code == 0 and command[:2] == ["cargo", "test"]:
-                if not any(re.search(r"test result: ok\. [1-9]\d* passed;", line) for line in lines):
+                if not any(
+                    re.search(r"test result: ok\. [1-9]\d* passed;", line) for line in lines
+                ):
                     code = 1
                     diagnostic = "PREFLIGHT ERROR: no Rust tests passed for this command.\n"
                     lines.append(diagnostic)
@@ -386,7 +537,10 @@ def run_checks(source, scopes, target, env):
         if all(product_failures):
             report_product_failure(env)
         return 1
-    print("\nPREFLIGHT PASSED (shared database-free checks; release packaging is separate).", flush=True)
+    print(
+        "\nPREFLIGHT PASSED (shared database-free checks; release packaging is separate).",
+        flush=True,
+    )
     return 0
 
 
@@ -412,8 +566,19 @@ def run_quick(source, env):
         *source_checks(),
         ["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"],
         # Parse Rust without requiring rustc, dependencies, linking, or formatting changes.
-        *[["rustfmt", "--edition", "2021", "--emit", "stdout", "--config", "skip_children=true", *batch]
-          for batch in rust_batches],
+        *[
+            [
+                "rustfmt",
+                "--edition",
+                "2021",
+                "--emit",
+                "stdout",
+                "--config",
+                "skip_children=true",
+                *batch,
+            ]
+            for batch in rust_batches
+        ],
     ]
     commands = [source_command(command, source) for command in commands]
     # These commands only read the checkout. Run every check concurrently:
@@ -424,12 +589,25 @@ def run_quick(source, env):
         pending = []
         for command in commands:
             print("QUICK CHECK:", shlex.join(command[:8]), flush=True)
-            pending.append((command, pool.submit(
-                subprocess.run, command,
-                cwd=io_path(source, windows=True) if python_tool(command) else cwd, env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL if command[0] in ("cargo", "rustfmt") else subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")))
+            pending.append(
+                (
+                    command,
+                    pool.submit(
+                        subprocess.run,
+                        command,
+                        cwd=io_path(source, windows=True) if python_tool(command) else cwd,
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL
+                        if command[0] in ("cargo", "rustfmt")
+                        else subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                    ),
+                )
+            )
         for command, future in pending:
             try:
                 result = future.result()
@@ -441,7 +619,9 @@ def run_quick(source, env):
                 print(f"QUICK CHECK ERROR: {shlex.join(command[:8])}: {error}", flush=True)
                 code = 1
             if code:
-                print(f"QUICK CHECK FAILED: {shlex.join(command[:8])} exited with {code}.", flush=True)
+                print(
+                    f"QUICK CHECK FAILED: {shlex.join(command[:8])} exited with {code}.", flush=True
+                )
                 failed = failed or code
     if failed:
         return failed
@@ -457,12 +637,17 @@ def bounded_quick(arguments):
         return process.wait(timeout=QUICK_TIMEOUT)
     except subprocess.TimeoutExpired:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         else:
             os.killpg(process.pid, signal.SIGKILL)
         process.wait()
-        print(f"QUICK CHECK FAILED: exceeded {QUICK_TIMEOUT}s; no full build was started.", flush=True)
+        print(
+            f"QUICK CHECK FAILED: exceeded {QUICK_TIMEOUT}s; no full build was started.", flush=True
+        )
         return 124
 
 
@@ -479,7 +664,9 @@ def push_commits(lines):
             continue
         commit = git("rev-parse", "--verify", oid + "^{commit}")
         if remote_ref.startswith("refs/tags/v"):
-            version = tomllib.loads(git("show", commit + ":Cargo.toml"))["workspace"]["package"]["version"]
+            version = tomllib.loads(git("show", commit + ":Cargo.toml"))["workspace"]["package"][
+                "version"
+            ]
             if remote_ref != "refs/tags/v" + version:
                 raise ValueError(f"{remote_ref}: expected refs/tags/v{version} for {commit}")
         if commit not in commits:
@@ -487,15 +674,27 @@ def push_commits(lines):
     return commits
 
 
-def check_commit(commit, scopes, target, env, *, release_build=False, release_action=None,
-                 skip_tests=False):
+def check_commit(
+    commit, scopes, target, env, *, release_build=False, release_action=None, skip_tests=False
+):
     commit = git("rev-parse", "--verify", commit + "^{commit}")
     env = dict(env)
-    if scopes is not None and "native" in scopes and not skip_tests and "CARGO_TARGET_DIR" not in env:
+    if (
+        scopes is not None
+        and "native" in scopes
+        and not skip_tests
+        and "CARGO_TARGET_DIR" not in env
+    ):
         import json
-        metadata = json.loads(subprocess.check_output(
-            ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-            cwd=command_directory(ROOT), env=env, text=True))
+
+        metadata = json.loads(
+            subprocess.check_output(
+                ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+                cwd=command_directory(ROOT),
+                env=env,
+                text=True,
+            )
+        )
         env["CARGO_TARGET_DIR"] = metadata["target_directory"]
     scratch = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
     with tempfile.TemporaryDirectory(prefix="yoloforge-preflight-", dir=scratch) as raw:
@@ -503,8 +702,11 @@ def check_commit(commit, scopes, target, env, *, release_build=False, release_ac
         archive = directory / "source.tar"
         # Python can open extended-length Windows paths that Git's --output rejects.
         with archive.open("wb") as output:
-            subprocess.run(["git", "-C", command_directory(ROOT), "archive", "--format=tar", commit],
-                           stdout=output, check=True)
+            subprocess.run(
+                ["git", "-C", command_directory(ROOT), "archive", "--format=tar", commit],
+                stdout=output,
+                check=True,
+            )
         source = directory / "source"
         source.mkdir()
         with tarfile.open(archive) as file:
@@ -534,12 +736,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quick-worker", action="store_true", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--commit", help="Check an immutable exported commit, ignoring checkout edits")
-    mode.add_argument("--push", action="store_true", help="Read outgoing refs from Git's pre-push hook")
-    mode.add_argument("--integration", action="store_true",
-                      help="Worker for .factory/validate.sh, which enforces the integration deadline")
-    parser.add_argument("--scope", action="append", choices=SCOPES,
-                         help="Explicit CI partition; default: syntax/contracts only (9s total)")
+    mode.add_argument(
+        "--commit", help="Check an immutable exported commit, ignoring checkout edits"
+    )
+    mode.add_argument(
+        "--push", action="store_true", help="Read outgoing refs from Git's pre-push hook"
+    )
+    mode.add_argument(
+        "--integration",
+        action="store_true",
+        help="Worker for .factory/validate.sh, which enforces the integration deadline",
+    )
+    parser.add_argument(
+        "--scope",
+        action="append",
+        choices=SCOPES,
+        help="Explicit CI partition; default: syntax/contracts only (9s total)",
+    )
     parser.add_argument("--target", help="Native Rust target, as used by the CI matrix")
     args = parser.parse_args()
     if args.integration and (args.scope or args.target):
@@ -554,7 +767,9 @@ def main():
         commits = push_commits(sys.stdin)
         if args.quick_worker:
             return max((check_commit(commit, None, None, env) for commit in commits), default=0)
-        return max((check_commit(commit, scopes, args.target, env) for commit in commits), default=0)
+        return max(
+            (check_commit(commit, scopes, args.target, env) for commit in commits), default=0
+        )
     if args.commit:
         return check_commit(args.commit, None if args.quick_worker else scopes, args.target, env)
     if args.quick_worker:

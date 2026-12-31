@@ -1,16 +1,17 @@
 package dev.yoloforge.mobile
 
 import java.io.IOException
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectValueMutationTest {
-    @Test fun recreatedWindowsReuseBusyOperationsAndFactoriesRemainIsolated() = runTest {
+    @Test
+    fun recreatedWindowsReuseBusyOperationsAndFactoriesRemainIsolated() = runTest {
         val registry = ProjectValueMutationsViewModel(SerialOperations(backgroundScope))
         val operation = registry.operation("factory/project\nedit/TOKEN") {}
         operation.send(JSONObject().put("value", "secret")) {}
@@ -24,7 +25,8 @@ class ProjectValueMutationTest {
         assertNotSame(operation, registry.operation("factory/project\nedit/TOKEN") {})
     }
 
-    @Test fun anInterruptedMutationRequiresAnExplicitListReloadBeforeAnotherOperation() = runTest {
+    @Test
+    fun anInterruptedMutationRequiresAnExplicitListReloadBeforeAnotherOperation() = runTest {
         val registry = ProjectValueMutationsViewModel(SerialOperations(backgroundScope))
         val operation = registry.operation("factory/project\nedit/TOKEN") {}
         operation.send(JSONObject().put("value", "secret")) { throw IOException() }
@@ -34,11 +36,15 @@ class ProjectValueMutationTest {
         assertNotSame(operation, registry.operation("factory/project\nedit/TOKEN") {})
     }
 
-    @Test fun duplicateClicksCannotMutateAnAlreadyAcceptedBodyOrResendItsSecret() = runTest {
+    @Test
+    fun duplicateClicksCannotMutateAnAlreadyAcceptedBodyOrResendItsSecret() = runTest {
         val operation = ProjectValueMutation(SerialOperations(backgroundScope))
         val body = JSONObject().put("value", "ephemeral")
         var calls = 0
-        operation.send(body) { assertEquals("ephemeral", body.getString("value")); calls++ }
+        operation.send(body) {
+            assertEquals("ephemeral", body.getString("value"))
+            calls++
+        }
         operation.send(body) { fail("duplicate") }
         assertTrue(operation.state.value.busy)
         assertEquals("ephemeral", body.getString("value"))
@@ -51,11 +57,15 @@ class ProjectValueMutationTest {
         assertEquals(1, calls)
     }
 
-    @Test fun transportFailureErasesTheBodyAndBlocksAnyAutomaticOrManualResubmission() = runTest {
+    @Test
+    fun transportFailureErasesTheBodyAndBlocksAnyAutomaticOrManualResubmission() = runTest {
         val operation = ProjectValueMutation(SerialOperations(backgroundScope))
         val body = JSONObject().put("value", "secret")
         var calls = 0
-        operation.send(body) { calls++; throw IOException("network disconnected") }
+        operation.send(body) {
+            calls++
+            throw IOException("network disconnected")
+        }
         runCurrent()
         assertTrue(operation.state.value.interrupted)
         assertFalse(operation.state.value.busy)
@@ -67,11 +77,15 @@ class ProjectValueMutationTest {
         assertFalse(other.has("value"))
     }
 
-    @Test fun explicitHttpRejectionAllowsACorrectedRequestButNeverRetriesByItself() = runTest {
+    @Test
+    fun explicitHttpRejectionAllowsACorrectedRequestButNeverRetriesByItself() = runTest {
         val operation = ProjectValueMutation(SerialOperations(backgroundScope))
         var calls = 0
         val body = JSONObject().put("value", "invalid")
-        operation.send(body) { calls++; throw Api.HttpFailure(409, "Revision geändert") }
+        operation.send(body) {
+            calls++
+            throw Api.HttpFailure(409, "Revision geändert")
+        }
         runCurrent()
         assertEquals("Revision geändert", operation.state.value.error)
         assertFalse(body.has("value"))
@@ -84,13 +98,15 @@ class ProjectValueMutationTest {
         assertTrue(operation.state.value.succeeded)
     }
 
-    @Test fun successIsPublishedOnlyAfterSecretErasureAndRequestsAreNotWrittenToStorage() = runTest {
+    @Test
+    fun successIsPublishedOnlyAfterSecretErasureAndRequestsAreNotWrittenToStorage() = runTest {
         val body = JSONObject().put("value", "secret").put("key", "TOKEN")
         var notified = false
-        val operation = ProjectValueMutation(SerialOperations(backgroundScope)) {
-            assertFalse(body.has("value"))
-            notified = true
-        }
+        val operation =
+            ProjectValueMutation(SerialOperations(backgroundScope)) {
+                assertFalse(body.has("value"))
+                notified = true
+            }
         operation.send(body) {}
         runCurrent()
         assertTrue(notified)

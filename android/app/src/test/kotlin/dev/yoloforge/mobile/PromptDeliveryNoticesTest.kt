@@ -6,10 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PromptDeliveryNoticesTest {
-    private fun snapshot(operation: String, error: String) = JSONObject().put(
-        "prompt_deliveries",
-        JSONArray().put(JSONObject().put("prompt_request_id", "request").put("operation_id", operation).put("error", error)),
-    )
+    private fun snapshot(operation: String, error: String) =
+        JSONObject()
+            .put(
+                "prompt_deliveries",
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("prompt_request_id", "request")
+                            .put("operation_id", operation)
+                            .put("error", error)
+                    ),
+            )
 
     @Test
     fun disconnectAndEmptySnapshotDoNotThrowOrReportFalseDeliveryErrors() {
@@ -23,7 +31,13 @@ class PromptDeliveryNoticesTest {
         val old = snapshot("one", "failed")
         assertEquals(listOf("failed"), PromptDeliveryNotices.changed(null, old))
         assertTrue(PromptDeliveryNotices.changed(old, snapshot("one", "failed")).isEmpty())
-        assertEquals(listOf("failed"), PromptDeliveryNotices.changed(old, snapshot("two", "failed")))
-        assertEquals(listOf("new failure"), PromptDeliveryNotices.changed(old, snapshot("one", "new failure")))
+        assertEquals(
+            listOf("failed"),
+            PromptDeliveryNotices.changed(old, snapshot("two", "failed")),
+        )
+        assertEquals(
+            listOf("new failure"),
+            PromptDeliveryNotices.changed(old, snapshot("one", "new failure")),
+        )
     }
 }

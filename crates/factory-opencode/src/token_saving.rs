@@ -18,9 +18,13 @@ pub fn configure_runner(config: &mut Value, directory: &Path, rtk: &Path) -> Res
 }
 
 fn install(config: &mut Value, directory: &Path, options: Value) -> Result<()> {
-    let plugins = config.as_object_mut().context("OpenCode configuration must be an object")?
-        .entry("plugins").or_insert_with(|| serde_json::json!([]))
-        .as_array_mut().context("OpenCode plugins must be an array")?;
+    let plugins = config
+        .as_object_mut()
+        .context("OpenCode configuration must be an object")?
+        .entry("plugins")
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()
+        .context("OpenCode plugins must be an array")?;
     let plugin = directory.join("yoloforge-token-saving");
     factory_platform::private_dir(&plugin)?;
     let plugin = plugin.canonicalize()?;
@@ -44,7 +48,9 @@ fn install(config: &mut Value, directory: &Path, options: Value) -> Result<()> {
     factory_platform::sync_dir(&plugin)?;
     // Options also reach an adopted server whose environment predates RTK.
     let entry = serde_json::json!({"package":plugin,"options":options});
-    if !plugins.contains(&entry) { plugins.push(entry); }
+    if !plugins.contains(&entry) {
+        plugins.push(entry);
+    }
     Ok(())
 }
 

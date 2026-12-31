@@ -81,7 +81,10 @@ async fn handle(stream: &mut TcpStream, state: &str) -> Option<Callback> {
         .flatten()
         .and_then(|line| parse(line, state));
     let (status, message) = if callback.is_some() {
-        ("200 OK", crate::tr!("Rückmeldung empfangen. Weiter in YoloForge."))
+        (
+            "200 OK",
+            crate::tr!("Rückmeldung empfangen. Weiter in YoloForge."),
+        )
     } else {
         ("400 Bad Request", crate::tr!("Keine passende Anmeldung."))
     };

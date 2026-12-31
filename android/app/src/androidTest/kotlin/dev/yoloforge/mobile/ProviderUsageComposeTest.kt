@@ -13,14 +13,28 @@ import org.junit.Test
 class ProviderUsageComposeTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun snapshotChangesDoNotOpenDetailsUntilAnExplicitClick() {
-        var state by mutableStateOf(ProviderUsageRow("Zugang", "Provider", "25 %", "30m", 25.0, 0.5,
-            InfoTooltip("Zugang", "Provider")))
+    @Test
+    fun snapshotChangesDoNotOpenDetailsUntilAnExplicitClick() {
+        var state by
+            mutableStateOf(
+                ProviderUsageRow(
+                    "Zugang",
+                    "Provider",
+                    "25 %",
+                    "30m",
+                    25.0,
+                    0.5,
+                    InfoTooltip("Zugang", "Provider"),
+                )
+            )
         var opened = 0
         compose.setContent { YoloTheme { ProviderUsageScreen(state) { opened++ } } }
         compose.onNodeWithText("25 %", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("30m", useUnmergedTree = true).assertExists()
-        compose.runOnIdle { state = state.copy(percent = "—", countdown = null, remaining = null, timeRemaining = null) }
+        compose.runOnIdle {
+            state =
+                state.copy(percent = "—", countdown = null, remaining = null, timeRemaining = null)
+        }
         compose.onNodeWithText("—", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("30m", useUnmergedTree = true).assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, opened) }

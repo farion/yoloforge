@@ -6,28 +6,54 @@ fn agent_card_pill_sits_below_the_title_and_icon_only_pulses_for_work() {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
-    let mut view = View { data: Some(ProjectAgents {
-        implementer: vec![Assignment { id: TicketId::new(), title: "Intent".into(), key: String::new(), working: true }],
+    let mut view = View {
+        data: Some(ProjectAgents {
+            implementer: vec![Assignment {
+                id: TicketId::new(),
+                title: "Intent".into(),
+                key: String::new(),
+                working: true,
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
-    }), ..Default::default() };
+    };
     let render = |view: &View, width, time, expect_elision| {
         let mut card = egui::Rect::NOTHING;
-        let frame = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                card = show_card(ui, width, ROLES[1], view, true).rect;
-            });
-        });
-        let text = |name| frame.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == name => Some(text),
-            _ => None,
-        }).unwrap();
+        let frame = ctx.run(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    card = show_card(ui, width, ROLES[1], view, true).rect;
+                });
+            },
+        );
+        let text = |name| {
+            frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == name => Some(text),
+                    _ => None,
+                })
+                .unwrap()
+        };
         let icon = text(icons::PENCIL_SIMPLE);
         let title = text("Implementer");
         let keyboard = text(icons::KEYBOARD);
-        let pill = frame.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == crate::design::pill_fill(BLUE) => Some(rect.rect),
-            _ => None,
-        }).unwrap();
+        let pill = frame
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == crate::design::pill_fill(BLUE) => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .unwrap();
         let icon_center = icon.pos + icon.galley.mesh_bounds.center().to_vec2();
         let inset = f32::from(design::FLOW_CARD_INSET);
         assert!((pill.left() - (card.left() + inset)).abs() < 1.0);

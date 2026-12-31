@@ -2,24 +2,37 @@ use super::*;
 
 pub(super) fn factory_artwork(local: bool) -> egui::Image<'static> {
     let (uri, bytes, label) = if local {
-        ("bytes://onboarding-local.png",
+        (
+            "bytes://onboarding-local.png",
             include_bytes!("../../../../assets/onboarding/local-factory.png").as_slice(),
-            crate::tr!("Lokale Factory"))
+            crate::tr!("Lokale Factory"),
+        )
     } else {
-        ("bytes://onboarding-connect.png",
+        (
+            "bytes://onboarding-connect.png",
             include_bytes!("../../../../assets/onboarding/connect-factory.png").as_slice(),
-            crate::tr!("Mit laufender Factory verbinden"))
+            crate::tr!("Mit laufender Factory verbinden"),
+        )
     };
-    egui::Image::from_bytes(uri, bytes).show_loading_spinner(false).alt_text(label)
+    egui::Image::from_bytes(uri, bytes)
+        .show_loading_spinner(false)
+        .alt_text(label)
 }
 
 pub(super) fn factory_dialog_header(ui: &mut egui::Ui, title: &str, local: bool) -> bool {
     ui.horizontal_top(|ui| {
         let artwork_width = (ui.available_width() * 0.22).clamp(72.0, 128.0);
-        let image = ui.add(factory_artwork(local)
-            .fit_to_exact_size(egui::vec2(artwork_width, artwork_width * 0.56)));
+        let image = ui.add(
+            factory_artwork(local)
+                .fit_to_exact_size(egui::vec2(artwork_width, artwork_width * 0.56)),
+        );
         #[cfg(test)]
-        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-factory-dialog-artwork"), (local, image.rect)));
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                egui::Id::new("test-factory-dialog-artwork"),
+                (local, image.rect),
+            )
+        });
         let _ = image;
         ui.add_space(12.0);
         ui.vertical(|ui| {
@@ -30,8 +43,10 @@ pub(super) fn factory_dialog_header(ui: &mut egui::Ui, title: &str, local: bool)
             } else {
                 design::dialog_header(ui, title).clicked()
             }
-        }).inner
-    }).inner
+        })
+        .inner
+    })
+    .inner
 }
 
 pub(super) fn onboarding_tile(ui: &mut egui::Ui, local: bool, max_height: f32) -> egui::Response {
@@ -48,67 +63,134 @@ pub(super) fn onboarding_tile(ui: &mut egui::Ui, local: bool, max_height: f32) -
     };
     let width = ui.available_width();
     let text_width = (width - 32.0).max(1.0);
-    let heading = ui.painter().layout(title.into(), egui::FontId::proportional(18.0),
-        ui.visuals().text_color(), text_width);
-    let detail = ui.painter().layout(description.into(), egui::FontId::proportional(14.0),
-        MUTED, text_width);
+    let heading = ui.painter().layout(
+        title.into(),
+        egui::FontId::proportional(18.0),
+        ui.visuals().text_color(),
+        text_width,
+    );
+    let detail = ui.painter().layout(
+        description.into(),
+        egui::FontId::proportional(14.0),
+        MUTED,
+        text_width,
+    );
     let image_height = (width * 0.56).min((max_height - 135.0).max(0.0));
     // Both choices have the same size, including on narrow windows with wrapped titles.
     let height = image_height + 24.0 + 2.0 * 22.0 + 3.0 * 17.0 + 16.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
-    ui.painter().rect_filled(rect, 12.0, if response.hovered() || response.has_focus() {
-        design::HOVER_FILL
-    } else { ui.visuals().extreme_bg_color });
-    factory_artwork(local)
-        .paint_at(ui, egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 12.0),
-            egui::vec2(width - 24.0, image_height)));
+    ui.painter().rect_filled(
+        rect,
+        12.0,
+        if response.hovered() || response.has_focus() {
+            design::HOVER_FILL
+        } else {
+            ui.visuals().extreme_bg_color
+        },
+    );
+    factory_artwork(local).paint_at(
+        ui,
+        egui::Rect::from_min_size(
+            rect.min + egui::vec2(12.0, 12.0),
+            egui::vec2(width - 24.0, image_height),
+        ),
+    );
     let text_origin = rect.min + egui::vec2(16.0, image_height + 24.0);
-    ui.painter().galley(text_origin, heading, ui.visuals().text_color());
-    ui.painter().galley(text_origin + egui::vec2(0.0, 52.0), detail, MUTED);
+    ui.painter()
+        .galley(text_origin, heading, ui.visuals().text_color());
+    ui.painter()
+        .galley(text_origin + egui::vec2(0.0, 52.0), detail, MUTED);
     #[cfg(test)]
-    ui.ctx().data_mut(|data| data.insert_temp(
-        egui::Id::new(if local { "test-onboarding-local" } else { "test-onboarding-connect" }), rect));
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new(if local {
+                "test-onboarding-local"
+            } else {
+                "test-onboarding-connect"
+            }),
+            rect,
+        )
+    });
     response
 }
 
 impl RunnerEditor {
     pub(crate) fn open(app: &mut App, id: RunnerId, name: String, metadata: String) {
-        app.dialog = Some(Dialog::RunnerDetails(Box::new(Self::new(app, id, name, metadata))));
+        app.dialog = Some(Dialog::RunnerDetails(Box::new(Self::new(
+            app, id, name, metadata,
+        ))));
     }
 
     pub(super) fn new(app: &mut App, id: RunnerId, name: String, metadata: String) -> Self {
         let draft = egui::Id::new(("runner-name-draft", &app.server, id));
-        let edited = app.backend.context().data(|data| data.get_temp::<String>(draft));
-        let registered = app.snapshot.as_ref().is_some_and(|s| s.runners.iter().any(|r| r.id == id))
+        let edited = app
+            .backend
+            .context()
+            .data(|data| data.get_temp::<String>(draft));
+        let registered = app
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.runners.iter().any(|r| r.id == id))
             || crate::project_sync_view::has_runner(app, id);
-        let lookup = (app.online && registered && !crate::infrastructure::runner_management_incompatible(app))
-            .then(|| Self::request(app, id, "GET", Value::Null));
-        Self { id, name: edited.unwrap_or_else(|| name.clone()), original: name, metadata,
-            workspace: None, issues: Vec::new(), draft, lookup, saving: None, registered, confirm_remove: false }
+        let lookup = (app.online
+            && registered
+            && !crate::infrastructure::runner_management_incompatible(app))
+        .then(|| Self::request(app, id, "GET", Value::Null));
+        Self {
+            id,
+            name: edited.unwrap_or_else(|| name.clone()),
+            original: name,
+            metadata,
+            workspace: None,
+            issues: Vec::new(),
+            draft,
+            lookup,
+            saving: None,
+            registered,
+            confirm_remove: false,
+        }
     }
 
     pub(super) fn request(app: &mut App, id: RunnerId, method: &str, body: Value) -> u64 {
         let request = app.next_request;
         app.next_request += 1;
-        app.backend.request(request, method.into(), format!("/v1/desktop/runners/{id}"), body);
+        app.backend.request(
+            request,
+            method.into(),
+            format!("/v1/desktop/runners/{id}"),
+            body,
+        );
         request
     }
 
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, modal: egui::Id) -> bool {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut App,
+        height: f32,
+        modal: egui::Id,
+    ) -> bool {
         if let Some(result) = self.lookup.and_then(|id| app.responses.remove(&id)) {
             self.lookup = None;
             match result.map(|value| serde_json::from_value::<RunnerDetails>(value)) {
                 Ok(Ok(details)) => {
-                    if self.name == self.original { self.name.clone_from(&details.name); }
+                    if self.name == self.original {
+                        self.name.clone_from(&details.name);
+                    }
                     self.original = details.name;
                     self.workspace = details.workspace_path;
                     self.issues = details.issues;
                 }
                 failure => {
-                    app.action_errors.push((crate::overview::now_ms(), format!("Runner details: {failure:?}")));
-                    app.notice_error(crate::tr!("Runner-Pfad konnte nicht geladen werden. Details stehen im Log."));
+                    app.action_errors.push((
+                        crate::overview::now_ms(),
+                        format!("Runner details: {failure:?}"),
+                    ));
+                    app.notice_error(crate::tr!(
+                        "Runner-Pfad konnte nicht geladen werden. Details stehen im Log."
+                    ));
                 }
             }
         }
@@ -122,21 +204,36 @@ impl RunnerEditor {
                     app.notice_success(crate::tr!("Runner umbenannt."));
                 }
                 Err(failure) => {
-                    app.action_errors.push((crate::overview::now_ms(), failure.message.clone()));
+                    app.action_errors
+                        .push((crate::overview::now_ms(), failure.message.clone()));
                     app.notice_error(if failure.message.contains("Runner name already in use") {
                         crate::tr!("Dieser Runner-Name ist bereits vergeben.")
-                    } else { crate::tr!("Runner-Name konnte nicht gespeichert werden. Details stehen im Log.") });
+                    } else {
+                        crate::tr!(
+                            "Runner-Name konnte nicht gespeichert werden. Details stehen im Log."
+                        )
+                    });
                 }
             }
         }
-        let admin = app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin);
-        let owned = app.local_runners.iter().find(|r| r.id == self.id && r.visible(&app.server));
+        let admin = app
+            .access
+            .as_ref()
+            .is_some_and(|access| access.role == DeviceRole::Admin);
+        let owned = app
+            .local_runners
+            .iter()
+            .find(|r| r.id == self.id && r.visible(&app.server));
         let local_path = owned.and_then(|r| r.root().ok());
         let locally_managed = owned.is_some();
         let unavailable = design::offline(app.online)
-            .or(design::incompatible(crate::infrastructure::runner_management_incompatible(app)))
+            .or(design::incompatible(
+                crate::infrastructure::runner_management_incompatible(app),
+            ))
             .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
-            .or(design::pending(app.local_runners_busy || self.saving.is_some()));
+            .or(design::pending(
+                app.local_runners_busy || self.saving.is_some(),
+            ));
         let body = egui::ScrollArea::vertical().id_salt((modal, self.confirm_remove))
             .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
             .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
@@ -216,40 +313,77 @@ impl RunnerEditor {
                 }
             });
         #[cfg(test)]
-        ui.ctx().data_mut(|data| data.insert_temp(modal.with("test-runner-body"), body.inner_rect));
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(modal.with("test-runner-body"), body.inner_rect));
         let _ = body;
         ui.separator();
         let mut close = false;
-        design::settings_footer(ui, ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT, |ui| {
-            if self.confirm_remove {
-                if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")), unavailable).clicked() {
-                    app.manage_local_runners(crate::local_runners::Action::RemoveRemote(self.id));
-                    close = true;
+        design::settings_footer(
+            ui,
+            ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT,
+            |ui| {
+                if self.confirm_remove {
+                    if design::button(
+                        ui,
+                        egui::Button::new(crate::tr!("Runner entfernen")),
+                        unavailable,
+                    )
+                    .clicked()
+                    {
+                        app.manage_local_runners(crate::local_runners::Action::RemoveRemote(
+                            self.id,
+                        ));
+                        close = true;
+                    }
+                    if ui.button(crate::tr!("Abbrechen")).clicked() {
+                        self.confirm_remove = false;
+                    }
+                    return;
                 }
-                if ui.button(crate::tr!("Abbrechen")).clicked() { self.confirm_remove = false; }
-                return;
-            }
-            let name = self.name.trim();
-            let blocked = unavailable.or(design::pending(self.lookup.is_some()))
-                .or((!self.registered).then_some(crate::tr!("Der Runner ist noch nicht verbunden.")))
-                .or((name.is_empty() || name.len() > 80 || name.chars().any(char::is_control))
-                    .then_some(crate::tr!("Bitte einen gültigen Runner-Namen eingeben (max. 80 Byte).")))
-                .or((name == self.original).then_some(crate::tr!("Der Name wurde nicht geändert.")));
-            let save = design::button(ui, egui::Button::new(crate::tr!("Speichern")), blocked);
-            #[cfg(test)]
-            ui.ctx().data_mut(|data| data.insert_temp(modal.with("test-runner-save"), save.rect));
-            if save.clicked() {
-                self.saving = Some(Self::request(app, self.id, "PUT", json!(RunnerName { name: name.into() })));
-            }
-            if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")), unavailable).clicked() {
-                if locally_managed {
-                    app.dialog = Some(Dialog::RemoveLocalRunner { id: self.id, name: self.original.clone() });
-                    close = true;
-                } else {
-                    self.confirm_remove = true;
+                let name = self.name.trim();
+                let blocked = unavailable
+                    .or(design::pending(self.lookup.is_some()))
+                    .or((!self.registered)
+                        .then_some(crate::tr!("Der Runner ist noch nicht verbunden.")))
+                    .or(
+                        (name.is_empty() || name.len() > 80 || name.chars().any(char::is_control))
+                            .then_some(crate::tr!(
+                                "Bitte einen gültigen Runner-Namen eingeben (max. 80 Byte)."
+                            )),
+                    )
+                    .or((name == self.original)
+                        .then_some(crate::tr!("Der Name wurde nicht geändert.")));
+                let save = design::button(ui, egui::Button::new(crate::tr!("Speichern")), blocked);
+                #[cfg(test)]
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(modal.with("test-runner-save"), save.rect));
+                if save.clicked() {
+                    self.saving = Some(Self::request(
+                        app,
+                        self.id,
+                        "PUT",
+                        json!(RunnerName { name: name.into() }),
+                    ));
                 }
-            }
-        });
+                if design::button(
+                    ui,
+                    egui::Button::new(crate::tr!("Runner entfernen")),
+                    unavailable,
+                )
+                .clicked()
+                {
+                    if locally_managed {
+                        app.dialog = Some(Dialog::RemoveLocalRunner {
+                            id: self.id,
+                            name: self.original.clone(),
+                        });
+                        close = true;
+                    } else {
+                        self.confirm_remove = true;
+                    }
+                }
+            },
+        );
         close
     }
 }
@@ -271,17 +405,19 @@ pub(super) fn show_about(ctx: &egui::Context) -> bool {
 
             let padding = design::DIALOG_PADDING as f32;
             let content = rect.shrink(padding);
-            let header_band = egui::Rect::from_min_max(
-                rect.min, egui::pos2(rect.right(), content.top() + 36.0),
-            );
+            let header_band =
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), content.top() + 36.0));
             let shade = egui::Color32::from_black_alpha(185);
             ui.painter().rect_filled(header_band, 0, shade);
-            let mut header = ui.new_child(egui::UiBuilder::new().id_salt("header").max_rect(content));
+            let mut header =
+                ui.new_child(egui::UiBuilder::new().id_salt("header").max_rect(content));
             header.visuals_mut().override_text_color = Some(egui::Color32::WHITE);
             let close = design::dialog_header(&mut header, crate::tr!("About")).clicked();
 
             let mut footer = ui.new_child(
-                egui::UiBuilder::new().id_salt("info").max_rect(content)
+                egui::UiBuilder::new()
+                    .id_salt("info")
+                    .max_rect(content)
                     .layout(egui::Layout::bottom_up(egui::Align::Max)),
             );
             footer.visuals_mut().override_text_color = Some(egui::Color32::WHITE);
@@ -291,12 +427,19 @@ pub(super) fn show_about(ctx: &egui::Context) -> bool {
             let license = footer.label(crate::tr!("License GPL v3.0"));
             let version = footer.label(concat!("v", env!("CARGO_PKG_VERSION")));
             let name = footer.heading("YoloForge");
-            let info = link.rect.union(license.rect).union(version.rect).union(name.rect);
-            footer.painter().set(backing, egui::Shape::rect_filled(info.expand(12.0), 6, shade));
+            let info = link
+                .rect
+                .union(license.rect)
+                .union(version.rect)
+                .union(name.rect);
+            footer.painter().set(
+                backing,
+                egui::Shape::rect_filled(info.expand(12.0), 6, shade),
+            );
             #[cfg(test)]
-            ui.ctx().data_mut(|data| data.insert_temp(
-                egui::Id::new("test-about-layout"), (rect, info, link.rect),
-            ));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::new("test-about-layout"), (rect, info, link.rect))
+            });
             close
         });
     response.inner || response.should_close()

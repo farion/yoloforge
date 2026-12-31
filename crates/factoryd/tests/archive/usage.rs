@@ -12,7 +12,8 @@ pub(super) fn usage_deduplicates_continuation_snapshots_and_preserves_unknown_co
         "model":{"providerID":"openai","id":"test"},"time":{"created":20,"completed":21},
         "tokens":{"input":input,"output":5,"reasoning":2,"cache":{"read":3,"write":0}},"cost":cost})
     };
-    let prompt = |id, created| json!({"id":agent_message_id(id),"type":"user","time":{"created":created}});
+    let prompt =
+        |id, created| json!({"id":agent_message_id(id),"type":"user","time":{"created":created}});
     let batch = |revision, messages, final_scan_complete| ReportArchive {
         ownership_epoch: 1,
         batch: ArchiveBatch {
@@ -186,10 +187,24 @@ pub(super) fn usage_deduplicates_continuation_snapshots_and_preserves_unknown_co
     let mut manual = message(5, 0.1);
     manual["id"] = json!("msg_manual_response");
     manual["time"] = json!({"created":60});
-    store.report_archive(next.runner_id, next.id, batch(2, vec![
-        prompt(first.id, 10), message(12, 0.2), prompt(next.id, 30), followup,
-        json!({"id":"msg_manual_prompt","type":"user","time":{"created":50}}), manual,
-    ], false)).unwrap();
+    store
+        .report_archive(
+            next.runner_id,
+            next.id,
+            batch(
+                2,
+                vec![
+                    prompt(first.id, 10),
+                    message(12, 0.2),
+                    prompt(next.id, 30),
+                    followup,
+                    json!({"id":"msg_manual_prompt","type":"user","time":{"created":50}}),
+                    manual,
+                ],
+                false,
+            ),
+        )
+        .unwrap();
     let totals = store.desktop_snapshot().unwrap().token_totals;
     assert_eq!(totals.by_session, [(first.id, 57)].into());
     assert_eq!(totals.by_execution, [(first.id, 17), (next.id, 30)].into());

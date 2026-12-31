@@ -2,15 +2,15 @@ use super::*;
 
 #[test]
 fn terminal_workspace_cleanup_removes_all_owned_inputs_and_recovers_empty_container() {
-    let directory=tempfile::tempdir().unwrap();
-    let workspace=directory.path().canonicalize().unwrap();
-    let root=workspace.join(ROOT);
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().canonicalize().unwrap();
+    let root = workspace.join(ROOT);
     fs::create_dir(&root).unwrap();
-    fs::write(root.join(".owner"),MARKER).unwrap();
+    fs::write(root.join(".owner"), MARKER).unwrap();
     for _ in 0..2 {
-        let owner=root.join(CommandId::new().to_string());
+        let owner = root.join(CommandId::new().to_string());
         fs::create_dir(&owner).unwrap();
-        fs::write(owner.join("attachment"),"original").unwrap();
+        fs::write(owner.join("attachment"), "original").unwrap();
     }
     cleanup_terminal_workspace(&workspace).unwrap();
     assert!(!root.exists());
@@ -29,7 +29,9 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     fs::create_dir(&checkout).unwrap();
     fs::write(checkout.join(".git"), "No Git access allowed").unwrap();
     let runner = RunnerId::new();
-    let journal = crate::journal::Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
+    let journal =
+        crate::journal::Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner)
+            .unwrap();
     let file = PromptFile::from_bytes("notes.txt".into(), b"original attachment").unwrap();
     let mut record = journal.receive(serde_json::from_value(json!({
         "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
@@ -41,17 +43,27 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     let files = &record.command.agent_spec.as_ref().unwrap().files;
     let prompt = prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap();
     let canonical = checkout.canonicalize().unwrap();
-    record.agent = Some(serde_json::from_value(json!({
-        "workspace":{"path":crate::workspace::git_path(&canonical).unwrap(),
-            "branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
-        "endpoint":"http://127.0.0.1:1","session_attempted":true,"prompt_attempted":true
-    })).unwrap());
+    record.agent = Some(
+        serde_json::from_value(json!({
+            "workspace":{"path":crate::workspace::git_path(&canonical).unwrap(),
+                "branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
+            "endpoint":"http://127.0.0.1:1","session_attempted":true,"prompt_attempted":true
+        }))
+        .unwrap(),
+    );
     journal.save(&record).unwrap();
     cleanup(&canonical, record.command.id).unwrap();
     restore_for_command(&journal, &canonical, &record.command).unwrap();
     let files = &record.command.agent_spec.as_ref().unwrap().files;
-    assert_eq!(prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap(), prompt);
-    let attachment = canonical.join(ROOT).join(record.command.id.to_string()).join(files_digest(files)).join("00.txt");
+    assert_eq!(
+        prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap(),
+        prompt
+    );
+    let attachment = canonical
+        .join(ROOT)
+        .join(record.command.id.to_string())
+        .join(files_digest(files))
+        .join("00.txt");
     assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
     fs::remove_file(&attachment).unwrap();
     restore_for_command(&journal, &canonical, &record.command).unwrap();
@@ -72,7 +84,10 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     cleanup(&canonical, record.command.id).unwrap();
     assert!(root.join(short).exists());
     assert!(!attachment.exists());
-    assert_eq!(fs::read_to_string(checkout.join(".git")).unwrap(), "No Git access allowed");
+    assert_eq!(
+        fs::read_to_string(checkout.join(".git")).unwrap(),
+        "No Git access allowed"
+    );
 }
 
 fn workspace() -> tempfile::TempDir {
@@ -114,8 +129,11 @@ fn new_chat_skips_checkout_history_and_continuation_restores_only_its_session_fi
             "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello",
                 "profile":ExecutionProfile::default(),"files":if has_files {files.clone()} else {vec![]}}
         })).unwrap();
-        command.agent_spec.as_mut().unwrap().continuation = continuation.map(|root_command_id|
-            SessionContinuation {root_command_id,previous_command_id:root_command_id});
+        command.agent_spec.as_mut().unwrap().continuation =
+            continuation.map(|root_command_id| SessionContinuation {
+                root_command_id,
+                previous_command_id: root_command_id,
+            });
         let mut record = journal.receive(command).unwrap();
         record.agent = Some(serde_json::from_value(json!({
             "workspace":{"path":workspace,"branch":"chat-checkout","base_commit":""},
@@ -138,8 +156,23 @@ fn new_chat_skips_checkout_history_and_continuation_restores_only_its_session_fi
     restore_for_command(&journal, &workspace, &records[3].command).unwrap();
     for (index, record) in records.iter().enumerate() {
         let restored = matches!(index, 2 | 3);
-        assert_eq!(workspace.join(ROOT).join(record.command.id.to_string()).exists(), restored);
-        assert_eq!(journal.record(record.command.id).unwrap().unwrap().agent.unwrap().inputs_cleaned, !restored);
+        assert_eq!(
+            workspace
+                .join(ROOT)
+                .join(record.command.id.to_string())
+                .exists(),
+            restored
+        );
+        assert_eq!(
+            journal
+                .record(record.command.id)
+                .unwrap()
+                .unwrap()
+                .agent
+                .unwrap()
+                .inputs_cleaned,
+            !restored
+        );
     }
 }
 
@@ -147,19 +180,33 @@ fn new_chat_skips_checkout_history_and_continuation_restores_only_its_session_fi
 fn exact_bytes_stable_paths_duplicate_names_and_no_git_changes() {
     let dir = workspace();
     let command = CommandId::new();
-    let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap(),
-        PromptFile::from_bytes("clip.mkv".into(), b"other").unwrap()];
+    let files = vec![
+        PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap(),
+        PromptFile::from_bytes("clip.mkv".into(), b"other").unwrap(),
+    ];
     let prompt = prepare(dir.path(), command, "Inspect", &files).unwrap();
-    assert_eq!(prompt, prepare(dir.path(), command, "Inspect", &files).unwrap());
+    assert_eq!(
+        prompt,
+        prepare(dir.path(), command, "Inspect", &files).unwrap()
+    );
     assert!(prompt.contains("00.mkv") && prompt.contains("01.mkv"));
-    assert!(crate::workspace::git(dir.path(), &["status", "--porcelain"]).unwrap().is_empty());
+    assert!(
+        crate::workspace::git(dir.path(), &["status", "--porcelain"])
+            .unwrap()
+            .is_empty()
+    );
     crate::workspace::git(dir.path(), &["add", "--all"]).unwrap();
-    assert!(crate::workspace::git(dir.path(), &["ls-files"]).unwrap().is_empty());
+    assert!(crate::workspace::git(dir.path(), &["ls-files"])
+        .unwrap()
+        .is_empty());
     let other = CommandId::new();
     prepare(dir.path(), other, "", &files).unwrap();
     cleanup(dir.path(), command).unwrap();
     assert!(dir.path().join(ROOT).join(other.to_string()).exists());
-    assert_eq!(prompt, prepare(dir.path(), command, "Inspect", &files).unwrap());
+    assert_eq!(
+        prompt,
+        prepare(dir.path(), command, "Inspect", &files).unwrap()
+    );
 }
 
 #[test]
@@ -168,7 +215,12 @@ fn modified_copy_blocks_delivery_instead_of_overwriting() {
     let command = CommandId::new();
     let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
     prepare(dir.path(), command, "", &files).unwrap();
-    let path = dir.path().join(ROOT).join(command.to_string()).join(files_digest(&files)).join("00.mkv");
+    let path = dir
+        .path()
+        .join(ROOT)
+        .join(command.to_string())
+        .join(files_digest(&files))
+        .join("00.mkv");
     fs::write(&path, "changed").unwrap();
     assert!(prepare(dir.path(), command, "", &files).is_err());
     assert_eq!(fs::read(path).unwrap(), b"changed");
@@ -185,40 +237,66 @@ fn queued_originals_survive_restart_cleanup_and_reopening() {
     let command: RunnerCommand = serde_json::from_value(serde_json::json!({
         "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": runner,
         "ownership_epoch": 1, "kind": "run_agent", "state": "pending", "created_unix_ms": 1
-    })).unwrap();
+    }))
+    .unwrap();
     let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"queued video").unwrap()];
     let journal = Journal::open(&path, "http://localhost", runner).unwrap();
     let mut record = journal.receive(command.clone()).unwrap();
-    record.agent = Some(serde_json::from_value(serde_json::json!({
-        "workspace": {"path":dir.path(), "branch":"factory/test", "base_commit":"a".repeat(40)},
-        "endpoint":"http://localhost", "session_attempted":true, "prompt_attempted":true,
-        "input_prompt":"Original prompt", "input_batches":{files_digest(&files):files}
-    })).unwrap());
+    record.agent = Some(
+        serde_json::from_value(serde_json::json!({
+            "workspace": {"path":dir.path(), "branch":"factory/test", "base_commit":"a".repeat(40)},
+            "endpoint":"http://localhost", "session_attempted":true, "prompt_attempted":true,
+            "input_prompt":"Original prompt", "input_batches":{files_digest(&files):files}
+        }))
+        .unwrap(),
+    );
     record.result = Some(OpenCodeStatus::NotConfigured.into());
     record.reported = true;
     record.archive.finished = true;
     journal.save(&record).unwrap();
     restore(&journal, dir.path()).unwrap();
-    let copy = dir.path().join(ROOT).join(command.id.to_string()).join(files_digest(&files)).join("00.mkv");
+    let copy = dir
+        .path()
+        .join(ROOT)
+        .join(command.id.to_string())
+        .join(files_digest(&files))
+        .join("00.mkv");
     assert_eq!(fs::read(&copy).unwrap(), b"queued video");
     assert!(journal.input_cleanup_candidate(0).unwrap().is_some());
-    assert_eq!(journal.input_cleanup_deadline().unwrap(),Some(0));
-    record.agent.as_mut().unwrap().input_cleanup_after_ms=1_798_150_000_123;
+    assert_eq!(journal.input_cleanup_deadline().unwrap(), Some(0));
+    record.agent.as_mut().unwrap().input_cleanup_after_ms = 1_798_150_000_123;
     journal.save(&record).unwrap();
-    assert_eq!(journal.input_cleanup_deadline().unwrap(),Some(1_798_150_000_123));
-    assert!(journal.input_cleanup_candidate(1_798_150_000_122).unwrap().is_none());
-    assert!(journal.input_cleanup_candidate(1_798_150_000_123).unwrap().is_some());
+    assert_eq!(
+        journal.input_cleanup_deadline().unwrap(),
+        Some(1_798_150_000_123)
+    );
+    assert!(journal
+        .input_cleanup_candidate(1_798_150_000_122)
+        .unwrap()
+        .is_none());
+    assert!(journal
+        .input_cleanup_candidate(1_798_150_000_123)
+        .unwrap()
+        .is_some());
     cleanup(dir.path(), command.id).unwrap();
     record.agent.as_mut().unwrap().inputs_cleaned = true;
     journal.save(&record).unwrap();
     assert!(journal.input_cleanup_candidate(0).unwrap().is_none());
-    assert_eq!(journal.input_cleanup_deadline().unwrap(),None);
+    assert_eq!(journal.input_cleanup_deadline().unwrap(), None);
     drop(journal);
     assert!(!copy.exists());
     let journal = Journal::open(&path, "http://localhost", runner).unwrap();
     restore(&journal, dir.path()).unwrap();
     assert_eq!(fs::read(copy).unwrap(), b"queued video");
-    assert!(!journal.record(command.id).unwrap().unwrap().agent.unwrap().inputs_cleaned);
+    assert!(
+        !journal
+            .record(command.id)
+            .unwrap()
+            .unwrap()
+            .agent
+            .unwrap()
+            .inputs_cleaned
+    );
 }
 
 #[test]
@@ -230,7 +308,10 @@ fn preexisting_unowned_directory_is_not_adopted_or_deleted() {
     let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
     assert!(prepare(dir.path(), command, "", &files).is_err());
     assert!(cleanup(dir.path(), command).is_err());
-    assert_eq!(fs::read(dir.path().join(ROOT).join("user.txt")).unwrap(), b"keep");
+    assert_eq!(
+        fs::read(dir.path().join(ROOT).join("user.txt")).unwrap(),
+        b"keep"
+    );
 }
 
 #[test]
@@ -251,8 +332,19 @@ fn snapshot_excludes_untracked_staged_and_committed_inputs_without_changing_work
         let path = dir.path();
         fs::write(path.join("source.txt"), "base").unwrap();
         git(path, &["add", "."]).unwrap();
-        git(path, &["-c", "user.name=Test", "-c", "user.email=test@example.com",
-            "commit", "-m", "base"]).unwrap();
+        git(
+            path,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                "base",
+            ],
+        )
+        .unwrap();
         let command = CommandId::new();
         let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
         prepare(path, command, "", &files).unwrap();
@@ -260,8 +352,19 @@ fn snapshot_excludes_untracked_staged_and_committed_inputs_without_changing_work
             git(path, &["add", "--force", "--", ROOT]).unwrap();
         }
         if tracked == 2 {
-            git(path, &["-c", "user.name=Test", "-c", "user.email=test@example.com",
-                "commit", "-m", "accidentally tracked inputs"]).unwrap();
+            git(
+                path,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-m",
+                    "accidentally tracked inputs",
+                ],
+            )
+            .unwrap();
         }
         fs::write(path.join("source.txt"), "implementation").unwrap();
         let status = git(path, &["status", "--porcelain"]).unwrap();
@@ -274,15 +377,24 @@ fn snapshot_excludes_untracked_staged_and_committed_inputs_without_changing_work
         for _ in 0..2 {
             stage_snapshot(path, &env).unwrap();
             let tree = git_env(path, &["write-tree"], &env).unwrap();
-            assert!(git(path, &["ls-tree", "-r", &tree, "--", ROOT]).unwrap().is_empty());
-            assert_eq!(git(path, &["show", &format!("{tree}:source.txt")]).unwrap(), "implementation");
+            assert!(git(path, &["ls-tree", "-r", &tree, "--", ROOT])
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                git(path, &["show", &format!("{tree}:source.txt")]).unwrap(),
+                "implementation"
+            );
         }
         assert_eq!(git(path, &["status", "--porcelain"]).unwrap(), status);
         assert_eq!(git(path, &["rev-parse", "HEAD"]).unwrap(), head);
         assert_eq!(git(path, &["ls-files", "--stage"]).unwrap(), index);
         // Restoring attachments after a restart must not reintroduce a Git gate.
         prepare(path, command, "", &files).unwrap();
-        let copy = path.join(ROOT).join(command.to_string()).join(files_digest(&files)).join("00.mkv");
+        let copy = path
+            .join(ROOT)
+            .join(command.to_string())
+            .join(files_digest(&files))
+            .join("00.mkv");
         assert_eq!(fs::read(copy).unwrap(), b"video");
     }
 }
@@ -298,7 +410,12 @@ fn symlink_workspace_is_rejected_without_deleting_inputs() {
     let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
     prepare(dir.path(), command, "", &files).unwrap();
     assert!(cleanup(&path, command).is_err());
-    let copy = dir.path().join(ROOT).join(command.to_string()).join(files_digest(&files)).join("00.mkv");
+    let copy = dir
+        .path()
+        .join(ROOT)
+        .join(command.to_string())
+        .join(files_digest(&files))
+        .join("00.mkv");
     assert_eq!(fs::read(copy).unwrap(), b"video");
     cleanup(dir.path(), command).unwrap();
 }

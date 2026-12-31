@@ -1,5 +1,8 @@
 //! Progress follows real startup milestones, not elapsed-time estimates.
-use crate::{app::{AMBER, BLUE, GREEN, MUTED, RED}, design};
+use crate::{
+    app::{AMBER, BLUE, GREEN, MUTED, RED},
+    design,
+};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -14,7 +17,11 @@ pub(crate) enum Step {
 
 impl Step {
     pub(crate) const ALL: [Self; 5] = [
-        Self::Environment, Self::Server, Self::Access, Self::Runner, Self::Connection,
+        Self::Environment,
+        Self::Server,
+        Self::Access,
+        Self::Runner,
+        Self::Connection,
     ];
 
     fn label(self, done: bool) -> &'static str {
@@ -44,7 +51,13 @@ impl Step {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { Pending, Active, Done, Warning, Failed }
+enum Status {
+    Pending,
+    Active,
+    Done,
+    Warning,
+    Failed,
+}
 
 #[derive(Default)]
 pub(crate) struct Progress {
@@ -69,36 +82,68 @@ impl Progress {
     }
 
     fn status(&self, step: Step) -> Status {
-        if step == Step::Runner && self.runner_warning.is_some() { Status::Warning }
-        else if step == self.current && self.error.is_some() { Status::Failed }
-        else if step < self.current || self.connected_at.is_some() { Status::Done }
-        else if step == self.current { Status::Active }
-        else { Status::Pending }
+        if step == Step::Runner && self.runner_warning.is_some() {
+            Status::Warning
+        } else if step == self.current && self.error.is_some() {
+            Status::Failed
+        } else if step < self.current || self.connected_at.is_some() {
+            Status::Done
+        } else if step == self.current {
+            Status::Active
+        } else {
+            Status::Pending
+        }
     }
 
     pub(crate) fn show_body(&self, ui: &mut egui::Ui, connection_error: Option<&str>) {
-        let focus_step = if self.runner_warning.is_some() { Step::Runner } else { self.current };
-        let visible_step = (focus_step as u8, self.error.is_some(), self.connected_at.is_some());
+        let focus_step = if self.runner_warning.is_some() {
+            Step::Runner
+        } else {
+            self.current
+        };
+        let visible_step = (
+            focus_step as u8,
+            self.error.is_some(),
+            self.connected_at.is_some(),
+        );
         let focus_id = ui.id().with("local-startup-visible-step");
         let focus_current = ui.ctx().data_mut(|data| {
             let changed = data.get_temp::<(u8, bool, bool)>(focus_id) != Some(visible_step);
-            if !ui.is_sizing_pass() { data.insert_temp(focus_id, visible_step); }
+            if !ui.is_sizing_pass() {
+                data.insert_temp(focus_id, visible_step);
+            }
             changed
         });
-        let completed = Step::ALL.iter().filter(|&&step| self.status(step) == Status::Done).count();
-        ui.label(egui::RichText::new(if self.connected_at.is_some() && self.runner_warning.is_some() {
-            crate::tr!("Factory verbunden – der lokale Runner ist noch nicht bereit.")
-        } else if self.connected_at.is_some() {
-            crate::tr!("Deine Factory ist verbunden.")
-        } else if self.error.is_some() {
-            crate::tr!("Die lokale Factory konnte nicht vollständig gestartet werden.")
-        } else {
-            crate::tr!("Deine lokale Factory wird eingerichtet.")
-        }).strong());
+        let completed = Step::ALL
+            .iter()
+            .filter(|&&step| self.status(step) == Status::Done)
+            .count();
+        ui.label(
+            egui::RichText::new(
+                if self.connected_at.is_some() && self.runner_warning.is_some() {
+                    crate::tr!("Factory verbunden – der lokale Runner ist noch nicht bereit.")
+                } else if self.connected_at.is_some() {
+                    crate::tr!("Deine Factory ist verbunden.")
+                } else if self.error.is_some() {
+                    crate::tr!("Die lokale Factory konnte nicht vollständig gestartet werden.")
+                } else {
+                    crate::tr!("Deine lokale Factory wird eingerichtet.")
+                },
+            )
+            .strong(),
+        );
         ui.add_space(8.0);
-        ui.add(egui::ProgressBar::new(completed as f32 / Step::ALL.len() as f32)
-            .fill(GREEN).desired_width(ui.available_width()).desired_height(4.0));
-        ui.small(crate::tr!("{done} von {total} Schritten abgeschlossen", done = completed, total = Step::ALL.len()));
+        ui.add(
+            egui::ProgressBar::new(completed as f32 / Step::ALL.len() as f32)
+                .fill(GREEN)
+                .desired_width(ui.available_width())
+                .desired_height(4.0),
+        );
+        ui.small(crate::tr!(
+            "{done} von {total} Schritten abgeschlossen",
+            done = completed,
+            total = Step::ALL.len()
+        ));
         ui.add_space(12.0);
         for step in Step::ALL {
             let status = self.status(step);
@@ -109,8 +154,14 @@ impl Progress {
                 Status::Failed => RED,
                 Status::Pending => MUTED,
             };
-            let row = egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).corner_radius(8)
-                .fill(if status == Status::Active { BLUE.gamma_multiply(0.08) } else { egui::Color32::TRANSPARENT })
+            let row = egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .corner_radius(8)
+                .fill(if status == Status::Active {
+                    BLUE.gamma_multiply(0.08)
+                } else {
+                    egui::Color32::TRANSPARENT
+                })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal_top(|ui| {
@@ -129,17 +180,34 @@ impl Progress {
                         ui.vertical(|ui| {
                             let label = if status == Status::Warning {
                                 crate::tr!("Lokaler Runner noch nicht bereit")
-                            } else { step.label(status == Status::Done) };
-                            ui.add(egui::Label::new(egui::RichText::new(label)
-                                .color(if status == Status::Pending { MUTED } else { ui.visuals().text_color() })).wrap());
+                            } else {
+                                step.label(status == Status::Done)
+                            };
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(label).color(
+                                    if status == Status::Pending {
+                                        MUTED
+                                    } else {
+                                        ui.visuals().text_color()
+                                    },
+                                ))
+                                .wrap(),
+                            );
                             let detail = match status {
-                                Status::Active => connection_error.filter(|_| step == Step::Connection).or(Some(step.detail())),
+                                Status::Active => connection_error
+                                    .filter(|_| step == Step::Connection)
+                                    .or(Some(step.detail())),
                                 Status::Failed => self.error.as_deref(),
                                 Status::Warning => self.runner_warning.as_deref(),
                                 _ => None,
                             };
                             if let Some(detail) = detail {
-                                ui.add(egui::Label::new(egui::RichText::new(detail).small().color(color)).wrap());
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(detail).small().color(color),
+                                    )
+                                    .wrap(),
+                                );
                             }
                         });
                     });
@@ -148,14 +216,20 @@ impl Progress {
                 row.response.scroll_to_me(Some(egui::Align::Center));
             }
             #[cfg(test)]
-            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-local-startup-step", step as u8)), row.response.rect));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::new(("test-local-startup-step", step as u8)),
+                    row.response.rect,
+                )
+            });
             let _ = row;
         }
     }
 
     pub(crate) fn auto_close_at(&self) -> Option<Instant> {
         (self.error.is_none() && self.runner_warning.is_none())
-            .then_some(self.connected_at).flatten()
+            .then_some(self.connected_at)
+            .flatten()
             .map(|connected| connected + std::time::Duration::from_millis(600))
     }
 
@@ -163,22 +237,39 @@ impl Progress {
     pub(crate) fn show_actions(&self, ui: &mut egui::Ui) -> (bool, bool) {
         if let Some(at) = self.auto_close_at() {
             let now = Instant::now();
-            if now >= at { return (false, true); }
+            if now >= at {
+                return (false, true);
+            }
             ui.ctx().request_repaint_after(at - now);
             return (false, false);
         }
         let close = if self.connected_at.is_some() {
-            let open = design::accent_button(ui, egui::Button::new(crate::tr!("Factory öffnen")), None, BLUE);
+            let open = design::accent_button(
+                ui,
+                egui::Button::new(crate::tr!("Factory öffnen")),
+                None,
+                BLUE,
+            );
             #[cfg(test)]
-            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-local-startup-open"), open.rect));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::new("test-local-startup-open"), open.rect)
+            });
             open.clicked()
-        } else { false };
-        let retry = if self.error.is_some() || (self.connected_at.is_some() && self.runner_warning.is_some()) {
+        } else {
+            false
+        };
+        let retry = if self.error.is_some()
+            || (self.connected_at.is_some() && self.runner_warning.is_some())
+        {
             let retry = design::button(ui, egui::Button::new(crate::tr!("Erneut versuchen")), None);
             #[cfg(test)]
-            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-local-startup-retry"), retry.rect));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::new("test-local-startup-retry"), retry.rect)
+            });
             retry.clicked()
-        } else { false };
+        } else {
+            false
+        };
         (retry, close)
     }
 }

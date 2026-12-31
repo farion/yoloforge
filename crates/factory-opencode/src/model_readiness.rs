@@ -79,7 +79,11 @@ impl OpenCodeClient {
             .collect())
     }
 
-    pub(super) async fn location_get(&self, path: &str, directory: &str) -> Result<serde_json::Value> {
+    pub(super) async fn location_get(
+        &self,
+        path: &str,
+        directory: &str,
+    ) -> Result<serde_json::Value> {
         let response = self
             .client
             .get(format!(
@@ -112,19 +116,33 @@ impl OpenCodeClient {
         claude_agent_model_ids(&self.claude_agent_catalog_value(directory).await?)
     }
 
-    pub async fn claude_agent_catalog(&self, directory: Option<&str>)
-        -> Result<std::collections::BTreeMap<String, factory_protocol::models::ModelDetails>> {
-        factory_protocol::models::native_model_details(&self.claude_agent_catalog_value(directory).await?,"claude-agent")
-            .context("Invalid OpenCode model catalog")
+    pub async fn claude_agent_catalog(
+        &self,
+        directory: Option<&str>,
+    ) -> Result<std::collections::BTreeMap<String, factory_protocol::models::ModelDetails>> {
+        factory_protocol::models::native_model_details(
+            &self.claude_agent_catalog_value(directory).await?,
+            "claude-agent",
+        )
+        .context("Invalid OpenCode model catalog")
     }
 
-    async fn claude_agent_catalog_value(&self, directory: Option<&str>) -> Result<serde_json::Value> {
-        let response = self.client
-            .get(format!("{}/api/model", self.registration.url.trim_end_matches('/')))
+    async fn claude_agent_catalog_value(
+        &self,
+        directory: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let response = self
+            .client
+            .get(format!(
+                "{}/api/model",
+                self.registration.url.trim_end_matches('/')
+            ))
             .query(&directory.map(|directory| [("location[directory]", directory)]))
             .basic_auth("opencode", Some(&self.registration.password))
             .timeout(std::time::Duration::from_secs(3))
-            .send().await?.error_for_status()?;
+            .send()
+            .await?
+            .error_for_status()?;
         Ok(response.json().await?)
     }
 
@@ -139,24 +157,35 @@ impl OpenCodeClient {
     }
 
     pub(super) async fn integrations(&self, directory: &str) -> Result<serde_json::Value> {
-        let response = self.client
-            .get(format!("{}/api/integration", self.registration.url.trim_end_matches('/')))
+        let response = self
+            .client
+            .get(format!(
+                "{}/api/integration",
+                self.registration.url.trim_end_matches('/')
+            ))
             .query(&[("location[directory]", directory)])
             .basic_auth("opencode", Some(&self.registration.password))
             .timeout(std::time::Duration::from_secs(3))
-            .send().await?.error_for_status()?;
+            .send()
+            .await?
+            .error_for_status()?;
         Ok(response.json().await?)
     }
 
     /// Connects Claude Agent for this project directory to the Claude Code login on this machine.
     pub async fn connect_claude_agent(&self, directory: &str) -> Result<()> {
         self.client
-            .post(format!("{}/api/integration/claude-agent/connect/external", self.registration.url.trim_end_matches('/')))
+            .post(format!(
+                "{}/api/integration/claude-agent/connect/external",
+                self.registration.url.trim_end_matches('/')
+            ))
             .query(&[("location[directory]", directory)])
             .basic_auth("opencode", Some(&self.registration.password))
             .json(&serde_json::json!({"methodID": "claude-login"}))
             .timeout(std::time::Duration::from_secs(10))
-            .send().await?.error_for_status()
+            .send()
+            .await?
+            .error_for_status()
             .context("OpenCode konnte Claude Agent nicht verbinden")?;
         Ok(())
     }

@@ -1,5 +1,5 @@
 impl Picker {
-#[cfg(test)]
+    #[cfg(test)]
     pub(crate) fn complete(&mut self, result: Result<Option<ProjectLogo>, String>) {
         let (send, receive) = mpsc::channel();
         send.send(result).unwrap();

@@ -8,16 +8,13 @@ import androidx.core.view.isVisible
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.function.Consumer
 
 internal fun ActivityConversation.presentNavigation() {
     val state = navigation
     if (state.root.isBlank()) return
     val select: (String?) -> Unit = { selectSubsession(it) }
     val shell: (String) -> Unit = { openNativeShell(it) }
-    val more: () -> Unit = {
-        readNavigationRemainder()
-    }
+    val more: () -> Unit = { readNavigationRemainder() }
     val composer = editor
     if (composer != null && composer.container.isVisible) {
         composer.navigation(state, select, shell, more)
@@ -25,10 +22,15 @@ internal fun ActivityConversation.presentNavigation() {
     } else {
         subagents.visibility = View.VISIBLE
         subagents.removeAllViews()
-        subagents.addView(ComposeView(owner).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-            setContent { YoloTheme { SessionNavigationContent(state, select, shell, more) } }
-        }, LinearLayout.LayoutParams(-1, -2))
+        subagents.addView(
+            ComposeView(owner).apply {
+                setViewCompositionStrategy(
+                    ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+                )
+                setContent { YoloTheme { SessionNavigationContent(state, select, shell, more) } }
+            },
+            LinearLayout.LayoutParams(-1, -2),
+        )
     }
 }
 
@@ -37,24 +39,28 @@ internal fun ActivityConversation.readNavigationRemainder() {
     if (familyPageRead || !owner.online) return
     familyPageRead = true
     val root = navigation.root
-    reads.submit(Runnable {
+    reads.submit {
         try {
             val page = owner.api().request("GET", "/v1/commands/$root/subagents?after=$after", null)
-            owner.ui(Runnable {
+            owner.ui {
                 familyPageRead = false
-                if (owner.liveConversation !== this@readNavigationRemainder || navigation.root != root) return@Runnable
+                if (
+                    owner.liveConversation !== this@readNavigationRemainder ||
+                        navigation.root != root
+                )
+                    return@ui
                 navigation = navigation.merge(root, page, true)
                 presentNavigation()
                 readNavigationRemainder()
-            })
+            }
         } catch (failure: Exception) {
-            owner.ui(Runnable {
+            owner.ui {
                 familyPageRead = false
                 if (owner.liveConversation === this@readNavigationRemainder)
                     owner.reportReadFailure(failure, "Subsessions konnten nicht geladen werden.")
-            })
+            }
         }
-    })
+    }
 }
 
 internal fun ActivityConversation.selectSubsession(id: String?) {
@@ -64,8 +70,16 @@ internal fun ActivityConversation.selectSubsession(id: String?) {
     val mainRoute = navigationMainRoute ?: conversationKey ?: "native-family/${navigation.root}"
     navigationMainRoute = mainRoute
     val anchor = TranscriptAnchors.capture(messages, scroll)
-    owner.conversationModel.remember(conversationKey ?: mainRoute, ChatViewportState(
-        anchor?.key() as? String, anchor?.y() ?: 0, scroll.following(), scroll.scrollY, expandedTranscriptBlocks))
+    owner.conversationModel.remember(
+        conversationKey ?: mainRoute,
+        ChatViewportState(
+            anchor?.key as? String,
+            anchor?.y ?: 0,
+            scroll.following,
+            scroll.scrollY,
+            expandedTranscriptBlocks,
+        ),
+    )
     navigation = navigation.copy(selected = id)
     conversationKey = if (id == null) mainRoute else "$mainRoute/subsession/$id"
     val remembered = owner.conversationModel.activate(requireNotNull(conversationKey))
@@ -88,9 +102,14 @@ internal fun ActivityConversation.selectSubsession(id: String?) {
     scroll.post {
         if ((navigation.selected ?: "main") == selected) {
             if (remembered.following) scroll.jumpToEnd()
-            else if (remembered.anchor != null) TranscriptAnchors.restore(messages, scroll,
-                TranscriptAnchors.Anchor(remembered.anchor, remembered.offset),
-                { (navigation.selected ?: "main") == selected }, {})
+            else if (remembered.anchor != null)
+                TranscriptAnchors.restore(
+                    messages,
+                    scroll,
+                    TranscriptAnchors.Anchor(remembered.anchor, remembered.offset),
+                    { (navigation.selected ?: "main") == selected },
+                    {},
+                )
             else scroll.scrollTo(0, remembered.scrollY)
         }
     }
@@ -99,22 +118,44 @@ internal fun ActivityConversation.selectSubsession(id: String?) {
 internal fun ActivityConversation.updateSubsessionComposer() {
     if (navigation.selected == null) return
     if (editor == null) {
-        val path = if (unifiedHistory != null) "/v1/tasks/${ticket?.optString("id")}/inputs"
+        val path =
+            if (unifiedHistory != null) "/v1/tasks/${ticket?.optString("id")}/inputs"
             else "/v1/commands/${navigation.root}/manual-prompt"
-        editor = owner.sessionComposer(path, path, null, "Subsessions können nur auf native Rückfragen antworten.")
+        editor =
+            owner.sessionComposer(
+                path,
+                path,
+                null,
+                "Subsessions können nur auf native Rückfragen antworten.",
+            )
     }
     showNormalEditor = true
     editor?.container?.visibility = View.VISIBLE
     presentNavigation()
     val flow = IntentFlow(owner.snapshot)
-    val questions = resolvedQuestions(flow).filter { navigation.acceptsQuestion(it) &&
-        (MainActivity.questionOpen(it) || IntentFlow.answerQueued(it)) }.toMutableList()
+    val questions =
+        resolvedQuestions(flow)
+            .filter {
+                navigation.acceptsQuestion(it) &&
+                    (OpenCodeQuestion.isOpen(it) || IntentFlow.answerQueued(it))
+            }
+            .toMutableList()
     updateQuestionTool(flow, questions)
     updateInlineQuestions(questions.filter { OpenCodeQuestion.from(it) == null })
-    if (reply == null) editor?.action("Senden", "Subsessions können nur auf native Rückfragen antworten.", false)
+    if (reply == null)
+        editor?.action("Senden", "Subsessions können nur auf native Rückfragen antworten.", false)
     val child = navigation.selectedChild
     val (label, color, _) = nativeChildStatus(child?.status ?: "archived")
-    activityRow.show(ConversationActivityState(label, color, child?.title.orEmpty(), true, true, child?.working == true))
+    activityRow.show(
+        ConversationActivityState(
+            label,
+            color,
+            child?.title.orEmpty(),
+            true,
+            true,
+            child?.working == true,
+        )
+    )
     updateActivityFooter()
 }
 
@@ -124,56 +165,95 @@ internal fun ActivityConversation.readSelectedSubsession(before: Long = 0) {
     childRead = true
     childError = null
     val root = navigation.root
-    reads.submit(Runnable {
+    reads.submit {
         try {
-            val page = owner.api().request("GET", "/v1/commands/$root/subagents/$selected" +
-                if (before > 0) "?before=$before" else "", null)
-            owner.ui(Runnable {
+            val page =
+                owner
+                    .api()
+                    .request(
+                        "GET",
+                        "/v1/commands/$root/subagents/$selected" +
+                            if (before > 0) "?before=$before" else "",
+                        null,
+                    )
+            owner.ui {
                 childRead = false
-                if (owner.liveConversation !== this@readSelectedSubsession || navigation.root != root) return@Runnable
+                if (
+                    owner.liveConversation !== this@readSelectedSubsession ||
+                        navigation.root != root
+                )
+                    return@ui
                 childPages[selected] = mergeChildPage(childPages[selected], page, before > 0)
                 if (navigation.selected == selected) renderSubsession()
                 else if (navigation.selected != null) readSelectedSubsession()
-            })
+            }
         } catch (failure: Exception) {
-            owner.ui(Runnable {
+            owner.ui {
                 childRead = false
                 if (owner.liveConversation === this@readSelectedSubsession) {
                     childError = failure.message ?: "Subsession konnte nicht geladen werden."
                     if (navigation.selected == selected) renderSubsession()
                     owner.reportReadFailure(failure, "Subsession konnte nicht geladen werden.")
                 }
-            })
+            }
         }
-    })
+    }
 }
 
 internal fun mergeChildPage(old: JSONObject?, page: JSONObject, older: Boolean): JSONObject {
     if (old == null) return page
     val oldRows = IntentFlow.records(old.optJSONArray("entries"))
     val newRows = IntentFlow.records(page.optJSONArray("entries"))
-    val oldPositions = oldRows.associate { row ->
-        row.getJSONObject("message").optString("id") to
-            (old.optJSONObject("positions")?.optLong(row.optLong("sequence").toString(), row.optLong("sequence")) ?: row.optLong("sequence"))
-    }
-    fun batch(window: JSONObject, rows: List<JSONObject>) = rows.map { row ->
-        val sequence = row.optLong("sequence")
-        val message = row.getJSONObject("message")
-        val position = window.optJSONObject("positions")?.optLong(sequence.toString(),
-            oldPositions[message.optString("id")] ?: sequence) ?: oldPositions[message.optString("id")] ?: sequence
-        ConversationHistory.Message("child", message, sequence, position, row.optLong("captured_unix_ms"),
-            window.optLong("latest_sequence"))
-    }
+    val oldPositions =
+        oldRows.associate { row ->
+            row.getJSONObject("message").optString("id") to
+                (old.optJSONObject("positions")
+                    ?.optLong(row.optLong("sequence").toString(), row.optLong("sequence"))
+                    ?: row.optLong("sequence"))
+        }
+    fun batch(window: JSONObject, rows: List<JSONObject>) =
+        rows.map { row ->
+            val sequence = row.optLong("sequence")
+            val message = row.getJSONObject("message")
+            val position =
+                window
+                    .optJSONObject("positions")
+                    ?.optLong(
+                        sequence.toString(),
+                        oldPositions[message.optString("id")] ?: sequence,
+                    ) ?: oldPositions[message.optString("id")] ?: sequence
+            ConversationHistory.Message(
+                "child",
+                message,
+                sequence,
+                position,
+                row.optLong("captured_unix_ms"),
+                window.optLong("latest_sequence"),
+            )
+        }
     val ordered = ConversationHistory.ordered(listOf(batch(old, oldRows), batch(page, newRows)))
     val envelopes = (oldRows + newRows).associateBy { it.optLong("sequence") }
     val positions = JSONObject()
-    val rows = ordered.map { row -> positions.put(row.sequence().toString(), row.position()); envelopes.getValue(row.sequence()) }
-    return JSONObject(page.toString()).put("entries", JSONArray(rows)).put("positions", positions).also {
-        if (!older) it.put("next_before", old.opt("next_before"))
-        val files = (IntentFlow.records(old.optJSONArray("files")) + IntentFlow.records(page.optJSONArray("files")))
-            .distinctBy { it.optJSONObject("file")?.optString("message_id") + "/" + it.optJSONObject("file")?.optString("uri") }
-        it.put("files", JSONArray(files))
-    }
+    val rows =
+        ordered.map { row ->
+            positions.put(row.sequence.toString(), row.position)
+            envelopes.getValue(row.sequence)
+        }
+    return JSONObject(page.toString())
+        .put("entries", JSONArray(rows))
+        .put("positions", positions)
+        .also {
+            if (!older) it.put("next_before", old.opt("next_before"))
+            val files =
+                (IntentFlow.records(old.optJSONArray("files")) +
+                        IntentFlow.records(page.optJSONArray("files")))
+                    .distinctBy {
+                        it.optJSONObject("file")?.optString("message_id") +
+                            "/" +
+                            it.optJSONObject("file")?.optString("uri")
+                    }
+            it.put("files", JSONArray(files))
+        }
 }
 
 internal fun ActivityConversation.renderSubsession(): Boolean {
@@ -183,17 +263,47 @@ internal fun ActivityConversation.renderSubsession(): Boolean {
     olderLink.visibility = View.GONE
     val child = navigation.selectedChild
     val (status, color, _) = nativeChildStatus(child?.status ?: "archived")
-    messages.addView(TranscriptPanelView.plain(owner, "${child?.title ?: "Subagent"} · $status", color, true))
-    child?.started?.let { messages.addView(TranscriptPanelView.plain(owner, "Start: ${IntentHistoryProjection.time(it)}", FactoryStyle.MUTED, true)) }
-    child?.ended?.let { messages.addView(TranscriptPanelView.plain(owner, "Ende: ${IntentHistoryProjection.time(it)}", FactoryStyle.MUTED, true)) }
+    messages.addView(
+        TranscriptPanelView.plain(owner, "${child?.title ?: "Subagent"} · $status", color, true)
+    )
+    child?.started?.let {
+        messages.addView(
+            TranscriptPanelView.plain(
+                owner,
+                "Start: ${IntentHistoryProjection.time(it)}",
+                FactoryStyle.MUTED,
+                true,
+            )
+        )
+    }
+    child?.ended?.let {
+        messages.addView(
+            TranscriptPanelView.plain(
+                owner,
+                "Ende: ${IntentHistoryProjection.time(it)}",
+                FactoryStyle.MUTED,
+                true,
+            )
+        )
+    }
     val page = childPages[selected]
     if (page == null) {
         val error = childError ?: if (!owner.online) "Keine Verbindung zur Factory." else null
-        messages.addView(TranscriptPanelView.plain(owner, error ?: "Subsession-Verlauf wird geladen …",
-            if (error == null) FactoryStyle.MUTED else FactoryStyle.RED, true))
+        messages.addView(
+            TranscriptPanelView.plain(
+                owner,
+                error ?: "Subsession-Verlauf wird geladen …",
+                if (error == null) FactoryStyle.MUTED else FactoryStyle.RED,
+                true,
+            )
+        )
         if (error != null) {
             val retry = ConversationActionView(owner)
-            retry.show("Erneut versuchen", if (owner.online) null else error, Runnable { readSelectedSubsession() })
+            retry.show(
+                "Erneut versuchen",
+                if (owner.online) null else error,
+                action = { readSelectedSubsession() },
+            )
             messages.addView(retry)
         }
         return true
@@ -201,30 +311,51 @@ internal fun ActivityConversation.renderSubsession(): Boolean {
     val before = page.optLong("next_before")
     if (before > 0) {
         val older = ConversationActionView(owner, link = true)
-        older.show("Ältere Einträge laden …", null, Runnable { readSelectedSubsession(before) })
+        older.show("Ältere Einträge laden …", null, action = { readSelectedSubsession(before) })
         messages.addView(older)
     }
-    val renderer = OpenCodeTranscript(messages, null, expandedTranscriptBlocks,
-        Consumer { owner.previewArchiveImage(it) }, false, owner.toolLinks(navigation.root), owner.fileLinks(navigation.root),
-        owner.snapshot?.optJSONArray("_model_accesses"))
+    val renderer =
+        OpenCodeTranscript(
+            messages,
+            null,
+            expandedTranscriptBlocks,
+            { owner.previewArchiveImage(it) },
+            false,
+            owner.toolLinks(navigation.root),
+            owner.fileLinks(navigation.root),
+            owner.snapshot?.optJSONArray("_model_accesses"),
+        )
     for (entry in IntentFlow.records(page.optJSONArray("entries"))) {
         val message = entry.optJSONObject("message") ?: continue
         renderer.append(message, message.optString("id"))
     }
-    renderQuestions(renderer, resolvedQuestions(IntentFlow(owner.snapshot)).filter { navigation.acceptsQuestion(it) }
-        .mapNotNull { OpenCodeQuestion.from(it) })
+    renderQuestions(
+        renderer,
+        resolvedQuestions(IntentFlow(owner.snapshot))
+            .filter { navigation.acceptsQuestion(it) }
+            .mapNotNull { OpenCodeQuestion.from(it) },
+    )
     renderer.finish(false)
     for (asset in IntentFlow.records(page.optJSONArray("files"))) {
         val file = asset.optJSONObject("file") ?: continue
-        val descriptor = JSONObject().put("status", "stored_blob").put("subagent_asset", true)
-            .put("command_id", asset.optString("root_command_id")).put("name", file.optString("name")).put("blob", file)
+        val descriptor =
+            JSONObject()
+                .put("status", "stored_blob")
+                .put("subagent_asset", true)
+                .put("command_id", asset.optString("root_command_id"))
+                .put("name", file.optString("name"))
+                .put("blob", file)
         val save = ConversationActionView(owner, link = true)
-        save.show("Anhang speichern: ${file.optString("name")}", null, Runnable { owner.chooseArchiveFile(descriptor) })
+        save.show(
+            "Anhang speichern: ${file.optString("name")}",
+            null,
+            action = { owner.chooseArchiveFile(descriptor) },
+        )
         messages.addView(save)
         if (MainActivity.previewableImage(file)) owner.archiveThumbnail(messages, descriptor)
     }
-    if (anchor != null) TranscriptAnchors.restore(messages, scroll, anchor,
-        { navigation.selected == selected }, {})
+    if (anchor != null)
+        TranscriptAnchors.restore(messages, scroll, anchor, { navigation.selected == selected }, {})
     return true
 }
 
@@ -240,31 +371,45 @@ internal fun ActivityConversation.openNativeShell(id: String) {
 
 internal fun ActivityConversation.refreshNativeShell() {
     val dialog = shellDialog ?: return
-    if (shellRead) { shellRefreshPending = true; return }
-    if (!owner.online) { dialog.failed("Keine Verbindung zur Factory."); return }
+    if (shellRead) {
+        shellRefreshPending = true
+        return
+    }
+    if (!owner.online) {
+        dialog.failed("Keine Verbindung zur Factory.")
+        return
+    }
     shellRead = true
     val root = navigation.root
-    reads.submit(Runnable {
+    reads.submit {
         try {
-            val result = owner.api().request("GET", "/v1/commands/$root/shells/${dialog.shellId}", null)
-            owner.ui(Runnable {
+            val result =
+                owner.api().request("GET", "/v1/commands/$root/shells/${dialog.shellId}", null)
+            owner.ui {
                 shellRead = false
                 if (shellDialog === dialog) dialog.refresh(result)
                 if (shellRefreshPending || shellDialog != null && shellDialog !== dialog) {
                     shellRefreshPending = false
                     refreshNativeShell()
                 }
-            })
+            }
         } catch (failure: Exception) {
-            owner.ui(Runnable {
+            owner.ui {
                 shellRead = false
                 if (shellDialog === dialog) {
                     dialog.failed(failure.message ?: "Shell-Ausgabe konnte nicht geladen werden.")
-                    owner.connectionHandler.postDelayed({
-                        if (owner.liveConversation === this@refreshNativeShell && shellDialog === dialog) refreshNativeShell()
-                    }, 8000)
+                    owner.connectionHandler.postDelayed(
+                        {
+                            if (
+                                owner.liveConversation === this@refreshNativeShell &&
+                                    shellDialog === dialog
+                            )
+                                refreshNativeShell()
+                        },
+                        8000,
+                    )
                 } else if (shellDialog != null) refreshNativeShell()
-            })
+            }
         }
-    })
+    }
 }

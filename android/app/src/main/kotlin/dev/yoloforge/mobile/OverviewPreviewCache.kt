@@ -6,6 +6,7 @@ internal class OverviewPreviewCache<T> {
     private val fresh = HashSet<String>()
 
     fun get(id: String): T? = values[id]
+
     fun isFresh(id: String): Boolean = id in fresh
 
     fun put(id: String, value: T) {

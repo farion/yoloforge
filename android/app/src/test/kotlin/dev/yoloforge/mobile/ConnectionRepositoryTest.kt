@@ -16,6 +16,7 @@ class ConnectionRepositoryTest {
         private val details: ConnectionDetails = ConnectionDetails(1, "operator"),
     ) : ConnectionDetailsSource {
         var reads = 0
+
         override fun read(): ConnectionDetails {
             reads++
             return details
@@ -35,7 +36,9 @@ class ConnectionRepositoryTest {
         repository.refresh()
         assertEquals(1, source.reads)
         repeat(5) {
-            repository.present(ConnectionUiState(endpoint = source.endpoint, caption = "Verbinde..."))
+            repository.present(
+                ConnectionUiState(endpoint = source.endpoint, caption = "Verbinde...")
+            )
         }
         assertEquals(1, source.reads)
         assertEquals(1, repository.state.value.pendingCount)
@@ -60,13 +63,15 @@ class ConnectionRepositoryTest {
     fun lateResponseFromPreviousSessionCannotReplaceNewSession() = runTest {
         val repository = ConnectionRepository(StandardTestDispatcher(testScheduler))
         val next = Source(details = ConnectionDetails(0, "viewer"))
-        val previous = object : ConnectionDetailsSource {
-            override val endpoint = next.endpoint
-            override fun read(): ConnectionDetails {
-                repository.select(next)
-                return ConnectionDetails(1, "operator")
+        val previous =
+            object : ConnectionDetailsSource {
+                override val endpoint = next.endpoint
+
+                override fun read(): ConnectionDetails {
+                    repository.select(next)
+                    return ConnectionDetails(1, "operator")
+                }
             }
-        }
         repository.select(previous)
         repository.refresh()
         assertNull(repository.state.value.role)
@@ -103,7 +108,9 @@ class ConnectionRepositoryTest {
         val repository = ConnectionRepository(StandardTestDispatcher(testScheduler))
         val source = Source(details = ConnectionDetails(null, null))
         repository.select(source)
-        repository.present(ConnectionUiState(endpoint = source.endpoint, caption = "Verbunden", active = true))
+        repository.present(
+            ConnectionUiState(endpoint = source.endpoint, caption = "Verbunden", active = true)
+        )
         repository.refresh()
         assertTrue(repository.state.value.active)
         assertEquals("Verbunden", repository.state.value.caption)

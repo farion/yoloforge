@@ -5,7 +5,12 @@ impl FormDialog {
         self.method == "POST" && self.path == "/v1/projects"
     }
 
-    pub(super) fn show_project_create(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
+    pub(super) fn show_project_create(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut App,
+        height: f32,
+    ) -> bool {
         self.restore_pending(app);
         if let Some(Ok(value)) = self.request.and_then(|id| app.responses.get(&id)) {
             if let Ok(project) = serde_json::from_value::<Project>(value.clone()) {
@@ -20,8 +25,11 @@ impl FormDialog {
         let importing = self.body["_create_kind"] == "import";
         let second = !importing && self.body["_create_step"].as_u64().unwrap_or(0) == 1;
         let pending = self.request.is_some();
-        let failure = self.request.and_then(|id| app.responses.get(&id))
-            .and_then(|result| result.as_ref().err()).filter(|failure| !failure.uncertain)
+        let failure = self
+            .request
+            .and_then(|id| app.responses.get(&id))
+            .and_then(|result| result.as_ref().err())
+            .filter(|failure| !failure.uncertain)
             .map(|failure| failure.message.clone());
         let mut invalid = None;
         egui::ScrollArea::vertical().id_salt((self.id, "project-create", second))
@@ -79,23 +87,42 @@ impl FormDialog {
         ui.separator();
         let (forward, back, correct) = design::dialog_footer(ui, |ui| {
             if pending {
-                let correct = failure.is_some() && ui.button(crate::tr!("Eingaben korrigieren")).clicked();
+                let correct =
+                    failure.is_some() && ui.button(crate::tr!("Eingaben korrigieren")).clicked();
                 return (false, false, correct);
             }
-            let blocked = design::offline(app.online).or(invalid)
-                .or(design::picking(self.logo_picker.busy() || self.folder_picker.is_some()));
-            let forward = design::accent_button(ui, egui::Button::new(if importing {
-                crate::tr!("Projekt importieren")
-            } else if second {
-                crate::tr!("Projekt anlegen")
-            } else { crate::tr!("Weiter") }), blocked, BLUE.gamma_multiply(0.7));
+            let blocked = design::offline(app.online).or(invalid).or(design::picking(
+                self.logo_picker.busy() || self.folder_picker.is_some(),
+            ));
+            let forward = design::accent_button(
+                ui,
+                egui::Button::new(if importing {
+                    crate::tr!("Projekt importieren")
+                } else if second {
+                    crate::tr!("Projekt anlegen")
+                } else {
+                    crate::tr!("Weiter")
+                }),
+                blocked,
+                BLUE.gamma_multiply(0.7),
+            );
             let back = Some(ui.button(crate::tr!("Zurück")));
             #[cfg(test)]
             ui.ctx().data_mut(|data| {
-                data.insert_temp(egui::Id::new("test-project-create-forward"), (forward.rect, forward.enabled()));
-                data.insert_temp(egui::Id::new("test-project-create-back"), back.as_ref().map(|back| back.rect));
+                data.insert_temp(
+                    egui::Id::new("test-project-create-forward"),
+                    (forward.rect, forward.enabled()),
+                );
+                data.insert_temp(
+                    egui::Id::new("test-project-create-back"),
+                    back.as_ref().map(|back| back.rect),
+                );
             });
-            (forward.clicked(), back.is_some_and(|back| back.clicked()), false)
+            (
+                forward.clicked(),
+                back.is_some_and(|back| back.clicked()),
+                false,
+            )
         });
         if correct {
             self.request = None;
@@ -103,8 +130,11 @@ impl FormDialog {
             self.body["request_id"] = json!(RequestId::new());
         }
         if back {
-            if second { self.body["_create_step"] = json!(0); }
-            else { self.body["_create_kind"] = Value::Null; }
+            if second {
+                self.body["_create_step"] = json!(0);
+            } else {
+                self.body["_create_kind"] = Value::Null;
+            }
             self.error = None;
         }
         if forward {
@@ -119,42 +149,85 @@ impl FormDialog {
                     let copy = importing || self.body["_create_copy"].as_bool().unwrap_or(false);
                     let path = self.body["_create_copy_path"].as_str().unwrap_or("").trim();
                     let local_path = if copy {
-                        let validated = if importing { validate_import_path(path) }
-                            else { validate_new_copy_path(path).map(|()| path.to_owned()) };
+                        let validated = if importing {
+                            validate_import_path(path)
+                        } else {
+                            validate_new_copy_path(path).map(|()| path.to_owned())
+                        };
                         match validated {
                             Ok(path) => Some(path),
-                            Err(error) => { self.error = Some(error); return false; }
+                            Err(error) => {
+                                self.error = Some(error);
+                                return false;
+                            }
                         }
-                    } else { None };
-                    self.request = Some(app.create_project(if importing { crate::tr!("Projekt importieren") } else { &self.title },
-                        body, local_path, importing));
+                    } else {
+                        None
+                    };
+                    self.request = Some(app.create_project(
+                        if importing {
+                            crate::tr!("Projekt importieren")
+                        } else {
+                            &self.title
+                        },
+                        body,
+                        local_path,
+                        importing,
+                    ));
                 }
             }
         }
         false
     }
 
-    pub(super) fn show_project_create_choice(&mut self, ui: &mut egui::Ui, app: &App, height: f32) -> bool {
-        egui::ScrollArea::vertical().id_salt((self.id, "project-kind"))
-            .max_height(height).min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
-                let blocked = design::offline(app.online).or(design::picking(self.folder_picker.is_some()));
-                let unsupported = app.snapshot.as_deref().is_none_or(|snapshot|
-                    !server_supports(snapshot, project_sync::TARGETS_CAPABILITY));
+    pub(super) fn show_project_create_choice(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &App,
+        height: f32,
+    ) -> bool {
+        egui::ScrollArea::vertical()
+            .id_salt((self.id, "project-kind"))
+            .max_height(height)
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let blocked =
+                    design::offline(app.online).or(design::picking(self.folder_picker.is_some()));
+                let unsupported = app.snapshot.as_deref().is_none_or(|snapshot| {
+                    !server_supports(snapshot, project_sync::TARGETS_CAPABILITY)
+                });
                 let gap = 16.0;
                 let side = ((ui.available_width() - gap) / 2.0).max(0.0);
-                let (new, import) = ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    let new = design::choice_tile(ui, side, egui_phosphor::regular::PLUS,
-                        crate::tr!("Neues Projekt"), blocked);
-                    let import = design::choice_tile(ui, side, egui_phosphor::regular::FOLDER_SIMPLE,
-                        crate::tr!("Lokalen Ordner importieren"), blocked.or(unsupported
-                            .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
-                    (new, import)
-                }).inner;
+                let (new, import) = ui
+                    .horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let new = design::choice_tile(
+                            ui,
+                            side,
+                            egui_phosphor::regular::PLUS,
+                            crate::tr!("Neues Projekt"),
+                            blocked,
+                        );
+                        let import = design::choice_tile(
+                            ui,
+                            side,
+                            egui_phosphor::regular::FOLDER_SIMPLE,
+                            crate::tr!("Lokalen Ordner importieren"),
+                            blocked.or(unsupported.then_some(crate::tr!(
+                                "Factory-Server für GUI-eigene lokale Kopien aktualisieren."
+                            ))),
+                        );
+                        (new, import)
+                    })
+                    .inner;
                 #[cfg(test)]
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(egui::Id::new("test-project-kind-new"), new.rect);
-                    data.insert_temp(egui::Id::new("test-project-kind-import"), (import.rect, import.enabled()));
+                    data.insert_temp(
+                        egui::Id::new("test-project-kind-import"),
+                        (import.rect, import.enabled()),
+                    );
                 });
                 if new.clicked() {
                     self.body["_create_kind"] = json!("new");
@@ -170,9 +243,14 @@ impl FormDialog {
                     self.open_project_folder_picker(ui.ctx());
                 }
                 if self.folder_picker.is_some() {
-                    ui.horizontal(|ui| { ui.spinner(); ui.label(crate::tr!("Ordnerauswahl geöffnet …")); });
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(crate::tr!("Ordnerauswahl geöffnet …"));
+                    });
                 }
-                if let Some(error) = &self.error { ui.colored_label(RED, error); }
+                if let Some(error) = &self.error {
+                    ui.colored_label(RED, error);
+                }
             });
         false
     }
@@ -184,7 +262,8 @@ impl FormDialog {
         {
             let context = context.clone();
             crate::native_dialog::spawn(move || {
-                let path = rfd::FileDialog::new().pick_folder()
+                let path = rfd::FileDialog::new()
+                    .pick_folder()
                     .and_then(|path| path.into_os_string().into_string().ok());
                 let _ = send.send(path);
                 context.request_repaint();
@@ -195,15 +274,22 @@ impl FormDialog {
     }
 
     pub(super) fn poll_project_import_folder(&mut self, context: &egui::Context) {
-        if self.body["_create_kind"] != "import_pick" { return; }
+        if self.body["_create_kind"] != "import_pick" {
+            return;
+        }
         let selection = self.folder_picker.as_ref().map(|picker| picker.try_recv());
         match selection {
             Some(Ok(Some(path))) => {
                 match validate_import_path(&path) {
                     Ok(path) => {
-                        if self.body["name"].as_str().is_none_or(|name| name.trim().is_empty()) {
-                            self.body["name"] = json!(std::path::Path::new(&path).file_name()
-                                .map(|name| name.to_string_lossy().to_string()).unwrap_or_default());
+                        if self.body["name"]
+                            .as_str()
+                            .is_none_or(|name| name.trim().is_empty())
+                        {
+                            self.body["name"] = json!(std::path::Path::new(&path)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().to_string())
+                                .unwrap_or_default());
                         }
                         self.body["_create_copy_path"] = json!(path);
                         self.body["_create_kind"] = json!("import");
@@ -211,7 +297,10 @@ impl FormDialog {
                         self.body["_create_copy"] = json!(true);
                         self.error = None;
                     }
-                    Err(error) => { self.error = Some(error); self.body["_create_kind"] = Value::Null; }
+                    Err(error) => {
+                        self.error = Some(error);
+                        self.body["_create_kind"] = Value::Null;
+                    }
                 }
                 self.folder_picker = None;
             }
@@ -220,9 +309,14 @@ impl FormDialog {
             }
             _ => {
                 self.folder_picker = None;
-                self.body["_create_kind"] = if self.body["_create_copy_path"].as_str().is_some_and(|path| !path.is_empty()) {
+                self.body["_create_kind"] = if self.body["_create_copy_path"]
+                    .as_str()
+                    .is_some_and(|path| !path.is_empty())
+                {
                     json!("import")
-                } else { Value::Null };
+                } else {
+                    Value::Null
+                };
             }
         }
     }
@@ -237,20 +331,39 @@ impl FormDialog {
                     }
                     self.folder_picker = None;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(Duration::from_millis(100)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ui.ctx().request_repaint_after(Duration::from_millis(100))
+                }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.folder_picker = None,
             }
         }
-        let mut path = self.body["_create_copy_path"].as_str().unwrap_or("").to_owned();
+        let mut path = self.body["_create_copy_path"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
         design::settings_field(ui, crate::tr!("Lokaler Pfad"), |ui| {
             ui.horizontal(|ui| {
-                let width = (ui.available_width() - design::ICON_BUTTON_SIZE
-                    - ui.spacing().item_spacing.x - design::INPUT_MARGIN.sum().x).max(1.0);
-                let input = ui.add(design::singleline(&mut path)
-                    .hint_text(design::input_hint(crate::tr!("/pfad/zur/lokalen-kopie"))).desired_width(width));
-                if input.changed() { self.error = None; }
-                if design::icon_button(ui, egui_phosphor::regular::FOLDER_OPEN,
-                    crate::tr!("Ordner für lokale Kopie auswählen"), design::picking(self.folder_picker.is_some())).clicked() {
+                let width = (ui.available_width()
+                    - design::ICON_BUTTON_SIZE
+                    - ui.spacing().item_spacing.x
+                    - design::INPUT_MARGIN.sum().x)
+                    .max(1.0);
+                let input = ui.add(
+                    design::singleline(&mut path)
+                        .hint_text(design::input_hint(crate::tr!("/pfad/zur/lokalen-kopie")))
+                        .desired_width(width),
+                );
+                if input.changed() {
+                    self.error = None;
+                }
+                if design::icon_button(
+                    ui,
+                    egui_phosphor::regular::FOLDER_OPEN,
+                    crate::tr!("Ordner für lokale Kopie auswählen"),
+                    design::picking(self.folder_picker.is_some()),
+                )
+                .clicked()
+                {
                     self.open_project_folder_picker(ui.ctx());
                 }
             });
@@ -267,9 +380,12 @@ impl FormDialog {
 
     pub(crate) fn settings_dirty(&self) -> bool {
         self.settings_baseline.as_ref().is_some_and(|baseline| {
-            self.body.as_object().is_some_and(|body| body.iter().any(|(key, value)| {
-                !matches!(key.as_str(), "request_id" | "expected_revision") && baseline.get(key) != Some(value)
-            }))
+            self.body.as_object().is_some_and(|body| {
+                body.iter().any(|(key, value)| {
+                    !matches!(key.as_str(), "request_id" | "expected_revision")
+                        && baseline.get(key) != Some(value)
+                })
+            })
         })
     }
 
@@ -287,7 +403,10 @@ impl FormDialog {
             if self.folder_picker.is_some() {
                 return Err(crate::tr!("Die Ordnerauswahl ist noch geöffnet.").into());
             }
-            if self.body["name"].as_str().is_none_or(|name| name.trim().is_empty()) {
+            if self.body["name"]
+                .as_str()
+                .is_none_or(|name| name.trim().is_empty())
+            {
                 return Err(crate::tr!("Bitte einen Projektnamen eingeben.").into());
             }
             self.project_request(app)
@@ -299,22 +418,34 @@ impl FormDialog {
     pub(super) fn personal_path_payload(&self, app: &App) -> Result<Value, String> {
         let mut body = self.body.clone();
         let path = body["path"].as_str().unwrap_or_default().trim();
-        if path.is_empty() { return Ok(body); }
-        let state = self.path.strip_prefix("/v1/projects/").and_then(|tail| tail.strip_suffix("/mirror"))
+        if path.is_empty() {
+            return Ok(body);
+        }
+        let state = self
+            .path
+            .strip_prefix("/v1/projects/")
+            .and_then(|tail| tail.strip_suffix("/mirror"))
             .and_then(|id| id.parse::<ProjectId>().ok())
             .and_then(|id| crate::project_sync_view::state(app, id));
-        let verified = state.filter(|s| s.conflict.is_empty()).and_then(|s| s.head.as_deref())
+        let verified = state
+            .filter(|s| s.conflict.is_empty())
+            .and_then(|s| s.head.as_deref())
             .and_then(|head| crate::personal_checkout::checked_copy(path, head).ok())
             .and_then(|path| path.into_os_string().into_string().ok())
-            .ok_or_else(|| crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.").to_owned())?;
+            .ok_or_else(|| {
+                crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")
+                    .to_owned()
+            })?;
         body["path"] = json!(verified);
         Ok(body)
     }
 
     pub(crate) fn saves_project_settings(&self) -> bool {
         self.is_project_update()
-            || self.path.starts_with("/v1/projects/") && ["/session-limit", "/supervisor", "/token-budget", "/mirror"]
-                .iter().any(|suffix| self.path.ends_with(suffix))
+            || self.path.starts_with("/v1/projects/")
+                && ["/session-limit", "/supervisor", "/token-budget", "/mirror"]
+                    .iter()
+                    .any(|suffix| self.path.ends_with(suffix))
     }
 
     pub(crate) fn is_project_update(&self) -> bool {
@@ -334,64 +465,16 @@ impl FormDialog {
     }
 
     pub(crate) fn deleting_project(&self) -> Option<ProjectId> {
-        self.is_project_delete().then(|| self.path.strip_prefix("/v1/projects/")?.parse().ok()).flatten()
+        self.is_project_delete()
+            .then(|| self.path.strip_prefix("/v1/projects/")?.parse().ok())
+            .flatten()
     }
 
-    pub(super) fn show_delete_footer(&mut self, ui: &mut egui::Ui, app: &mut App) {
-        let active = self.project_delete_blockers(app);
-        let confirmed = self.path.strip_prefix("/v1/projects/")
-            .and_then(|id| id.parse::<ProjectId>().ok())
-            .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|project| project.id == id))
-            .is_some_and(|project| self.body["confirm_name"].as_str() == Some(project.name.as_str()));
-        let button = design::dialog_footer(ui, |ui| {
-            let button = design::accent_button(ui, egui::Button::new(crate::tr!("Projekt löschen")),
-                design::offline(app.online).or(design::pending(self.request.is_some()))
-                    .or((!active.is_empty()).then_some(crate::tr!("Das Projekt hat laufende oder eingereihte Aufträge.")))
-                    .or((!confirmed).then_some(crate::tr!("Gib zur Bestätigung den vollständigen Projektnamen ein."))), RED.gamma_multiply(0.7));
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::new("test-project-delete-confirm"), button.rect);
-                d.insert_temp(egui::Id::new("test-project-delete-right"), ui.max_rect().right());
-            });
-            if let Some(id) = self.request {
-                if app.in_flight.contains(&id) {
-                    ui.spinner();
-                } else {
-                    ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
-                }
-            }
-            button
-        });
-        #[cfg(test)]
-        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-project-delete-button"), (button.rect, button.enabled())));
-        if button.clicked() {
-            self.request = Some(app.write(&self.title, &self.method, self.path.clone(), self.body.clone()));
-        }
-    }
-
-    pub(super) fn project_delete_blockers(&self, app: &App) -> Vec<(String, Target)> {
-        let Some(project) = self.deleting_project() else { return vec![]; };
-        let Some(snapshot) = &app.snapshot else { return vec![]; };
-        let mut blockers = Vec::new();
-        for command in snapshot.commands.iter().filter(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)
-            && command_project(snapshot, c) == Some(project)) {
-            let ticket = snapshot.tickets.iter().find(|t| t.execution_command == Some(command.id));
-            let label = ticket.map_or_else(|| command.id.to_string(), |t| if t.key.is_empty() { t.title.clone() } else { t.key.clone() });
-            blockers.push((label, ticket.map_or(Target::RunDetails(command.id), |t| Target::Task(project, t.id))));
-        }
-        for reset in &snapshot.draft_resets {
-            if let Some(ticket) = snapshot.tickets.iter().find(|t| t.id == reset.ticket_id && t.project_id == project) {
-                blockers.push((ticket.key.clone(), Target::Task(project, ticket.id)));
-            }
-        }
-        if let Some(releases) = app.releases.overviews.get(&project) {
-            blockers.extend(releases.history.iter().filter(|run| run.status == releases::Status::Running)
-                .map(|run| (run.script.clone(), Target::Release(project, run.id))));
-        }
-        blockers
-    }
-
-    pub(super) fn project_fields(&mut self, ui: &mut egui::Ui, app: &mut App) -> Option<&'static str> {
+    pub(super) fn project_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut App,
+    ) -> Option<&'static str> {
         let editing = self.method == "PATCH";
         let mut name = self.body["name"].as_str().unwrap_or("").to_owned();
         let mut key = self.body["key"].as_str().unwrap_or("").to_owned();
@@ -400,26 +483,48 @@ impl FormDialog {
             ui.add(design::singleline(&mut name).desired_width(f32::INFINITY))
         });
         changed |= name_field.changed();
-        let key_field = design::settings_field(ui, crate::tr!("Projektkürzel"), |ui| ui.add(
-            design::singleline(&mut key)
-                .hint_text(design::input_hint(if editing { crate::tr!("z. B. WOAI") } else { crate::tr!("Leer lassen für ein automatisches Kürzel") }))
-                .desired_width(f32::INFINITY),
-        ));
+        let key_field = design::settings_field(ui, crate::tr!("Projektkürzel"), |ui| {
+            ui.add(
+                design::singleline(&mut key)
+                    .hint_text(design::input_hint(if editing {
+                        crate::tr!("z. B. WOAI")
+                    } else {
+                        crate::tr!("Leer lassen für ein automatisches Kürzel")
+                    }))
+                    .desired_width(f32::INFINITY),
+            )
+        });
         changed |= key_field.changed();
         #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(
-            egui::Id::new("test-project-basic-field-rects"),
-            [name_field.rect, key_field.rect],
-        ));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("test-project-basic-field-rects"),
+                [name_field.rect, key_field.rect],
+            )
+        });
         if editing {
-            ui.colored_label(MUTED, crate::tr!("Das Repository wird von der Factory verwaltet."));
+            ui.colored_label(
+                MUTED,
+                crate::tr!("Das Repository wird von der Factory verwaltet."),
+            );
             let mut enabled = self.body["cross_project_logs"].as_bool().unwrap_or(false);
-            if ui.checkbox(&mut enabled, crate::tr!("Logs anderer Projekte und der Factory lesen")).changed() {
+            if ui
+                .checkbox(
+                    &mut enabled,
+                    crate::tr!("Logs anderer Projekte und der Factory lesen"),
+                )
+                .changed()
+            {
                 self.body["cross_project_logs"] = json!(enabled);
                 changed = true;
             }
         }
-        if let Some(error) = self.logo_picker.show(ui, &mut self.body, editing, design::pending(self.request.is_some())) {
+        if let Some(error) = self.logo_picker.show(
+            ui,
+            &mut self.body,
+            editing,
+            design::pending(self.request.is_some()),
+        ) {
             app.notice_error(error);
         }
         if changed {
@@ -427,8 +532,10 @@ impl FormDialog {
             self.body["name"] = json!(name);
             self.body["key"] = json!(key);
         }
-        design::picking(self.logo_picker.busy())
-            .or(name.trim().is_empty().then_some(crate::tr!("Gib einen Namen ein.")))
+        design::picking(self.logo_picker.busy()).or(name
+            .trim()
+            .is_empty()
+            .then_some(crate::tr!("Gib einen Namen ein.")))
     }
 
     pub(super) fn project_mirror_fields(&mut self, ui: &mut egui::Ui, app: &App) -> bool {
@@ -443,36 +550,62 @@ impl FormDialog {
                     self.folder_picker = None;
                 }
                 Err(TryRecvError::Empty) => {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(150));
                 }
                 Err(TryRecvError::Disconnected) => self.folder_picker = None,
             }
         }
-        let project = self.path.strip_prefix("/v1/projects/")
+        let project = self
+            .path
+            .strip_prefix("/v1/projects/")
             .and_then(|tail| tail.strip_suffix("/mirror"))
             .and_then(|id| id.parse::<ProjectId>().ok())
-            .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|project| project.id == id));
+            .and_then(|id| {
+                app.snapshot
+                    .as_ref()?
+                    .projects
+                    .iter()
+                    .find(|project| project.id == id)
+            });
         if project.is_none_or(|project| project.repository != "factory:managed") {
-            ui.label(crate::tr!("Lokale Spiegelkopien sind nur für Factory-verwaltete Projekte verfügbar."));
+            ui.label(crate::tr!(
+                "Lokale Spiegelkopien sind nur für Factory-verwaltete Projekte verfügbar."
+            ));
             return false;
         }
-        let runners: Vec<_> = app.local_runners.iter()
-            .filter(|runner| runner.visible(&app.server)).collect();
+        let runners: Vec<_> = app
+            .local_runners
+            .iter()
+            .filter(|runner| runner.visible(&app.server))
+            .collect();
         if runners.is_empty() {
-            ui.label(crate::tr!("Auf diesem Desktop ist kein lokaler Runner eingerichtet."));
+            ui.label(crate::tr!(
+                "Auf diesem Desktop ist kein lokaler Runner eingerichtet."
+            ));
             return false;
         }
         let mut runner = serde_json::from_value::<RunnerId>(self.body["runner_id"].clone())
-            .ok().filter(|id| runners.iter().any(|candidate| candidate.id == *id))
+            .ok()
+            .filter(|id| runners.iter().any(|candidate| candidate.id == *id))
             .unwrap_or(runners[0].id);
         let previous = runner;
         design::settings_field(ui, crate::tr!("Lokaler Runner"), |ui| {
-            let selected = runners.iter().find(|candidate| candidate.id == runner)
-                .map_or_else(|| crate::tr!("Runner nicht verfügbar").into(), |candidate| candidate.name.clone());
+            let selected = runners
+                .iter()
+                .find(|candidate| candidate.id == runner)
+                .map_or_else(
+                    || crate::tr!("Runner nicht verfügbar").into(),
+                    |candidate| candidate.name.clone(),
+                );
             let selector = egui::ComboBox::from_id_salt("project-mirror-runner")
-                .selected_text(selected).width(ui.available_width()).show_ui(ui, |ui| {
+                .selected_text(selected)
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
                     for candidate in &runners {
-                        if design::navigation_row(ui, &candidate.name, candidate.id == runner, None).clicked() {
+                        if design::navigation_row(ui, &candidate.name, candidate.id == runner, None)
+                            .clicked()
+                        {
                             runner = candidate.id;
                             ui.close();
                         }
@@ -482,21 +615,30 @@ impl FormDialog {
         });
         if runner != previous {
             self.body["runner_id"] = json!(runner);
-            self.body["path"] = json!(project.and_then(|project| project.mirrors.get(&runner))
+            self.body["path"] = json!(project
+                .and_then(|project| project.mirrors.get(&runner))
                 .map_or("", |mirror| mirror.path.as_str()));
         }
         let mut path = self.body["path"].as_str().unwrap_or("").to_owned();
         design::settings_field(ui, crate::tr!("Lokaler Testordner"), |ui| {
             ui.add_enabled_ui(self.folder_picker.is_none(), |ui| {
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - design::ICON_BUTTON_SIZE
-                        - ui.spacing().item_spacing.x - design::INPUT_MARGIN.sum().x).max(1.0);
-                    let field = ui.add(design::singleline(&mut path)
-                        .hint_text(design::input_hint(crate::tr!("/pfad/zur/testkopie")))
-                        .desired_width(width));
+                    let width = (ui.available_width()
+                        - design::ICON_BUTTON_SIZE
+                        - ui.spacing().item_spacing.x
+                        - design::INPUT_MARGIN.sum().x)
+                        .max(1.0);
+                    let field = ui.add(
+                        design::singleline(&mut path)
+                            .hint_text(design::input_hint(crate::tr!("/pfad/zur/testkopie")))
+                            .desired_width(width),
+                    );
                     let folder = design::icon_button(
-                        ui, egui_phosphor::regular::FOLDER_OPEN,
-                        crate::tr!("Testordner auswählen"), design::pending(self.request.is_some()).or(design::picking(self.folder_picker.is_some())),
+                        ui,
+                        egui_phosphor::regular::FOLDER_OPEN,
+                        crate::tr!("Testordner auswählen"),
+                        design::pending(self.request.is_some())
+                            .or(design::picking(self.folder_picker.is_some())),
                     );
                     if folder.clicked() {
                         let (send, receive) = std::sync::mpsc::channel();
@@ -508,8 +650,11 @@ impl FormDialog {
                             if current.parent().is_some_and(|parent| parent.is_dir()) {
                                 picker = picker.set_directory(current.parent().unwrap());
                             }
-                            let _ = send.send(picker.pick_folder()
-                                .and_then(|path| path.into_os_string().into_string().ok()));
+                            let _ = send.send(
+                                picker
+                                    .pick_folder()
+                                    .and_then(|path| path.into_os_string().into_string().ok()),
+                            );
                             ctx.request_repaint();
                         });
                         self.folder_picker = Some(receive);
@@ -522,7 +667,12 @@ impl FormDialog {
         });
         self.body["runner_id"] = json!(runner);
         self.body["path"] = json!(path.trim());
-        ui.colored_label(MUTED, crate::tr!("Die Arbeitskopie selbst verschieben; hier nur den neuen Pfad registrieren."));
+        ui.colored_label(
+            MUTED,
+            crate::tr!(
+                "Die Arbeitskopie selbst verschieben; hier nur den neuen Pfad registrieren."
+            ),
+        );
         self.folder_picker.is_none()
     }
 
@@ -530,22 +680,44 @@ impl FormDialog {
         let mut body = self.body.clone();
         body.as_object_mut().unwrap().remove("runner_mapping");
         let name = body["name"].as_str().unwrap_or("").trim().to_owned();
-        if name.is_empty() { return Err(crate::tr!("Bitte einen Projektnamen eingeben.").into()); }
-        let key = body["key"].as_str().unwrap_or("").trim().to_ascii_uppercase();
+        if name.is_empty() {
+            return Err(crate::tr!("Bitte einen Projektnamen eingeben.").into());
+        }
+        let key = body["key"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_uppercase();
         body.as_object_mut().unwrap().remove("_repository_kind");
-        for key in ["_create_kind", "_create_step", "_create_copy", "_create_copy_path"] {
+        for key in [
+            "_create_kind",
+            "_create_step",
+            "_create_copy",
+            "_create_copy_path",
+        ] {
             body.as_object_mut().unwrap().remove(key);
         }
-        let existing = self.path.strip_prefix("/v1/projects/")
+        let existing = self
+            .path
+            .strip_prefix("/v1/projects/")
             .and_then(|id| id.parse::<ProjectId>().ok())
-            .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|project| project.id == id));
+            .and_then(|id| {
+                app.snapshot
+                    .as_ref()?
+                    .projects
+                    .iter()
+                    .find(|project| project.id == id)
+            });
         if self.is_project_update() {
             body.as_object_mut().unwrap().remove("runner_mapping");
         }
         body["name"] = json!(name);
         if !key.is_empty()
-            && (key.len() > 10 || !key.starts_with(|c: char| c.is_ascii_uppercase())
-                || !key.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+            && (key.len() > 10
+                || !key.starts_with(|c: char| c.is_ascii_uppercase())
+                || !key
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
         {
             return Err(crate::tr!("Das Projektkürzel muss mit einem Buchstaben beginnen und darf höchstens 10 Buchstaben oder Ziffern enthalten.").into());
         }

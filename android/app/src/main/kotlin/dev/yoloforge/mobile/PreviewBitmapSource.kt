@@ -5,6 +5,7 @@ import java.io.File
 /** A stored archive blob has no inline bytes; represent those alternatives explicitly. */
 internal sealed interface PreviewBitmapSource {
     data class Stored(val file: File) : PreviewBitmapSource
+
     data class Inline(val bytes: ByteArray) : PreviewBitmapSource
 
     companion object {

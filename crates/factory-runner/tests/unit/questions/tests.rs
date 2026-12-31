@@ -9,8 +9,13 @@ fn settled_form_releases_only_its_exact_terminal_tool_without_answering_it() {
         "type":"tool","id":"call_old","state":{"status":"error","error":{"type":"aborted"}}
     }]});
     assert!(super::settled_form_tool(&question, &message));
-    for pointer in ["/id", "/type", "/content/0/type", "/content/0/id",
-         "/content/0/state/status"] {
+    for pointer in [
+        "/id",
+        "/type",
+        "/content/0/type",
+        "/content/0/id",
+        "/content/0/state/status",
+    ] {
         let mut other = message.clone();
         *other.pointer_mut(pointer).unwrap() = serde_json::json!("different");
         assert!(!super::settled_form_tool(&question, &other), "{pointer}");
@@ -25,7 +30,10 @@ fn settled_form_releases_only_its_exact_terminal_tool_without_answering_it() {
         settled["content"][0]["state"] = serde_json::json!({"status":status});
         assert!(super::settled_form_tool(&question, &settled));
     }
-    assert!(!super::settled_form_tool(&question, &serde_json::Value::Null));
+    assert!(!super::settled_form_tool(
+        &question,
+        &serde_json::Value::Null
+    ));
     let mut permission = question.clone();
     permission.kind = factory_core::QuestionKind::Permission;
     assert!(!super::settled_form_tool(&permission, &message));
@@ -68,14 +76,32 @@ async fn handler(State(fake): State<Fake>, request: Request) -> axum::response::
     }
     let q = fake.question.lock().unwrap().clone();
     if path.ends_with("/questions") {
-        return Json(vec![RunnerQuestion { question: q, answer_images: fake.images.clone() }]).into_response();
+        return Json(vec![RunnerQuestion {
+            question: q,
+            answer_images: fake.images.clone(),
+        }])
+        .into_response();
     }
     if path.ends_with("/reply") {
         if !fake.images.is_empty() {
-            assert_eq!(path, format!("/api/session/{}/form/{}/reply", q.session_id, q.external.external_id));
-            assert!(fake.inbox.lock().unwrap().is_some(), "Images must be admitted before the form is released");
-            let bytes = axum::body::to_bytes(request.into_body(), 65536).await.unwrap();
-            assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(), json!({"answer":q.answer}));
+            assert_eq!(
+                path,
+                format!(
+                    "/api/session/{}/form/{}/reply",
+                    q.session_id, q.external.external_id
+                )
+            );
+            assert!(
+                fake.inbox.lock().unwrap().is_some(),
+                "Images must be admitted before the form is released"
+            );
+            let bytes = axum::body::to_bytes(request.into_body(), 65536)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                json!({"answer":q.answer})
+            );
         }
         fake.posts.fetch_add(1, Ordering::SeqCst);
         // Simulate acceptance followed by an unconfirmed HTTP response.
@@ -84,7 +110,9 @@ async fn handler(State(fake): State<Fake>, request: Request) -> axum::response::
     if path.ends_with("/prompt") {
         assert_eq!(path, format!("/api/session/{}/prompt", q.session_id));
         fake.posts.fetch_add(1, Ordering::SeqCst);
-        let bytes = axum::body::to_bytes(request.into_body(), 65536).await.unwrap();
+        let bytes = axum::body::to_bytes(request.into_body(), 65536)
+            .await
+            .unwrap();
         let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let text = payload["text"].as_str().unwrap();
         let id = queued_prompt_message_id(q.answer_request.unwrap());
@@ -99,7 +127,10 @@ async fn handler(State(fake): State<Fake>, request: Request) -> axum::response::
             assert_eq!(text, FORM_IMAGES_TEXT);
         }
         if let Some(image) = fake.images.first() {
-            assert_eq!(payload["files"], json!([{"uri":image.uri(), "name":image.name}]));
+            assert_eq!(
+                payload["files"],
+                json!([{"uri":image.uri(), "name":image.name}])
+            );
         }
         *fake.inbox.lock().unwrap() = Some(json!({
             "id": payload["id"], "type": "user", "delivery":payload["delivery"], "payload": payload
@@ -107,14 +138,23 @@ async fn handler(State(fake): State<Fake>, request: Request) -> axum::response::
         return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     if path.ends_with("/inbox") {
-        return Json(json!({"data":fake.inbox.lock().unwrap().iter().cloned().collect::<Vec<_>>()})).into_response();
+        return Json(
+            json!({"data":fake.inbox.lock().unwrap().iter().cloned().collect::<Vec<_>>()}),
+        )
+        .into_response();
     }
     if path == "/api/session/active" {
-        return Json(if fake.lost_waiter || fake.idle.load(Ordering::SeqCst) { json!({"data":{}}) }
-            else { json!({"data":{q.session_id:{"type":"running"}}}) }).into_response();
+        return Json(if fake.lost_waiter || fake.idle.load(Ordering::SeqCst) {
+            json!({"data":{}})
+        } else {
+            json!({"data":{q.session_id:{"type":"running"}}})
+        })
+        .into_response();
     }
     if path.ends_with("/form") || path.ends_with("/permission") {
-        if fake.lost_waiter { return Json(json!({"data":[]})).into_response(); }
+        if fake.lost_waiter {
+            return Json(json!({"data":[]})).into_response();
+        }
         return Json(json!({"data":[q.external.payload]})).into_response();
     }
     if path.contains("/message/") {
@@ -124,11 +164,16 @@ async fn handler(State(fake): State<Fake>, request: Request) -> axum::response::
             }
         }
     }
-    if fake.lost_waiter || path.contains("/message/") { return axum::http::StatusCode::NOT_FOUND.into_response(); }
+    if fake.lost_waiter || path.contains("/message/") {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
     let mut detail = q.external.payload;
-    detail["state"] = if fake.posts.load(Ordering::SeqCst) > 0 || q.state == QuestionState::Unknown {
+    detail["state"] = if fake.posts.load(Ordering::SeqCst) > 0 || q.state == QuestionState::Unknown
+    {
         json!({"status":"answered","answer":q.answer})
-    } else { json!({"status":"pending"}) };
+    } else {
+        json!({"status":"pending"})
+    };
     Json(json!({"data":detail})).into_response()
 }
 
@@ -172,7 +217,13 @@ async fn completed_handoff_recovers_without_a_local_reply_receipt() {
     reply_recovery(true, QuestionKind::Permission, true, false, true).await;
 }
 
-async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: bool, with_images: bool, handoff: bool) {
+async fn reply_recovery(
+    lost_waiter: bool,
+    kind: QuestionKind,
+    without_receipt: bool,
+    with_images: bool,
+    handoff: bool,
+) {
     let dir = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
     let command_id = CommandId::new();
@@ -201,7 +252,8 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
         question.answer = Some(json!({"decision":"once"}));
     }
     if lost_waiter && kind == QuestionKind::Form {
-        question.external.payload["metadata"] = json!({"tool":{"id":"call_form","messageID":"msg_form"}});
+        question.external.payload["metadata"] =
+            json!({"tool":{"id":"call_form","messageID":"msg_form"}});
     }
     let fake = Fake {
         question: Arc::new(Mutex::new(question.clone())),
@@ -210,8 +262,11 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
         idle: Arc::new(AtomicBool::new(false)),
         inbox: Arc::new(Mutex::new(None)),
         completed_message: Arc::new(Mutex::new(None)),
-        images: if with_images { vec![PromptImage::from_bytes("sample.png".into(), b"\x89PNG\r\n\x1a\n").unwrap()] }
-            else { Vec::new() },
+        images: if with_images {
+            vec![PromptImage::from_bytes("sample.png".into(), b"\x89PNG\r\n\x1a\n").unwrap()]
+        } else {
+            Vec::new()
+        },
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -271,28 +326,38 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
     let mut record = journal.receive(command.clone()).unwrap();
     record.agent=Some(serde_json::from_value(json!({"workspace":{"path":"/work","branch":"test","base_commit":"a".repeat(40)},"endpoint":endpoint,"session_attempted":true,"prompt_attempted":true})).unwrap());
     record.question_snapshot = Some(vec![question.external.clone()]);
-    let client =
-        FactoryClient::new(&endpoint, "test-only-credential-0123456789abcdef").unwrap();
+    let client = FactoryClient::new(&endpoint, "test-only-credential-0123456789abcdef").unwrap();
     let registration = RegistrationId::new();
     if lost_waiter && kind == QuestionKind::Form {
         journal.save(&record).unwrap();
         let retained = journal.record(command_id).unwrap().unwrap();
-        let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
+        let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap())
+            .unwrap();
         for status in [None, Some("running"), Some("completed"), Some("error")] {
-            *fake.completed_message.lock().unwrap() = status.map(|status|
+            *fake.completed_message.lock().unwrap() = status.map(|status| {
                 json!({"id":"msg_form","type":"assistant","content":[{
-                    "type":"tool","id":"call_form","state":{"status":status}}]}));
+                    "type":"tool","id":"call_form","state":{"status":status}}]})
+            });
             let mut waiting = Vec::new();
-            retain_waiting_questions(&retained, &api, &mut waiting).await.unwrap();
-            assert_eq!(waiting.len(), usize::from(!matches!(status, Some("completed" | "error"))),
-                "Only the exact terminal tool releases a retained waiter: {status:?}");
-            assert!(retained.replies.is_empty(), "Settling a waiter must not manufacture a reply");
+            retain_waiting_questions(&retained, &api, &mut waiting)
+                .await
+                .unwrap();
+            assert_eq!(
+                waiting.len(),
+                usize::from(!matches!(status, Some("completed" | "error"))),
+                "Only the exact terminal tool releases a retained waiter: {status:?}"
+            );
+            assert!(
+                retained.replies.is_empty(),
+                "Settling a waiter must not manufacture a reply"
+            );
             assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
         }
         *fake.completed_message.lock().unwrap() = None;
     }
     if handoff {
-        let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
+        let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap())
+            .unwrap();
         crate::lifecycle::scope(async {
             let (_stop, stopped) = tokio::sync::oneshot::channel::<()>();
             let (entered, started) = tokio::sync::oneshot::channel();
@@ -304,7 +369,8 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
                         use std::future::Future;
                         assert!(timer.as_mut().poll(cx).is_pending());
                         std::task::Poll::Ready(())
-                    }).await;
+                    })
+                    .await;
                     entered.send(()).unwrap();
                     tokio::select! { _ = stopped => (), _ = timer => () }
                 });
@@ -319,9 +385,17 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
             // End a cycle with a live timer between native handoff and
             // its durable completion receipt; recovery must not replay it.
             Ok(())
-        }).await.unwrap();
-        assert_eq!(fake.question.lock().unwrap().state,
-            if without_receipt { QuestionState::Unknown } else { QuestionState::AnswerQueued });
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            fake.question.lock().unwrap().state,
+            if without_receipt {
+                QuestionState::Unknown
+            } else {
+                QuestionState::AnswerQueued
+            }
+        );
         assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
         // No pending native permission, no active turn: only this exact
         // completed source call can settle the persisted handoff receipt.
@@ -330,15 +404,29 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
             "state":{"status":"completed","input":{}}}]});
         *fake.completed_message.lock().unwrap() = Some(message.clone());
         assert!(confirmed_answer(&api, &question).await);
-        for pointer in ["/content/0/state/status","/content/0/name","/content/0/id","/id","/type"] {
+        for pointer in [
+            "/content/0/state/status",
+            "/content/0/name",
+            "/content/0/id",
+            "/id",
+            "/type",
+        ] {
             let mut wrong = message.clone();
             *wrong.pointer_mut(pointer).unwrap() = json!("different");
             *fake.completed_message.lock().unwrap() = Some(wrong);
             assert!(!confirmed_answer(&api, &question).await, "{pointer}");
         }
         *fake.completed_message.lock().unwrap() = Some(message);
-        for pointer in ["/action","/source/type","/source/id","/source/messageID","/sessionID","/id",
-            "/resources/0","/metadata/factory_handoff"] {
+        for pointer in [
+            "/action",
+            "/source/type",
+            "/source/id",
+            "/source/messageID",
+            "/sessionID",
+            "/id",
+            "/resources/0",
+            "/metadata/factory_handoff",
+        ] {
             let mut wrong = question.clone();
             *wrong.external.payload.pointer_mut(pointer).unwrap() = json!("different");
             assert!(!confirmed_answer(&api, &wrong).await, "{pointer}");
@@ -356,14 +444,30 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
         let agent = record.agent.as_ref().unwrap();
         assert!(agent.session_attempted && agent.prompt_attempted);
         assert_eq!(record.command.session_id(), session);
-        process(&client, &journal, &mut record, &args, registration).await.unwrap();
+        process(&client, &journal, &mut record, &args, registration)
+            .await
+            .unwrap();
         assert_eq!(fake.question.lock().unwrap().state, QuestionState::Answered);
-        assert_eq!(record.replies[&answer_request].state, Some(QuestionState::Answered));
+        assert_eq!(
+            record.replies[&answer_request].state,
+            Some(QuestionState::Answered)
+        );
         let mut waiting = Vec::new();
-        retain_waiting_questions(&record, &api, &mut waiting).await.unwrap();
-        assert!(waiting.is_empty(), "Completed handoff must release the snapshot/Review path");
-        process(&client, &journal, &mut record, &args, registration).await.unwrap();
-        assert_eq!(fake.posts.load(Ordering::SeqCst), 0, "Never re-grant or replay the handoff");
+        retain_waiting_questions(&record, &api, &mut waiting)
+            .await
+            .unwrap();
+        assert!(
+            waiting.is_empty(),
+            "Completed handoff must release the snapshot/Review path"
+        );
+        process(&client, &journal, &mut record, &args, registration)
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.posts.load(Ordering::SeqCst),
+            0,
+            "Never re-grant or replay the handoff"
+        );
         server.abort();
         return;
     }
@@ -372,11 +476,14 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
         stored.state = QuestionState::Unknown;
         stored.answer = Some(json!({"token":"different"}));
         drop(stored);
-        let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
+        let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap())
+            .unwrap();
         assert!(!confirmed_form_answer(&api, &question).await);
         fake.question.lock().unwrap().answer = question.answer.clone();
         record.question_snapshot = Some(vec![]);
-        process(&client, &journal, &mut record, &args, registration).await.unwrap();
+        process(&client, &journal, &mut record, &args, registration)
+            .await
+            .unwrap();
         assert_eq!(fake.question.lock().unwrap().state, QuestionState::Answered);
         assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
         server.abort();
@@ -390,38 +497,63 @@ async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: 
             pending.answer_request = None;
         }
         for _ in 0..3 {
-            process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            process(&client, &journal, &mut record, &args, registration)
+                .await
+                .unwrap();
             assert!(record.replies.is_empty());
-            assert_eq!(fake.posts.load(Ordering::SeqCst), 0,
-                "A lost native waiter cannot invent a user answer");
+            assert_eq!(
+                fake.posts.load(Ordering::SeqCst),
+                0,
+                "A lost native waiter cannot invent a user answer"
+            );
         }
         *fake.question.lock().unwrap() = question;
     }
     if !lost_waiter && !without_receipt {
         fake.idle.store(true, Ordering::SeqCst);
         for _ in 0..2 {
-            process(&client, &journal, &mut record, &args, registration).await.unwrap();
-            assert!(record.replies.is_empty(), "An unsent answer must remain retryable");
+            process(&client, &journal, &mut record, &args, registration)
+                .await
+                .unwrap();
+            assert!(
+                record.replies.is_empty(),
+                "An unsent answer must remain retryable"
+            );
             assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
-            assert_eq!(fake.question.lock().unwrap().state, QuestionState::AnswerQueued);
+            assert_eq!(
+                fake.question.lock().unwrap().state,
+                QuestionState::AnswerQueued
+            );
         }
         fake.idle.store(false, Ordering::SeqCst);
     }
     if with_images && !lost_waiter {
-        assert!(process(&client, &journal, &mut record, &args, registration).await.is_err());
+        assert!(process(&client, &journal, &mut record, &args, registration)
+            .await
+            .is_err());
         assert_eq!(fake.posts.load(Ordering::SeqCst), 1);
-        assert!(record.replies.is_empty(), "Do not reply when admission is uncertain");
+        assert!(
+            record.replies.is_empty(),
+            "Do not reply when admission is uncertain"
+        );
     }
     process(&client, &journal, &mut record, &args, registration)
         .await
         .unwrap();
-    assert_eq!(fake.question.lock().unwrap().state,
-        if lost_waiter && kind == QuestionKind::Permission { QuestionState::AnswerQueued }
-        else { QuestionState::Unknown });
+    assert_eq!(
+        fake.question.lock().unwrap().state,
+        if lost_waiter && kind == QuestionKind::Permission {
+            QuestionState::AnswerQueued
+        } else {
+            QuestionState::Unknown
+        }
+    );
     assert!(!recently_answered(&record));
     if kind == QuestionKind::Permission {
         for _ in 0..2 {
-            process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            process(&client, &journal, &mut record, &args, registration)
+                .await
+                .unwrap();
         }
         assert_eq!(fake.posts.load(Ordering::SeqCst), usize::from(!lost_waiter));
         assert!(last_form_reply_boundary(&record).is_none());

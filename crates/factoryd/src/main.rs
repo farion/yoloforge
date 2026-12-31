@@ -3,8 +3,8 @@ mod process_logging;
 use anyhow::{ensure, Context, Result};
 use clap::Parser;
 use std::{env, net::SocketAddr, path::PathBuf};
-mod managed_opencode;
 mod factory_sessions;
+mod managed_opencode;
 
 #[derive(Parser)]
 #[command(
@@ -40,11 +40,11 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let trusted_client_proxy = match env::var("YOLOFORGE_TRUSTED_CLIENT_PROXY") {
         Ok(value) if value.is_empty() => None,
-        Ok(value) => Some(factoryd::TrustedClientProxy(
-            value
-                .parse()
-                .context("YOLOFORGE_TRUSTED_CLIENT_PROXY must be a single IP address")?,
-        )),
+        Ok(value) => {
+            Some(factoryd::TrustedClientProxy(value.parse().context(
+                "YOLOFORGE_TRUSTED_CLIENT_PROXY must be a single IP address",
+            )?))
+        }
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(error).context("Cannot read YOLOFORGE_TRUSTED_CLIENT_PROXY"),
     };
@@ -70,8 +70,11 @@ async fn main() -> Result<()> {
         args.listen.ip().is_loopback() || args.allow_container_network,
         "foundation server requires loopback binding; use an SSH tunnel"
     );
-    let store = factoryd::store::Store::open_with_git_root(&args.database, args.project_sync_root.as_deref())
-        .context("cannot initialize Factory database")?;
+    let store = factoryd::store::Store::open_with_git_root(
+        &args.database,
+        args.project_sync_root.as_deref(),
+    )
+    .context("cannot initialize Factory database")?;
     let mut mcp_key = args.database.as_os_str().to_os_string();
     mcp_key.push(".mcp-key");
     let mcp_gateway = factoryd::remote_mcp::Gateway::open(
@@ -97,7 +100,9 @@ async fn main() -> Result<()> {
     }
     let listener = tokio::net::TcpListener::bind(args.listen).await?;
     let (gui_closed, mut gui_shutdown) = tokio::sync::oneshot::channel();
-    factory_platform::watch_gui_lifetime(move || { let _ = gui_closed.send(()); })?;
+    factory_platform::watch_gui_lifetime(move || {
+        let _ = gui_closed.send(());
+    })?;
     let mut gui_shutdown = Box::pin(async move {
         if (&mut gui_shutdown).await.is_err() {
             std::future::pending::<()>().await;
@@ -112,7 +117,9 @@ async fn main() -> Result<()> {
         #[cfg(windows)]
         let _ = tokio::signal::ctrl_c().await;
     });
-    if args.claude_agent_config_dir.is_some() { factoryd::store::enable_factory_claude_agent(); }
+    if args.claude_agent_config_dir.is_some() {
+        factoryd::store::enable_factory_claude_agent();
+    }
     let (mut opencode, gateway) = tokio::select! {
         result = managed_opencode::Runtime::start(&args.database, binary.as_deref(),
             args.claude_agent_config_dir.as_deref()) => result?,
@@ -128,40 +135,69 @@ async fn main() -> Result<()> {
         listener.local_addr()?
     );
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut merger = tokio::spawn(factory_sessions::run(store.clone(),opencode.execution_client()?,
-        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone(),args.claude_agent_config_dir.clone(),gateway.clone(),mcp_gateway.clone(),opencode.configuration_directory()));
+    let mut merger = tokio::spawn(factory_sessions::run(
+        store.clone(),
+        opencode.execution_client()?,
+        format!("http://127.0.0.1:{}", listener.local_addr()?.port()),
+        stopping.clone(),
+        args.claude_agent_config_dir.clone(),
+        gateway.clone(),
+        mcp_gateway.clone(),
+        opencode.configuration_directory(),
+    ));
     let push = push_config
         .map(|config| tokio::spawn(factoryd::push::run(store.clone(), config, stopping.clone())));
     let token_worker = {
-        let store=store.clone();
-        let stopping=stopping.clone();
-        tokio::spawn(factoryd::background::run(store,"tokens",stopping))
+        let store = store.clone();
+        let stopping = stopping.clone();
+        tokio::spawn(factoryd::background::run(store, "tokens", stopping))
     };
     let purge_worker = {
         let store = store.clone();
         let stopping = stopping.clone();
-        tokio::spawn(factoryd::background::run(store,"purges",stopping))
+        tokio::spawn(factoryd::background::run(store, "purges", stopping))
     };
     let observation_worker = {
         let store = store.clone();
         let stopping = stopping.clone();
         tokio::spawn(factoryd::sync_background::run(store, stopping))
     };
-    let decision_worker=tokio::spawn(factoryd::background::run(store.clone(),"decisions",stopping.clone()));
+    let decision_worker = tokio::spawn(factoryd::background::run(
+        store.clone(),
+        "decisions",
+        stopping.clone(),
+    ));
     let statistics_worker = {
         let store = store.clone();
         let stopping = stopping.clone();
-        tokio::spawn(factoryd::background::run(store,"statistics",stopping))
+        tokio::spawn(factoryd::background::run(store, "statistics", stopping))
     };
-    let orchestration=tokio::spawn(factoryd::background::run(store.clone(),"orchestration",stopping.clone()));
-    let supervisor=tokio::spawn(factoryd::background::run(store.clone(),"supervisor",stopping.clone()));
-    let scheduler=tokio::spawn(factoryd::background::run(store.clone(),"scheduler",stopping.clone()));
-    let capacity_worker=tokio::spawn(factoryd::background::run(store.clone(),"capacity",stopping.clone()));
-    let background_shutdown=store.clone();
-    let subscriptions=store.clone();
+    let orchestration = tokio::spawn(factoryd::background::run(
+        store.clone(),
+        "orchestration",
+        stopping.clone(),
+    ));
+    let supervisor = tokio::spawn(factoryd::background::run(
+        store.clone(),
+        "supervisor",
+        stopping.clone(),
+    ));
+    let scheduler = tokio::spawn(factoryd::background::run(
+        store.clone(),
+        "scheduler",
+        stopping.clone(),
+    ));
+    let capacity_worker = tokio::spawn(factoryd::background::run(
+        store.clone(),
+        "capacity",
+        stopping.clone(),
+    ));
+    let background_shutdown = store.clone();
+    let subscriptions = store.clone();
     let stopping_on_signal = stopping.clone();
-    let router = factoryd::router_with_model_gateway(&token, store, stopping.clone(), Some(gateway))
-        .layer(axum::Extension(mcp_gateway));
+    let router =
+        factoryd::router_with_model_gateway(&token, store, stopping.clone(), Some(gateway))
+            .layer(axum::Extension(mcp_gateway));
     let router = match trusted_client_proxy {
         Some(proxy) => router.layer(axum::Extension(proxy)),
         None => router,
@@ -175,7 +211,7 @@ async fn main() -> Result<()> {
         stopping_on_signal.store(true, std::sync::atomic::Ordering::Release);
         subscriptions.shutdown_subscriptions();
     });
-    let serving=std::future::IntoFuture::into_future(serving);
+    let serving = std::future::IntoFuture::into_future(serving);
     tokio::pin!(serving);
     let result = tokio::select! {
         result = &mut serving => result,
@@ -203,7 +239,9 @@ async fn main() -> Result<()> {
     let _ = orchestration.await;
     let _ = capacity_worker.await;
     let _ = decision_worker.await;
-    if !merger.is_finished() {let _ = merger.await;}
+    if !merger.is_finished() {
+        let _ = merger.await;
+    }
     let _ = purge_worker.await;
     let _ = token_worker.await;
     let _ = observation_worker.await;

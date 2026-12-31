@@ -1,8 +1,6 @@
 package dev.yoloforge.mobile
 
 import android.animation.ValueAnimator
-import android.app.Instrumentation
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -17,7 +15,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-
 @RunWith(AndroidJUnit4::class)
 class AgentNavigationTest {
     @Test
@@ -26,44 +23,41 @@ class AgentNavigationTest {
         val background = FactoryStyle.agentNavigationBackground(context)
         assertEquals(
             FactoryStyle.CONTROL.toLong(),
-            AgentNavigationTest.Companion.centerColor(background, android.R.attr.state_enabled).toLong()
+            AgentNavigationTest.centerColor(background, android.R.attr.state_enabled).toLong(),
         )
         assertEquals(
             -0xb9ae9f,
-            AgentNavigationTest.Companion.centerColor(
-                background,
-                android.R.attr.state_enabled,
-                android.R.attr.state_hovered
-            ).toLong()
+            AgentNavigationTest.centerColor(
+                    background,
+                    android.R.attr.state_enabled,
+                    android.R.attr.state_hovered,
+                )
+                .toLong(),
         )
         assertEquals(
             FactoryStyle.CONTROL.toLong(),
-            AgentNavigationTest.Companion.centerColor(background, -android.R.attr.state_enabled).toLong()
+            AgentNavigationTest.centerColor(background, -android.R.attr.state_enabled).toLong(),
         )
         assertEquals(
-            FactoryStyle.PRIMARY.toLong(), AgentNavigationTest.Companion.centerColor(
-                FactoryStyle.navigationActionBackground(context),
-                android.R.attr.state_enabled
-            ).toLong()
+            FactoryStyle.PRIMARY.toLong(),
+            AgentNavigationTest.centerColor(
+                    FactoryStyle.navigationActionBackground(context),
+                    android.R.attr.state_enabled,
+                )
+                .toLong(),
         )
     }
 
     @Test
     fun workingIconFadesWithoutRestartingOnEveryRefreshAndStopsWhenIdle() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.runOnMainSync(Runnable {
+        instrumentation.runOnMainSync({
             val icon = ImageView(instrumentation.getTargetContext())
             FactoryStyle.updateAgentNavigationIcon(icon, false)
             assertNull(icon.getAnimation())
-            assertEquals(
-                FactoryStyle.TEXT.toLong(),
-                AgentNavigationTest.Companion.iconColor(icon).toLong()
-            )
+            assertEquals(FactoryStyle.TEXT.toLong(), AgentNavigationTest.iconColor(icon).toLong())
             FactoryStyle.updateAgentNavigationIcon(icon, true)
-            assertEquals(
-                FactoryStyle.BLUE.toLong(),
-                AgentNavigationTest.Companion.iconColor(icon).toLong()
-            )
+            assertEquals(FactoryStyle.BLUE.toLong(), AgentNavigationTest.iconColor(icon).toLong())
             if (ValueAnimator.areAnimatorsEnabled()) {
                 val pulse = icon.getAnimation()
                 assertNotNull(pulse)
@@ -94,11 +88,7 @@ class AgentNavigationTest {
             } else assertNull(icon.getAnimation())
             FactoryStyle.updateAgentNavigationIcon(icon, false)
             assertNull(icon.getAnimation())
-            assertEquals(
-                FactoryStyle.TEXT.toLong(),
-                AgentNavigationTest.Companion.iconColor(icon).toLong()
-            )
-
+            assertEquals(FactoryStyle.TEXT.toLong(), AgentNavigationTest.iconColor(icon).toLong())
         })
     }
 
@@ -124,7 +114,5 @@ class AgentNavigationTest {
             background.draw(Canvas(bitmap))
             return bitmap.getPixel(20, 20)
         }
-
     }
 }
-

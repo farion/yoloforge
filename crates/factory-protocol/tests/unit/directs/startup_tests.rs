@@ -6,7 +6,8 @@ fn late_startup_updates_do_not_replace_command_outcomes_or_regular_waits() {
         "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
         "ownership_epoch": 1, "kind": "run_agent", "state": "accepted", "created_unix_ms": 1,
         "agent_spec": {"role": ROLE, "prompt": "", "profile": ExecutionProfile::default()}
-    })).unwrap();
+    }))
+    .unwrap();
     command.state = CommandState::Pending;
     assert!(accepts_startup_step(&command, "runner_wait"));
     assert!(!accepts_startup_step(&command, "session"));
@@ -23,7 +24,12 @@ fn late_startup_updates_do_not_replace_command_outcomes_or_regular_waits() {
     progress.summary = AGENT_START_GRANT.into();
     command.agent_progress = Some(progress.clone());
     assert!(accepts_startup_step(&command, "session"));
-    for summary in [PROMPT_DELIVERY_WAIT, PROMPT_QUEUED_WAIT, PROMPT_HISTORY_WAIT, "Wartet auf MCP: GitHub"] {
+    for summary in [
+        PROMPT_DELIVERY_WAIT,
+        PROMPT_QUEUED_WAIT,
+        PROMPT_HISTORY_WAIT,
+        "Wartet auf MCP: GitHub",
+    ] {
         progress.summary = summary.into();
         command.agent_progress = Some(progress.clone());
         assert!(!accepts_startup_step(&command, "send"));

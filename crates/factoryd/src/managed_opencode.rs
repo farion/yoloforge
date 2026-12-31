@@ -35,11 +35,18 @@ fn private_environment(root: &Path) -> Result<Vec<(&'static str, PathBuf)>> {
     .collect::<Result<Vec<_>>>()?;
     // Keep platform aliases inside the same private tree too.
     for (key, source) in [
-        ("USERPROFILE", "HOME"), ("APPDATA", "XDG_CONFIG_HOME"),
-        ("LOCALAPPDATA", "XDG_DATA_HOME"), ("TEMP", "TMPDIR"), ("TMP", "TMPDIR"),
+        ("USERPROFILE", "HOME"),
+        ("APPDATA", "XDG_CONFIG_HOME"),
+        ("LOCALAPPDATA", "XDG_DATA_HOME"),
+        ("TEMP", "TMPDIR"),
+        ("TMP", "TMPDIR"),
     ] {
-        let path = environment.iter().find(|(name, _)| *name == source)
-            .expect("private directory defined above").1.clone();
+        let path = environment
+            .iter()
+            .find(|(name, _)| *name == source)
+            .expect("private directory defined above")
+            .1
+            .clone();
         environment.push((key, path));
     }
     Ok(environment)
@@ -105,11 +112,7 @@ impl Runtime {
         directory.push(".opencode");
         let root = private_dir(&database.with_file_name(directory))?;
         let mut options = OpenOptions::new();
-        options
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false);
+        options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -120,15 +123,23 @@ impl Runtime {
             .context("This Factory OpenCode state is already in use")?;
         let workspace = private_dir(&root.join("workspace"))?;
         let mut environment = private_environment(&root)?;
-        environment.push(("FACTORY_RTK_BIN", factory_opencode::rtk::binary(&root).await?));
+        environment.push((
+            "FACTORY_RTK_BIN",
+            factory_opencode::rtk::binary(&root).await?,
+        ));
         factory_opencode::native_access::configure_broker(&root.join("config/opencode"))?;
-        ensure!(claude_config_dir.is_none_or(|dir| dir.is_absolute() && dir.to_str().is_some()),
-            "--claude-agent-config-dir must be an absolute UTF-8 path");
+        ensure!(
+            claude_config_dir.is_none_or(|dir| dir.is_absolute() && dir.to_str().is_some()),
+            "--claude-agent-config-dir must be an absolute UTF-8 path"
+        );
         #[cfg(target_os = "macos")]
         if let Some((_, home)) = environment.iter().find(|(name, _)| *name == "HOME") {
             // A broken link only disables Claude Agent, never the Factory's OpenCode.
-            if let Err(error) = factory_platform::link_login_keychain(home, claude_config_dir.is_some(),
-                std::env::var_os("HOME").map(PathBuf::from).as_deref()) {
+            if let Err(error) = factory_platform::link_login_keychain(
+                home,
+                claude_config_dir.is_some(),
+                std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+            ) {
                 eprintln!("Claude Agent: macOS-Schlüsselbund nicht verfügbar: {error:#}");
             }
         }
@@ -156,9 +167,10 @@ impl Runtime {
                 && std::str::from_utf8(&version.stdout)?.trim() == format!("opencode v{VERSION}"),
             "factoryd requires OpenCode {VERSION}; check its cache or FACTORY_OPENCODE_BIN"
         );
-        runtime.server_script = Some(factory_opencode::isolated_runtime::prepare(&root, &runtime.binary).await?);
+        runtime.server_script =
+            Some(factory_opencode::isolated_runtime::prepare(&root, &runtime.binary).await?);
         let key_file = root.join("model.key");
-        runtime.model_key=model_key(&key_file)?;
+        runtime.model_key = model_key(&key_file)?;
         let gateway = factoryd::model_gateway::Gateway::managed(
             runtime.url(),
             runtime.password.clone(),
@@ -177,12 +189,16 @@ impl Runtime {
     }
 
     pub fn execution_client(&self) -> Result<factory_opencode::OpenCodeClient> {
-        factory_opencode::OpenCodeClient::from_credentials(self.url(),self.password.clone())
+        factory_opencode::OpenCodeClient::from_credentials(self.url(), self.password.clone())
     }
 
     pub fn configuration_directory(&self) -> PathBuf {
-        self.environment.iter().find(|(key,_)|*key=="OPENCODE_CONFIG_DIR")
-            .expect("private configuration directory defined").1.clone()
+        self.environment
+            .iter()
+            .find(|(key, _)| *key == "OPENCODE_CONFIG_DIR")
+            .expect("private configuration directory defined")
+            .1
+            .clone()
     }
 
     fn command(&self) -> Command {
@@ -207,8 +223,11 @@ impl Runtime {
         command.env("PATH", "/usr/local/bin:/usr/bin:/bin");
         // Claude Agent starts the user's installed `claude`, which finds its login through these.
         if let Some(directory) = &self.claude_config_dir {
-            command.env("CLAUDE_CONFIG_DIR", directory)
-                .envs(["PATH", "USER"].into_iter().filter_map(|key| std::env::var_os(key).map(|value| (key, value))));
+            command.env("CLAUDE_CONFIG_DIR", directory).envs(
+                ["PATH", "USER"]
+                    .into_iter()
+                    .filter_map(|key| std::env::var_os(key).map(|value| (key, value))),
+            );
         }
         #[cfg(windows)]
         {
@@ -222,20 +241,26 @@ impl Runtime {
     }
 
     async fn spawn(&mut self) -> Result<()> {
-        let root = self.workspace.parent().context("Missing OpenCode runtime directory")?;
+        let root = self
+            .workspace
+            .parent()
+            .context("Missing OpenCode runtime directory")?;
         let log = root.join("opencode-startup.log");
         let output = tempfile::NamedTempFile::new_in(root)?;
         factory_platform::private_file(output.path())?;
         let output = output.persist(&log)?;
         let mut child = factory_opencode::isolated_runtime::server_command(
             self.command(),
-            self.server_script.as_deref().context("Missing isolated OpenCode server")?,
-            factory_opencode::isolated_runtime::Scope::Central, self.port,
+            self.server_script
+                .as_deref()
+                .context("Missing isolated OpenCode server")?,
+            factory_opencode::isolated_runtime::Scope::Central,
+            self.port,
         )
-            .stdout(Stdio::from(output.try_clone()?))
-            .stderr(Stdio::from(output))
-            .spawn()
-            .context("Could not start Factory-owned OpenCode")?;
+        .stdout(Stdio::from(output.try_clone()?))
+        .stderr(Stdio::from(output))
+        .spawn()
+        .context("Could not start Factory-owned OpenCode")?;
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -246,7 +271,8 @@ impl Runtime {
             loop {
                 ensure!(
                     child.try_wait()?.is_none(),
-                    "Factory-owned OpenCode exited during startup. Diagnose: {}", log.display()
+                    "Factory-owned OpenCode exited during startup. Diagnose: {}",
+                    log.display()
                 );
                 if let Ok(response) = client
                     .get(&endpoint)
@@ -263,17 +289,23 @@ impl Runtime {
                         // /api/info only proves the HTTP server is listening.
                         // Native provider plugins initialize separately; do not
                         // expose Factory model status before their RPC is ready.
-                        let ready = client.post(format!(
-                            "{}/api/rpc/yoloforge.native-auth/ready", self.url()
-                        ))
+                        let ready = client
+                            .post(format!(
+                                "{}/api/rpc/yoloforge.native-auth/ready",
+                                self.url()
+                            ))
                             .basic_auth("opencode", Some(&self.password))
                             .timeout(Duration::from_secs(3))
                             .json(&serde_json::json!({"input":{}}))
-                            .send().await;
+                            .send()
+                            .await;
                         if let Ok(response) = ready {
                             if response.status().is_success()
-                                && response.json::<serde_json::Value>().await
-                                    .is_ok_and(|value| native_auth_ready(&value)) {
+                                && response
+                                    .json::<serde_json::Value>()
+                                    .await
+                                    .is_ok_and(|value| native_auth_ready(&value))
+                            {
                                 return Ok(());
                             }
                         }
@@ -284,7 +316,12 @@ impl Runtime {
         };
         tokio::time::timeout(Duration::from_secs(15), readiness)
             .await
-            .with_context(|| format!("Factory-owned OpenCode is not ready. Diagnose: {}", log.display()))??;
+            .with_context(|| {
+                format!(
+                    "Factory-owned OpenCode is not ready. Diagnose: {}",
+                    log.display()
+                )
+            })??;
         self.child = Some(child);
         Ok(())
     }

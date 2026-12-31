@@ -1,22 +1,27 @@
 use super::*;
 #[test]
 fn stateless_current_archive_membership_uses_only_canonical_state_and_retains_context() {
-    let view=include_str!("../../../../postgres/current/archived_intents.sql");
+    let view = include_str!("../../../../postgres/current/archived_intents.sql");
     assert!(view.contains("NOT t.keep_active"));
-    for required in ["deleted_intents","execution_command IS NOT NULL","requested_session IS NOT NULL",
-        "stream_tickets","'cancelled','done','accepted','discussion_closed'"] {
-        assert!(view.contains(required),"{required}");
+    for required in [
+        "deleted_intents",
+        "execution_command IS NOT NULL",
+        "requested_session IS NOT NULL",
+        "stream_tickets",
+        "'cancelled','done','accepted','discussion_closed'",
+    ] {
+        assert!(view.contains(required), "{required}");
     }
-    for retired in ["routing_note","publication_confirmed","json","archive_metadata","desktop_metadata"] {
-        assert!(!view.contains(retired),"{retired}");
+    for retired in [
+        "routing_note",
+        "publication_confirmed",
+        "json",
+        "archive_metadata",
+        "desktop_metadata",
+    ] {
+        assert!(!view.contains(retired), "{retired}");
     }
 }
-
-
-
-
-
-
 
 #[test]
 fn stream_statuses_round_trip_without_json() {

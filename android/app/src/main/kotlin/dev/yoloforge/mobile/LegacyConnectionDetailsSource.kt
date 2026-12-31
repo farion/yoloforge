@@ -10,25 +10,27 @@ internal class LegacyConnectionDetailsSource(
     private val roleRequest: () -> String,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : ConnectionDetailsSource {
-    constructor(client: Api, vault: Vault) : this(
-        client.base, { vault.get("pending") }, detachedRoleReader(client),
-    )
+    constructor(
+        client: Api,
+        vault: Vault,
+    ) : this(client.base, { vault.get("pending") }, detachedRoleReader(client))
 
     private var role: String? = null
     private var nextRoleRead = Long.MIN_VALUE
 
     override fun read(): ConnectionDetails {
-        val pending = try {
-            val record = pendingRecord()
-            if (record != null && record.optString("base") == endpoint) 1 else 0
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw interrupted
-        } catch (_: Exception) {
-            null
-        }
+        val pending =
+            try {
+                val record = pendingRecord()
+                if (record != null && record.optString("base") == endpoint) 1 else 0
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw interrupted
+            } catch (_: Exception) {
+                null
+            }
         val now = clock()
         if (now >= nextRoleRead) {
             nextRoleRead = now + 60_000

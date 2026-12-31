@@ -1,36 +1,58 @@
 //! Trigger-backed PostgreSQL outboxes with LISTEN/NOTIFY wakeups. No idle poll.
-use crate::{store::{Store,StoreError},database::params,ProjectId};
-use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+use crate::{
+    database::params,
+    store::{Store, StoreError},
+    ProjectId,
+};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 
-pub const KINDS:[&str;9]=["orchestration","scheduler","supervisor","statistics","decisions","tokens","purges","desktop","capacity"];
+pub const KINDS: [&str; 9] = [
+    "orchestration",
+    "scheduler",
+    "supervisor",
+    "statistics",
+    "decisions",
+    "tokens",
+    "purges",
+    "desktop",
+    "capacity",
+];
 
 /// Only typed project identities and internal column names enter this predicate.
 /// Cross-project capacity checks remain global; project jobs do not.
-pub(crate) fn project_scope(project:Option<ProjectId>,column:&str)->String {
-    project.map_or_else(||"TRUE".into(),|project|format!("{column}='{project}'"))
+pub(crate) fn project_scope(project: Option<ProjectId>, column: &str) -> String {
+    project.map_or_else(|| "TRUE".into(), |project| format!("{column}='{project}'"))
 }
 
-#[derive(Clone,Debug)]
+#[derive(Clone, Debug)]
 pub struct Work {
-    pub project:ProjectId,
-    snapshot:String,
+    pub project: ProjectId,
+    snapshot: String,
 }
 
-pub async fn wait_for_change(changed:impl std::future::Future<Output=()>,deadline:Option<u64>) {
-    if let Some(deadline)=deadline {
+pub async fn wait_for_change(
+    changed: impl std::future::Future<Output = ()>,
+    deadline: Option<u64>,
+) {
+    if let Some(deadline) = deadline {
         tokio::select! {
             _=changed=>{},
             _=tokio::time::sleep(Duration::from_millis(deadline.saturating_sub(crate::unix_ms())))=>{},
         }
-    } else {changed.await;}
+    } else {
+        changed.await;
+    }
 }
 
 impl Store {
     // Axum drains open responses before returning. Release idle subscriptions
     // at signal time, while writes and already dispatched work can still finish.
     pub fn shutdown_subscriptions(&self) {
-        let wakeups=&self.0.work_wakeups;
+        let wakeups = &self.0.work_wakeups;
         wakeups.shutdown.cancel();
         wakeups.background("auth").notify_waiters();
         wakeups.background("mcp-probe").notify_waiters();
@@ -46,52 +68,82 @@ impl Store {
         self.events_changed().notify_waiters();
     }
 
-    fn ready_background(&self,kind:&str)->Result<(Vec<Work>,Option<u64>),StoreError> {
-        let db=self.0.background(kind)?;
-        let now=crate::unix_ms();
+    fn ready_background(&self, kind: &str) -> Result<(Vec<Work>, Option<u64>), StoreError> {
+        let db = self.0.background(kind)?;
+        let now = crate::unix_ms();
         // A single statement supplies both the producer fence and the next
         // deadline. Due projects sort before every future project.
-        let rows=db.prepare("SELECT project_id,pg_current_snapshot()::text,min(ready_ms) FROM background_work
-            WHERE kind=$1 GROUP BY project_id ORDER BY min(ready_ms),project_id LIMIT 32")?
-            .query_map([kind],|row|Ok((Work {
-                project:row.get::<_,String>(0)?.parse().map_err(|_|crate::database::Error::Conversion)?,
-                snapshot:row.get(1)?,
-            },row.get::<_,u64>(2)?)))?.collect::<crate::database::Result<Vec<_>>>()?;
-        Ok(due_work(rows,now))
+        let rows = db
+            .prepare(
+                "SELECT project_id,pg_current_snapshot()::text,min(ready_ms) FROM background_work
+            WHERE kind=$1 GROUP BY project_id ORDER BY min(ready_ms),project_id LIMIT 32",
+            )?
+            .query_map([kind], |row| {
+                Ok((
+                    Work {
+                        project: row
+                            .get::<_, String>(0)?
+                            .parse()
+                            .map_err(|_| crate::database::Error::Conversion)?,
+                        snapshot: row.get(1)?,
+                    },
+                    row.get::<_, u64>(2)?,
+                ))
+            })?
+            .collect::<crate::database::Result<Vec<_>>>()?;
+        Ok(due_work(rows, now))
     }
 
-    pub async fn next_background(&self,kind:&'static str,stopping:&AtomicBool)->Option<Vec<Work>> {
+    pub async fn next_background(
+        &self,
+        kind: &'static str,
+        stopping: &AtomicBool,
+    ) -> Option<Vec<Work>> {
         assert!(KINDS.contains(&kind));
-        let channel=self.0.work_wakeups.background(kind);
+        let channel = self.0.work_wakeups.background(kind);
         loop {
-            if stopping.load(Ordering::Acquire) {return None;}
-            let changed=channel.notified();
-            let store=self.clone();
-            match tokio::task::spawn_blocking(move ||store.ready_background(kind)).await {
-                Ok(Ok((work,_))) if !work.is_empty()=>return Some(work),
-                Ok(Ok((_,deadline)))=>{
-                    wait_for_change(changed,deadline).await;
-                },
-                error=>{
-                    eprintln!("Background queue {kind} unavailable: {error:?}; reconnect retry follows");
+            if stopping.load(Ordering::Acquire) {
+                return None;
+            }
+            let changed = channel.notified();
+            let store = self.clone();
+            match tokio::task::spawn_blocking(move || store.ready_background(kind)).await {
+                Ok(Ok((work, _))) if !work.is_empty() => return Some(work),
+                Ok(Ok((_, deadline))) => {
+                    wait_for_change(changed, deadline).await;
+                }
+                error => {
+                    eprintln!(
+                        "Background queue {kind} unavailable: {error:?}; reconnect retry follows"
+                    );
                     tokio::select! {_=changed=>{},_=tokio::time::sleep(Duration::from_secs(1))=>{}}
-                },
+                }
             }
         }
     }
 
-    pub fn finish_background(&self,kind:&str,work:&[Work],retry:bool)->Result<(),StoreError> {
-        let mut db=self.0.background(kind)?;
-        let tx=db.transaction()?;
-        let now=crate::unix_ms();
+    pub fn finish_background(
+        &self,
+        kind: &str,
+        work: &[Work],
+        retry: bool,
+    ) -> Result<(), StoreError> {
+        let mut db = self.0.background(kind)?;
+        let tx = db.transaction()?;
+        let now = crate::unix_ms();
         for item in work {
             // A sequence high-water mark could swallow an older transaction
             // that committed late. The top-level xid is safe across savepoints.
-            if tx.execute("DELETE FROM background_work WHERE kind=$1 AND project_id=$2
+            if tx.execute(
+                "DELETE FROM background_work WHERE kind=$1 AND project_id=$2
                 AND pg_visible_in_snapshot(producer,$3::text::pg_snapshot)",
-                params![kind,item.project.to_string(),item.snapshot])?==0 {continue;}
-            let deadline=if retry {Some(now+1000)} else {
-                match kind {
+                params![kind, item.project.to_string(), item.snapshot],
+            )? == 0
+            {
+                continue;
+            }
+            let deadline = next_deadline(retry, now, || {
+                Ok(match kind {
                     "orchestration"=>tx.query_row("SELECT min(due) FROM (
                         SELECT lease_until::bigint AS due FROM project_releases WHERE project_id=$1 AND active<>0
                         UNION ALL SELECT d.next_ms FROM delivery_retries d JOIN tickets t ON t.id=d.ticket_id
@@ -142,13 +194,7 @@ impl Store {
                                     WHERE t.project_id=$1 AND NOT p.paused AND NOT t.draft
                                         AND factory_intent_lifecycle(t.status) IN ('backlog','ready')))
                         ) deadlines",params![item.project.to_string(),now,crate::QUESTION_AUTOMATION_PENDING,factory_core::RUNNER_LEASE_MS],|r|r.get::<_,Option<u64>>(0))?,
-                    "purges"=>tx.query_row("SELECT min(due) FROM (
-                        SELECT 0::bigint AS due FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
-                            WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=0 AND p.checked_ms=0
-                        UNION ALL SELECT $2::bigint FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
-                            WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=1
-                            AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)
-                        ) deadlines",params![item.project.to_string(),now],|r|r.get::<_,Option<u64>>(0))?,
+                    "purges"=>tx.query_row(PURGE_DEADLINE,params![item.project.to_string(),now],|r|r.get::<_,Option<u64>>(0))?,
                     "statistics"=> {
                         let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM statistics_work)
                             OR EXISTS(SELECT 1 FROM statistics_projection WHERE NOT backfill_complete)
@@ -173,58 +219,103 @@ impl Store {
                               AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id AND control.state<>'released'))",
                         params![item.project.to_string(),now,factory_core::RUNNER_LEASE_MS],|r|r.get::<_,Option<u64>>(0))?,
                     _=>None,
-                }
-            };
-            if let Some(deadline)=deadline {
-                tx.query_row("SELECT factory_background_enqueue($1,$2,$3)",
-                    params![kind,item.project.to_string(),deadline],|_|Ok(()))?;
+                })
+            })?;
+            if let Some(deadline) = deadline {
+                tx.query_row(
+                    "SELECT factory_background_enqueue($1,$2,$3)",
+                    params![kind, item.project.to_string(), deadline],
+                    |_| Ok(()),
+                )?;
             }
         }
         tx.commit()?;
         Ok(())
     }
 
-    pub fn process_background(&self,kind:&str,work:&[Work])->Result<(),StoreError> {
+    pub fn process_background(&self, kind: &str, work: &[Work]) -> Result<(), StoreError> {
         match kind {
-            "capacity"=>self.refresh_capacity_projects(&work.iter().map(|item|item.project).collect::<Vec<_>>())?,
-            "orchestration"=> {
-                let mut errors=Vec::new();
+            "capacity" => self.refresh_capacity_projects(
+                &work.iter().map(|item| item.project).collect::<Vec<_>>(),
+            )?,
+            "orchestration" => {
+                let mut errors = Vec::new();
                 for item in work {
-                    let failures=crate::orchestration::run(|stage|match stage {
-                        crate::orchestration::Stage::Releases=>self.expire_project_releases(item.project),
-                        crate::orchestration::Stage::Integrations=>self.integration_project_tick(item.project),
-                        crate::orchestration::Stage::MainDelivery=>Ok(()),
-                        crate::orchestration::Stage::Merger=>self.merger_project_tick(item.project),
-                        crate::orchestration::Stage::Supervisor|crate::orchestration::Stage::Scheduler=>Ok(()),
+                    let failures = crate::orchestration::run(|stage| match stage {
+                        crate::orchestration::Stage::Releases => {
+                            self.expire_project_releases(item.project)
+                        }
+                        crate::orchestration::Stage::Integrations => {
+                            self.integration_project_tick(item.project)
+                        }
+                        crate::orchestration::Stage::MainDelivery => Ok(()),
+                        crate::orchestration::Stage::Merger => {
+                            self.merger_project_tick(item.project)
+                        }
+                        crate::orchestration::Stage::Supervisor
+                        | crate::orchestration::Stage::Scheduler => Ok(()),
                     });
                     errors.extend(failures);
                 }
-                if !errors.is_empty() {return Err(StoreError::ValueInput(errors.join("; ")));}
-            },
-            "scheduler"=>for item in work {
-                self.reconcile_project_runner(item.project)?;
-                self.scheduler_project_tick(item.project)?;
-            },
-            "supervisor"=>for item in work {
-                self.supervisor_project_tick(crate::unix_ms(),item.project)?;
-            },
-            "statistics"=>{self.refresh_statistics_step()?;self.publish_statistics_updates()?;},
-            "decisions"=>{self.refresh_direct_decisions()?;},
-            "tokens"=>for item in work {self.refresh_token_totals(item.project)?;},
-            "purges"=>{for item in work {self.advance_project_input_purges(item.project)?;}},
-            _=>return Err(StoreError::Invalid("Unsupported background consumer")),
+                if !errors.is_empty() {
+                    return Err(StoreError::ValueInput(errors.join("; ")));
+                }
+            }
+            "scheduler" => {
+                for item in work {
+                    self.reconcile_project_runner(item.project)?;
+                    self.scheduler_project_tick(item.project)?;
+                }
+            }
+            "supervisor" => {
+                for item in work {
+                    self.supervisor_project_tick(crate::unix_ms(), item.project)?;
+                }
+            }
+            "statistics" => {
+                self.refresh_statistics_step()?;
+                self.publish_statistics_updates()?;
+            }
+            "decisions" => {
+                self.refresh_direct_decisions()?;
+            }
+            "tokens" => {
+                for item in work {
+                    self.refresh_token_totals(item.project)?;
+                }
+            }
+            "purges" => {
+                for item in work {
+                    self.advance_project_input_purges(item.project)?;
+                }
+            }
+            _ => return Err(StoreError::Invalid("Unsupported background consumer")),
         }
         Ok(())
     }
 }
 
-fn due_work(rows:Vec<(Work,u64)>,now:u64)->(Vec<Work>,Option<u64>) {
-    let mut due=Vec::new();
-    for (item,at) in rows {
-        if at>now {return (due,Some(at));}
+fn next_deadline(
+    retry: bool,
+    now: u64,
+    pending: impl FnOnce() -> Result<Option<u64>, StoreError>,
+) -> Result<Option<u64>, StoreError> {
+    if retry {
+        Ok(Some(now + 1000))
+    } else {
+        pending()
+    }
+}
+
+fn due_work(rows: Vec<(Work, u64)>, now: u64) -> (Vec<Work>, Option<u64>) {
+    let mut due = Vec::new();
+    for (item, at) in rows {
+        if at > now {
+            return (due, Some(at));
+        }
         due.push(item);
     }
-    (due,None)
+    (due, None)
 }
 
 #[cfg(test)]
@@ -233,35 +324,57 @@ mod tests;
 
 // Keep global projection cursors single-consumer. Project workflows can make
 // progress independently and one failure only retains that project's input.
-pub(crate) fn parallelism(kind:&str)->usize {
-    match kind {"scheduler"|"orchestration"|"supervisor"=>2,_=>1}
-}
-
-pub async fn run(store:Store,kind:&'static str,stopping:Arc<AtomicBool>) {
-    use futures_util::{stream,StreamExt};
-    while let Some(work)=store.next_background(kind,&stopping).await {
-        let groups=match kind {
-            "scheduler"|"orchestration"|"supervisor"|"purges"|"tokens"=>work.into_iter().map(|item|vec![item]).collect(),
-            _=>vec![work],
-        };
-        stream::iter(groups).for_each_concurrent(parallelism(kind),|work| {
-            let store=store.clone();
-            async move { process_group(store,kind,work).await }
-        }).await;
+pub(crate) fn parallelism(kind: &str) -> usize {
+    match kind {
+        "scheduler" | "orchestration" | "supervisor" => 2,
+        _ => 1,
     }
 }
 
-async fn process_group(store:Store,kind:&'static str,work:Vec<Work>) {
-        let result=tokio::task::spawn_blocking(move || {
-            let result=store.process_background(kind,&work);
-            if let Err(error)=&result {eprintln!("Background work {kind} failed: {error:?}; retained for automatic retry");}
-            store.finish_background(kind,&work,result.is_err())
-        }).await;
-        match result {
-            Ok(Ok(()))=>{},
-            failure=>{
-                eprintln!("Background worker {kind} failed: {failure:?}; durable outbox retained");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            },
+fn work_groups(kind: &str, work: Vec<Work>) -> Vec<Vec<Work>> {
+    match kind {
+        "scheduler" | "orchestration" | "supervisor" | "purges" | "tokens" => {
+            work.into_iter().map(|item| vec![item]).collect()
+        }
+        _ => vec![work],
+    }
+}
+
+pub async fn run(store: Store, kind: &'static str, stopping: Arc<AtomicBool>) {
+    use futures_util::{stream, StreamExt};
+    while let Some(work) = store.next_background(kind, &stopping).await {
+        let groups = work_groups(kind, work);
+        stream::iter(groups)
+            .for_each_concurrent(parallelism(kind), |work| {
+                let store = store.clone();
+                async move { process_group(store, kind, work).await }
+            })
+            .await;
+    }
+}
+
+async fn process_group(store: Store, kind: &'static str, work: Vec<Work>) {
+    let result = tokio::task::spawn_blocking(move || {
+        let result = store.process_background(kind, &work);
+        if let Err(error) = &result {
+            eprintln!("Background work {kind} failed: {error:?}; retained for automatic retry");
+        }
+        store.finish_background(kind, &work, result.is_err())
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {}
+        failure => {
+            eprintln!("Background worker {kind} failed: {failure:?}; durable outbox retained");
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
+}
+
+pub(crate) const PURGE_DEADLINE:&str = "SELECT min(due) FROM (
+                        SELECT 0::bigint AS due FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
+                            WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=0 AND p.checked_ms=0
+                        UNION ALL SELECT $2::bigint FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
+                            WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=1
+                            AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)
+                        ) deadlines";

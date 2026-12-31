@@ -10,22 +10,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LoadingChromeComposeTest {
-    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val instrumentation
+        get() = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun overlaysMeasureTheirContentOnFirstFrameAndAfterResizing() {
+    @Test
+    fun overlaysMeasureTheirContentOnFirstFrameAndAfterResizing() {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val container = ActivityContainer(activity, true, false)
                 container.frame.setPadding(5, 20, 5, 12)
                 for (kind in ContentSkeleton.Kind.entries + listOf(null)) {
-                    val overlay = PageLoadingOverlay(container.frame, container.surface, container.header, null, kind)
+                    val overlay =
+                        PageLoadingOverlay(
+                            container.frame,
+                            container.surface,
+                            container.header,
+                            null,
+                            kind,
+                        )
                     for ((width, height) in listOf(360 to 640, 960 to 440)) {
-                        container.frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                        container.frame.measure(
+                            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+                        )
                         container.frame.layout(0, 0, width, height)
                         assertEquals(container.surface.width, overlay.width)
                         assertEquals(container.surface.bottom, overlay.bottom)
-                        assertEquals(container.surface.top + container.header.bottom + FactoryStyle.dp(activity, 1), overlay.top)
+                        assertEquals(
+                            container.surface.top +
+                                container.header.bottom +
+                                FactoryStyle.dp(activity, 1),
+                            overlay.top,
+                        )
                         assertTrue(overlay.getChildAt(0).width > 0)
                         assertTrue(overlay.getChildAt(0).height > 0)
                     }
@@ -35,23 +51,40 @@ class LoadingChromeComposeTest {
         }
     }
 
-    @Test fun skeletonHasVisibleAnimatedPixelsAndNavigationWorksWhileLoading() {
+    @Test
+    fun skeletonHasVisibleAnimatedPixelsAndNavigationWorksWhileLoading() {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var overlay: PageLoadingOverlay
             lateinit var container: ActivityContainer
             var navigation = 0
             scenario.onActivity { activity ->
                 container = ActivityContainer(activity, true, false)
-                container.header.bind("Chats", false, ActivityHeaderActions(true, true, true), null,
+                container.header.bind(
+                    "Chats",
+                    false,
+                    ActivityHeaderActions(true, true, true),
+                    null,
                     object : ActivityHeader.Actions {
-                        override fun navigation() { navigation++ }
+                        override fun navigation() {
+                            navigation++
+                        }
+
                         override fun createChat() {}
+
                         override fun createIntent() {}
+
                         override fun refresh() {}
-                    })
+                    },
+                )
                 // Production order: overlay is installed before the first layout.
-                overlay = PageLoadingOverlay(container.frame, container.surface, container.header,
-                    container.header.navigation, ContentSkeleton.Kind.CHATS)
+                overlay =
+                    PageLoadingOverlay(
+                        container.frame,
+                        container.surface,
+                        container.header,
+                        container.header.navigation,
+                        ContentSkeleton.Kind.CHATS,
+                    )
             }
             awaitDraw(container.frame)
             val colors = mutableSetOf<Int>()
@@ -87,7 +120,8 @@ class LoadingChromeComposeTest {
         }
     }
 
-    @Test fun chatTabChromeStaysAttachedWhenOnlyRowsEnterLoading() {
+    @Test
+    fun chatTabChromeStaysAttachedWhenOnlyRowsEnterLoading() {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var container: ActivityContainer
             lateinit var shell: ChatListShell

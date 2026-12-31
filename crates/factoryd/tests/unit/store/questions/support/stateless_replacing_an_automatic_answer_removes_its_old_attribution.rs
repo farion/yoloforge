@@ -7,7 +7,8 @@ fn stateless_replacing_an_automatic_answer_removes_its_old_attribution() {
         "external":{"external_id":"frm_existing","kind":"form","payload":{}}
     })).unwrap();
     let answer = AnswerQuestion {
-        request_id: RequestId::new(), legacy_revision: None,
+        request_id: RequestId::new(),
+        legacy_revision: None,
         answer: serde_json::json!({"q0":"B"}),
     };
     record_queued_answer(&mut question, &answer);

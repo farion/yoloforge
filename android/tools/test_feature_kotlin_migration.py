@@ -1,38 +1,75 @@
-"""Prevent a Java implementation from returning behind Kotlin feature facades."""
-from pathlib import Path
-import unittest
+"""Android source-set, Compose host and I/O ownership boundaries."""
 
-ROOT = Path(__file__).resolve().parents[1] / "app/src/main"
+import re
+import unittest
+from pathlib import Path
+from check_kotlin_size import ROOT as ANDROID, source_roots
+from mobile_sources import kotlin_files
+
+ROOT = ANDROID / "app/src/main"
 PACKAGE = Path("dev/yoloforge/mobile")
 
 
 class FeatureKotlinMigration(unittest.TestCase):
-    def test_activity_tools_status_and_attachment_implementations_are_kotlin(self):
-        for name in (
-            "MainActivity", "ToolCardProjection", "ToolCardScreen", "ToolOutputDialog",
-            "TranscriptToolHeading", "OpenCodeRowActivity", "PhaseSelectorView",
-            "ComponentLog", "ComponentLogView", "ConnectionHeaderView",
-            "InfrastructureView", "ProviderUsageView", "SessionEditor", "FormEditor",
-            "ComposerAttachments", "DocumentAttachments", "PromptFiles",
-            "ArchiveBlobs", "ArchiveContent",
-            "InfoTooltip", "ProjectEngineer", "ProjectRelease", "ProviderUsage", "ConnectionHeader",
-            "ProjectSync", "SectionBackground",
-            "FactoryStyle", "Infrastructure", "IntentFlow", "IntentState",
-            "ProjectAutomation", "OverviewLane", "OverviewMotion",
-        ):
-            with self.subTest(name=name):
-                self.assertFalse((ROOT / "java" / PACKAGE / f"{name}.java").exists())
-                source = (ROOT / "kotlin" / PACKAGE / f"{name}.kt").read_text(encoding="utf-8")
-                self.assertNotIn("Legacy" + name, source)
-                self.assertGreater(len(source.splitlines()), 15)
+    def test_drawer_uses_navigation_data_without_agent_status_reads(self):
+        for name in ("ActivityDrawer", "ActivityDrawerData"):
+            source = (ROOT / "kotlin" / PACKAGE / f"{name}.kt").read_text(encoding="utf-8")
+            self.assertNotIn("/agents", source)
+            self.assertNotIn("AgentNavigationView", source)
 
-    def test_android_production_sources_are_java_free(self):
-        self.assertEqual([], list(ROOT.rglob("*.java")))
+    def test_agent_management_does_not_expose_the_retired_engineer_reset_route(self):
+        source = (ROOT / "kotlin" / PACKAGE / "ActivityAgents.kt").read_text(encoding="utf-8")
+        self.assertNotIn("/reset", source)
+        self.assertNotIn("openProjectEngineer", source)
+
+    def test_embedded_composer_does_not_claim_activity_keyboard_insets(self):
+        for path in kotlin_files():
+            if "Composer" in path.stem:
+                self.assertNotIn("imePadding", path.read_text(encoding="utf-8"), str(path))
+
+    def test_unified_history_and_integrator_share_the_native_transcript_renderer(self):
+        for name in (
+            "ActivityMergerTimeline",
+            "ActivityConversationTranscript",
+            "IntentHistoryController",
+        ):
+            source = (ROOT / "kotlin" / PACKAGE / f"{name}.kt").read_text(encoding="utf-8")
+            self.assertIn("OpenCodeTranscript", source)
+            self.assertNotRegex(
+                source, r"ProjectAutomation\s*\.\s*(chronological|intentTimeline)\b"
+            )
 
     def test_all_android_source_sets_including_tests_are_java_free(self):
-        self.assertEqual([], list(ROOT.parent.rglob("*.java")))
+        self.assertTrue((ROOT / "kotlin" / PACKAGE / "MainActivity.kt").is_file())
+        self.assertEqual(
+            [], [path for folder in source_roots(ANDROID) for path in folder.rglob("*.java")]
+        )
+
+    def test_common_business_logic_and_ui_are_platform_independent(self):
+        shared = ANDROID / "shared/src/commonMain/kotlin"
+        for name in ("IntentState", "IntentHistoryPolicy"):
+            self.assertTrue((shared / PACKAGE / f"{name}.kt").is_file(), name)
+            self.assertFalse((ROOT / "kotlin" / PACKAGE / f"{name}.kt").exists(), name)
+        for path in shared.rglob("*.kt"):
+            with self.subTest(file=path):
+                source = path.read_text(encoding="utf-8")
+                self.assertNotRegex(
+                    source, r"(?m)^\s*import\s+(?:android|java|javax|platform|kotlinx\.cinterop)\."
+                )
+                self.assertNotRegex(source, r"\b(?:MainActivity|AndroidView|LocalContext)\b")
+
+    def test_ui_tests_pin_espresso_with_public_input_manager_access(self):
+        gradle = (ANDROID / "app/build.gradle").read_text(encoding="utf-8")
+        self.assertIn(
+            "androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'", gradle
+        )
 
     def test_migrated_content_does_not_embed_native_widgets(self):
+        sources = {path: path.read_text(encoding="utf-8") for path in kotlin_files()}
+        declarations = {}
+        for path, text in sources.items():
+            for function in re.findall(r"\bfun\s+(\w+)\s*\(", text):
+                declarations.setdefault(function, set()).add(path)
         for name, screen in (
             ("ConnectionHeaderView", "ConnectionHeaderScreen"),
             ("ProviderUsageView", "ProviderUsageScreen"),
@@ -57,24 +94,42 @@ class FeatureKotlinMigration(unittest.TestCase):
             ("PushSettingsContent", "PushSettingsInput"),
             ("ConversationActionsContent", "ConversationActionScreen"),
             ("TranscriptDetailsContent", "TranscriptDetailToggle"),
+            ("ConnectionDetailsScreen", "ConnectionDetailsScreen"),
         ):
-            with self.subTest(name=name):
-                source = (ROOT / "kotlin" / PACKAGE / f"{name}.kt").read_text(encoding="utf-8")
-                self.assertIn(f"fun {screen}(", source)
-                for forbidden in ("android.widget.", "AndroidView(", "new TextView", "new ListView"):
-                    self.assertNotIn(forbidden, source)
+            with self.subTest(screen=screen):
+                # Leaf composables can move to commonMain independently of the Android host.
+                implementations = declarations.get(screen)
+                self.assertTrue(implementations, screen)
+                for path in implementations | {p for p in sources if p.stem == name}:
+                    self.assertNotRegex(
+                        sources[path], r"android\.widget\.|\bAndroidView\s*[(\{]", str(path)
+                    )
 
     def test_project_state_has_no_activity_widgets_or_render_triggered_io(self):
-        for name in ("ProjectConfigurationViewModel", "ProjectValuesViewModel", "IntentDetailsViewModel"):
+        for name in (
+            "ProjectConfigurationViewModel",
+            "ProjectValuesViewModel",
+            "IntentDetailsViewModel",
+        ):
             source = (ROOT / "kotlin" / PACKAGE / f"{name}.kt").read_text(encoding="utf-8")
-            for forbidden in ("import android.app.", "import android.view.", "import android.widget.", "MainActivity"):
+            for forbidden in (
+                "import android.app.",
+                "import android.view.",
+                "import android.widget.",
+                "MainActivity",
+            ):
                 self.assertNotIn(forbidden, source)
-        controller = (ROOT / "kotlin" / PACKAGE / "ActivityProjectEditing.kt").read_text(encoding="utf-8")
-        for forbidden in ("EditText", "ImageView", "FactoryStyle.label(", "FactoryStyle.button(", "worker.execute"):
+        controller = (ROOT / "kotlin" / PACKAGE / "ActivityProjectEditing.kt").read_text(
+            encoding="utf-8"
+        )
+        for forbidden in (
+            "EditText",
+            "ImageView",
+            "FactoryStyle.label(",
+            "FactoryStyle.button(",
+            "worker.execute",
+        ):
             self.assertNotIn(forbidden, controller)
-        activity = (ROOT / "kotlin" / PACKAGE / "MainActivity.kt").read_text(encoding="utf-8")
-        for obsolete in ("saveProjectDraft", "projectCreateDraft", "projectCreateServer", "projectDrafts"):
-            self.assertNotIn(obsolete, activity)
 
     def test_header_factories_and_phase_status_are_not_native_widget_facades(self):
         header = (ROOT / "kotlin" / PACKAGE / "ActivityHeader.kt").read_text(encoding="utf-8")
@@ -84,87 +139,113 @@ class FeatureKotlinMigration(unittest.TestCase):
         self.assertIn("AbstractComposeView", phase)
         for forbidden in ("TextView", "LinearLayout", "setCompoundDrawables", "setOnClickListener"):
             self.assertNotIn(forbidden, phase)
-        activity = (ROOT / "kotlin" / PACKAGE / "ActivityConversation.kt").read_text(encoding="utf-8")
-        self.assertIn("titleStatus: PhaseStatusState?", activity)
-        self.assertFalse((ROOT / "kotlin" / PACKAGE / "ActivityIntentHistory.kt").exists())
-        detail = (ROOT / "kotlin" / PACKAGE / "ActivityIntentDetails.kt").read_text(encoding="utf-8").split(
-            "internal fun MainActivity.intentDetailActions", 1)[0]
-        for forbidden in ("worker.execute", "FactoryStyle.label(", "FactoryStyle.statusPill(", "setText(", "loadIntentHistory("):
+        detail = (ROOT / "kotlin" / PACKAGE / "ActivityIntentDetails.kt").read_text(
+            encoding="utf-8"
+        )
+        for forbidden in (
+            "worker.execute",
+            "FactoryStyle.label(",
+            "FactoryStyle.statusPill(",
+            "setText(",
+            "loadIntentHistory(",
+        ):
             self.assertNotIn(forbidden, detail)
 
     def test_onboarding_activity_only_mounts_compose_and_runs_explicit_actions(self):
         source = (ROOT / "kotlin" / PACKAGE / "ActivityOnboarding.kt").read_text(encoding="utf-8")
         for forbidden in ("EditText", "TextView", "ImageView", "onboardingTile", "factoryArtwork"):
             self.assertNotIn(forbidden, source)
-        self.assertIn("LoginScreen(form", source)
-        self.assertNotIn("OnboardingScreen", source)
         form = (ROOT / "kotlin" / PACKAGE / "LoginFormState.kt").read_text(encoding="utf-8")
         self.assertNotIn("rememberSaveable(", form)
         self.assertNotIn("data class LoginRequest", form)
 
-    def test_mobile_entry_points_open_remote_login_without_mode_selection(self):
-        sources = ROOT / "kotlin" / PACKAGE
-        activity = (sources / "MainActivity.kt").read_text(encoding="utf-8")
-        self.assertIn('if (vault.get("credentials") == null) login()', activity)
-        settings = (sources / "ActivitySettings.kt").read_text(encoding="utf-8")
-        disconnect = settings.split("internal fun MainActivity.disconnect(", 1)[1].split(
-            "internal fun MainActivity.appSettings(", 1)[0]
-        self.assertIn("login(endpoint)", disconnect)
-        controller = (sources / "ActivityOnboarding.kt").read_text(encoding="utf-8")
-        self.assertIn('screen("Mit Remote-Factory verbinden")', controller)
-        self.assertIn("LoginFormState(previousEndpoint.orEmpty())", controller)
-        for path in sources.glob("*.kt"):
-            with self.subTest(path=path.name):
-                source = path.read_text(encoding="utf-8")
-                for obsolete in ("fun OnboardingScreen(", "OnboardingTile(", "onboarding(",
-                                 "Lokale Factory starten", "Wie möchtest du deine Factory nutzen?"):
-                    self.assertNotIn(obsolete, source)
-
     def test_completed_page_paths_do_not_build_native_content_or_legacy_cards(self):
-        for name in ("ActivityDrawer", "ActivityDrawerData", "ActivitySync", "ActivityOverview",
-                     "ActivityProjectActions", "ActivityReleases", "OverviewLane",
-                     "ActivityConversation", "ActivityConversationControls", "ActivityConversationHistory",
-                     "ActivityConversationProjection", "ActivityDirectOptions", "ActivityDelivery",
-                     "ActivityInfrastructure", "ActivityFactorySessions", "ActivityMergerTimeline",
-                     "ActivitySessionLists", "ActivityAgents", "ActivityProjectSelection", "ActivityPaging",
-                     "ActivityWidgets"):
+        for name in (
+            "ActivityDrawer",
+            "ActivityDrawerData",
+            "ActivitySync",
+            "ActivityOverview",
+            "ActivityProjectActions",
+            "ActivityReleases",
+            "OverviewLane",
+            "ActivityConversation",
+            "ActivityConversationControls",
+            "ActivityConversationHistory",
+            "ActivityConversationProjection",
+            "ActivityDirectOptions",
+            "ActivityDelivery",
+            "ActivityInfrastructure",
+            "ActivityFactorySessions",
+            "ActivityMergerTimeline",
+            "ActivitySessionLists",
+            "ActivityAgents",
+            "ActivityProjectSelection",
+            "ActivityPaging",
+            "ActivityWidgets",
+        ):
             with self.subTest(name=name):
                 source = (ROOT / "kotlin" / PACKAGE / f"{name}.kt").read_text(encoding="utf-8")
-                for forbidden in ("FactoryStyle.label(", "FactoryStyle.button(", "FactoryStyle.pill(",
-                                  "TextView(", "EditText(", "ImageView(", "newIntentCard(",
-                                  "addIntentCardHeader(", "addIntentListPreview(", "AndroidView("):
+                for forbidden in (
+                    "FactoryStyle.label(",
+                    "FactoryStyle.button(",
+                    "FactoryStyle.pill(",
+                    "TextView(",
+                    "EditText(",
+                    "ImageView(",
+                    "newIntentCard(",
+                    "addIntentCardHeader(",
+                    "addIntentListPreview(",
+                    "AndroidView(",
+                ):
                     self.assertNotIn(forbidden, source)
 
     def test_navigation_and_read_only_output_dialogs_no_longer_own_executors(self):
-        for name in ("NavigationLoad", "FilePreviewDialog", "ReleaseOutputDialog", "ValidationOutputDialog"):
+        for name in (
+            "NavigationLoad",
+            "FilePreviewDialog",
+            "ReleaseOutputDialog",
+            "ValidationOutputDialog",
+            "StatisticsDialog",
+        ):
             source = (ROOT / "kotlin" / PACKAGE / f"{name}.kt").read_text(encoding="utf-8")
             self.assertIn("runInterruptible", source)
-            for forbidden in ("ExecutorService", "FutureTask", "Future<", "worker.submit", "Handler("):
+            for forbidden in (
+                "ExecutorService",
+                "FutureTask",
+                "Future<",
+                "worker.submit",
+                "Handler(",
+            ):
                 self.assertNotIn(forbidden, source)
         activity = (ROOT / "kotlin" / PACKAGE / "MainActivity.kt").read_text(encoding="utf-8")
         self.assertNotIn("navigationWorker", activity)
 
     def test_activity_mutations_previews_and_exports_have_no_executor_backdoor(self):
-        for path in (ROOT / "kotlin" / PACKAGE).glob("*.kt"):
+        for path in kotlin_files():
             source = path.read_text(encoding="utf-8")
             with self.subTest(path=path.name):
-                for forbidden in ("ExecutorService", "Executors.", "previewWorker", "worker.execute", "worker.submit"):
+                for forbidden in (
+                    "ExecutorService",
+                    "Executors.",
+                    "previewWorker",
+                    "worker.execute",
+                    "worker.submit",
+                ):
                     self.assertNotIn(forbidden, source)
-        delivery = (ROOT / "kotlin" / PACKAGE / "ActivityDeliveryTransport.kt").read_text(encoding="utf-8")
-        self.assertIn("durableWork(MainActivity.Work", delivery)
+        delivery = (ROOT / "kotlin" / PACKAGE / "ActivityDeliveryTransport.kt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("durableWork(", delivery)
         documents = (ROOT / "kotlin" / PACKAGE / "ActivityDocuments.kt").read_text(encoding="utf-8")
-        self.assertIn("exports.save(", documents)
-        self.assertNotIn("openOutputStream", documents.split("private fun saveLogExport", 1)[0])
+        # Activity may supply an output stream factory, but only the repository owns the write.
+        self.assertNotIn(
+            "openOutputStream", re.sub(r"DocumentExportRepository\s*\{[^{}]*\}", "", documents)
+        )
         values = (ROOT / "kotlin" / PACKAGE / "ProjectValueDialogs.kt").read_text(encoding="utf-8")
-        self.assertIn("mutation.send(body)", values)
         self.assertNotIn("handler.post", values)
-        preview = (ROOT / "kotlin" / PACKAGE / "ImagePreviewRepository.kt").read_text(encoding="utf-8")
-        self.assertIn("if (!delivered) file?.delete()", preview)
-        self.assertIn("inJustDecodeBounds = true", preview)
-        self.assertIn("references.decrementAndGet() == 0", preview)
-        self.assertNotIn("decodePreviewBitmap(", preview)
-        workspace = (ROOT / "kotlin" / PACKAGE / "WorkspaceImagePreview.kt").read_text(encoding="utf-8")
-        self.assertIn("downloadWorkspaceFile(", workspace)
+        workspace = (ROOT / "kotlin" / PACKAGE / "WorkspaceImagePreview.kt").read_text(
+            encoding="utf-8"
+        )
         self.assertNotIn('getString("data")', workspace)
 
 

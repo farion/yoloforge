@@ -18,44 +18,68 @@ pub enum Value {
 
 pub fn bytea_array<'a>(values: impl IntoIterator<Item = Option<&'a [u8]>>) -> Value {
     Value::BinaryArray(std::sync::Arc::new(
-        values.into_iter().map(|value| value.map(<[u8]>::to_vec)).collect()))
+        values
+            .into_iter()
+            .map(|value| value.map(<[u8]>::to_vec))
+            .collect(),
+    ))
 }
 
 pub trait ToValue {
     fn to_value(&self) -> Value;
 }
 impl<T: ToValue + ?Sized> ToValue for &T {
-    fn to_value(&self) -> Value { (*self).to_value() }
+    fn to_value(&self) -> Value {
+        (*self).to_value()
+    }
 }
 impl<T: ToValue> ToValue for Option<T> {
-    fn to_value(&self) -> Value { self.as_ref().map(ToValue::to_value).unwrap_or(Value::Null) }
+    fn to_value(&self) -> Value {
+        self.as_ref().map(ToValue::to_value).unwrap_or(Value::Null)
+    }
 }
 impl ToValue for str {
-    fn to_value(&self) -> Value { Value::Text(self.into()) }
+    fn to_value(&self) -> Value {
+        Value::Text(self.into())
+    }
 }
 impl ToValue for String {
-    fn to_value(&self) -> Value { self.as_str().to_value() }
+    fn to_value(&self) -> Value {
+        self.as_str().to_value()
+    }
 }
 impl ToValue for bool {
-    fn to_value(&self) -> Value { Value::Boolean(*self) }
+    fn to_value(&self) -> Value {
+        Value::Boolean(*self)
+    }
 }
 impl ToValue for [u8] {
-    fn to_value(&self) -> Value { Value::Binary(bytes::Bytes::copy_from_slice(self)) }
+    fn to_value(&self) -> Value {
+        Value::Binary(bytes::Bytes::copy_from_slice(self))
+    }
 }
 impl ToValue for Vec<u8> {
-    fn to_value(&self) -> Value { self.as_slice().to_value() }
+    fn to_value(&self) -> Value {
+        self.as_slice().to_value()
+    }
 }
 impl ToValue for bytes::Bytes {
-    fn to_value(&self) -> Value { Value::Binary(self.clone()) }
+    fn to_value(&self) -> Value {
+        Value::Binary(self.clone())
+    }
 }
 impl ToValue for Vec<String> {
     fn to_value(&self) -> Value {
-        Value::Array(std::sync::Arc::new(self.iter().map(ToValue::to_value).collect()))
+        Value::Array(std::sync::Arc::new(
+            self.iter().map(ToValue::to_value).collect(),
+        ))
     }
 }
 impl ToValue for Vec<Option<String>> {
     fn to_value(&self) -> Value {
-        Value::Array(std::sync::Arc::new(self.iter().map(ToValue::to_value).collect()))
+        Value::Array(std::sync::Arc::new(
+            self.iter().map(ToValue::to_value).collect(),
+        ))
     }
 }
 macro_rules! integers {
@@ -67,10 +91,14 @@ integers!(i8, i16, i32, i64, u8, u16, u32, u64, usize, isize);
 impl ToValue for f32 {
     // Preserve the previous decimal spelling when SQL infers NUMERIC/FLOAT8,
     // rather than expanding f32's binary approximation through f64 first.
-    fn to_value(&self) -> Value { Value::Text(self.to_string()) }
+    fn to_value(&self) -> Value {
+        Value::Text(self.to_string())
+    }
 }
 impl ToValue for f64 {
-    fn to_value(&self) -> Value { Value::Float(*self) }
+    fn to_value(&self) -> Value {
+        Value::Float(*self)
+    }
 }
 
 type EncodeError = Box<dyn std::error::Error + Sync + Send>;
@@ -87,10 +115,17 @@ impl Value {
     }
 }
 impl ToSql for Value {
-    fn to_sql(&self, ty: &Type, out: &mut bytes::BytesMut)
-        -> std::result::Result<IsNull, EncodeError> {
-        if matches!(self, Self::Null) { return Ok(IsNull::Yes); }
-        if let Kind::Domain(inner) = ty.kind() { return self.to_sql(inner, out); }
+    fn to_sql(
+        &self,
+        ty: &Type,
+        out: &mut bytes::BytesMut,
+    ) -> std::result::Result<IsNull, EncodeError> {
+        if matches!(self, Self::Null) {
+            return Ok(IsNull::Yes);
+        }
+        if let Kind::Domain(inner) = ty.kind() {
+            return self.to_sql(inner, out);
+        }
         match self {
             Self::Binary(value) => return value.as_ref().to_sql_checked(ty, out),
             Self::BinaryArray(values) => return values.as_ref().to_sql_checked(ty, out),
@@ -105,7 +140,10 @@ impl ToSql for Value {
                 let decimal = match self {
                     Self::Text(value) => value.trim().parse::<pg_bigdecimal::BigDecimal>()?,
                     Self::Float(value) if value.is_finite() => value.to_string().parse()?,
-                    _ => pg_bigdecimal::BigDecimal::new(pg_bigdecimal::BigInt::from(self.integer()?), 0),
+                    _ => pg_bigdecimal::BigDecimal::new(
+                        pg_bigdecimal::BigInt::from(self.integer()?),
+                        0,
+                    ),
                 };
                 // PgNumeric expects a nonnegative decimal scale. Expanding a
                 // positive exponent is exact, unlike narrowing via Decimal/f64.
@@ -133,8 +171,11 @@ impl ToSql for Value {
                     Self::Text(value) => value.trim().parse()?,
                     _ => return Err(Box::new(Error::Conversion)),
                 };
-                if *ty == Type::FLOAT4 { (value as f32).to_sql_checked(ty, out) }
-                else { value.to_sql_checked(ty, out) }
+                if *ty == Type::FLOAT4 {
+                    (value as f32).to_sql_checked(ty, out)
+                } else {
+                    value.to_sql_checked(ty, out)
+                }
             }
             _ => match self {
                 Self::Text(value) => value.to_sql_checked(ty, out),
@@ -145,7 +186,9 @@ impl ToSql for Value {
             },
         }
     }
-    fn accepts(_: &Type) -> bool { true }
+    fn accepts(_: &Type) -> bool {
+        true
+    }
     tokio_postgres::types::to_sql_checked!();
 }
 
@@ -161,10 +204,14 @@ pub trait Params {
     fn values(self) -> Vec<Value>;
 }
 impl Params for Vec<Value> {
-    fn values(self) -> Vec<Value> { self }
+    fn values(self) -> Vec<Value> {
+        self
+    }
 }
 impl Params for [(); 0] {
-    fn values(self) -> Vec<Value> { Vec::new() }
+    fn values(self) -> Vec<Value> {
+        Vec::new()
+    }
 }
 macro_rules! arrays {
     ($($n:expr),*) => { $(impl<T: ToValue> Params for [T; $n] {

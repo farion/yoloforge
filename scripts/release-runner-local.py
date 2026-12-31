@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Schedule an in-place upgrade of the directly launched Linux release runner."""
+
 import fcntl
 import os
 from pathlib import Path
@@ -37,7 +38,7 @@ def matches_runner_id(argv, expected):
         if arg == b"--id":
             ids.append(next(args, None))
         elif arg.startswith(b"--id="):
-            ids.append(arg[len(b"--id="):])
+            ids.append(arg[len(b"--id=") :])
     if len(ids) != 1 or ids[0] is None:
         return False
     if ids[0] == expected:
@@ -48,7 +49,17 @@ def matches_runner_id(argv, expected):
     # permissive removal of arbitrarily placed hyphens/braces).
     simple = rb"[0-9a-fA-F]{32}"
     hyphenated = rb"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-    pattern = rb"(?:" + simple + rb"|" + hyphenated + rb"|\{" + hyphenated + rb"\}|urn:uuid:" + hyphenated + rb")"
+    pattern = (
+        rb"(?:"
+        + simple
+        + rb"|"
+        + hyphenated
+        + rb"|\{"
+        + hyphenated
+        + rb"\}|urn:uuid:"
+        + hyphenated
+        + rb")"
+    )
     if not all(re.fullmatch(pattern, value) for value in (ids[0], expected)):
         return False
     return uuid.UUID(ids[0].decode("ascii")) == uuid.UUID(expected.decode("ascii"))
@@ -74,7 +85,11 @@ def runner(proc_root=Path("/proc")):
             raise ValueError("Der ausführende lokale Runner passt nicht zur Release-Runner-ID.")
         if not os.access(binary.parent, os.W_OK):
             raise ValueError("Das Verzeichnis des laufenden Runner-Binarys ist nicht beschreibbar.")
-        env = dict(item.split(b"=", 1) for item in proc.joinpath("environ").read_bytes().split(b"\0") if item)
+        env = dict(
+            item.split(b"=", 1)
+            for item in proc.joinpath("environ").read_bytes().split(b"\0")
+            if item
+        )
         return fd, binary, argv, env, proc.joinpath("cwd").readlink()
     except BaseException:
         os.close(fd)
@@ -86,7 +101,9 @@ def main(source):
     if source == "--check":
         os.close(fd)
         return
-    lock = os.open(binary.with_suffix(".release.lock"), os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    lock = os.open(
+        binary.with_suffix(".release.lock"), os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600
+    )
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     staging_fd, name = tempfile.mkstemp(prefix=".factory-runner-release-", dir=binary.parent)
     os.close(staging_fd)
@@ -94,8 +111,11 @@ def main(source):
     try:
         shutil.copyfile(source, staged)
         staged.chmod(0o755)
-        log_fd, log = tempfile.mkstemp(prefix="local-runner-release-", suffix=".log",
-                                      dir=os.environ.get("FACTORY_PROJECT_CACHE"))
+        log_fd, log = tempfile.mkstemp(
+            prefix="local-runner-release-",
+            suffix=".log",
+            dir=os.environ.get("FACTORY_PROJECT_CACHE"),
+        )
         if os.fork():
             print(f"Lokales Runner-Update eingeplant (in 30 Sekunden). Log: {log}", flush=True)
             return
@@ -112,7 +132,9 @@ def main(source):
         # A pidfd cannot signal an unrelated process even if the PID is reused.
         signal.pidfd_send_signal(fd, signal.SIGTERM)
         if not select.select([fd], [], [], 30)[0]:
-            raise RuntimeError("Der bisherige Runner wurde nicht beendet; das Binary bleibt unverändert.")
+            raise RuntimeError(
+                "Der bisherige Runner wurde nicht beendet; das Binary bleibt unverändert."
+            )
         os.chdir(cwd)
         os.replace(staged, binary)
         os.execve(binary, argv, env)

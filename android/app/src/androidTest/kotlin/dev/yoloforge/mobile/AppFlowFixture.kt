@@ -3,13 +3,8 @@ package dev.yoloforge.mobile
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
@@ -31,15 +26,13 @@ import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.viewpager.widget.ViewPager
 import dev.yoloforge.mobile.DelayedFactory.Gate
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume
 import org.junit.Rule
 
 abstract class AppFlowFixture {
-    @get:Rule
-    val compose: ComposeContentAssertions = ComposeContentAssertions()
+    @get:Rule val compose: ComposeContentAssertions = ComposeContentAssertions()
 
     protected lateinit var activity: Activity
 
@@ -49,27 +42,29 @@ abstract class AppFlowFixture {
         val pointer = PointerProperties()
         pointer.id = 0
         pointer.toolType =
-            if (source == InputDevice.SOURCE_MOUSE) MotionEvent.TOOL_TYPE_MOUSE else MotionEvent.TOOL_TYPE_FINGER
+            if (source == InputDevice.SOURCE_MOUSE) MotionEvent.TOOL_TYPE_MOUSE
+            else MotionEvent.TOOL_TYPE_FINGER
         val point = PointerCoords()
         point.x = location[0].toFloat()
         point.y = location[1].toFloat()
         point.pressure = (if (source == InputDevice.SOURCE_TOUCHSCREEN) 1 else 0).toFloat()
-        val event = MotionEvent.obtain(
-            down,
-            SystemClock.uptimeMillis(),
-            action,
-            1,
-            arrayOf<PointerProperties>(pointer),
-            arrayOf<PointerCoords>(point),
-            0,
-            0,
-            1f,
-            1f,
-            0,
-            0,
-            source,
-            0
-        )
+        val event =
+            MotionEvent.obtain(
+                down,
+                SystemClock.uptimeMillis(),
+                action,
+                1,
+                arrayOf<PointerProperties>(pointer),
+                arrayOf<PointerCoords>(point),
+                0,
+                0,
+                1f,
+                1f,
+                0,
+                0,
+                source,
+                0,
+            )
         try {
             assertTrue(instrument.getUiAutomation().injectInputEvent(event, true))
         } finally {
@@ -81,9 +76,11 @@ abstract class AppFlowFixture {
         val deadline = SystemClock.uptimeMillis() + 3000
         val found = booleanArrayOf(false)
         do {
-            instrument.runOnMainSync(Runnable {
-                found[0] = WindowInspector.getGlobalWindowViews().stream()
-                    .anyMatch { view: View? -> hasVisibleTooltipText(requireNotNull(view), text) }
+            instrument.runOnMainSync({
+                found[0] =
+                    WindowInspector.getGlobalWindowViews().stream().anyMatch { view: View? ->
+                        hasVisibleTooltipText(requireNotNull(view), text)
+                    }
             })
             found[0] = found[0] || compose.hasText(text)
             if (found[0] == visible) return true
@@ -107,21 +104,19 @@ abstract class AppFlowFixture {
         try {
             DelayedFactory().use { factory ->
                 factory.reply(SNAPSHOT, 200, snapshot(false))
-                activity = instrument.startActivitySync(
-                    Intent(
-                        context,
-                        MainActivity::class.java
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                activity =
+                    instrument.startActivitySync(
+                        Intent(context, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
                 try {
                     fill("Factory-Adresse (HTTPS)", factory.endpoint())
                     fill("Zugangsschlüssel", "test-key")
                     flow.run(factory, vault)
                 } finally {
-                    instrument.runOnMainSync(Runnable { activity.finish() })
+                    instrument.runOnMainSync({ activity.finish() })
                     vault.put("project-choice:" + factory.endpoint(), null)
                 }
-
             }
         } finally {
             vault.put("credentials", credentials)
@@ -131,17 +126,19 @@ abstract class AppFlowFixture {
 
     protected fun center(view: View): IntArray {
         val point = IntArray(2)
-        instrument.runOnMainSync(Runnable {
+        instrument.runOnMainSync({
             assertTrue("Control has not been laid out", view.getWidth() > 0 && view.getHeight() > 0)
             val visible = Rect()
             view.getLocationOnScreen(point)
             assertTrue(
-                "Control is outside its viewport: " + view.getContentDescription() + " at " + point.contentToString(),
-                view.getLocalVisibleRect(visible)
+                "Control is outside its viewport: " +
+                    view.getContentDescription() +
+                    " at " +
+                    point.contentToString(),
+                view.getLocalVisibleRect(visible),
             )
             point[0] += visible.centerX()
             point[1] += visible.centerY()
-
         })
         return point
     }
@@ -150,14 +147,16 @@ abstract class AppFlowFixture {
         val deadline = SystemClock.uptimeMillis() + 5000
         do {
             val found = arrayOfNulls<View>(1)
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 for (window in WindowInspector.getGlobalWindowViews()) {
                     if (focusedWindow && !window.hasWindowFocus()) continue
                     val view = find(window, text, edit)
                     if (view != null && view.getWidth() > 0 && view.getHeight() > 0) found[0] = view
                 }
             })
-            found[0]?.let { return it }
+            found[0]?.let {
+                return it
+            }
             Thread.sleep(30)
         } while (SystemClock.uptimeMillis() < deadline)
         throw AssertionError("Missing laid-out control: " + text)
@@ -173,11 +172,11 @@ abstract class AppFlowFixture {
         state: String?,
         reason: String,
         point: IntArray,
-        stillBlocked: Runnable
+        stillBlocked: () -> Unit,
     ) {
         val inputWindow = compose.focusedWindow()
         tap(point)
-        stillBlocked.run()
+        stillBlocked()
         compose.awaitComposeIdle()
         assertTrue(state + ": tap tooltip did not close", waitForTooltip(reason, false))
         compose.awaitWindowInput(inputWindow)
@@ -186,12 +185,12 @@ abstract class AppFlowFixture {
         try {
             assertTrue(
                 state + ": no visible long-press tooltip: " + reason,
-                waitForTooltip(reason, true)
+                waitForTooltip(reason, true),
             )
         } finally {
             sendPointer(now, MotionEvent.ACTION_UP, InputDevice.SOURCE_TOUCHSCREEN, point)
         }
-        stillBlocked.run()
+        stillBlocked()
         assertTrue(state + ": touch tooltip did not close", waitForTooltip(reason, false))
         compose.awaitWindowInput(inputWindow)
         now = SystemClock.uptimeMillis()
@@ -199,19 +198,19 @@ abstract class AppFlowFixture {
             now,
             MotionEvent.ACTION_HOVER_MOVE,
             InputDevice.SOURCE_MOUSE,
-            intArrayOf(point[0], point[1] + 28)
+            intArrayOf(point[0], point[1] + 28),
         )
         sendPointer(now, MotionEvent.ACTION_HOVER_MOVE, InputDevice.SOURCE_MOUSE, point)
         assertTrue(state + ": no visible mouse tooltip: " + reason, waitForTooltip(reason, true))
         sendPointer(now, MotionEvent.ACTION_HOVER_EXIT, InputDevice.SOURCE_MOUSE, point)
-        stillBlocked.run()
+        stillBlocked()
         assertTrue(state + ": mouse tooltip did not close", waitForTooltip(reason, false))
         compose.awaitWindowInput(inputWindow)
     }
 
     protected fun probeRequest(gate: Gate, state: String?, reason: String, point: IntArray) {
         gate.await()
-        probeBlocked(state, reason, point, Runnable { gate.assertSingleRequest() })
+        probeBlocked(state, reason, point, { gate.assertSingleRequest() })
     }
 
     protected fun selectDemo() {
@@ -233,7 +232,7 @@ abstract class AppFlowFixture {
         val deadline = SystemClock.uptimeMillis() + 5000
         val detached = booleanArrayOf(false)
         do {
-            instrument.runOnMainSync(Runnable { detached[0] = !view.isAttachedToWindow() })
+            instrument.runOnMainSync({ detached[0] = !view.isAttachedToWindow() })
             if (!detached[0]) Thread.sleep(25)
         } while (!detached[0] && SystemClock.uptimeMillis() < deadline)
         assertTrue("Previous composer stayed attached after confirmation", detached[0])
@@ -247,16 +246,21 @@ abstract class AppFlowFixture {
     protected fun clickMenuItem(label: String) {
         var node: AccessibilityNodeInfo? = dialogNode(label)
         while (node != null) {
-            if (node.isClickable() && ("android.widget.ListView" != node.getClassName()
-                    .toString()) && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            ) return
+            if (
+                node.isClickable() &&
+                    ("android.widget.ListView" != node.getClassName().toString()) &&
+                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            )
+                return
             node = node.getParent()
         }
-        instrument.runOnMainSync(Runnable {
+        instrument.runOnMainSync({
             assertTrue(
                 "Missing popup menu item: " + label,
-                WindowInspector.getGlobalWindowViews().stream()
-                    .anyMatch { window: View? -> clickMenuItem(window, label) })
+                WindowInspector.getGlobalWindowViews().stream().anyMatch { window: View? ->
+                    clickMenuItem(window, label)
+                },
+            )
         })
     }
 
@@ -265,28 +269,28 @@ abstract class AppFlowFixture {
             for (i in 0..<view.getChildCount()) {
                 val position = view.getFirstVisiblePosition() + i
                 val item = view.getItemAtPosition(position)
-                if (item is MenuItem && label.contentEquals(item.getTitle())) return view.performItemClick(
-                    view.getChildAt(i),
-                    position,
-                    view.getItemIdAtPosition(position)
-                )
+                if (item is MenuItem && label.contentEquals(item.getTitle()))
+                    return view.performItemClick(
+                        view.getChildAt(i),
+                        position,
+                        view.getItemIdAtPosition(position),
+                    )
             }
         }
-        if (view is ViewGroup) for (i in 0..<view.getChildCount()) if (clickMenuItem(
-                view.getChildAt(
-                    i
-                ), label
-            )
-        ) return true
+        if (view is ViewGroup)
+            for (i in 0..<view.getChildCount()) if (clickMenuItem(view.getChildAt(i), label))
+                return true
         return false
     }
 
     protected fun controlExists(text: String): Boolean {
         if (compose.hasText(text) || compose.hasAction(text)) return true
         val exists = booleanArrayOf(false)
-        instrument.runOnMainSync(Runnable {
-            exists[0] = WindowInspector.getGlobalWindowViews().stream()
-                .anyMatch { window: View? -> find(requireNotNull(window), text, false) != null }
+        instrument.runOnMainSync({
+            exists[0] =
+                WindowInspector.getGlobalWindowViews().stream().anyMatch { window: View? ->
+                    find(requireNotNull(window), text, false) != null
+                }
         })
         return exists[0]
     }
@@ -296,29 +300,39 @@ abstract class AppFlowFixture {
         val actual = IntArray(3)
         var previouslySnapped = false
         do {
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 actual[0] = pager.getCurrentItem()
                 actual[1] = pager.getScrollX()
-                actual[2] = Int.Companion.MAX_VALUE
+                actual[2] = Int.MAX_VALUE
                 for (i in 0..<pager.getChildCount()) {
                     val lane = pager.getChildAt(i)
-                    if (lane.getWidth() > 0 && ("overview-lane-" + column) == lane.getTag()) actual[2] =
-                        lane.getLeft()
+                    if (lane.getWidth() > 0 && ("overview-lane-" + column) == lane.getTag())
+                        actual[2] = lane.getLeft()
                 }
-
             })
             val snapped =
-                actual[2] != Int.Companion.MAX_VALUE && actual[0] == column && kotlin.math.abs(actual[1] - actual[2]) <= 1
+                actual[2] != Int.MAX_VALUE &&
+                    actual[0] == column &&
+                    kotlin.math.abs(actual[1] - actual[2]) <= 1
             if (snapped && previouslySnapped) return
             previouslySnapped = snapped
             Thread.sleep(50)
         } while (SystemClock.uptimeMillis() < deadline)
-        fail("Expected column " + (column + 1) + " at x=" + actual[2] + ", got " + (actual[0] + 1) + " at x=" + actual[1])
+        fail(
+            "Expected column " +
+                (column + 1) +
+                " at x=" +
+                actual[2] +
+                ", got " +
+                (actual[0] + 1) +
+                " at x=" +
+                actual[1]
+        )
     }
 
     protected fun swipe(view: View, fromX: Float, fromY: Float, toX: Float, toY: Float) {
         val points = Array<IntArray>(11) { IntArray(2) }
-        instrument.runOnMainSync(Runnable {
+        instrument.runOnMainSync({
             val p = IntArray(2)
             view.getLocationOnScreen(p)
             for (i in points.indices) {
@@ -326,7 +340,6 @@ abstract class AppFlowFixture {
                 points[i][0] = p[0] + Math.round(view.getWidth() * (fromX + step * (toX - fromX)))
                 points[i][1] = p[1] + Math.round(view.getHeight() * (fromY + step * (toY - fromY)))
             }
-
         })
         val now = SystemClock.uptimeMillis()
         sendPointer(now, MotionEvent.ACTION_DOWN, InputDevice.SOURCE_TOUCHSCREEN, points[0])
@@ -334,7 +347,8 @@ abstract class AppFlowFixture {
             SystemClock.sleep(15)
             sendPointer(now, MotionEvent.ACTION_MOVE, InputDevice.SOURCE_TOUCHSCREEN, points[i])
         }
-        // The vertical test is a drag, not a fling that would still be settling during the next swipe.
+        // The vertical test is a drag, not a fling that would still be settling during the next
+        // swipe.
         if (kotlin.math.abs(toY - fromY) > kotlin.math.abs(toX - fromX)) SystemClock.sleep(120)
         sendPointer(now, MotionEvent.ACTION_UP, InputDevice.SOURCE_TOUCHSCREEN, points[10])
     }
@@ -359,11 +373,11 @@ abstract class AppFlowFixture {
         val deadline = SystemClock.uptimeMillis() + 5000
         val visible = booleanArrayOf(false)
         do {
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 visible[0] =
-                    scroll.getScrollY() > 0 && !scroll.canScrollVertically(1) && newest.getGlobalVisibleRect(
-                        Rect()
-                    )
+                    scroll.getScrollY() > 0 &&
+                        !scroll.canScrollVertically(1) &&
+                        newest.getGlobalVisibleRect(Rect())
             })
             if (!visible[0]) Thread.sleep(30)
         } while (!visible[0] && SystemClock.uptimeMillis() < deadline)
@@ -379,15 +393,19 @@ abstract class AppFlowFixture {
         if (!edit && view is NavigationActionView && view.label == text) return view
         if (!edit && view is PhaseSelectorView && view.textBlocks().contains(text)) return view
         if (!edit && view is ConversationActionView && view.textBlocks().contains(text)) return view
-        if (edit && view is EditText && text.contentEquals((view as EditText).getHint())) return view
-        if (!edit && view.isClickable() && (text == view.getContentDescription()
-                    || "Overview" == text && view.getContentDescription().toString()
-                .startsWith("Overview · ") || view is TextView && (view !is EditText) && text.contentEquals(
-                (view as TextView).getText()
-            ) || view is Button && (view as Button).getText().toString().startsWith(text))
-        ) return view
+        if (edit && view is EditText && text.contentEquals(view.hint)) return view
+        if (
+            !edit &&
+                view.isClickable() &&
+                (text == view.getContentDescription() ||
+                    "Overview" == text &&
+                        view.getContentDescription().toString().startsWith("Overview · ") ||
+                    view is TextView && (view !is EditText) && text.contentEquals(view.text) ||
+                    view is Button && view.text.toString().startsWith(text))
+        )
+            return view
         if (view is ViewGroup) {
-            val group = view as ViewGroup
+            val group = view
             for (i in 0..<group.getChildCount()) {
                 val found = find(group.getChildAt(i), text, edit)
                 if (found != null) return found
@@ -400,10 +418,12 @@ abstract class AppFlowFixture {
         val deadline = System.nanoTime() + 20000000000L
         while (System.nanoTime() < deadline) {
             val found = arrayOfNulls<View>(1)
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 found[0] = find(activity.getWindow().getDecorView(), text, edit)
             })
-            found[0]?.let { return it }
+            found[0]?.let {
+                return it
+            }
             Thread.sleep(50)
         }
         throw AssertionError("Missing UI control: " + text)
@@ -429,61 +449,72 @@ abstract class AppFlowFixture {
             return
         }
         if (compose.intentInputExists()) {
-            if (mutableSetOf<String>(
-                    "Erweiterte Optionen",
-                    "Bilder und Dateien hinzufügen",
-                    "Intent löschen"
-                ).contains(label)
+            if (
+                mutableSetOf<String>(
+                        "Erweiterte Optionen",
+                        "Bilder und Dateien hinzufügen",
+                        "Intent löschen",
+                    )
+                    .contains(label)
             ) {
                 compose.clickAction(label)
                 return
             }
-            if (mutableSetOf<String>(
-                    "Einreihen",
-                    "Einreihen & neu",
-                    "Entwurf",
-                    "Entwurf & neu",
-                    "Speichern"
-                ).contains(label)
+            if (
+                mutableSetOf<String>(
+                        "Einreihen",
+                        "Einreihen & neu",
+                        "Entwurf",
+                        "Entwurf & neu",
+                        "Speichern",
+                    )
+                    .contains(label)
             ) {
                 compose.clickText(label)
                 return
             }
         }
-        if (mutableSetOf<String>(
-                "Prompt senden",
-                "Antwort abgeben",
-                "Antworten absenden",
-                "Prüfen & absenden"
-            ).contains(label)
+        if (
+            mutableSetOf<String>(
+                    "Prompt senden",
+                    "Antwort abgeben",
+                    "Antworten absenden",
+                    "Prüfen & absenden",
+                )
+                .contains(label)
         ) {
             compose.clickAction(label)
             return
         }
         if (label == "Navigation öffnen" && !controlExists(label)) {
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 val time = SystemClock.uptimeMillis()
                 val start = FactoryStyle.dp(activity, 2).toFloat()
                 val end = FactoryStyle.dp(activity, 100).toFloat()
                 val y = FactoryStyle.dp(activity, 160).toFloat()
-                for (action in intArrayOf(
-                    MotionEvent.ACTION_DOWN,
-                    MotionEvent.ACTION_MOVE,
-                    MotionEvent.ACTION_UP
-                )) {
-                    val event = MotionEvent.obtain(
-                        time, time + 50, action,
-                        if (action == MotionEvent.ACTION_DOWN) start else end, y, 0
-                    )
+                for (action in
+                    intArrayOf(
+                        MotionEvent.ACTION_DOWN,
+                        MotionEvent.ACTION_MOVE,
+                        MotionEvent.ACTION_UP,
+                    )) {
+                    val event =
+                        MotionEvent.obtain(
+                            time,
+                            time + 50,
+                            action,
+                            if (action == MotionEvent.ACTION_DOWN) start else end,
+                            y,
+                            0,
+                        )
                     activity.dispatchTouchEvent(event)
                     event.recycle()
                 }
-
             })
             return
         }
         val view = windowControl(label, false, true)
-        instrument.runOnMainSync(Runnable { view.performClick() })
+        instrument.runOnMainSync({ view.performClick() })
     }
 
     protected fun hasLabel(view: View, label: String): Boolean {
@@ -492,7 +523,11 @@ abstract class AppFlowFixture {
 
     protected fun findLabel(view: View, label: String): View? {
         if (!view.isShown()) return null
-        if (label == view.getContentDescription() || view is TextView && label.contentEquals((view as TextView).getText())) return view
+        if (
+            label == view.getContentDescription() ||
+                view is TextView && label.contentEquals(view.text)
+        )
+            return view
         // Scroll assertions need the native host's coordinates, not Compose's
         // protected implementation Views. Rich rendering itself is checked through
         // Compose semantics in TranscriptIntegrationComposeTest.
@@ -514,19 +549,20 @@ abstract class AppFlowFixture {
         if (view is CollectionContent && view.textBlocks().contains(label)) return view
         if (view is NavigationActionView && view.label == label) return view
         if (view is TranscriptNoticeView && view.textBlocks().contains(label)) return view
-        if (view is ViewGroup) for (i in 0..<view.getChildCount()) {
-            val found = findLabel(view.getChildAt(i), label)
-            if (found != null) return found
-        }
+        if (view is ViewGroup)
+            for (i in 0..<view.getChildCount()) {
+                val found = findLabel(view.getChildAt(i), label)
+                if (found != null) return found
+            }
         return null
     }
 
     protected fun assertLabel(label: String) {
         if (compose.hasText(label)) return
-        instrument.runOnMainSync(Runnable {
+        instrument.runOnMainSync({
             assertTrue(
                 "Missing visible label: " + label,
-                hasLabel(activity.getWindow().getDecorView(), label)
+                hasLabel(activity.getWindow().getDecorView(), label),
             )
         })
     }
@@ -535,10 +571,12 @@ abstract class AppFlowFixture {
         val deadline = System.nanoTime() + 20000000000L
         while (System.nanoTime() < deadline) {
             val found = arrayOfNulls<View>(1)
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 found[0] = findLabel(activity.getWindow().getDecorView(), label)
             })
-            found[0]?.let { return it }
+            found[0]?.let {
+                return it
+            }
             Thread.sleep(50)
         }
         throw AssertionError("Missing visible label: " + label)
@@ -546,13 +584,17 @@ abstract class AppFlowFixture {
 
     protected fun findLogLine(view: View, fragment: String): TextView? {
         if (!view.isShown()) return null
-        if (view is TextView && view.getTypeface() === Typeface.MONOSPACE && view.getText()
-                .toString().contains(fragment)
-        ) return view
-        if (view is ViewGroup) for (i in 0..<view.getChildCount()) {
-            val match = findLogLine(view.getChildAt(i), fragment)
-            if (match != null) return match
-        }
+        if (
+            view is TextView &&
+                view.getTypeface() === Typeface.MONOSPACE &&
+                view.getText().toString().contains(fragment)
+        )
+            return view
+        if (view is ViewGroup)
+            for (i in 0..<view.getChildCount()) {
+                val match = findLogLine(view.getChildAt(i), fragment)
+                if (match != null) return match
+            }
         return null
     }
 
@@ -560,10 +602,12 @@ abstract class AppFlowFixture {
         val deadline = SystemClock.uptimeMillis() + 16000
         do {
             val found = arrayOfNulls<TextView>(1)
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 found[0] = findLogLine(activity.getWindow().getDecorView(), fragment)
             })
-            found[0]?.let { return it }
+            found[0]?.let {
+                return it
+            }
             Thread.sleep(50)
         } while (SystemClock.uptimeMillis() < deadline)
         throw AssertionError("Missing log line: " + fragment)
@@ -591,11 +635,11 @@ abstract class AppFlowFixture {
         val deadline = SystemClock.uptimeMillis() + 20000
         do {
             val found = arrayOf<View?>(null)
-            instrument.runOnMainSync(Runnable {
+            instrument.runOnMainSync({
                 found[0] = find(activity.getWindow().getDecorView(), hint, true)
             })
             if (found[0] is EditText) {
-                instrument.runOnMainSync(Runnable { (found[0] as EditText).setText(text) })
+                instrument.runOnMainSync({ (found[0] as EditText).setText(text) })
                 return
             }
             if (compose.hasEditable(hint)) {
@@ -608,9 +652,9 @@ abstract class AppFlowFixture {
     }
 
     protected fun spinner(view: View?): Spinner? {
-        if (view is Spinner) return view as Spinner
+        if (view is Spinner) return view
         if (view is ViewGroup) {
-            val group = view as ViewGroup
+            val group = view
             for (i in 0..<group.getChildCount()) {
                 val found = spinner(group.getChildAt(i))
                 if (found != null) return found
@@ -621,11 +665,7 @@ abstract class AppFlowFixture {
 
     protected fun selectProject(chooser: String, project: String) {
         compose.assertProjectChooserLabel(
-            if (chooser.contains(" · ")) chooser.substring(
-                chooser.indexOf(
-                    " · "
-                ) + 3
-            ) else chooser
+            if (chooser.contains(" · ")) chooser.substring(chooser.indexOf(" · ") + 3) else chooser
         )
         compose.selectProject(project)
         compose.waitForProjectPopupClosed()
@@ -636,13 +676,17 @@ abstract class AppFlowFixture {
         val deadline = System.nanoTime() + 5000000000L
         while (System.nanoTime() < deadline) {
             val root = automation.getRootInActiveWindow()
-            if (root != null) for (node in root.findAccessibilityNodeInfosByText(label)) {
-                if (label.equals(
-                        node.getText().toString(),
-                        ignoreCase = true
-                    ) || label.contentEquals(if (node.getContentDescription() == null) "" else node.getContentDescription())
-                ) return node
-            }
+            if (root != null)
+                for (node in root.findAccessibilityNodeInfosByText(label)) {
+                    if (
+                        label.equals(node.getText().toString(), ignoreCase = true) ||
+                            label.contentEquals(
+                                if (node.getContentDescription() == null) ""
+                                else node.getContentDescription()
+                            )
+                    )
+                        return node
+                }
             Thread.sleep(50)
         }
         throw AssertionError("Missing dialog control: " + label)
@@ -661,11 +705,11 @@ abstract class AppFlowFixture {
         val display = activity.getResources().getDisplayMetrics()
         assertTrue(
             "Confirmation must remain compact: " + bounds,
-            bounds.height() < display.heightPixels / 2
+            bounds.height() < display.heightPixels / 2,
         )
         assertTrue(
             "Confirmation must have side margins: " + bounds,
-            bounds.width() < display.widthPixels
+            bounds.width() < display.widthPixels,
         )
     }
 
@@ -673,9 +717,14 @@ abstract class AppFlowFixture {
         val api = Api(endpoint, key)
         val deadline = System.nanoTime() + 5000000000L
         while (System.nanoTime() < deadline) {
-            if (api.view(JSONObject().put("view", "metadata")).snapshot.getJSONArray("projects")
-                    .getJSONObject(0).optBoolean("paused") == paused
-            ) return
+            if (
+                api.view(JSONObject().put("view", "metadata"))
+                    .snapshot
+                    .getJSONArray("projects")
+                    .getJSONObject(0)
+                    .optBoolean("paused") == paused
+            )
+                return
             Thread.sleep(50)
         }
         fail("Project pause state not updated")
@@ -702,40 +751,11 @@ abstract class AppFlowFixture {
 
     protected val ARCHIVE: String = "GET /v1/commands/run/archive?after="
 
-    protected fun demo(paused: Boolean): JSONObject {
-        return JSONObject(
-            "{\"id\":\"demo\",\"name\":\"Testprojekt\",\"revision\":1,"
-                    + "\"repository\":\"factory:managed\",\"base_branch\":\"main\"}"
-        ).put("paused", paused)
-    }
-
-    protected fun snapshot(paused: Boolean): String {
-        return JSONObject(
-            ("{\"streams\":[{\"id\":\"stream\",\"project_id\":\"demo\",\"goal\":\"Testsession\"}],"
-                    + "\"commands\":[{\"id\":\"run\",\"stream_id\":\"stream\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}],"
-                    + "\"tickets\":[{\"id\":\"intent\",\"project_id\":\"demo\",\"status\":\"backlog\",\"prompt\":\"Testintent\",\"intent_title\":\"Testintent\"}]}")
-        )
-            .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
-            .put("projects", JSONArray().put(demo(paused))).toString()
-    }
-
-    protected fun questionToolFixture(): JSONObject {
-        return JSONObject(
-            """
-            {"id":"tool-question","command_id":"run","state":"pending","revision":1,"external":{"kind":"form",
-              "payload":{"title":"Questions","metadata":{"kind":"question","tool":{"messageID":"tool","id":"call"}},
-                "fields":[{"key":"q0","type":"string","description":"Wie soll es weitergehen?","custom":true,
-                  "options":[{"value":"yes","label":"Zeitnah umsetzen"},{"value":"no","label":"Nicht umsetzen"}]}]}}}
-            
-            """.trimIndent()
-        )
-    }
-
     protected fun <T : View?> ancestor(view: View?, type: Class<T>): T? {
         var current = view
         while (current != null) {
             if (type.isInstance(current)) return type.cast(current)
-                current = current.parent as? View
+            current = current.parent as? View
         }
         throw AssertionError("Missing parent: " + type.getSimpleName())
     }
@@ -753,60 +773,18 @@ abstract class AppFlowFixture {
         assertEquals(second.getHeight().toLong(), visible.height().toLong())
     }
 
-    protected fun archiveReply(next: Long, hasEntry: Boolean): String {
-        return "{\"status\":{\"revision\":7,\"final_scan_complete\":true},\"next_after\":" + next + ",\"entries\":" + (if (hasEntry) "[{}]" else "[]") + "}"
-    }
-
-    protected fun conversationEntry(
-        id: String?,
-        sequence: Long,
-        created: Long,
-        text: String?
-    ): JSONObject {
-        return JSONObject().put("sequence", sequence).put(
-            "message", JSONObject().put("id", id).put("type", "assistant")
-                .put("text", text).put("time", JSONObject().put("created", created))
-        )
-    }
-
-    protected fun completedHistory(text: String?): String {
-        return JSONObject().put("next_after", 1).put("latest_sequence", 1)
-            .put("status", JSONObject().put("final_scan_complete", true))
-            .put("entries", JSONArray().put(conversationEntry("result", 1, 1, text))).toString()
-    }
-
-    protected fun replyConversationEntry(factory: DelayedFactory, window: String?, sequence: Int) {
-        factory.reply(
-            window + "&after=" + sequence, 200, JSONObject().put("next_after", sequence)
-                .put("entries", JSONArray()).toString()
-        )
-        factory.reply(
-            window + "&after=" + (sequence - 1), 200, JSONObject().put("next_after", sequence)
-                .put(
-                    "entries",
-                    JSONArray().put(
-                        conversationEntry(
-                            "row-" + sequence,
-                            sequence.toLong(),
-                            sequence.toLong(),
-                            "Antwort " + sequence
-                        )
-                    )
-                ).toString()
-        )
-    }
-
     protected fun labelPosition(view: View?, text: String): Int {
         if (view is TextView && text.contentEquals(view.getText())) {
             val point = IntArray(2)
             view.getLocationOnScreen(point)
             return point[1]
         }
-        if (view is ViewGroup) for (i in 0..<view.getChildCount()) {
-            val y = labelPosition(view.getChildAt(i), text)
-            if (y != Int.Companion.MIN_VALUE) return y
-        }
-        return Int.Companion.MIN_VALUE
+        if (view is ViewGroup)
+            for (i in 0..<view.getChildCount()) {
+                val y = labelPosition(view.getChildAt(i), text)
+                if (y != Int.MIN_VALUE) return y
+            }
+        return Int.MIN_VALUE
     }
 
     protected fun assertSingleLinePromptCentered(prompt: EditText) {
@@ -816,7 +794,7 @@ abstract class AppFlowFixture {
         val bottom = prompt.getHeight() - top - layout.getHeight()
         assertTrue(
             "Uneven prompt insets: top=" + top + ", bottom=" + bottom,
-            kotlin.math.abs(top - bottom) <= 1
+            kotlin.math.abs(top - bottom) <= 1,
         )
     }
 
@@ -824,28 +802,9 @@ abstract class AppFlowFixture {
         if (!view.isShown()) return false
         if (view is TextView && text.contentEquals(view.getText())) return true
         if (view is ViewGroup) {
-            for (i in 0..<view.getChildCount()) if (hasVisibleTooltipText(
-                    view.getChildAt(i),
-                    text
-                )
-            ) return true
+            for (i in 0..<view.getChildCount()) if (hasVisibleTooltipText(view.getChildAt(i), text))
+                return true
         }
         return false
-    }
-
-    protected fun logEvent(
-        sequence: Int,
-        kind: String?,
-        item: String?,
-        runner: String?,
-        state: String?
-    ): String {
-        return JSONObject().put("sequence", sequence).put("created_unix_ms", sequence * 60000L)
-            .put("kind", kind)
-            .put("aggregate_id", item).put(
-                "payload", JSONObject().put("kind", "run_agent").put("state", state)
-                    .put("runner_id", runner)
-                    .put("agent_progress", JSONObject().put("phase", "starting"))
-            ).toString()
     }
 }

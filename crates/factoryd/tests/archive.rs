@@ -136,22 +136,22 @@ fn command(store: &Store) -> RunnerCommand {
         .unwrap()
 }
 
-#[path = "archive/windows.rs"]
-mod windows;
-#[path = "archive/compatibility.rs"]
-mod compatibility;
 #[path = "archive/cleanup.rs"]
 mod cleanup;
+#[path = "archive/compatibility.rs"]
+mod compatibility;
+#[path = "archive/continuations.rs"]
+mod continuations;
+#[path = "archive/durability.rs"]
+mod durability;
+#[path = "archive/interrupts.rs"]
+mod interrupts;
 #[path = "archive/supervision.rs"]
 mod supervision;
 #[path = "archive/supervisor_fencing.rs"]
 mod supervisor_fencing;
-#[path = "archive/continuations.rs"]
-mod continuations;
 #[path = "archive/usage.rs"]
 mod usage;
-#[path = "archive/interrupts.rs"]
-mod interrupts;
-#[path = "archive/durability.rs"]
-mod durability;
+#[path = "archive/windows.rs"]
+mod windows;
 use cleanup::supervisor;

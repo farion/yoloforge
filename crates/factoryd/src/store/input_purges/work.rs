@@ -3,9 +3,15 @@
 //! workflow writer is acquired. Existing cursors survive restart unchanged.
 use super::*;
 
-pub(super) fn next_attachment(db:&Connection,table:&str,ids:&[String],start:usize)
-    ->Result<Option<(usize,String)>> {
-    let Some(rest)=ids.get(start..).filter(|slice|!slice.is_empty()) else {return Ok(None);};
+pub(super) fn next_attachment(
+    db: &Connection,
+    table: &str,
+    ids: &[String],
+    start: usize,
+) -> Result<Option<(usize, String)>> {
+    let Some(rest) = ids.get(start..).filter(|slice| !slice.is_empty()) else {
+        return Ok(None);
+    };
     let owner=match table {
         "commands"=>"SELECT 1 FROM command_attachments WHERE command_id=scope.id",
         "session_prompt_queue"=>"SELECT 1 FROM session_prompt_queue q
@@ -16,9 +22,16 @@ pub(super) fn next_attachment(db:&Connection,table:&str,ids:&[String],start:usiz
                 WHERE t.command_id=scope.id",
         _=>return Err(StoreError::Internal),
     };
-    Ok(db.query_row(&format!("SELECT position,id FROM unnest($1::text[]) WITH ORDINALITY AS scope(id,position)
-        WHERE EXISTS({owner}) ORDER BY position LIMIT 1"),[rest.to_vec()],
-        |r|Ok((start+r.get::<_,usize>(0)?-1,r.get(1)?))).optional()?)
+    Ok(db
+        .query_row(
+            &format!(
+                "SELECT position,id FROM unnest($1::text[]) WITH ORDINALITY AS scope(id,position)
+        WHERE EXISTS({owner}) ORDER BY position LIMIT 1"
+            ),
+            [rest.to_vec()],
+            |r| Ok((start + r.get::<_, usize>(0)? - 1, r.get(1)?)),
+        )
+        .optional()?)
 }
 
 pub(super) enum Action {
@@ -27,40 +40,76 @@ pub(super) enum Action {
     CommandInputs(CommandId),
     QueuedInputs(CommandId),
     DeferredInputs(String),
-    Event { sequence: u64, kind: String, value: serde_json::Value },
-    Archive { sequence: u64, hash: String, value: serde_json::Value, bytes: usize },
-    Receipt { id: String, value: serde_json::Value },
+    Event {
+        sequence: u64,
+        kind: String,
+        value: serde_json::Value,
+    },
+    Archive {
+        sequence: u64,
+        hash: String,
+        value: serde_json::Value,
+        bytes: usize,
+    },
+    Receipt {
+        id: String,
+        value: serde_json::Value,
+    },
     BlobChunk(u64),
     ResetBlob(String),
-    RunnerPurge { runner: RunnerId, command: InputPurgeCommand },
+    RunnerPurge {
+        runner: RunnerId,
+        command: InputPurgeCommand,
+    },
     Complete,
 }
 
 impl Action {
-    pub(super) fn is_empty(&self) -> bool { matches!(self, Self::None) }
+    pub(super) fn is_empty(&self) -> bool {
+        matches!(self, Self::None)
+    }
 
     fn apply(self, tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         match self {
-            Self::None => {},
+            Self::None => {}
             Self::TicketInputs => purge_ticket_inputs(tx, ticket)?,
             Self::CommandInputs(id) => purge_command_inputs(tx, id)?,
-            Self::QueuedInputs(id) => super::super::workflow_storage::purge_queued_prompt_inputs(tx, id)?,
-            Self::DeferredInputs(id) => super::super::workflow_storage::purge_deferred_turn_inputs(tx, &id)?,
-            Self::Event { sequence, kind, value } =>
-                super::super::structured_storage::update_event_payload(tx, sequence, &kind, &value)?,
-            Self::Archive { sequence, hash, value, bytes } =>
-                super::super::structured_storage::update_archive_message(tx, sequence, &hash, &value, bytes)?,
-            Self::Receipt { id, value } =>
-                super::super::structured_storage::update_request_receipt(tx, &id, &value)?,
+            Self::QueuedInputs(id) => {
+                super::super::workflow_storage::purge_queued_prompt_inputs(tx, id)?
+            }
+            Self::DeferredInputs(id) => {
+                super::super::workflow_storage::purge_deferred_turn_inputs(tx, &id)?
+            }
+            Self::Event {
+                sequence,
+                kind,
+                value,
+            } => {
+                super::super::structured_storage::update_event_payload(tx, sequence, &kind, &value)?
+            }
+            Self::Archive {
+                sequence,
+                hash,
+                value,
+                bytes,
+            } => super::super::structured_storage::update_archive_message(
+                tx, sequence, &hash, &value, bytes,
+            )?,
+            Self::Receipt { id, value } => {
+                super::super::structured_storage::update_request_receipt(tx, &id, &value)?
+            }
             Self::BlobChunk(rowid) => {
                 tx.execute("DELETE FROM archive_blob_chunks WHERE rowid=$1", [rowid])?;
-            },
+            }
             Self::ResetBlob(command) => {
-                tx.execute("UPDATE archive_blobs SET received=0,complete=0 WHERE command_id=$1", [command])?;
-            },
+                tx.execute(
+                    "UPDATE archive_blobs SET received=0,complete=0 WHERE command_id=$1",
+                    [command],
+                )?;
+            }
             Self::RunnerPurge { runner, command } => {
-                if archive_purge_job(tx,ticket,&command.id.to_string())?.is_some() {
-                    let request=RequestId::new();
+                if archive_purge_job(tx, ticket, &command.id.to_string())?.is_some() {
+                    let request = RequestId::new();
                     tx.execute("INSERT INTO input_purge_jobs(request_id,ticket_id,runner_id) VALUES($1,$2,$3)",
                         params![request.to_string(),ticket.to_string(),runner.to_string()])?;
                     tx.execute("INSERT INTO input_purge_job_commands
@@ -68,12 +117,17 @@ impl Action {
                         VALUES($1,0,$2,$3,$4,$5)", params![request.to_string(),command.id.to_string(),
                             command.root.to_string(),command.ownership_epoch,command.may_have_session])?;
                 }
-            },
+            }
             Self::Complete => {
                 tx.execute("UPDATE input_purges SET complete=1,cleanup_phase=0,cleanup_item=0,cleanup_after=0,
                     blocker=NULL,solution=NULL WHERE ticket_id=$1", [ticket.to_string()])?;
-                event(tx, "attachments.purged", ticket.to_string(), &serde_json::json!({"ticket_id":ticket}))?;
-            },
+                event(
+                    tx,
+                    "attachments.purged",
+                    ticket.to_string(),
+                    &serde_json::json!({"ticket_id":ticket}),
+                )?;
+            }
         }
         Ok(())
     }
@@ -82,10 +136,14 @@ impl Action {
 /// A historical page can reveal an input copy after the original upload links
 /// were already removed by an older version. Keep its exact runner/session
 /// identity; never require a global archive pre-scan or infer a foreign owner.
-pub(super) fn archive_purge_job(db: &Connection, ticket: TicketId, id: &str)
-    -> Result<Option<(RunnerId, InputPurgeCommand)>> {
-    let row:Option<(String,String,u64)>=db.query_row(
-        "SELECT c.runner_id,COALESCE(a.continuation_root,c.id),c.ownership_epoch
+pub(super) fn archive_purge_job(
+    db: &Connection,
+    ticket: TicketId,
+    id: &str,
+) -> Result<Option<(RunnerId, InputPurgeCommand)>> {
+    let row: Option<(String, String, u64)> = db
+        .query_row(
+            "SELECT c.runner_id,COALESCE(a.continuation_root,c.id),c.ownership_epoch
          FROM input_purge_commands scope JOIN commands c ON c.id=scope.command_id
          LEFT JOIN command_agents a ON a.command_id=c.id
          WHERE scope.ticket_id=$1 AND c.id=$2 AND c.kind='run_agent'
@@ -93,12 +151,22 @@ pub(super) fn archive_purge_job(db: &Connection, ticket: TicketId, id: &str)
              JOIN input_purge_job_commands jc ON jc.request_id=j.request_id
              WHERE j.ticket_id=$1 AND j.runner_id=c.runner_id
                  AND jc.root_command_id=COALESCE(a.continuation_root,c.id))",
-        params![ticket.to_string(),id], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
-    row.map(|(runner,root,ownership_epoch)| Ok((
-        runner.parse().map_err(|_|StoreError::Internal)?,
-        InputPurgeCommand { id:id.parse().map_err(|_|StoreError::Internal)?,
-            root:root.parse().map_err(|_|StoreError::Internal)?,ownership_epoch,may_have_session:true }
-    ))).transpose()
+            params![ticket.to_string(), id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    row.map(|(runner, root, ownership_epoch)| {
+        Ok((
+            runner.parse().map_err(|_| StoreError::Internal)?,
+            InputPurgeCommand {
+                id: id.parse().map_err(|_| StoreError::Internal)?,
+                root: root.parse().map_err(|_| StoreError::Internal)?,
+                ownership_epoch,
+                may_have_session: true,
+            },
+        ))
+    })
+    .transpose()
 }
 
 pub(super) struct Cleanup {
@@ -110,7 +178,9 @@ pub(super) struct Cleanup {
 impl Cleanup {
     pub(super) fn apply(self, tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         let current = cursor(tx, ticket)?;
-        if current != self.before { return Ok(()); }
+        if current != self.before {
+            return Ok(());
+        }
         let complete = matches!(self.action, Action::Complete);
         self.action.apply(tx, ticket)?;
         if !complete {
@@ -122,8 +192,17 @@ impl Cleanup {
 }
 
 pub(super) fn cursor(db: &Connection, ticket: TicketId) -> Result<CleanupCursor> {
-    Ok(db.query_row("SELECT cleanup_phase,cleanup_item,cleanup_after FROM input_purges WHERE ticket_id=$1",
-        [ticket.to_string()], |row| Ok(CleanupCursor {phase:row.get(0)?,item:row.get(1)?,after:row.get(2)?}))?)
+    Ok(db.query_row(
+        "SELECT cleanup_phase,cleanup_item,cleanup_after FROM input_purges WHERE ticket_id=$1",
+        [ticket.to_string()],
+        |row| {
+            Ok(CleanupCursor {
+                phase: row.get(0)?,
+                item: row.get(1)?,
+                after: row.get(2)?,
+            })
+        },
+    )?)
 }
 
 #[cfg(test)]

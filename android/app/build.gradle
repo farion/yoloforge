@@ -11,7 +11,7 @@ def signingPath = System.getenv('YOLOFORGE_ANDROID_KEYSTORE')
 // ViewTreeObserver during first-layout scrolls ("Iteration already started").
 // FirstLayoutScrollTest covers opening the header overflow with multiple pending scrolls.
 // Keep production and instrumentation on the same aligned dependency set.
-def composeBom = '2026.04.01'
+def composeBom = rootProject.ext.composeBom
 android {
     namespace = 'dev.yoloforge.mobile'
     compileSdk = 36
@@ -67,6 +67,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
     compilerOptions.allWarningsAsErrors.set(true)
 }
 dependencies {
+    implementation project(':shared')
     implementation 'me.saket.telephoto:sub-sampling-image:0.19.0'
     implementation 'me.saket.telephoto:zoomable:0.19.0'
     implementation 'com.google.android.filament:filament-android:1.75.1'

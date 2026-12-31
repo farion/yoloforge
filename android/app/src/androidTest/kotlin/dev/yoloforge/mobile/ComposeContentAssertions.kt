@@ -1,31 +1,31 @@
 package dev.yoloforge.mobile
 
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.filterToOne
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.isPopup
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.longClick
+import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
 import org.junit.rules.TestRule
 import org.junit.runner.Description
@@ -38,7 +38,8 @@ class ComposeContentAssertions : TestRule {
     /** Isolated fixture for the still-used native action/overlay contracts, not the login UI. */
     fun nativeActionFixture(activity: MainActivity): android.view.View {
         lateinit var button: android.widget.Button
-        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val instrumentation =
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
             activity.page.removeAllViews()
             button = FactoryStyle.button(activity, "Testaktion", true)
@@ -73,16 +74,30 @@ class ComposeContentAssertions : TestRule {
 
     fun waitForTextContaining(fragment: String): IntArray {
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText(fragment, substring = true).fetchSemanticsNodes().isNotEmpty()
+            compose
+                .onAllNodesWithText(fragment, substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         }
-        val node = compose.onNodeWithText(fragment, substring = true).assertIsDisplayed().fetchSemanticsNode()
+        val node =
+            compose
+                .onNodeWithText(fragment, substring = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
         val position = node.positionInWindow
-        return intArrayOf(position.x.toInt(), position.y.toInt(),
-            (position.x + node.size.width).toInt(), (position.y + node.size.height).toInt())
+        return intArrayOf(
+            position.x.toInt(),
+            position.y.toInt(),
+            (position.x + node.size.width).toInt(),
+            (position.y + node.size.height).toInt(),
+        )
     }
 
     fun hasText(text: String): Boolean =
-        compose.onAllNodesWithText(text).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        compose
+            .onAllNodesWithText(text)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false)
+            .isNotEmpty()
 
     fun assertNoTextContaining(fragment: String) {
         compose.onNodeWithText(fragment, substring = true).assertDoesNotExist()
@@ -91,8 +106,12 @@ class ComposeContentAssertions : TestRule {
     fun textBounds(text: String): IntArray {
         val node = compose.onNodeWithText(text).fetchSemanticsNode()
         val position = node.positionInWindow
-        return intArrayOf(position.x.toInt(), position.y.toInt(),
-            (position.x + node.size.width).toInt(), (position.y + node.size.height).toInt())
+        return intArrayOf(
+            position.x.toInt(),
+            position.y.toInt(),
+            (position.x + node.size.width).toInt(),
+            (position.y + node.size.height).toInt(),
+        )
     }
 
     fun textCenterOnScreen(text: String, activity: android.app.Activity): IntArray {
@@ -101,7 +120,10 @@ class ComposeContentAssertions : TestRule {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
             activity.window.decorView.getLocationOnScreen(offset)
         }
-        return intArrayOf((bounds[0] + bounds[2]) / 2 + offset[0], (bounds[1] + bounds[3]) / 2 + offset[1])
+        return intArrayOf(
+            (bounds[0] + bounds[2]) / 2 + offset[0],
+            (bounds[1] + bounds[3]) / 2 + offset[1],
+        )
     }
 
     fun textColor(text: String): Int =
@@ -115,10 +137,16 @@ class ComposeContentAssertions : TestRule {
 
     fun imageCenterColor(description: String): Int {
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithContentDescription(description, useUnmergedTree = true)
-                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            compose
+                .onAllNodesWithContentDescription(description, useUnmergedTree = true)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .isNotEmpty()
         }
-        val pixels = compose.onNodeWithContentDescription(description, useUnmergedTree = true).captureToImage().toPixelMap()
+        val pixels =
+            compose
+                .onNodeWithContentDescription(description, useUnmergedTree = true)
+                .captureToImage()
+                .toPixelMap()
         return pixels[pixels.width / 2, pixels.height / 2].toArgb()
     }
 
@@ -127,16 +155,25 @@ class ComposeContentAssertions : TestRule {
     }
 
     fun clickMigrated(label: String): Boolean {
-        val text = compose.onAllNodesWithText(label).fetchSemanticsNodes(atLeastOneRootRequired = false)
-            .filter { it.config.contains(SemanticsActions.OnClick) }
+        val text =
+            compose
+                .onAllNodesWithText(label)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .filter { it.config.contains(SemanticsActions.OnClick) }
         if (text.size == 1) {
             compose.onAllNodesWithText(label).filterToOne(hasClickAction()).performClick()
             return true
         }
-        val action = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes(atLeastOneRootRequired = false)
-            .filter { it.config.contains(SemanticsActions.OnClick) }
+        val action =
+            compose
+                .onAllNodesWithContentDescription(label)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .filter { it.config.contains(SemanticsActions.OnClick) }
         if (action.size == 1) {
-            compose.onAllNodesWithContentDescription(label).filterToOne(hasClickAction()).performClick()
+            compose
+                .onAllNodesWithContentDescription(label)
+                .filterToOne(hasClickAction())
+                .performClick()
             return true
         }
         return false
@@ -171,7 +208,10 @@ class ComposeContentAssertions : TestRule {
     fun focusedWindow(): android.view.View {
         lateinit var window: android.view.View
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            window = android.view.inspector.WindowInspector.getGlobalWindowViews().first { it.hasWindowFocus() }
+            window =
+                android.view.inspector.WindowInspector.getGlobalWindowViews().first {
+                    it.hasWindowFocus()
+                }
         }
         return window
     }
@@ -188,26 +228,40 @@ class ComposeContentAssertions : TestRule {
     }
 
     fun hasAction(description: String): Boolean =
-        compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        compose
+            .onAllNodesWithContentDescription(description)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false)
+            .isNotEmpty()
 
     fun waitForActionReason(description: String, reason: String) {
         compose.waitUntil(12_000) {
-            compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .any { it.config.contains(SemanticsProperties.StateDescription) && it.config[SemanticsProperties.StateDescription] == reason }
+            compose
+                .onAllNodesWithContentDescription(description)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .any {
+                    it.config.contains(SemanticsProperties.StateDescription) &&
+                        it.config[SemanticsProperties.StateDescription] == reason
+                }
         }
         assertActionReason(description, reason)
     }
 
     fun assertNavigationCount(title: String, count: String) {
         compose.onNodeWithContentDescription(title).assert(androidx.compose.ui.test.hasText(count))
-        val counter = compose.onNode(androidx.compose.ui.test.hasText(count) and
-            hasAnyAncestor(androidx.compose.ui.test.hasContentDescription(title)), useUnmergedTree = true)
+        val counter =
+            compose.onNode(
+                androidx.compose.ui.test.hasText(count) and
+                    hasAnyAncestor(androidx.compose.ui.test.hasContentDescription(title)),
+                useUnmergedTree = true,
+            )
         assertEquals(android.graphics.Color.WHITE, textColor(counter))
     }
 
     fun assertTextBelow(first: String, second: String) {
-        val before = compose.onNodeWithText(first, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val after = compose.onNodeWithText(second, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val before =
+            compose.onNodeWithText(first, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val after =
+            compose.onNodeWithText(second, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertTrue(after.top >= before.bottom)
     }
 
@@ -228,8 +282,13 @@ class ComposeContentAssertions : TestRule {
 
     fun waitForNavigationCountAbsent(title: String, count: String) {
         compose.waitUntil(12_000) {
-            compose.onAllNodesWithContentDescription(title).fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .none { it.config.contains(SemanticsProperties.Text) && it.config[SemanticsProperties.Text].any { text -> text.text == count } }
+            compose
+                .onAllNodesWithContentDescription(title)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .none {
+                    it.config.contains(SemanticsProperties.Text) &&
+                        it.config[SemanticsProperties.Text].any { text -> text.text == count }
+                }
         }
     }
 
@@ -245,8 +304,13 @@ class ComposeContentAssertions : TestRule {
     }
 
     fun assertActionReason(description: String, reason: String) {
-        assertEquals(reason, compose.onNodeWithContentDescription(description).fetchSemanticsNode()
-            .config[SemanticsProperties.StateDescription])
+        assertEquals(
+            reason,
+            compose
+                .onNodeWithContentDescription(description)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.StateDescription],
+        )
     }
 
     fun showActionTooltip(description: String) {
@@ -256,13 +320,20 @@ class ComposeContentAssertions : TestRule {
     fun taggedBounds(tag: String): IntArray {
         val node = compose.onNodeWithTag(tag).fetchSemanticsNode()
         val position = node.positionInWindow
-        return intArrayOf(position.x.toInt(), position.y.toInt(),
-            (position.x + node.size.width).toInt(), (position.y + node.size.height).toInt())
+        return intArrayOf(
+            position.x.toInt(),
+            position.y.toInt(),
+            (position.x + node.size.width).toInt(),
+            (position.y + node.size.height).toInt(),
+        )
     }
 
     fun waitForInput() {
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithContentDescription("OpenCode-Prompt").fetchSemanticsNodes().isNotEmpty()
+            compose
+                .onAllNodesWithContentDescription("OpenCode-Prompt")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         }
     }
 
@@ -273,7 +344,11 @@ class ComposeContentAssertions : TestRule {
 
     fun inputText(): String {
         waitForInput()
-        return compose.onNodeWithContentDescription("OpenCode-Prompt").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        return compose
+            .onNodeWithContentDescription("OpenCode-Prompt")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText]
+            .text
     }
 
     fun inputId(): Int {
@@ -285,39 +360,60 @@ class ComposeContentAssertions : TestRule {
 
     fun inputHeight(): Int {
         waitForInput()
-        return compose.onNodeWithContentDescription("OpenCode-Prompt").fetchSemanticsNode().size.height
+        return compose
+            .onNodeWithContentDescription("OpenCode-Prompt")
+            .fetchSemanticsNode()
+            .size
+            .height
     }
 
     fun intentInputExists(): Boolean =
-        compose.onAllNodesWithContentDescription("Was soll bearbeitet werden?")
-            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        compose
+            .onAllNodesWithContentDescription("Was soll bearbeitet werden?")
+            .fetchSemanticsNodes(atLeastOneRootRequired = false)
+            .isNotEmpty()
 
-    fun waitForIntentInput() { compose.waitUntil(5_000) { intentInputExists() } }
+    fun waitForIntentInput() {
+        compose.waitUntil(5_000) { intentInputExists() }
+    }
 
     fun intentInputId(): Int {
         waitForIntentInput()
-        return compose.onNodeWithContentDescription("Was soll bearbeitet werden?").fetchSemanticsNode().id
+        return compose
+            .onNodeWithContentDescription("Was soll bearbeitet werden?")
+            .fetchSemanticsNode()
+            .id
     }
 
     fun intentText(): String {
         waitForIntentInput()
-        return compose.onNodeWithContentDescription("Was soll bearbeitet werden?").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        return compose
+            .onNodeWithContentDescription("Was soll bearbeitet werden?")
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText]
+            .text
     }
 
     fun replaceIntentInput(text: String) {
         waitForIntentInput()
-        compose.onNodeWithContentDescription("Was soll bearbeitet werden?").performTextReplacement(text)
+        compose
+            .onNodeWithContentDescription("Was soll bearbeitet werden?")
+            .performTextReplacement(text)
     }
 
     fun waitForIntentDetach(id: Int) {
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithContentDescription("Was soll bearbeitet werden?")
-                .fetchSemanticsNodes(atLeastOneRootRequired = false).none { it.id == id }
+            compose
+                .onAllNodesWithContentDescription("Was soll bearbeitet werden?")
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .none { it.id == id }
         }
     }
 
     fun hasEditable(description: String): Boolean =
-        compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes(atLeastOneRootRequired = false)
+        compose
+            .onAllNodesWithContentDescription(description)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false)
             .any { it.config.contains(SemanticsActions.SetText) }
 
     fun replaceNamedInput(description: String, text: String) {
@@ -329,8 +425,11 @@ class ComposeContentAssertions : TestRule {
     }
 
     fun namedInputText(description: String): String =
-        compose.onNodeWithContentDescription(description).fetchSemanticsNode()
-            .config[SemanticsProperties.EditableText].text
+        compose
+            .onNodeWithContentDescription(description)
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText]
+            .text
 
     fun openLogin() {
         compose.waitUntil(20_000) {
@@ -345,18 +444,31 @@ class ComposeContentAssertions : TestRule {
     }
 
     fun assertCollectionTabs(active: Int, labels: Array<String>) {
-        val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-            .targetContext.resources.displayMetrics.density
+        val density =
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .targetContext
+                .resources
+                .displayMetrics
+                .density
         val nodes = labels.map { compose.onNodeWithText(it).fetchSemanticsNode() }
         for ((index, node) in nodes.withIndex()) {
             assertEquals(index == active, node.config[SemanticsProperties.Selected])
             assertEquals(44f * density, node.boundsInRoot.height, 1f)
             // Equal-weight cells include their trailing gutter; semantics bounds do not.
-            val firstCell = nodes.first().boundsInRoot.width + if (nodes.size > 1) 6f * density else 0f
+            val firstCell =
+                nodes.first().boundsInRoot.width + if (nodes.size > 1) 6f * density else 0f
             val cell = node.boundsInRoot.width + if (index < nodes.lastIndex) 6f * density else 0f
             assertEquals(firstCell, cell, 1f)
-            assertEquals(if (index == active) FactoryStyle.TEXT else FactoryStyle.MUTED, textColor(labels[index]))
-            if (index > 0) assertEquals(6f * density, node.boundsInRoot.left - nodes[index - 1].boundsInRoot.right, 1f)
+            assertEquals(
+                if (index == active) FactoryStyle.TEXT else FactoryStyle.MUTED,
+                textColor(labels[index]),
+            )
+            if (index > 0)
+                assertEquals(
+                    6f * density,
+                    node.boundsInRoot.left - nodes[index - 1].boundsInRoot.right,
+                    1f,
+                )
         }
     }
 
@@ -367,8 +479,12 @@ class ComposeContentAssertions : TestRule {
         org.junit.Assert.assertTrue(pill.boundsInRoot.bottom <= heading.boundsInRoot.top)
         assertEquals(android.graphics.Color.WHITE, textColor(label))
         val pixels = card.captureToImage().toPixelMap()
-        val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-            .targetContext.resources.displayMetrics.density
+        val density =
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .targetContext
+                .resources
+                .displayMetrics
+                .density
         assertEquals(color, pixels[(1.5f * density).toInt(), pixels.height / 2].toArgb())
     }
 
@@ -379,51 +495,67 @@ class ComposeContentAssertions : TestRule {
         org.junit.Assert.assertTrue(intent.width > 0f)
         compose.onNodeWithText("+ Intent").assertIsEnabled()
         compose.onNodeWithText("+ Chat").assertIsEnabled()
-        val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-            .targetContext.resources.displayMetrics.density
+        val density =
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .targetContext
+                .resources
+                .displayMetrics
+                .density
         for ((label, row) in listOf("+ Intent" to "Intents", "+ Chat" to "Chats")) {
             val action = compose.onNodeWithText(label)
             val pixels = action.captureToImage().toPixelMap()
-            org.junit.Assert.assertTrue((0 until pixels.width).any { x ->
-                pixels[x, pixels.height / 2].toArgb() == FactoryStyle.PRIMARY
-            })
+            org.junit.Assert.assertTrue(
+                (0 until pixels.width).any { x ->
+                    pixels[x, pixels.height / 2].toArgb() == FactoryStyle.PRIMARY
+                }
+            )
             val actionBounds = action.fetchSemanticsNode().boundsInRoot
-            val rowBounds = compose.onNodeWithContentDescription(row).fetchSemanticsNode().boundsInRoot
+            val rowBounds =
+                compose.onNodeWithContentDescription(row).fetchSemanticsNode().boundsInRoot
             org.junit.Assert.assertTrue(actionBounds.left - rowBounds.right >= 12f * density - 1f)
         }
     }
 
     fun selectProject(name: String) {
         openProjectChooser()
-        compose.onAllNodesWithText(name).filterToOne(
-            androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isPopup())
-        ).performClick()
+        compose
+            .onAllNodesWithText(name)
+            .filterToOne(
+                androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isPopup())
+            )
+            .performClick()
     }
 
     fun waitForProjectOption(name: String) {
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText(name)
+            compose
+                .onAllNodesWithText(name)
                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .any { node -> generateSequence(node.parent) { it.parent }
-                    .any { it.config.contains(SemanticsProperties.IsPopup) } }
+                .any { node ->
+                    generateSequence(node.parent) { it.parent }
+                        .any { it.config.contains(SemanticsProperties.IsPopup) }
+                }
         }
     }
 
     fun assertProjectChooserLabel(name: String) {
-        compose.onNodeWithTag("project-chooser")
-            .assert(androidx.compose.ui.test.hasText(name))
+        compose.onNodeWithTag("project-chooser").assert(androidx.compose.ui.test.hasText(name))
     }
 
     fun waitForProjectPopupClosed() {
         compose.waitUntil(5_000) {
-            compose.onAllNodes(androidx.compose.ui.test.isPopup())
-                .fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
+            compose
+                .onAllNodes(androidx.compose.ui.test.isPopup())
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .isEmpty()
         }
     }
 
     fun waitForActionEnabled(description: String, enabled: Boolean) {
         compose.waitUntil(20_000) {
-            compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes(atLeastOneRootRequired = false)
+            compose
+                .onAllNodesWithContentDescription(description)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
                 .any { it.config.contains(SemanticsProperties.Disabled) != enabled }
         }
         assertActionEnabled(description, enabled)
@@ -431,7 +563,10 @@ class ComposeContentAssertions : TestRule {
 
     fun waitForControl(description: String) {
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            compose
+                .onAllNodesWithContentDescription(description)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .isNotEmpty()
         }
         compose.onNodeWithContentDescription(description).assertIsDisplayed()
     }

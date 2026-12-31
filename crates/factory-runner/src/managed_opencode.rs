@@ -14,8 +14,14 @@ use std::{
 
 async fn probe_version(mut command: tokio::process::Command, deadline: Duration) -> Result<()> {
     command.arg("--version").kill_on_drop(true);
-    let reported = tokio::time::timeout(deadline, command.output()).await
-        .with_context(|| format!("OpenCode version probe timed out after {} ms", deadline.as_millis()))?
+    let reported = tokio::time::timeout(deadline, command.output())
+        .await
+        .with_context(|| {
+            format!(
+                "OpenCode version probe timed out after {} ms",
+                deadline.as_millis()
+            )
+        })?
         .context("OpenCode version probe could not execute")?;
     ensure!(
         reported.status.success()
@@ -26,8 +32,9 @@ async fn probe_version(mut command: tokio::process::Command, deadline: Duration)
 }
 
 fn check_loopback_port(port: u16) -> Result<()> {
-    std::net::TcpListener::bind(("127.0.0.1", port))
-        .with_context(|| format!("Factory-OpenCode kann 127.0.0.1:{port} nicht öffnen (Port belegt oder reserviert)"))?;
+    std::net::TcpListener::bind(("127.0.0.1", port)).with_context(|| {
+        format!("Factory-OpenCode kann 127.0.0.1:{port} nicht öffnen (Port belegt oder reserviert)")
+    })?;
     Ok(())
 }
 
@@ -42,24 +49,32 @@ pub(crate) struct ManagedChild {
 impl ManagedChild {
     pub fn try_wait(&mut self) -> std::io::Result<Option<String>> {
         if let Some(child) = &mut self.child {
-            return child.try_wait().map(|status| status.map(|status| status.to_string()));
+            return child
+                .try_wait()
+                .map(|status| status.map(|status| status.to_string()));
         }
         #[cfg(target_os = "linux")]
         if let Some((path, identity)) = &self.adopted {
             match fs::read_to_string(path) {
                 Ok(stat) => {
-                    let current = process_start_identity(&stat).ok_or_else(||
-                        std::io::Error::other("Factory-OpenCode-Prozessidentität ist nicht lesbar"))?;
-                    let zombie = stat.rsplit_once(") ").is_some_and(|(_, tail)| tail.starts_with("Z "));
+                    let current = process_start_identity(&stat).ok_or_else(|| {
+                        std::io::Error::other("Factory-OpenCode-Prozessidentität ist nicht lesbar")
+                    })?;
+                    let zombie = stat
+                        .rsplit_once(") ")
+                        .is_some_and(|(_, tail)| tail.starts_with("Z "));
                     return Ok((current != identity || zombie)
                         .then(|| "adopted process ended or identity changed".into()));
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound =>
-                    return Ok(Some("adopted process ended".into())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(Some("adopted process ended".into()))
+                }
                 Err(error) => return Err(error),
             }
         }
-        Err(std::io::Error::other("Factory-OpenCode-Prozessidentität fehlt"))
+        Err(std::io::Error::other(
+            "Factory-OpenCode-Prozessidentität fehlt",
+        ))
     }
 }
 
@@ -81,22 +96,41 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed_opencode/suppo
 #[cfg(target_os = "linux")]
 fn stop_adopted(stat_path: &Path, identity: &str) -> Result<()> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    let pid = stat_path.parent().and_then(Path::file_name).and_then(|name| name.to_str())
-        .and_then(|name| name.parse::<libc::pid_t>().ok()).filter(|pid| *pid > 0)
+    let pid = stat_path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.parse::<libc::pid_t>().ok())
+        .filter(|pid| *pid > 0)
         .context("OpenCode-Prozessidentität fehlt")?;
     // Pin the process before rechecking the recorded start time, never signal a reused PID.
     // SAFETY: pid is positive; pidfd_open takes no pointers.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    ensure!(fd >= 0, "Verwaistes Factory-OpenCode kann nicht sicher beendet werden: {}",
-        std::io::Error::last_os_error());
+    ensure!(
+        fd >= 0,
+        "Verwaistes Factory-OpenCode kann nicht sicher beendet werden: {}",
+        std::io::Error::last_os_error()
+    );
     // SAFETY: the successful syscall returned an owned descriptor.
     let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    ensure!(process_start_identity(&fs::read_to_string(stat_path)?) == Some(identity),
-        "OpenCode-Prozess wurde während der Prüfung ersetzt");
+    ensure!(
+        process_start_identity(&fs::read_to_string(stat_path)?) == Some(identity),
+        "OpenCode-Prozess wurde während der Prüfung ersetzt"
+    );
     // SAFETY: fd pins the verified process; null siginfo means a standard signal.
-    ensure!(unsafe { libc::syscall(libc::SYS_pidfd_send_signal,
-        fd.as_raw_fd(), libc::SIGTERM, std::ptr::null::<libc::siginfo_t>(), 0) } == 0,
-        "Verwaistes Factory-OpenCode konnte nicht beendet werden: {}", std::io::Error::last_os_error());
+    ensure!(
+        unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                fd.as_raw_fd(),
+                libc::SIGTERM,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        } == 0,
+        "Verwaistes Factory-OpenCode konnte nicht beendet werden: {}",
+        std::io::Error::last_os_error()
+    );
     Ok(())
 }
 
@@ -106,56 +140,104 @@ impl Drop for ManagedChild {
         // Adopted servers have no Child handle with kill_on_drop.
         if let Some((path, identity)) = &self.adopted {
             if let Err(error) = stop_adopted(path, identity) {
-                if path.exists() { eprintln!("Factory-OpenCode: {error:#}"); }
+                if path.exists() {
+                    eprintln!("Factory-OpenCode: {error:#}");
+                }
             }
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-async fn adopt_running(registration: &Path, binary: &Path, server: &Path, port: u16, replace: bool) -> Result<Option<ManagedChild>> {
+async fn adopt_running(
+    registration: &Path,
+    binary: &Path,
+    server: &Path,
+    port: u16,
+    replace: bool,
+) -> Result<Option<ManagedChild>> {
     if check_loopback_port(port).is_ok() || !registration.is_file() {
         return Ok(None);
     }
     factory_platform::ensure_private(registration)?;
     let descriptor: Value = serde_json::from_slice(&fs::read(registration)?)?;
-    ensure!(descriptor["url"] == format!("http://127.0.0.1:{port}"),
-        "Gespeicherter OpenCode-Endpunkt passt nicht zum Runner-Port");
+    ensure!(
+        descriptor["url"] == format!("http://127.0.0.1:{port}"),
+        "Gespeicherter OpenCode-Endpunkt passt nicht zum Runner-Port"
+    );
     let expected = binary.canonicalize()?;
     let port = port.to_string();
     for entry in fs::read_dir("/proc")?.flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<libc::pid_t>() else { continue; };
-        if pid <= 0 { continue; }
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<libc::pid_t>() else {
+            continue;
+        };
+        if pid <= 0 {
+            continue;
+        }
         let process = entry.path();
-        if fs::read_link(process.join("exe")).ok().as_ref() != Some(&expected) { continue; }
-        let Ok(cmdline) = fs::read(process.join("cmdline")) else { continue; };
-        let args = cmdline.split(|b| *b == 0).filter(|a| !a.is_empty()).collect::<Vec<_>>();
+        if fs::read_link(process.join("exe")).ok().as_ref() != Some(&expected) {
+            continue;
+        }
+        let Ok(cmdline) = fs::read(process.join("cmdline")) else {
+            continue;
+        };
+        let args = cmdline
+            .split(|b| *b == 0)
+            .filter(|a| !a.is_empty())
+            .collect::<Vec<_>>();
         let expected_arguments = factory_opencode::isolated_runtime::server_arguments(
-            server, factory_opencode::isolated_runtime::Scope::Repository, port.parse().expect("validated port"));
-        let expected_args = expected_arguments.iter().map(|arg| arg.as_encoded_bytes()).collect::<Vec<_>>();
+            server,
+            factory_opencode::isolated_runtime::Scope::Repository,
+            port.parse().expect("validated port"),
+        );
+        let expected_args = expected_arguments
+            .iter()
+            .map(|arg| arg.as_encoded_bytes())
+            .collect::<Vec<_>>();
         let current = args.get(1..) == Some(expected_args.as_slice());
-        let legacy_args: [&[u8]; 5] = [b"serve", b"--hostname", b"127.0.0.1", b"--port", port.as_bytes()];
+        let legacy_args: [&[u8]; 5] = [
+            b"serve",
+            b"--hostname",
+            b"127.0.0.1",
+            b"--port",
+            port.as_bytes(),
+        ];
         let legacy = args.get(1..) == Some(legacy_args.as_slice());
         let tail = args.get(args.len().saturating_sub(3)..).unwrap_or_default();
-        let previous_isolated = tail.get(1..) == Some([b"repo".as_slice(), port.as_bytes()].as_slice())
-            && tail.first().and_then(|path| std::str::from_utf8(path).ok()).is_some_and(|path| {
-                let path = Path::new(path);
-                path.file_name().is_some_and(|name| name == "server.js")
-                    && path.parent().and_then(Path::parent) == registration.parent()
-                    && path.parent().and_then(Path::file_name).is_some_and(|name|
-                        name.to_string_lossy().starts_with("isolated-server-"))
-            });
-        if !current && !legacy && !previous_isolated { continue; }
+        let previous_isolated = tail.get(1..)
+            == Some([b"repo".as_slice(), port.as_bytes()].as_slice())
+            && tail
+                .first()
+                .and_then(|path| std::str::from_utf8(path).ok())
+                .is_some_and(|path| {
+                    let path = Path::new(path);
+                    path.file_name().is_some_and(|name| name == "server.js")
+                        && path.parent().and_then(Path::parent) == registration.parent()
+                        && path.parent().and_then(Path::file_name).is_some_and(|name| {
+                            name.to_string_lossy().starts_with("isolated-server-")
+                        })
+                });
+        if !current && !legacy && !previous_isolated {
+            continue;
+        }
         let stat_path = process.join("stat");
         let stat = fs::read_to_string(&stat_path)?;
         // Only recover orphaned instances; never share another runner's child.
-        if stat.rsplit_once(") ").and_then(|(_, s)| s.split_whitespace().nth(1)) != Some("1") {
+        if stat
+            .rsplit_once(") ")
+            .and_then(|(_, s)| s.split_whitespace().nth(1))
+            != Some("1")
+        {
             continue;
         }
-        let identity = process_start_identity(&stat).context("OpenCode-Prozessidentität fehlt")?.to_owned();
+        let identity = process_start_identity(&stat)
+            .context("OpenCode-Prozessidentität fehlt")?
+            .to_owned();
         let client = factory_opencode::OpenCodeClient::from_registration(registration)?;
-        ensure!(matches!(client.status().await, OpenCodeStatus::Ready { version } if version == VERSION),
-            "Zurückgebliebenes Factory-OpenCode antwortet nicht mit der erwarteten Version");
+        ensure!(
+            matches!(client.status().await, OpenCodeStatus::Ready { version } if version == VERSION),
+            "Zurückgebliebenes Factory-OpenCode antwortet nicht mit der erwarteten Version"
+        );
         if !current || replace {
             // Only a verified orphan belonging to this registration is replaced.
             // Never adopt an older process that still discovers ambient config.
@@ -165,11 +247,18 @@ async fn adopt_running(registration: &Path, binary: &Path, server: &Path, port: 
                 while check_loopback_port(port.parse().expect("validated port")).is_err() {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
-            }).await.context("Verwaistes Factory-OpenCode gibt seinen Port nicht frei")?;
+            })
+            .await
+            .context("Verwaistes Factory-OpenCode gibt seinen Port nicht frei")?;
             return Ok(None);
         }
-        eprintln!("Laufendes Factory-OpenCode auf Port {port} wieder angebunden; Sessions bleiben aktiv.");
-        return Ok(Some(ManagedChild { child: None, adopted: Some((stat_path, identity)) }));
+        eprintln!(
+            "Laufendes Factory-OpenCode auf Port {port} wieder angebunden; Sessions bleiben aktiv."
+        );
+        return Ok(Some(ManagedChild {
+            child: None,
+            adopted: Some((stat_path, identity)),
+        }));
     }
     Ok(None)
 }
@@ -181,30 +270,54 @@ async fn prepare_loopback_port(port: u16, root: &Path, binary: &Path, server: &P
             let port_arg = port.to_string();
             let recovered = tokio::task::block_in_place(|| -> Result<bool> {
                 let arguments = factory_opencode::isolated_runtime::server_arguments(
-                    server, factory_opencode::isolated_runtime::Scope::Repository, port);
-                let arguments = arguments.iter().map(|arg| arg.to_str().context("OpenCode server argument is not UTF-8"))
+                    server,
+                    factory_opencode::isolated_runtime::Scope::Repository,
+                    port,
+                );
+                let arguments = arguments
+                    .iter()
+                    .map(|arg| {
+                        arg.to_str()
+                            .context("OpenCode server argument is not UTF-8")
+                    })
                     .collect::<Result<Vec<_>>>()?;
-                if factory_platform::child_job::stop_orphan(
-                    binary, &arguments)? {
+                if factory_platform::child_job::stop_orphan(binary, &arguments)? {
                     return Ok(true);
                 }
                 for entry in fs::read_dir(root)? {
                     let entry = entry?;
-                    if !entry.file_type()?.is_dir() || !entry.file_name().to_string_lossy().starts_with("isolated-server-") {
+                    if !entry.file_type()?.is_dir()
+                        || !entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with("isolated-server-")
+                    {
                         continue;
                     }
                     let script = entry.path().join("server.js");
-                    if script == server { continue; }
+                    if script == server {
+                        continue;
+                    }
                     let arguments = factory_opencode::isolated_runtime::server_arguments(
-                        &script, factory_opencode::isolated_runtime::Scope::Repository, port);
-                    let arguments = arguments.iter().map(|arg| arg.to_str().context("OpenCode server argument is not UTF-8"))
+                        &script,
+                        factory_opencode::isolated_runtime::Scope::Repository,
+                        port,
+                    );
+                    let arguments = arguments
+                        .iter()
+                        .map(|arg| {
+                            arg.to_str()
+                                .context("OpenCode server argument is not UTF-8")
+                        })
                         .collect::<Result<Vec<_>>>()?;
                     if factory_platform::child_job::stop_orphan(binary, &arguments)? {
                         return Ok(true);
                     }
                 }
                 factory_platform::child_job::stop_orphan(
-                    binary, &["serve", "--hostname", "127.0.0.1", "--port", &port_arg])
+                    binary,
+                    &["serve", "--hostname", "127.0.0.1", "--port", &port_arg],
+                )
             })?;
             if recovered {
                 eprintln!("Zurückgebliebenes Factory-OpenCode auf 127.0.0.1:{port} beendet; verwalteter Neustart läuft.");
@@ -243,15 +356,26 @@ fn read_settings(path: &Path) -> Result<Settings> {
 // Model-catalog refreshes must not apply newly saved consent to an existing process.
 fn retain_process_consent(settings: &mut Settings, config: &Path) -> Result<()> {
     let active = parse_jsonc(&fs::read(config)?)?;
-    let allowed = active["policies"].as_array().and_then(|rules| rules.iter().rev()
-        .find(|rule| rule["action"] == "provider.use" && rule["resource"] == "claude-agent"))
+    let allowed = active["policies"]
+        .as_array()
+        .and_then(|rules| {
+            rules
+                .iter()
+                .rev()
+                .find(|rule| rule["action"] == "provider.use" && rule["resource"] == "claude-agent")
+        })
         .is_some_and(|rule| rule["effect"] == "allow");
-    settings.claude_agent_config_dir = allowed.then(|| active["providers"]["claude-agent"]["settings"]["configDir"]
-        .as_str().map(PathBuf::from)).flatten();
+    settings.claude_agent_config_dir = allowed
+        .then(|| {
+            active["providers"]["claude-agent"]["settings"]["configDir"]
+                .as_str()
+                .map(PathBuf::from)
+        })
+        .flatten();
     Ok(())
 }
 
-#[cfg(any(not(windows),test))]
+#[cfg(any(not(windows), test))]
 pub(crate) fn default_workspace(journal: &Path, runner: factory_core::RunnerId) -> Result<PathBuf> {
     let parent = journal.parent().unwrap_or_else(|| Path::new("."));
     let legacy = parent.join(format!("workspaces-{runner}"));
@@ -282,7 +406,10 @@ pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> Result<()> {
     // tempfile's Windows rename uses the supplied path directly. Canonicalize
     // the existing parent to retain the extended-length prefix even when the
     // destination is new (build-cache keys can push it past MAX_PATH).
-    let parent = path.parent().context("Missing directory")?.canonicalize()
+    let parent = path
+        .parent()
+        .context("Missing directory")?
+        .canonicalize()
         .with_context(|| format!("Cannot resolve private file directory: {}", path.display()))?;
     let destination = parent.join(path.file_name().context("Missing private file name")?);
     let mut file = tempfile::NamedTempFile::new_in(&parent)?;
@@ -301,7 +428,11 @@ fn startup_log(path: &Path) -> Result<fs::File> {
     const TAIL: u64 = 256 * 1024;
     let previous = |index| path.with_file_name(format!("opencode-startup.{index}.log"));
     for index in (1..=3).rev() {
-        let source = if index == 1 { path.to_owned() } else { previous(index - 1) };
+        let source = if index == 1 {
+            path.to_owned()
+        } else {
+            previous(index - 1)
+        };
         let mut file = match fs::File::open(&source) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -314,10 +445,16 @@ fn startup_log(path: &Path) -> Result<fs::File> {
         file.take(TAIL).read_to_end(&mut tail)?;
         replace_private(&previous(index), &tail)?;
     }
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().context("Missing log directory")?)?;
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().context("Missing log directory")?)?;
     factory_platform::private_file(file.path())?;
-    writeln!(file, "Factory OpenCode event=process_start unix_ms={}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis())?;
+    writeln!(
+        file,
+        "Factory OpenCode event=process_start unix_ms={}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis()
+    )?;
     Ok(file.persist(path)?)
 }
 
@@ -326,8 +463,11 @@ fn server_password(registration: &Path, url: &str) -> Result<String> {
         factory_platform::ensure_private(registration)?;
         let value: Value = serde_json::from_slice(&fs::read(registration)?)?;
         if value["url"] == url {
-            return value["password"].as_str().filter(|password| !password.is_empty())
-                .map(str::to_owned).context("Gespeichertes OpenCode-Passwort fehlt");
+            return value["password"]
+                .as_str()
+                .filter(|password| !password.is_empty())
+                .map(str::to_owned)
+                .context("Gespeichertes OpenCode-Passwort fehlt");
         }
     }
     Ok(format!("{}{}", RequestId::new(), RequestId::new()))
@@ -383,7 +523,11 @@ pub(crate) async fn start(
         workspace_policy::profile_path(&tmp)?,
     ];
     let override_path = std::env::var_os("FACTORY_OPENCODE_BIN").map(PathBuf::from);
-    let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
+    let binary = distribution::binary(
+        &root,
+        settings.binary.as_deref().or(override_path.as_deref()),
+    )
+    .await?;
     let rtk = factory_opencode::rtk::binary(&root).await?;
     let claude_agent = settings.claude_agent_config_dir.is_some();
     let url = format!("http://127.0.0.1:{port}");
@@ -391,14 +535,20 @@ pub(crate) async fn start(
     // endpoint. Rotating its password on every crash strands all of them.
     let password = server_password(registration, &url)?;
     let command = || {
-        let mut command = tokio::process::Command::from(factory_platform::background_command(&binary));
+        let mut command =
+            tokio::process::Command::from(factory_platform::background_command(&binary));
         command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("FACTORY_RTK_BIN", &rtk)
             .env("HOME", &home)
             // Claude Code names its macOS keychain entry after the user.
-            .envs(claude_agent.then(|| std::env::var_os("USER")).flatten().map(|user| ("USER", user)))
+            .envs(
+                claude_agent
+                    .then(|| std::env::var_os("USER"))
+                    .flatten()
+                    .map(|user| ("USER", user)),
+            )
             .env("XDG_CONFIG_HOME", &config_dir)
             .env("OPENCODE_CONFIG_DIR", &config_home)
             .env("XDG_DATA_HOME", &data)
@@ -434,16 +584,29 @@ pub(crate) async fn start(
     probe_version(command(), Duration::from_secs(20)).await?;
     let server = factory_opencode::isolated_runtime::prepare(&root, &binary).await?;
     #[cfg(target_os = "linux")]
-    if let Some(child) = adopt_running(registration, &binary, &server, port, _replace_existing).await? {
+    if let Some(child) =
+        adopt_running(registration, &binary, &server, port, _replace_existing).await?
+    {
         // Adoption is not a new process start: leave its configuration and integration intact.
         return Ok(child);
     }
     prepare_loopback_port(port, &root, &binary, &server).await?;
-    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local, &rtk, no_intents).await?;
+    write_config(
+        &settings,
+        &config_home.join("opencode.jsonc"),
+        factory_url,
+        local,
+        &rtk,
+        no_intents,
+    )
+    .await?;
     #[cfg(target_os = "macos")]
     // A broken link only disables Claude Agent, never the managed OpenCode.
-    if let Err(error) = factory_platform::link_login_keychain(&home, claude_agent,
-        std::env::var_os("HOME").map(PathBuf::from).as_deref()) {
+    if let Err(error) = factory_platform::link_login_keychain(
+        &home,
+        claude_agent,
+        std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+    ) {
         eprintln!("Claude Agent: macOS-Schlüsselbund nicht verfügbar: {error:#}");
     }
     let stderr_path = root.join("opencode-startup.log");
@@ -451,15 +614,27 @@ pub(crate) async fn start(
     #[cfg(windows)]
     let job = factory_platform::child_job::ChildJob::new()?;
     let mut child = factory_opencode::isolated_runtime::server_command(
-        command(), &server, factory_opencode::isolated_runtime::Scope::Repository, port,
+        command(),
+        &server,
+        factory_opencode::isolated_runtime::Scope::Repository,
+        port,
     )
-        .stdout(Stdio::from(stderr.try_clone()?))
-        .stderr(Stdio::from(stderr))
-        .spawn()
-        .context("Factory-OpenCode konnte nicht gestartet werden")?;
-    eprintln!("Factory OpenCode event=process_started pid={:?} port={port} log={}", child.id(), stderr_path.display());
+    .stdout(Stdio::from(stderr.try_clone()?))
+    .stderr(Stdio::from(stderr))
+    .spawn()
+    .context("Factory-OpenCode konnte nicht gestartet werden")?;
+    eprintln!(
+        "Factory OpenCode event=process_started pid={:?} port={port} log={}",
+        child.id(),
+        stderr_path.display()
+    );
     #[cfg(windows)]
-    job.assign(child.id().context("Managed OpenCode exited before job assignment")?, &binary)?;
+    job.assign(
+        child
+            .id()
+            .context("Managed OpenCode exited before job assignment")?,
+        &binary,
+    )?;
     let probe = tempfile::NamedTempFile::new_in(&root)?;
     let descriptor = serde_json::to_vec(&serde_json::json!({"url": url, "password": password}))?;
     fs::write(probe.path(), &descriptor)?;
@@ -473,26 +648,47 @@ pub(crate) async fn start(
         if let OpenCodeStatus::Ready { version } = client.status().await {
             ensure!(version == VERSION, "Unerwartete Factory-OpenCode-Version");
             #[cfg(windows)]
-            while let Err(error)=crate::path_migration::References::sessions(&root,&client).await {
-                ensure!(child.try_wait()?.is_none(),"OpenCode stopped during session migration");
+            while let Err(error) = crate::path_migration::References::sessions(&root, &client).await
+            {
+                ensure!(
+                    child.try_wait()?.is_none(),
+                    "OpenCode stopped during session migration"
+                );
                 eprintln!("OpenCode-Sessionpfade: {error:#}; erneuter Versuch in 5 Sekunden");
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
             replace_private(registration, &descriptor)?;
             if claude_agent {
-                crate::lifecycle::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
+                crate::lifecycle::spawn(link_claude_agent(
+                    client,
+                    base.to_string_lossy().into_owned(),
+                    Duration::from_secs(1),
+                ));
             }
-            return Ok(ManagedChild { child: Some(child), #[cfg(target_os = "linux")] adopted: None, #[cfg(windows)] _job: job });
+            return Ok(ManagedChild {
+                child: Some(child),
+                #[cfg(target_os = "linux")]
+                adopted: None,
+                #[cfg(windows)]
+                _job: job,
+            });
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    bail!("Factory-OpenCode ist auf 127.0.0.1:{port} nicht erreichbar. Diagnose: {}", stderr_path.display())
+    bail!(
+        "Factory-OpenCode ist auf 127.0.0.1:{port} nicht erreichbar. Diagnose: {}",
+        stderr_path.display()
+    )
 }
 
 /// Setting claude_agent_config_dir is the user's consent; this only links OpenCode to the existing
 /// Claude Code login (like /connect -> Claude Agent) and never signs in. Each connect adds a global
 /// credential, so it connects only while none exists, and a fresh OpenCode answers 404 at first.
-async fn link_claude_agent(client: factory_opencode::OpenCodeClient, directory: String, pause: Duration) -> bool {
+async fn link_claude_agent(
+    client: factory_opencode::OpenCodeClient,
+    directory: String,
+    pause: Duration,
+) -> bool {
     let mut last = None;
     for _ in 0..30 {
         // An unreadable integration list must not add another credential.
@@ -507,14 +703,20 @@ async fn link_claude_agent(client: factory_opencode::OpenCodeClient, directory: 
         }
         tokio::time::sleep(pause).await;
     }
-    eprintln!("Claude Agent: OpenCode ließ sich nicht mit der Claude-Code-Anmeldung verknüpfen: {:#}",
-        last.unwrap_or_else(|| anyhow::anyhow!("keine Antwort")));
+    eprintln!(
+        "Claude Agent: OpenCode ließ sich nicht mit der Claude-Code-Anmeldung verknüpfen: {:#}",
+        last.unwrap_or_else(|| anyhow::anyhow!("keine Antwort"))
+    );
     false
 }
 
 /// Without a login OpenCode still stores the reference and marks it `needs_auth` a few seconds
 /// later, after checking Claude Code in the background; report OpenCode's own reason then.
-async fn login_usable(client: &factory_opencode::OpenCodeClient, directory: &str, pause: Duration) -> bool {
+async fn login_usable(
+    client: &factory_opencode::OpenCodeClient,
+    directory: &str,
+    pause: Duration,
+) -> bool {
     for _ in 0..30 {
         if let Ok(Some(problem)) = client.claude_agent_login_problem(directory).await {
             eprintln!("Claude Agent: {problem}");
@@ -525,7 +727,13 @@ async fn login_usable(client: &factory_opencode::OpenCodeClient, directory: &str
     true
 }
 
-pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &str, local: bool, no_intents: bool) -> Result<()> {
+pub(crate) async fn refresh(
+    settings: &Path,
+    registration: &Path,
+    factory_url: &str,
+    local: bool,
+    no_intents: bool,
+) -> Result<()> {
     let mut settings = read_settings(settings)?;
     if settings.model_key_file.is_some() {
         let config = registration
@@ -533,7 +741,10 @@ pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &
             .context("Missing runtime directory")?
             .join("config/opencode/opencode.jsonc");
         retain_process_consent(&mut settings, &config)?;
-        let rtk = factory_opencode::rtk::binary(registration.parent().context("Missing runtime directory")?).await?;
+        let rtk = factory_opencode::rtk::binary(
+            registration.parent().context("Missing runtime directory")?,
+        )
+        .await?;
         write_config(&settings, &config, factory_url, local, &rtk, no_intents).await?;
     }
     Ok(())
@@ -543,10 +754,16 @@ pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed_opencode/support/saved_consent_is_loaded_at_next_start_but_not_by_running_process_refresh.rs"));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed_opencode/support/claude_agent_is_native_and_requires_local_opt_in.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/managed_opencode/support/claude_agent_is_native_and_requires_local_opt_in.rs"
+));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed_opencode/support/cached_chat_grants_refresh_missing_analysis_access.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/managed_opencode/support/cached_chat_grants_refresh_missing_analysis_access.rs"
+));
 
 const CARGO_BUILD_ENV: [(&str, &str); 4] = [
     ("CARGO_PROFILE_DEV_DEBUG", "0"),
@@ -564,19 +781,19 @@ mod configuration;
 #[path = "managed_opencode/workspace_policy.rs"]
 mod workspace_policy;
 #[cfg(test)]
+use configuration::cached_values_grant_matches;
+#[cfg(test)]
 use configuration::configure_claude_agent;
-use configuration::write_config;
 pub(crate) use configuration::register_build_cache;
 pub(crate) use configuration::sync_project_knowledge;
 pub(crate) use configuration::sync_values_grant;
-#[cfg(test)]
-use configuration::cached_values_grant_matches;
+use configuration::write_config;
+use workspace_policy::build_budget_env;
+use workspace_policy::cargo_build_env;
 use workspace_policy::parse_jsonc;
+use workspace_policy::rustup_env;
 #[cfg(windows)]
 pub(crate) use workspace_policy::scan_jsonc;
 pub(crate) use workspace_policy::validate_config;
 pub(crate) use workspace_policy::validate_workspace;
 pub(crate) use workspace_policy::validate_workspace_with_profile;
-use workspace_policy::build_budget_env;
-use workspace_policy::rustup_env;
-use workspace_policy::cargo_build_env;

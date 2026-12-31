@@ -20,13 +20,21 @@ fn normalize_local_entries(entries: &mut [LocalMcp]) -> Result<BTreeSet<String>>
     }
     let mut ids = BTreeSet::new();
     for entry in entries {
-        if !valid_repo_skill_id(&entry.id) || !ids.insert(entry.id.clone())
-            || !clean(&entry.name, 80) || entry.command.is_empty() || entry.command.len() > 32
+        if !valid_repo_skill_id(&entry.id)
+            || !ids.insert(entry.id.clone())
+            || !clean(&entry.name, 80)
+            || entry.command.is_empty()
+            || entry.command.len() > 32
             || !factory_core::absolute_runner_path(&entry.command[0])
-            || entry.command.iter().any(|arg| arg.len() > 512 || arg.contains('{') || arg.chars().any(char::is_control))
-            || entry.runners.len() > 32 || entry.excluded_runners.len() > 256
+            || entry.command.iter().any(|arg| {
+                arg.len() > 512 || arg.contains('{') || arg.chars().any(char::is_control)
+            })
+            || entry.runners.len() > 32
+            || entry.excluded_runners.len() > 256
         {
-            return Err(StoreError::Invalid("Ungültiger MCP: eindeutige ID, Name und absoluter Programmpfad erforderlich"));
+            return Err(StoreError::Invalid(
+                "Ungültiger MCP: eindeutige ID, Name und absoluter Programmpfad erforderlich",
+            ));
         }
         entry.runners.sort_unstable();
         entry.runners.dedup();
@@ -39,7 +47,9 @@ fn normalize_local_entries(entries: &mut [LocalMcp]) -> Result<BTreeSet<String>>
 impl Store {
     pub fn local_mcp_catalog(&self) -> Result<LocalMcpCatalog> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         catalog(&db)
     }
 
@@ -77,7 +87,9 @@ impl Store {
 
     pub fn project_local_mcps(&self, id: ProjectId) -> Result<ProjectLocalMcps> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         super::skills::check_project(&db, id)?;
         project(&db, id)
     }
@@ -87,31 +99,44 @@ impl Store {
         id: ProjectId,
         input: SetProjectLocalMcps,
     ) -> Result<ProjectLocalMcps> {
-        self.mutate(input.request_id, &format!("project.mcp.local/{id}"), &input, |tx| {
-            super::skills::check_project(tx, id)?;
-            let current = project(tx, id)?;
-            if input.settings.revision != current.revision {
-                return Err(StoreError::RevisionConflict(current.revision));
-            }
-            let mut saved = input.settings.clone();
-            let available = catalog(tx)?;
-            let remote = super::remote_mcp::entries(tx)?;
-            saved.required.sort_unstable();
-            saved.optional.sort_unstable();
-            let wanted = saved.required.iter().chain(&saved.optional).collect::<Vec<_>>();
-            if wanted.len() > 8 || wanted.iter().copied().collect::<BTreeSet<_>>().len() != wanted.len()
-                || wanted.iter().any(|id| !available.entries.iter().any(|e| &e.id == *id)
-                   && !remote.iter().any(|e| &e.reference.id == *id))
-            {
-                return Err(StoreError::Invalid("Maximal acht unterschiedliche MCPs aus dem Factory-Katalog wählen"));
-            }
-            saved.revision.0 += 1;
-            super::catalog_storage::save_project_mcps(tx, id, &saved)?;
-            event(tx, "project.mcp.local", id.to_string(), &saved)?;
-            Ok(saved)
-        })
+        self.mutate(
+            input.request_id,
+            &format!("project.mcp.local/{id}"),
+            &input,
+            |tx| {
+                super::skills::check_project(tx, id)?;
+                let current = project(tx, id)?;
+                if input.settings.revision != current.revision {
+                    return Err(StoreError::RevisionConflict(current.revision));
+                }
+                let mut saved = input.settings.clone();
+                let available = catalog(tx)?;
+                let remote = super::remote_mcp::entries(tx)?;
+                saved.required.sort_unstable();
+                saved.optional.sort_unstable();
+                let wanted = saved
+                    .required
+                    .iter()
+                    .chain(&saved.optional)
+                    .collect::<Vec<_>>();
+                if wanted.len() > 8
+                    || wanted.iter().copied().collect::<BTreeSet<_>>().len() != wanted.len()
+                    || wanted.iter().any(|id| {
+                        !available.entries.iter().any(|e| &e.id == *id)
+                            && !remote.iter().any(|e| &e.reference.id == *id)
+                    })
+                {
+                    return Err(StoreError::Invalid(
+                        "Maximal acht unterschiedliche MCPs aus dem Factory-Katalog wählen",
+                    ));
+                }
+                saved.revision.0 += 1;
+                super::catalog_storage::save_project_mcps(tx, id, &saved)?;
+                event(tx, "project.mcp.local", id.to_string(), &saved)?;
+                Ok(saved)
+            },
+        )
     }
-
 }
 
 pub(super) fn selected(db: &Connection, id: ProjectId) -> Result<McpProfile> {
@@ -141,16 +166,29 @@ fn selected_ids(grants: &ProjectLocalMcps, optional: &[String]) -> Result<Vec<St
     // Historical required entries are defaults, never execution requirements.
     // Stale or unauthorized selections are skipped without granting access.
     let mut wanted = grants.required.clone();
-    wanted.extend(optional.iter().filter(|id|
-        grants.optional.contains(id) || grants.required.contains(id)).cloned());
+    wanted.extend(
+        optional
+            .iter()
+            .filter(|id| grants.optional.contains(id) || grants.required.contains(id))
+            .cloned(),
+    );
     wanted.sort_unstable();
     wanted.dedup();
     Ok(wanted)
 }
 
-pub(super) fn reconcile_optional(grants: &ProjectLocalMcps, requested: &[String], _previous: &[String]) -> Result<Vec<String>> {
-    Ok(requested.iter().filter(|id| grants.optional.contains(id))
-        .cloned().collect::<BTreeSet<_>>().into_iter().collect())
+pub(super) fn reconcile_optional(
+    grants: &ProjectLocalMcps,
+    requested: &[String],
+    _previous: &[String],
+) -> Result<Vec<String>> {
+    Ok(requested
+        .iter()
+        .filter(|id| grants.optional.contains(id))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect())
 }
 
 pub(super) fn submission_optional(
@@ -161,7 +199,9 @@ pub(super) fn submission_optional(
     new: bool,
 ) -> Result<Vec<String>> {
     let grants = project(db, project_id)?;
-    let previous = if new { Vec::new() } else {
+    let previous = if new {
+        Vec::new()
+    } else {
         super::catalog_storage::load_task_mcps(db, ticket)?.map_or_else(Vec::new, |(_, ids)| ids)
     };
     let selected = requested.unwrap_or_else(|| if new { &grants.optional } else { &previous });
@@ -199,7 +239,9 @@ pub(super) fn for_ticket(
             }
         }
         for entry in super::remote_mcp::entries(db)? {
-            if inferred.contains(&entry.reference.id) && !profile.remote.iter().any(|e| e.id == entry.reference.id) {
+            if inferred.contains(&entry.reference.id)
+                && !profile.remote.iter().any(|e| e.id == entry.reference.id)
+            {
                 profile.remote.push(entry.reference);
             }
         }
@@ -210,49 +252,77 @@ pub(super) fn for_ticket(
 }
 
 fn inferred_ids(db: &Connection, ticket: TicketId) -> Result<BTreeSet<String>> {
-    Ok(db.prepare("SELECT mcp_id FROM intent_inferred_mcps WHERE ticket_id=$1")?
-        .query_map([ticket.to_string()], |row| row.get(0))?.collect::<pg::Result<_>>()?)
+    Ok(db
+        .prepare("SELECT mcp_id FROM intent_inferred_mcps WHERE ticket_id=$1")?
+        .query_map([ticket.to_string()], |row| row.get(0))?
+        .collect::<pg::Result<_>>()?)
 }
 
 pub(super) fn clear_inferred(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
-    tx.execute("DELETE FROM intent_inferred_mcps WHERE ticket_id=$1", [ticket.to_string()])?;
+    tx.execute(
+        "DELETE FROM intent_inferred_mcps WHERE ticket_id=$1",
+        [ticket.to_string()],
+    )?;
     Ok(())
 }
 
-pub(super) fn save_inferred(tx: &Transaction<'_>, ticket: TicketId, ids: BTreeSet<String>) -> Result<()> {
+pub(super) fn save_inferred(
+    tx: &Transaction<'_>,
+    ticket: TicketId,
+    ids: BTreeSet<String>,
+) -> Result<()> {
     clear_inferred(tx, ticket)?;
     for id in ids {
-        tx.execute("INSERT INTO intent_inferred_mcps(ticket_id,mcp_id) VALUES($1,$2)", params![ticket.to_string(), id])?;
+        tx.execute(
+            "INSERT INTO intent_inferred_mcps(ticket_id,mcp_id) VALUES($1,$2)",
+            params![ticket.to_string(), id],
+        )?;
     }
     Ok(())
 }
 
-pub(super) fn title_choices(db: &Connection, project_id: ProjectId) -> Result<BTreeMap<String, String>> {
+pub(super) fn title_choices(
+    db: &Connection,
+    project_id: ProjectId,
+) -> Result<BTreeMap<String, String>> {
     let optional = project(db, project_id)?.optional;
-    if optional.is_empty() { return Ok(BTreeMap::new()); }
-    Ok(catalog(db)?.entries.into_iter().map(|e| (e.id, e.name))
-        .chain(super::remote_mcp::entries(db)?.into_iter().map(|e| (e.reference.id, e.reference.name)))
-        .filter(|(id, _)| optional.contains(id)).collect())
+    if optional.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    Ok(catalog(db)?
+        .entries
+        .into_iter()
+        .map(|e| (e.id, e.name))
+        .chain(
+            super::remote_mcp::entries(db)?
+                .into_iter()
+                .map(|e| (e.reference.id, e.reference.name)),
+        )
+        .filter(|(id, _)| optional.contains(id))
+        .collect())
 }
 
 // Same sorted intersection as reconcile_optional, without hydrating executable
 // configuration, arguments or runner permissions for an ID-only selection.
-pub(super) const TASK_OPTIONAL_IDS:&str="ARRAY(
+pub(super) const TASK_OPTIONAL_IDS: &str = "ARRAY(
     SELECT DISTINCT o.mcp_id COLLATE \"C\" AS selected
     FROM task_optional_mcps o JOIN project_mcp_grants g ON g.mcp_id=o.mcp_id
     WHERE o.ticket_id=t.id AND g.project_id=t.project_id AND NOT g.required
     ORDER BY selected)";
 
 pub(super) fn task_optional(db: &Connection, ticket: TicketId) -> Result<Vec<String>> {
-    Ok(db.query_row(&format!("SELECT {TASK_OPTIONAL_IDS} FROM tickets t WHERE t.id=$1"),
-        [ticket.to_string()],|r|r.get(0))?)
+    Ok(db.query_row(
+        &format!("SELECT {TASK_OPTIONAL_IDS} FROM tickets t WHERE t.id=$1"),
+        [ticket.to_string()],
+        |r| r.get(0),
+    )?)
 }
 
 pub(super) fn default_optional(db: &Connection, project_id: ProjectId) -> Result<Vec<String>> {
     Ok(project(db, project_id)?.optional)
 }
 
-    pub(super) fn granted(db: &Connection, project_id: ProjectId, id: &str) -> Result<bool> {
+pub(super) fn granted(db: &Connection, project_id: ProjectId, id: &str) -> Result<bool> {
     let grants = project(db, project_id)?;
     Ok(grants
         .required
@@ -261,28 +331,55 @@ pub(super) fn default_optional(db: &Connection, project_id: ProjectId) -> Result
         .any(|entry| entry == id))
 }
 
-pub(super) fn runtime_profile(db: &Connection, id: ProjectId, runner: RunnerId, pinned: &McpProfile) -> Result<McpProfile> {
+pub(super) fn runtime_profile(
+    db: &Connection,
+    id: ProjectId,
+    runner: RunnerId,
+    pinned: &McpProfile,
+) -> Result<McpProfile> {
     if pinned.is_empty() {
         return Ok(McpProfile::default());
     }
     let grants = project(db, id)?;
     let active = catalog(db)?;
     let remote = super::remote_mcp::entries(db)?;
-    Ok(filter_runtime_profile(pinned, &grants, &active, &remote, runner))
+    Ok(filter_runtime_profile(
+        pinned, &grants, &active, &remote, runner,
+    ))
 }
 
-fn filter_runtime_profile(pinned: &McpProfile, grants: &ProjectLocalMcps,
-    active: &LocalMcpCatalog, remote: &[RemoteMcp], runner: RunnerId) -> McpProfile {
-    McpProfile { local: pinned.local.iter().filter(|e| {
-        (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
-            && active.entries.contains(e) && e.enabled_on(runner)
-    }).cloned().collect(), remote: pinned.remote.iter().filter(|e|
-        grants.required.contains(&e.id) || grants.optional.contains(&e.id)
-    ).filter_map(|selected| {
-        // Resolve the granted ID when creating a NEW command. Existing leases
-        // remain bound to the exact revision recorded on their own command.
-        remote.iter().find(|m| m.reference.id == selected.id).map(|m| m.reference.clone())
-    }).collect() }
+fn filter_runtime_profile(
+    pinned: &McpProfile,
+    grants: &ProjectLocalMcps,
+    active: &LocalMcpCatalog,
+    remote: &[RemoteMcp],
+    runner: RunnerId,
+) -> McpProfile {
+    McpProfile {
+        local: pinned
+            .local
+            .iter()
+            .filter(|e| {
+                (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
+                    && active.entries.contains(e)
+                    && e.enabled_on(runner)
+            })
+            .cloned()
+            .collect(),
+        remote: pinned
+            .remote
+            .iter()
+            .filter(|e| grants.required.contains(&e.id) || grants.optional.contains(&e.id))
+            .filter_map(|selected| {
+                // Resolve the granted ID when creating a NEW command. Existing leases
+                // remain bound to the exact revision recorded on their own command.
+                remote
+                    .iter()
+                    .find(|m| m.reference.id == selected.id)
+                    .map(|m| m.reference.clone())
+            })
+            .collect(),
+    }
 }
 
 #[cfg(test)]

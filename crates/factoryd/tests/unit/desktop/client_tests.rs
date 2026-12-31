@@ -47,10 +47,21 @@ async fn client_registry_is_bounded_expires_and_excludes_runner_credentials() {
             "x-factory-client-id",
             RequestId::new().to_string().parse().unwrap(),
         );
-        observe_client(&app, &operator, &headers, Some("192.0.2.10".parse().unwrap())).await;
+        observe_client(
+            &app,
+            &operator,
+            &headers,
+            Some("192.0.2.10".parse().unwrap()),
+        )
+        .await;
     }
     assert_eq!(app.registry.read().await.clients.len(), 512);
-    assert!(app.registry.read().await.clients.values()
+    assert!(app
+        .registry
+        .read()
+        .await
+        .clients
+        .values()
         .all(|client| client.ip == Some("192.0.2.10".parse().unwrap())));
     {
         let mut registry = app.registry.write().await;
@@ -80,7 +91,10 @@ fn observed_client_ip_comes_from_the_socket_not_untrusted_forwarded_headers() {
     request
         .extensions_mut()
         .insert(TrustedClientProxy("10.0.0.5".parse().unwrap()));
-    assert_eq!(ObservedAddresses::from_request(&request).observed_client, None);
+    assert_eq!(
+        ObservedAddresses::from_request(&request).observed_client,
+        None
+    );
     request.extensions_mut().insert(axum::extract::ConnectInfo(
         "[::ffff:8.8.8.8]:1234".parse::<SocketAddr>().unwrap(),
     ));
@@ -104,13 +118,17 @@ fn observed_client_ip_comes_from_the_socket_not_untrusted_forwarded_headers() {
 }
 #[test]
 fn stateless_one_shared_instance_can_host_the_whole_runner_inventory() {
-    let runner=RunnerId::new();
-    let mut report=ReportInstances {instances:vec![factory_protocol::OpenCodeInstance {
-        runner_id:runner,id:"a".repeat(64),observed_unix_ms:0,
-        commands:(0..8192).map(|_|CommandId::new()).collect(),
-    }]};
-    assert!(valid_instances(runner,&report));
-    assert!(!valid_instances(RunnerId::new(),&report));
+    let runner = RunnerId::new();
+    let mut report = ReportInstances {
+        instances: vec![factory_protocol::OpenCodeInstance {
+            runner_id: runner,
+            id: "a".repeat(64),
+            observed_unix_ms: 0,
+            commands: (0..8192).map(|_| CommandId::new()).collect(),
+        }],
+    };
+    assert!(valid_instances(runner, &report));
+    assert!(!valid_instances(RunnerId::new(), &report));
     report.instances[0].commands.push(CommandId::new());
-    assert!(!valid_instances(runner,&report));
+    assert!(!valid_instances(runner, &report));
 }

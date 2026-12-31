@@ -40,7 +40,12 @@ impl Blocker {
     }
 }
 
-pub(super) fn blocker(independent: bool, same_worktree: bool, left: Access<'_>, right: Access<'_>) -> Option<Blocker> {
+pub(super) fn blocker(
+    independent: bool,
+    same_worktree: bool,
+    left: Access<'_>,
+    right: Access<'_>,
+) -> Option<Blocker> {
     if !independent && !left.preparation && !right.preparation {
         return Some(Blocker::Session);
     }
@@ -49,20 +54,30 @@ pub(super) fn blocker(independent: bool, same_worktree: bool, left: Access<'_>, 
     } else {
         Blocker::Worktree
     };
-    if same_worktree || !independent { return Some(workspace_lock); }
+    if same_worktree || !independent {
+        return Some(workspace_lock);
+    }
     if left.parallel || right.parallel {
         if let (Some(a), Some(b)) = (left.plan, right.plan) {
-            if a.ready && b.ready && !overlap(a.path, b.path)
-                && (!(left.target_git || right.target_git) || !overlap(a.common_dir, b.common_dir)) {
+            if a.ready
+                && b.ready
+                && !overlap(a.path, b.path)
+                && (!(left.target_git || right.target_git) || !overlap(a.common_dir, b.common_dir))
+            {
                 return None;
             }
         }
         // A new worktree may be prepared beside an existing isolated agent.
         // Unknown/overlapping existing paths and target-Git remain serialized.
         for (prepare, agent) in [(left, right), (right, left)] {
-            if prepare.preparation && !prepare.target_git && agent.agent && !agent.target_git
-                && agent.plan.is_some_and(|p| p.ready
-                    && prepare.plan.is_none_or(|new| !overlap(new.path, p.path))) {
+            if prepare.preparation
+                && !prepare.target_git
+                && agent.agent
+                && !agent.target_git
+                && agent.plan.is_some_and(|p| {
+                    p.ready && prepare.plan.is_none_or(|new| !overlap(new.path, p.path))
+                })
+            {
                 return None;
             }
         }

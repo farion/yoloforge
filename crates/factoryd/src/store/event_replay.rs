@@ -4,8 +4,8 @@
 //! Field paths below are compile-time mappings only: no path, object node, type
 //! tree or serialized document is ever stored in the database.
 use super::*;
-use std::collections::BTreeMap;
 use serde_json::Value as V;
+use std::collections::BTreeMap;
 
 #[path = "event_replay/schema.rs"]
 mod schema;
@@ -17,8 +17,18 @@ mod tests;
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
-    Text, Boolean, Unsigned, Signed, Unit, Object, Mixed, Array, Map,
-    Answer, Number, Scalar,
+    Text,
+    Boolean,
+    Unsigned,
+    Signed,
+    Unit,
+    Object,
+    Mixed,
+    Array,
+    Map,
+    Answer,
+    Number,
+    Scalar,
 }
 struct Column {
     path: &'static [&'static str],
@@ -42,32 +52,50 @@ struct Schema {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/event_replay/validation.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/event_replay/validation.rs"
+));
 
 fn invalid(identity: &str, detail: impl std::fmt::Display) -> StoreError {
-    let message=format!("Historical event/replay adapter blocked {identity}: {detail}");
+    let message = format!("Historical event/replay adapter blocked {identity}: {detail}");
     #[cfg(test)]
     if capture_check_diagnostic(&message) {
         return StoreError::Invalid("Unsupported historical event/replay variant; add the diagnosed typed adapter and retry");
     }
     eprintln!("{message}. Add the named closed domain adapter and retry; original records must be retained.");
-    StoreError::Invalid("Unsupported historical event/replay variant; add the diagnosed typed adapter and retry")
+    StoreError::Invalid(
+        "Unsupported historical event/replay variant; add the diagnosed typed adapter and retry",
+    )
 }
 
 fn at<'a>(value: &'a V, path: &[&str]) -> Option<&'a V> {
     let mut value = value;
-    for key in path { value = value.get(*key)?; }
+    for key in path {
+        value = value.get(*key)?;
+    }
     Some(value)
 }
 fn at_mut<'a>(mut value: &'a mut V, path: &[&str]) -> Option<&'a mut V> {
-    for key in path { value=value.get_mut(*key)?; }
+    for key in path {
+        value = value.get_mut(*key)?;
+    }
     Some(value)
 }
 
 fn put(value: &mut V, path: &[&str], item: V) {
-    if path.is_empty() { *value = item; return; }
-    if !value.is_object() { *value = serde_json::json!({}); }
-    let next = value.as_object_mut().unwrap().entry(path[0]).or_insert(V::Null);
+    if path.is_empty() {
+        *value = item;
+        return;
+    }
+    if !value.is_object() {
+        *value = serde_json::json!({});
+    }
+    let next = value
+        .as_object_mut()
+        .unwrap()
+        .entry(path[0])
+        .or_insert(V::Null);
     put(next, &path[1..], item);
 }
 
@@ -80,10 +108,18 @@ fn cells(column: &Column) -> Vec<(String, &'static str)> {
         Kind::Signed => Some("bigint"),
         _ => None,
     };
-    if let Some(ty) = ty { cells.push((format!("{}_value", column.name), ty)); }
+    if let Some(ty) = ty {
+        cells.push((format!("{}_value", column.name), ty));
+    }
     if matches!(column.kind, Kind::Answer | Kind::Number | Kind::Scalar) {
-        for (suffix, ty) in [("text", "bytea"), ("boolean", "boolean"), ("signed", "bigint"),
-            ("unsigned", "numeric"), ("real", "double precision"), ("selections", "boolean")] {
+        for (suffix, ty) in [
+            ("text", "bytea"),
+            ("boolean", "boolean"),
+            ("signed", "bigint"),
+            ("unsigned", "numeric"),
+            ("real", "double precision"),
+            ("selections", "boolean"),
+        ] {
             cells.push((format!("{}_{suffix}", column.name), ty));
         }
     }
@@ -92,30 +128,48 @@ fn cells(column: &Column) -> Vec<(String, &'static str)> {
 
 fn encode(column: &Column, value: Option<&V>) -> Result<Vec<Option<String>>> {
     let mut out = vec![None; cells(column).len()];
-    let Some(value) = value else { return Ok(out); };
+    let Some(value) = value else {
+        return Ok(out);
+    };
     out[0] = Some((!value.is_null()).to_string());
-    if value.is_null() { return Ok(out); }
-    let bad = || invalid(column.name, format_args!("expected historical {:?}",column.kind));
+    if value.is_null() {
+        return Ok(out);
+    }
+    let bad = || {
+        invalid(
+            column.name,
+            format_args!("expected historical {:?}", column.kind),
+        )
+    };
     match column.kind {
         Kind::Text => out[1] = Some(value.as_str().ok_or_else(bad)?.to_owned()),
         Kind::Boolean => out[1] = Some(value.as_bool().ok_or_else(bad)?.to_string()),
         Kind::Unsigned => out[1] = Some(value.as_u64().ok_or_else(bad)?.to_string()),
         Kind::Signed => out[1] = Some(value.as_i64().ok_or_else(bad)?.to_string()),
-        Kind::Object | Kind::Map if value.is_object() => {},
-        Kind::Array if value.is_array() => {},
-        Kind::Mixed if value.is_object() => {},
+        Kind::Object | Kind::Map if value.is_object() => {}
+        Kind::Array if value.is_array() => {}
+        Kind::Mixed if value.is_object() => {}
         Kind::Mixed if value.is_string() => out[1] = Some(value.as_str().unwrap().to_owned()),
         Kind::Answer | Kind::Number | Kind::Scalar => match value {
-            V::String(s) if !matches!(column.kind, Kind::Number) || matches!(s.as_str(),"NaN"|"Infinity"|"-Infinity") =>
-                out[1] = Some(s.to_owned()),
+            V::String(s)
+                if !matches!(column.kind, Kind::Number)
+                    || matches!(s.as_str(), "NaN" | "Infinity" | "-Infinity") =>
+            {
+                out[1] = Some(s.to_owned())
+            }
             V::Bool(b) if !matches!(column.kind, Kind::Number) => out[2] = Some(b.to_string()),
             V::Number(n) => {
-                if let Some(n) = n.as_i64() { out[3] = Some(n.to_string()); }
-                else if let Some(n) = n.as_u64() { out[4] = Some(n.to_string()); }
-                else { out[5] = Some(n.to_string()); }
-            },
-            V::Array(a) if matches!(column.kind, Kind::Answer) && a.iter().all(V::is_string) =>
-                out[6] = Some("true".into()),
+                if let Some(n) = n.as_i64() {
+                    out[3] = Some(n.to_string());
+                } else if let Some(n) = n.as_u64() {
+                    out[4] = Some(n.to_string());
+                } else {
+                    out[5] = Some(n.to_string());
+                }
+            }
+            V::Array(a) if matches!(column.kind, Kind::Answer) && a.iter().all(V::is_string) => {
+                out[6] = Some("true".into())
+            }
             _ => return Err(bad()),
         },
         _ => return Err(bad()),
@@ -124,31 +178,50 @@ fn encode(column: &Column, value: Option<&V>) -> Result<Vec<Option<String>>> {
 }
 
 fn decode(column: &Column, values: &[Option<String>]) -> Result<Option<V>> {
-    let Some(present) = &values[0] else { return Ok(None); };
-    if present == "false" || present == "f" || present == "0" { return Ok(Some(V::Null)); }
+    let Some(present) = &values[0] else {
+        return Ok(None);
+    };
+    if present == "false" || present == "f" || present == "0" {
+        return Ok(Some(V::Null));
+    }
     let text = |s: &str| -> Result<V> { Ok(V::String(s.to_owned())) };
-    let number = |s: &str| serde_json::from_str::<V>(s).map_err(|_|StoreError::Internal);
-    let required = || values.get(1).and_then(Option::as_deref).ok_or(StoreError::Internal);
+    let number = |s: &str| serde_json::from_str::<V>(s).map_err(|_| StoreError::Internal);
+    let required = || {
+        values
+            .get(1)
+            .and_then(Option::as_deref)
+            .ok_or(StoreError::Internal)
+    };
     Ok(Some(match column.kind {
         Kind::Text => text(required()?)?,
         Kind::Boolean => V::Bool(matches!(required()?, "true" | "t" | "1")),
         Kind::Unsigned | Kind::Signed => number(required()?)?,
         Kind::Object | Kind::Map => serde_json::json!({}),
-        Kind::Mixed => match &values[1] { Some(s) => text(s)?, None => serde_json::json!({}) },
+        Kind::Mixed => match &values[1] {
+            Some(s) => text(s)?,
+            None => serde_json::json!({}),
+        },
         Kind::Array => serde_json::json!([]),
         Kind::Unit => return Err(StoreError::Internal),
         Kind::Answer | Kind::Number | Kind::Scalar => {
-            if let Some(s) = &values[1] { text(s)? }
-            else if let Some(s) = &values[2] { V::Bool(matches!(s.as_str(),"true"|"t"|"1")) }
-            else if let Some(s) = &values[3] { number(s)? }
-            else if let Some(s) = &values[4] { number(s)? }
-            else if let Some(s) = &values[5] {
-                serde_json::Number::from_f64(s.parse().map_err(|_|StoreError::Internal)?)
-                    .map(V::Number).ok_or(StoreError::Internal)?
+            if let Some(s) = &values[1] {
+                text(s)?
+            } else if let Some(s) = &values[2] {
+                V::Bool(matches!(s.as_str(), "true" | "t" | "1"))
+            } else if let Some(s) = &values[3] {
+                number(s)?
+            } else if let Some(s) = &values[4] {
+                number(s)?
+            } else if let Some(s) = &values[5] {
+                serde_json::Number::from_f64(s.parse().map_err(|_| StoreError::Internal)?)
+                    .map(V::Number)
+                    .ok_or(StoreError::Internal)?
+            } else if values[6].is_some() {
+                serde_json::json!([])
+            } else {
+                return Err(StoreError::Internal);
             }
-            else if values[6].is_some() { serde_json::json!([]) }
-            else { return Err(StoreError::Internal); }
-        },
+        }
     }))
 }
 
@@ -161,255 +234,127 @@ struct Record {
 }
 
 fn records(schema: &Schema, value: &V) -> Result<Vec<Vec<Record>>> {
-    let mut groups: Vec<Vec<Record>> = vec![Vec::new(); schema.end-schema.start];
+    let mut groups: Vec<Vec<Record>> = vec![Vec::new(); schema.end - schema.start];
     for index in schema.start..schema.end {
         let table = &TABLES[index];
         let mut rows = Vec::new();
         if let Some(parent) = table.parent {
-            for record in &mut groups[parent-schema.start] {
-                let Some(items) = at_mut(&mut record.value,table.path) else { continue; };
-                if items.is_null() { continue; }
+            for record in &mut groups[parent - schema.start] {
+                let Some(items) = at_mut(&mut record.value, table.path) else {
+                    continue;
+                };
+                if items.is_null() {
+                    continue;
+                }
                 if table.named {
-                    for (ordinal,(key,value)) in std::mem::take(items.as_object_mut()
-                        .ok_or(StoreError::Invalid("Historical domain members must be named"))?).into_iter().enumerate() {
+                    for (ordinal, (key, value)) in std::mem::take(items.as_object_mut().ok_or(
+                        StoreError::Invalid("Historical domain members must be named"),
+                    )?)
+                    .into_iter()
+                    .enumerate()
+                    {
                         let mut ordinals = record.ordinals.clone();
-                        ordinals.push(ordinal.try_into().map_err(|_|StoreError::Internal)?);
-                        rows.push(Record {version:0,ordinals,key:Some(key),value});
+                        ordinals.push(ordinal.try_into().map_err(|_| StoreError::Internal)?);
+                        rows.push(Record {
+                            version: 0,
+                            ordinals,
+                            key: Some(key),
+                            value,
+                        });
                     }
                 } else {
                     // Question answer/default values have an optional string-selection relation.
-                    if !items.is_array() { continue; }
-                    for (ordinal,value) in std::mem::take(items.as_array_mut().unwrap()).into_iter().enumerate() {
-                        let mut ordinals=record.ordinals.clone();
-                        ordinals.push(ordinal.try_into().map_err(|_|StoreError::Internal)?);
-                        rows.push(Record {version:0,ordinals,key:None,value});
+                    if !items.is_array() {
+                        continue;
+                    }
+                    for (ordinal, value) in std::mem::take(items.as_array_mut().unwrap())
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let mut ordinals = record.ordinals.clone();
+                        ordinals.push(ordinal.try_into().map_err(|_| StoreError::Internal)?);
+                        rows.push(Record {
+                            version: 0,
+                            ordinals,
+                            key: None,
+                            value,
+                        });
                     }
                 }
             }
         } else {
-            rows.push(Record {version:0,ordinals:vec![],key:None,value:value.clone()});
+            rows.push(Record {
+                version: 0,
+                ordinals: vec![],
+                key: None,
+                value: value.clone(),
+            });
         }
-        groups[index-schema.start]=rows;
+        groups[index - schema.start] = rows;
     }
     Ok(groups)
 }
 
-fn reassemble(schema: &Schema, mut groups: Vec<Vec<Record>>) -> Result<BTreeMap<u64,V>> {
-    for index in (schema.start+1..schema.end).rev() {
-        let table=&TABLES[index];
-        let parent=table.parent.ok_or(StoreError::Internal)?-schema.start;
-        let children=std::mem::take(&mut groups[index-schema.start]);
-        let mut by_parent:BTreeMap<(u64,Vec<i64>),Vec<Record>>=BTreeMap::new();
+fn reassemble(schema: &Schema, mut groups: Vec<Vec<Record>>) -> Result<BTreeMap<u64, V>> {
+    for index in (schema.start + 1..schema.end).rev() {
+        let table = &TABLES[index];
+        let parent = table.parent.ok_or(StoreError::Internal)? - schema.start;
+        let children = std::mem::take(&mut groups[index - schema.start]);
+        let mut by_parent: BTreeMap<(u64, Vec<i64>), Vec<Record>> = BTreeMap::new();
         for child in children {
-            let mut prefix=child.ordinals.clone();
+            let mut prefix = child.ordinals.clone();
             prefix.pop().ok_or(StoreError::Internal)?;
-            by_parent.entry((child.version,prefix)).or_default().push(child);
+            by_parent
+                .entry((child.version, prefix))
+                .or_default()
+                .push(child);
         }
         for record in &mut groups[parent] {
-            let Some(children)=by_parent.remove(&(record.version,record.ordinals.clone())) else {continue};
-            let mut collection=if table.named {serde_json::json!({})} else {serde_json::json!([])};
-            for (position,child) in children.into_iter().enumerate() {
-                if child.ordinals.last().copied()!=Some(position as i64) {return Err(StoreError::Internal);}
+            let Some(children) = by_parent.remove(&(record.version, record.ordinals.clone()))
+            else {
+                continue;
+            };
+            let mut collection = if table.named {
+                serde_json::json!({})
+            } else {
+                serde_json::json!([])
+            };
+            for (position, child) in children.into_iter().enumerate() {
+                if child.ordinals.last().copied() != Some(position as i64) {
+                    return Err(StoreError::Internal);
+                }
                 if table.named {
-                    collection.as_object_mut().unwrap().insert(child.key.ok_or(StoreError::Internal)?,child.value);
-                } else { collection.as_array_mut().unwrap().push(child.value); }
-            }
-            put(&mut record.value,table.path,collection);
-        }
-        if !by_parent.is_empty() {return Err(StoreError::Internal);}
-    }
-    Ok(std::mem::take(&mut groups[0]).into_iter().map(|r|(r.version,r.value)).collect())
-}
-
-// Three closed historical serializers, not stored JSON or a generic lexical
-// tree. 0=current sorted compact; 1=legacy form-first compact; 2=legacy
-// native-form field order with comma/colon spaces. Validate byte-for-byte before
-// accepting a profile; unmodeled escapes, orders and whitespace still block.
-fn discussion_transport(value:&V,format:u64)->Result<String> {
-    if format==0 {return Ok(serde_json::to_string(value)?);}
-    if format>2 {return Err(StoreError::Internal);}
-    fn write(value:&V,path:&str,format:u64,out:&mut String)->Result<()> {
-        let separator=if format==2 {", "}else{","};
-        match value {
-            V::Object(fields)=>{
-                let order:&[&str]=match (format,path) {
-                    (_,"")=>&["form","answer"],
-                    (2,"/form")=>&["id","title","fields","metadata","sessionID"],
-                    (2,"/form/fields/*")=>&["key","type","title","custom","options","description"],
-                    (2,"/form/fields/*/options/*")=>&["label","value","description"],
-                    _=>&[],
-                };
-                let mut keys=order.iter().copied().filter(|key|fields.contains_key(*key)).collect::<Vec<_>>();
-                let mut rest=fields.keys().map(String::as_str).filter(|key|!order.contains(key)).collect::<Vec<_>>();
-                rest.sort_unstable(); keys.extend(rest);
-                out.push('{');
-                for (index,key) in keys.into_iter().enumerate() {
-                    if index>0 {out.push_str(separator);}
-                    out.push_str(&serde_json::to_string(key)?);
-                    out.push_str(if format==2 {": "}else{":"});
-                    write(&fields[key],&format!("{path}/{key}"),format,out)?;
-                }
-                out.push('}');
-            },
-            V::Array(items)=>{
-                out.push('[');
-                for (index,item) in items.iter().enumerate() {
-                    if index>0 {out.push_str(separator);}
-                    write(item,&format!("{path}/*"),format,out)?;
-                }
-                out.push(']');
-            },
-            _=>out.push_str(&serde_json::to_string(value)?),
-        }
-        Ok(())
-    }
-    let mut out=String::new();
-    write(value,"",format,&mut out)?;
-    Ok(out)
-}
-
-fn normalize(schema: &Schema, value: &V) -> Result<V> {
-    let mut value=value.clone();
-    if schema.name=="CheckpointSpec" {
-        let context=value.get_mut("context").ok_or_else(||invalid(schema.name,"missing pinned checkpoint context"))?;
-        let original=context.as_str().ok_or_else(||invalid(schema.name,"expected checkpoint context transport string"))?;
-        let parsed:V=serde_json::from_str(original).map_err(|_|invalid(schema.name,"invalid pinned checkpoint context"))?;
-        if serde_json::to_string(&parsed)?!=original {
-            return Err(invalid(schema.name,"noncanonical pinned checkpoint context needs a lexical adapter"));
-        }
-        *context=parsed;
-    }
-    if schema.name=="Question" {
-        let external=value.pointer("/external/external_id").cloned().ok_or(StoreError::Internal)?;
-        let session=value.get("session_id").cloned().ok_or(StoreError::Internal)?;
-        if let Some(payload)=value.pointer_mut("/external/payload").and_then(V::as_object_mut) {
-            for (key,expected) in [("id",external),("sessionID",session)] {
-                if let Some(actual)=payload.get_mut(key) {
-                    if *actual!=expected {
-                        return Err(invalid(schema.name,format_args!("native {key} conflicts with its historical identity")));
-                    }
-                    *actual=V::Bool(true);
+                    collection
+                        .as_object_mut()
+                        .unwrap()
+                        .insert(child.key.ok_or(StoreError::Internal)?, child.value);
+                } else {
+                    collection.as_array_mut().unwrap().push(child.value);
                 }
             }
+            put(&mut record.value, table.path, collection);
+        }
+        if !by_parent.is_empty() {
+            return Err(StoreError::Internal);
         }
     }
-    if schema.name=="DiscussionEvidence" {
-        if let Some(turns)=value.get_mut("turns").and_then(V::as_array_mut) {
-            for turn in turns {
-                if let Some(answers)=turn.get_mut("answers").and_then(V::as_array_mut) {
-                    for answer in answers {
-                        let original=answer.as_str().ok_or_else(||invalid(schema.name,"discussion answer must be canonical transport text"))?;
-                        let mut parsed:V=serde_json::from_str(original).map_err(|_|invalid(schema.name,"invalid historical discussion answer"))?;
-                        if !parsed.is_object() || parsed.get("transport_format").is_some() {
-                            return Err(invalid(schema.name,"unexpected discussion transport shape or reserved format field"));
-                        }
-                        let format=(0..=2).find(|format|discussion_transport(&parsed,*format).ok().as_deref()==Some(original))
-                            .ok_or_else(||invalid(schema.name,"unmodeled historical discussion transport format"))?;
-                        parsed["transport_format"]=V::from(format);
-                        *answer=parsed;
-                    }
-                }
-            }
-        }
-    }
-    Ok(value)
-}
-
-fn denormalize(schema: &Schema, value: &mut V) -> Result<()> {
-    if schema.name=="CheckpointSpec" {
-        let context=value.get_mut("context").ok_or(StoreError::Internal)?;
-        *context=V::String(serde_json::to_string(context)?);
-    }
-    if schema.name=="Question" {
-        let external=value.pointer("/external/external_id").cloned().ok_or(StoreError::Internal)?;
-        let session=value.get("session_id").cloned().ok_or(StoreError::Internal)?;
-        if let Some(payload)=value.pointer_mut("/external/payload").and_then(V::as_object_mut) {
-            for (key,expected) in [("id",external),("sessionID",session)] {
-                if let Some(marker)=payload.get_mut(key) {
-                    if *marker!=V::Bool(true) {return Err(StoreError::Internal);}
-                    *marker=expected;
-                }
-            }
-        }
-    }
-    if schema.name=="DiscussionEvidence" {
-        if let Some(turns)=value.get_mut("turns").and_then(V::as_array_mut) {
-            for turn in turns {
-                if let Some(answers)=turn.get_mut("answers").and_then(V::as_array_mut) {
-                    for answer in answers {
-                        let format=answer.as_object_mut().and_then(|object|object.remove("transport_format"))
-                            .and_then(|format|format.as_u64()).ok_or(StoreError::Internal)?;
-                        *answer=V::String(discussion_transport(answer,format)?);
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn prepare(schema: &Schema, value: &V) -> Result<Vec<Vec<Record>>> {
-    if value.is_null() != (schema.name=="Unit") {
-        return Err(StoreError::Invalid("Historical response has an incompatible root kind"));
-    }
-    let value=normalize(schema,value)?;
-    let groups=records(schema,&value)?;
-    let mut projected=groups.clone();
-    for (offset,rows) in projected.iter_mut().enumerate() {
-        for row in rows {
-            let original=std::mem::replace(&mut row.value,V::Null);
-            for col in TABLES[schema.start+offset].columns {
-                if let Some(v)=decode(col,&encode(col,at(&original,col.path))?)? {
-                    put(&mut row.value,col.path,v);
-                }
-            }
-        }
-    }
-    let projected=reassemble(schema,projected)?.remove(&0).ok_or(StoreError::Internal)?;
-    if !native_value_exact_eq(&projected,&value) {
-        return Err(invalid(schema.name,format_args!("unmodeled original field {}",
-            difference(&value,&projected,String::new()))));
-    }
-    Ok(groups)
-}
-
-fn difference(original: &V, decoded: &V, path: String) -> String {
-    match (original,decoded) {
-        (V::Object(left),V::Object(right)) => {
-            for key in left.keys().chain(right.keys()) {
-                if !matches!((left.get(key),right.get(key)),(Some(a),Some(b)) if native_value_exact_eq(a,b)) {
-                    let path=format!("{path}/{}",key.replace('~',"~0").replace('/',"~1"));
-                    return match (left.get(key),right.get(key)) {
-                        (Some(a),Some(b))=>difference(a,b,path),
-                        _=>path,
-                    };
-                }
-            }
-        },
-        (V::Array(left),V::Array(right)) => {
-            for index in 0..left.len().max(right.len()) {
-                if !matches!((left.get(index),right.get(index)),(Some(a),Some(b)) if native_value_exact_eq(a,b)) {
-                    let path=format!("{path}/{index}");
-                    return match (left.get(index),right.get(index)) {
-                        (Some(a),Some(b))=>difference(a,b,path),
-                        _=>path,
-                    };
-                }
-            }
-        },
-        _=>{},
-    }
-    if path.is_empty() {"/".into()} else {path}
+    Ok(std::mem::take(&mut groups[0])
+        .into_iter()
+        .map(|r| (r.version, r.value))
+        .collect())
 }
 
 fn find(name: &str) -> Result<&'static Schema> {
-    SCHEMAS.iter().find(|schema|schema.name==name).ok_or_else(||invalid(name,"unknown domain variant"))
+    SCHEMAS
+        .iter()
+        .find(|schema| schema.name == name)
+        .ok_or_else(|| invalid(name, "unknown domain variant"))
 }
 
 include!("event_replay/variants.rs");
 
 pub(super) fn event_variant(kind: &str, value: &V) -> Result<&'static str> {
-    Ok(event_schema(kind,value)?.name)
+    Ok(event_schema(kind, value)?.name)
 }
 
 #[cfg(test)]
@@ -417,45 +362,86 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/event_replay/sup
 
 fn identity_field(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "project.created"|"project.updated"|"project.mirror"|"project.deleted"|"project.session_limit"|
-        "project.paused"|"project.automatic_setup"|"project.setup"|"ticket.created"|"ticket.updated"|
-        "task.deleted"|"task.edit_started"|"task.saved"|"task.routing"|"intent.returned_to_draft"|"intent.cancelled"|
-        "command.created"|"command.updated"|"stream.created"|"stream.updated"|"scheduler.runner_failover"|
-        "question.created"|"question.updated"|"knowledge.created"|"knowledge.superseded"|"knowledge.retired"|
-        "device.created"|"device.revoked"|"device.enrolled"|"direct.created"|"direct.state"|"direct.prompted"|"direct.deleted"|
-        "release.started"|"release.finished"|"mcp.remote"|"mcp.remote.removed" => "id",
-        "runtime.bound"|"runtime.termination"|"session.compaction"|"checkpoint.requested" => "command_id",
-        "supervisor.policy"|"scheduler.policy"|"project.token_budget" => "project_id",
+        "project.created"
+        | "project.updated"
+        | "project.mirror"
+        | "project.deleted"
+        | "project.session_limit"
+        | "project.paused"
+        | "project.automatic_setup"
+        | "project.setup"
+        | "ticket.created"
+        | "ticket.updated"
+        | "task.deleted"
+        | "task.edit_started"
+        | "task.saved"
+        | "task.routing"
+        | "intent.returned_to_draft"
+        | "intent.cancelled"
+        | "command.created"
+        | "command.updated"
+        | "stream.created"
+        | "stream.updated"
+        | "scheduler.runner_failover"
+        | "question.created"
+        | "question.updated"
+        | "knowledge.created"
+        | "knowledge.superseded"
+        | "knowledge.retired"
+        | "device.created"
+        | "device.revoked"
+        | "device.enrolled"
+        | "direct.created"
+        | "direct.state"
+        | "direct.prompted"
+        | "direct.deleted"
+        | "release.started"
+        | "release.finished"
+        | "mcp.remote"
+        | "mcp.remote.removed" => "id",
+        "runtime.bound" | "runtime.termination" | "session.compaction" | "checkpoint.requested" => {
+            "command_id"
+        }
+        "supervisor.policy" | "scheduler.policy" | "project.token_budget" => "project_id",
         "orchestrator.question" => "question_id",
-        "intent.attention_required"|"intent.solution_accepted" => "ticket_id",
-        "stream.control"|"stream.control.retry" => "stream_id",
+        "intent.attention_required" | "intent.solution_accepted" => "ticket_id",
+        "stream.control" | "stream.control.retry" => "stream_id",
         "session.closed" => "root_command_id",
-        _=>return None,
+        _ => return None,
     })
 }
 
 pub(super) fn validate_event_identity(kind: &str, aggregate: &str, value: &V) -> Result<()> {
-    if let Some(field)=identity_field(kind) {
-        if value.get(field).and_then(V::as_str)!=Some(aggregate) {
-            return Err(invalid(&format!("event/{kind}/{aggregate}"),
-                format_args!("original {field} conflicts with its aggregate identity")));
+    if let Some(field) = identity_field(kind) {
+        if value.get(field).and_then(V::as_str) != Some(aggregate) {
+            return Err(invalid(
+                &format!("event/{kind}/{aggregate}"),
+                format_args!("original {field} conflicts with its aggregate identity"),
+            ));
         }
     }
     Ok(())
 }
 
 pub(super) fn request_variant(id: &str, value: &V, hint: Option<&str>) -> Result<&'static str> {
-    Ok(request_schema(id,value,hint)?.name)
+    Ok(request_schema(id, value, hint)?.name)
 }
 
-pub(super) fn receipt_scopes(variant: &str, value: &V) -> Result<std::collections::BTreeSet<String>> {
-    let schema=find(variant)?;
-    let groups=records(schema,&normalize(schema,value)?)?;
-    let mut scopes=std::collections::BTreeSet::new();
-    for (offset,rows) in groups.iter().enumerate() {
-        for column in TABLES[schema.start+offset].columns.iter().filter(|c|c.scope) {
+pub(super) fn receipt_scopes(
+    variant: &str,
+    value: &V,
+) -> Result<std::collections::BTreeSet<String>> {
+    let schema = find(variant)?;
+    let groups = records(schema, &normalize(schema, value)?)?;
+    let mut scopes = std::collections::BTreeSet::new();
+    for (offset, rows) in groups.iter().enumerate() {
+        for column in TABLES[schema.start + offset]
+            .columns
+            .iter()
+            .filter(|c| c.scope)
+        {
             for row in rows {
-                if let Some(id)=at(&row.value,column.path).and_then(V::as_str) {
+                if let Some(id) = at(&row.value, column.path).and_then(V::as_str) {
                     scopes.insert(id.to_owned());
                 }
             }
@@ -465,7 +451,14 @@ pub(super) fn receipt_scopes(variant: &str, value: &V) -> Result<std::collection
 }
 
 pub(super) fn save_request(db: &Connection, id: &str, value: &V, hint: Option<&str>) -> Result<()> {
-    save(db,request_schema(id,value,hint)?,None,Some(id),value,None)
+    save(
+        db,
+        request_schema(id, value, hint)?,
+        None,
+        Some(id),
+        value,
+        None,
+    )
 }
 
 /// Historical source invariant (generated by `generate-event-replay-storage.py`):
@@ -496,148 +489,239 @@ pub(super) fn save_request(db: &Connection, id: &str, value: &V, hint: Option<&s
 /// transaction, not independently editable copies of historical scalar fields.
 /// NUL-bearing non-identity display strings stay solely in the history column;
 /// reason is an exact UTF-8 scalar in bytea, including NUL.
-fn write_event_metadata(db: &Connection, sequence: u64, kind: &str, value: &V)
-    -> Result<BTreeMap<&'static str,V>> {
-    let m=super::extract_event_meta(kind,value);
-    let mut sources=BTreeMap::new();
-    let mut assignments=Vec::new();
+fn write_event_metadata(
+    db: &Connection,
+    sequence: u64,
+    kind: &str,
+    value: &V,
+) -> Result<BTreeMap<&'static str, V>> {
+    let m = super::extract_event_meta(kind, value);
+    let mut sources = BTreeMap::new();
+    let mut assignments = Vec::new();
     use pg::ToValue;
-    let mut values=vec![sequence.to_value()];
-    for (name,item) in [
-        ("project_id",m.project_id),("ticket_id",m.ticket_id),("command_id",m.command_id),
-        ("source_command_id",m.source_command_id),("reviewer_id",m.reviewer_id),
-        ("previous_command_id",m.previous_command_id),("previous_root_id",m.previous_root_id),
-        ("retry_of_command_id",m.retry_of_command_id),("requested_session_id",m.requested_session_id),
-        ("entity_key",m.entity_key),("entity_state",m.entity_state),("command_kind",m.command_kind),
-        ("agent_role",m.agent_role),("agent_phase",m.agent_phase),("action",m.action),("outcome",m.outcome),
-        ("solution",m.solution),("mcp_blocker_id",m.mcp_blocker_id),("boot_machine",m.boot_machine),
-        ("boot_id",m.boot_id),("runner_id",value.get("runner_id").and_then(V::as_str)),
+    let mut values = vec![sequence.to_value()];
+    for (name, item) in [
+        ("project_id", m.project_id),
+        ("ticket_id", m.ticket_id),
+        ("command_id", m.command_id),
+        ("source_command_id", m.source_command_id),
+        ("reviewer_id", m.reviewer_id),
+        ("previous_command_id", m.previous_command_id),
+        ("previous_root_id", m.previous_root_id),
+        ("retry_of_command_id", m.retry_of_command_id),
+        ("requested_session_id", m.requested_session_id),
+        ("entity_key", m.entity_key),
+        ("entity_state", m.entity_state),
+        ("command_kind", m.command_kind),
+        ("agent_role", m.agent_role),
+        ("agent_phase", m.agent_phase),
+        ("action", m.action),
+        ("outcome", m.outcome),
+        ("solution", m.solution),
+        ("mcp_blocker_id", m.mcp_blocker_id),
+        ("boot_machine", m.boot_machine),
+        ("boot_id", m.boot_id),
+        ("runner_id", value.get("runner_id").and_then(V::as_str)),
     ] {
-        let item=item.filter(|s|!s.contains('\0'));
-        assignments.push(format!("{name}=${}::text",values.len()+1));
+        let item = item.filter(|s| !s.contains('\0'));
+        assignments.push(format!("{name}=${}::text", values.len() + 1));
         values.push(item.to_value());
-        if let Some(item)=item {sources.insert(name,V::String(item.to_owned()));}
+        if let Some(item) = item {
+            sources.insert(name, V::String(item.to_owned()));
+        }
     }
-    assignments.push(format!("reason=${}::bytea",values.len()+1));
+    assignments.push(format!("reason=${}::bytea", values.len() + 1));
     values.push(m.reason.map(str::as_bytes).to_value());
-    if let Some(reason)=m.reason {sources.insert("reason",V::String(reason.to_owned()));}
-    for (name,item) in [("direct_merge",m.direct_merge),("mcp_blocker_optional",m.mcp_blocker_optional),
-        ("bool_flag",m.bool_flag),("has_attachment",Some(m.has_attachment))] {
-        assignments.push(format!("{name}=${}::boolean",values.len()+1));
-        values.push(item.to_value());
-        if let Some(item)=item {sources.insert(name,V::Bool(item));}
+    if let Some(reason) = m.reason {
+        sources.insert("reason", V::String(reason.to_owned()));
     }
-    db.execute(&format!("UPDATE events SET {} WHERE sequence=$1",assignments.join(",")),values)?;
+    for (name, item) in [
+        ("direct_merge", m.direct_merge),
+        ("mcp_blocker_optional", m.mcp_blocker_optional),
+        ("bool_flag", m.bool_flag),
+        ("has_attachment", Some(m.has_attachment)),
+    ] {
+        assignments.push(format!("{name}=${}::boolean", values.len() + 1));
+        values.push(item.to_value());
+        if let Some(item) = item {
+            sources.insert(name, V::Bool(item));
+        }
+    }
+    db.execute(
+        &format!(
+            "UPDATE events SET {} WHERE sequence=$1",
+            assignments.join(",")
+        ),
+        values,
+    )?;
     Ok(sources)
 }
 
 fn attachment_table(table: &Table) -> bool {
-    table.name.starts_with("history_") && (table.name.ends_with("_images") || table.name.ends_with("_files"))
-        && table.columns.iter().any(|column|column.name=="data" && matches!(column.kind,Kind::Text))
+    table.name.starts_with("history_")
+        && (table.name.ends_with("_images") || table.name.ends_with("_files"))
+        && table
+            .columns
+            .iter()
+            .any(|column| column.name == "data" && matches!(column.kind, Kind::Text))
 }
 
-fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Result<BTreeMap<String,V>> {
-    let root=&TABLES[schema.start];
-    let mut selected=db.prepare(&format!("SELECT version_id,{} FROM {} WHERE {predicate}",
-        if predicate.starts_with("event_sequence") {"event_sequence::text"}else{"request_id"},root.name))?;
-    let owners=selected.query_map([ids.to_vec()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
-        .collect::<pg::Result<BTreeMap<_,_>>>()?;
-    if owners.is_empty() {return Ok(BTreeMap::new());}
-    let versions=owners.keys().map(ToString::to_string).collect::<Vec<_>>();
-    let mut groups=Vec::new();
+fn load(
+    db: &Connection,
+    schema: &Schema,
+    predicate: &str,
+    ids: &[String],
+) -> Result<BTreeMap<String, V>> {
+    let root = &TABLES[schema.start];
+    let mut selected = db.prepare(&format!(
+        "SELECT version_id,{} FROM {} WHERE {predicate}",
+        if predicate.starts_with("event_sequence") {
+            "event_sequence::text"
+        } else {
+            "request_id"
+        },
+        root.name
+    ))?;
+    let owners = selected
+        .query_map([ids.to_vec()], |r| {
+            Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<pg::Result<BTreeMap<_, _>>>()?;
+    if owners.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let versions = owners.keys().map(ToString::to_string).collect::<Vec<_>>();
+    let mut groups = Vec::new();
     for table in &TABLES[schema.start..schema.end] {
-        let shared_attachment=attachment_table(table);
-        let mut columns=vec!["h.version_id".into()];
-        for n in 0..table.depth {columns.push(format!("ordinal_{n}"));}
-        if table.named {columns.push("member_key".into());}
-        for col in table.columns {
-            for (name,ty) in cells(col) {
-                let expression=if shared_attachment && name=="data_value" {
-                    "COALESCE(h.data_value,attachment.content)".to_owned()
-                } else if name.ends_with("_value") && col.source.is_some() {
-                    let source=col.source.unwrap();
-                    let original=if source=="reason" || ty!="bytea" {format!("e.{source}")} else {
-                        format!("convert_to(e.{source},'UTF8')")
+        let mut stmt = db.prepare(&history_select(table))?;
+        let rows = stmt
+            .query_map([versions.clone()], |r| {
+                let mut offset = 1;
+                let mut ordinals = Vec::new();
+                for _ in 0..table.depth {
+                    ordinals.push(r.get(offset)?);
+                    offset += 1;
+                }
+                let key = if table.named {
+                    let s = String::from_utf8(r.get::<_, Vec<u8>>(offset)?)
+                        .map_err(|_| pg::Error::Conversion)?;
+                    offset += 1;
+                    let c = Column {
+                        path: &[],
+                        name: "key",
+                        kind: Kind::Text,
+                        source: None,
+                        scope: false,
                     };
-                    format!("CASE WHEN h.{}_event_source THEN {original} ELSE h.{name} END",col.name)
-                } else {format!("h.{name}")};
-                columns.push(if ty=="bytea" {expression}else{format!("({expression})::text")});
-            }
-        }
-        let mut order=vec!["version_id".into()];
-        for n in 0..table.depth {order.push(format!("ordinal_{n}"));}
-        let join=if table.parent.is_none() {" LEFT JOIN events e ON e.sequence=h.event_sequence"}
-            else if shared_attachment {" LEFT JOIN history_attachment_blobs attachment ON attachment.digest=h.data_digest"}
-            else{""};
-        let mut stmt=db.prepare(&format!("SELECT {} FROM {} h{join} WHERE h.version_id=ANY($1::bigint[]) ORDER BY {}",
-            columns.join(","),table.name,order.join(",")))?;
-        let rows=stmt.query_map([versions.clone()],|r| {
-            let mut offset=1;
-            let mut ordinals=Vec::new();
-            for _ in 0..table.depth {ordinals.push(r.get(offset)?);offset+=1;}
-            let key=if table.named {
-                let s=String::from_utf8(r.get::<_,Vec<u8>>(offset)?).map_err(|_|pg::Error::Conversion)?;offset+=1;
-                let c=Column{path:&[],name:"key",kind:Kind::Text,source:None,scope:false};
-                Some(decode(&c,&[Some("true".into()),Some(s)]).map_err(|_|pg::Error::Conversion)?
-                    .and_then(|v|v.as_str().map(str::to_owned)).ok_or(pg::Error::Conversion)?)
-            } else {None};
-            let mut value=V::Null;
-            for col in table.columns {
-                let count=cells(col).len();
-                let values=cells(col).iter().enumerate().map(|(i,(_,ty))|if *ty=="bytea" {
-                    r.get::<_,Option<Vec<u8>>>(offset+i)?.map(|bytes|String::from_utf8(bytes)
-                        .map_err(|_|pg::Error::Conversion)).transpose()
-                } else {r.get::<_,Option<String>>(offset+i)}).collect::<pg::Result<Vec<_>>>()?;
-                offset+=count;
-                if let Some(v)=decode(col,&values).map_err(|_|pg::Error::Conversion)? {put(&mut value,col.path,v);}
-            }
-            Ok(Record{version:r.get(0)?,ordinals,key,value})
-        })?.collect::<pg::Result<Vec<_>>>()?;
+                    Some(
+                        decode(&c, &[Some("true".into()), Some(s)])
+                            .map_err(|_| pg::Error::Conversion)?
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                            .ok_or(pg::Error::Conversion)?,
+                    )
+                } else {
+                    None
+                };
+                let mut value = V::Null;
+                for col in table.columns {
+                    let count = cells(col).len();
+                    let values = cells(col)
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (_, ty))| {
+                            if *ty == "bytea" {
+                                r.get::<_, Option<Vec<u8>>>(offset + i)?
+                                    .map(|bytes| {
+                                        String::from_utf8(bytes).map_err(|_| pg::Error::Conversion)
+                                    })
+                                    .transpose()
+                            } else {
+                                r.get::<_, Option<String>>(offset + i)
+                            }
+                        })
+                        .collect::<pg::Result<Vec<_>>>()?;
+                    offset += count;
+                    if let Some(v) = decode(col, &values).map_err(|_| pg::Error::Conversion)? {
+                        put(&mut value, col.path, v);
+                    }
+                }
+                Ok(Record {
+                    version: r.get(0)?,
+                    ordinals,
+                    key,
+                    value,
+                })
+            })?
+            .collect::<pg::Result<Vec<_>>>()?;
         groups.push(rows);
     }
-    let mut out=BTreeMap::new();
-    for (version,mut value) in reassemble(schema,groups)? {
-        denormalize(schema,&mut value)?;
-        out.insert(owners.get(&version).ok_or(StoreError::Internal)?.clone(),value);
+    let mut out = BTreeMap::new();
+    for (version, mut value) in reassemble(schema, groups)? {
+        denormalize(schema, &mut value)?;
+        out.insert(
+            owners.get(&version).ok_or(StoreError::Internal)?.clone(),
+            value,
+        );
     }
     Ok(out)
 }
 
-pub(super) fn event_payloads(db: &Connection, sequences: &[u64]) -> Result<BTreeMap<u64,V>> {
-    if sequences.is_empty() {return Ok(BTreeMap::new());}
-    let ids=sequences.iter().map(ToString::to_string).collect::<Vec<_>>();
+pub(super) fn event_payloads(db: &Connection, sequences: &[u64]) -> Result<BTreeMap<u64, V>> {
+    if sequences.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let ids = sequences
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
     let mut stmt=db.prepare("SELECT sequence,history_kind FROM events WHERE sequence=ANY($1::bigint[]) ORDER BY sequence")?;
-    let headers=stmt.query_map([ids],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
+    let headers = stmt
+        .query_map([ids], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
-    let mut groups:BTreeMap<String,Vec<String>>=BTreeMap::new();
-    for (seq,kind) in headers {groups.entry(kind).or_default().push(seq.to_string());}
-    let mut result=BTreeMap::new();
-    for (kind,ids) in groups {
-        for (id,value) in load(db,find(&kind)?,"event_sequence=ANY($1::bigint[])",&ids)? {
-            result.insert(id.parse().map_err(|_|StoreError::Internal)?,value);
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (seq, kind) in headers {
+        groups.entry(kind).or_default().push(seq.to_string());
+    }
+    let mut result = BTreeMap::new();
+    for (kind, ids) in groups {
+        for (id, value) in load(db, find(&kind)?, "event_sequence=ANY($1::bigint[])", &ids)? {
+            result.insert(id.parse().map_err(|_| StoreError::Internal)?, value);
         }
     }
-    if result.len()!=sequences.iter().collect::<std::collections::BTreeSet<_>>().len() {
+    if result.len()
+        != sequences
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    {
         return Err(StoreError::Internal);
     }
     Ok(result)
 }
 
 pub(super) fn request_value(db: &Connection, id: &str) -> Result<V> {
-    request_values(db,&[id.to_owned()])?.remove(id).ok_or(StoreError::Internal)
+    request_values(db, &[id.to_owned()])?
+        .remove(id)
+        .ok_or(StoreError::Internal)
 }
 
-fn request_values(db: &Connection, ids: &[String]) -> Result<BTreeMap<String,V>> {
-    let mut stmt=db.prepare("SELECT id,history_kind FROM requests WHERE id=ANY($1::text[]) ORDER BY id")?;
-    let headers=stmt.query_map([ids.to_vec()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?
+fn request_values(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, V>> {
+    let mut stmt =
+        db.prepare("SELECT id,history_kind FROM requests WHERE id=ANY($1::text[]) ORDER BY id")?;
+    let headers = stmt
+        .query_map([ids.to_vec()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
         .collect::<pg::Result<Vec<_>>>()?;
-    let mut groups:BTreeMap<String,Vec<String>>=BTreeMap::new();
-    for (id,kind) in headers {groups.entry(kind).or_default().push(id);}
-    let mut result=BTreeMap::new();
-    for (kind,ids) in groups {
-        result.extend(load(db,find(&kind)?,"request_id=ANY($1::text[])",&ids)?);
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, kind) in headers {
+        groups.entry(kind).or_default().push(id);
     }
-    if result.len()!=ids.iter().collect::<std::collections::BTreeSet<_>>().len() {
+    let mut result = BTreeMap::new();
+    for (kind, ids) in groups {
+        result.extend(load(db, find(&kind)?, "request_id=ANY($1::text[])", &ids)?);
+    }
+    if result.len() != ids.iter().collect::<std::collections::BTreeSet<_>>().len() {
         return Err(StoreError::Internal);
     }
     Ok(result)
@@ -646,18 +730,93 @@ fn request_values(db: &Connection, ids: &[String]) -> Result<BTreeMap<String,V>>
 /// Attachment purge is an explicit, authorized historical erasure. It is the
 /// sole replacement path; normal event/receipt insertion never overwrites.
 pub(super) fn replace_event(db: &Connection, sequence: u64, kind: &str, value: &V) -> Result<()> {
-    let old:String=db.query_row("SELECT history_kind FROM events WHERE sequence=$1",[sequence],|r|r.get(0))?;
-    let schema=event_schema(kind,value)?;
-    prepare(schema,value)?;
-    db.execute(&format!("DELETE FROM {} WHERE event_sequence=$1",TABLES[find(&old)?.start].name),[sequence])?;
-    let sources=write_event_metadata(db,sequence,kind,value)?;
-    save(db,schema,Some(sequence),None,value,Some(&sources))
+    let old: String = db.query_row(
+        "SELECT history_kind FROM events WHERE sequence=$1",
+        [sequence],
+        |r| r.get(0),
+    )?;
+    let schema = event_schema(kind, value)?;
+    prepare(schema, value)?;
+    db.execute(
+        &format!(
+            "DELETE FROM {} WHERE event_sequence=$1",
+            TABLES[find(&old)?.start].name
+        ),
+        [sequence],
+    )?;
+    let sources = write_event_metadata(db, sequence, kind, value)?;
+    save(db, schema, Some(sequence), None, value, Some(&sources))
 }
 
 pub(super) fn replace_request(db: &Connection, id: &str, value: &V) -> Result<()> {
-    let old:String=db.query_row("SELECT history_kind FROM requests WHERE id=$1",[id],|r|r.get(0))?;
-    let schema=find(&old)?;
-    prepare(schema,value)?;
-    db.execute(&format!("DELETE FROM {} WHERE request_id=$1",TABLES[schema.start].name),[id])?;
-    save(db,schema,None,Some(id),value,None)
+    let old: String = db.query_row("SELECT history_kind FROM requests WHERE id=$1", [id], |r| {
+        r.get(0)
+    })?;
+    let schema = find(&old)?;
+    prepare(schema, value)?;
+    db.execute(
+        &format!(
+            "DELETE FROM {} WHERE request_id=$1",
+            TABLES[schema.start].name
+        ),
+        [id],
+    )?;
+    save(db, schema, None, Some(id), value, None)
+}
+
+#[path = "event_replay/normalization.rs"]
+mod normalization;
+use normalization::*;
+
+fn history_select(table: &Table) -> String {
+    let shared_attachment = attachment_table(table);
+    let mut columns = vec!["h.version_id".into()];
+    for n in 0..table.depth {
+        columns.push(format!("ordinal_{n}"));
+    }
+    if table.named {
+        columns.push("member_key".into());
+    }
+    for col in table.columns {
+        for (name, ty) in cells(col) {
+            let expression = if shared_attachment && name == "data_value" {
+                "COALESCE(h.data_value,attachment.content)".to_owned()
+            } else if name.ends_with("_value") && col.source.is_some() {
+                let source = col.source.unwrap();
+                let original = if source == "reason" || ty != "bytea" {
+                    format!("e.{source}")
+                } else {
+                    format!("convert_to(e.{source},'UTF8')")
+                };
+                format!(
+                    "CASE WHEN h.{}_event_source THEN {original} ELSE h.{name} END",
+                    col.name
+                )
+            } else {
+                format!("h.{name}")
+            };
+            columns.push(if ty == "bytea" {
+                expression
+            } else {
+                format!("({expression})::text")
+            });
+        }
+    }
+    let mut order = vec!["version_id".into()];
+    for n in 0..table.depth {
+        order.push(format!("ordinal_{n}"));
+    }
+    let join = if table.parent.is_none() {
+        " LEFT JOIN events e ON e.sequence=h.event_sequence"
+    } else if shared_attachment {
+        " LEFT JOIN history_attachment_blobs attachment ON attachment.digest=h.data_digest"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT {} FROM {} h{join} WHERE h.version_id=ANY($1::bigint[]) ORDER BY {}",
+        columns.join(","),
+        table.name,
+        order.join(",")
+    )
 }

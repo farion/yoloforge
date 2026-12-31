@@ -37,20 +37,34 @@ fn telemetry_does_not_count_threads_as_independent_processes() {
 #[test]
 fn sums_only_the_service_tree_regardless_of_process_order() {
     let pid = Pid::from_u32;
-    let parents = [(pid(4), Some(pid(3))), (pid(3), Some(pid(2))),
-        (pid(9), None), (pid(2), Some(pid(1))), (pid(1), None)];
-    assert_eq!(descendants(pid(2), &parents), BTreeSet::from([pid(2), pid(3), pid(4)]));
+    let parents = [
+        (pid(4), Some(pid(3))),
+        (pid(3), Some(pid(2))),
+        (pid(9), None),
+        (pid(2), Some(pid(1))),
+        (pid(1), None),
+    ];
+    assert_eq!(
+        descendants(pid(2), &parents),
+        BTreeSet::from([pid(2), pid(3), pid(4)])
+    );
 }
 
 #[test]
 fn own_rss_and_tree_rss_are_distinct_values_from_the_same_sample() {
-    let root=Pid::from_u32(2);
-    let (cpu,total,own)=service_sample(root,[
-        (Pid::from_u32(3),11.0,260*1024*1024),
-        (root,10.0,98*1024*1024),
-    ]);
-    assert_eq!(cpu,21.0);
-    assert_eq!(own,Some(98*1024*1024));
-    assert_eq!(total,358*1024*1024);
-    assert_eq!(service_sample(root,[(Pid::from_u32(3),11.0,260)]).2,None);
+    let root = Pid::from_u32(2);
+    let (cpu, total, own) = service_sample(
+        root,
+        [
+            (Pid::from_u32(3), 11.0, 260 * 1024 * 1024),
+            (root, 10.0, 98 * 1024 * 1024),
+        ],
+    );
+    assert_eq!(cpu, 21.0);
+    assert_eq!(own, Some(98 * 1024 * 1024));
+    assert_eq!(total, 358 * 1024 * 1024);
+    assert_eq!(
+        service_sample(root, [(Pid::from_u32(3), 11.0, 260)]).2,
+        None
+    );
 }

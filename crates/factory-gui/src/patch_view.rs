@@ -27,7 +27,11 @@ pub fn path_summary(part: &Value) -> Option<String> {
     };
     if let Some(files) = part["state"]["metadata"]["files"].as_array() {
         for file in files {
-            if let Some(path) = file["file"].as_str().or(file["path"].as_str()).or(file["filePath"].as_str()) {
+            if let Some(path) = file["file"]
+                .as_str()
+                .or(file["path"].as_str())
+                .or(file["filePath"].as_str())
+            {
                 add(path);
             }
         }
@@ -35,8 +39,15 @@ pub fn path_summary(part: &Value) -> Option<String> {
     let input = crate::conversation::tool_input(part);
     if let Some(text) = input["patchText"].as_str().or(input.as_str()) {
         for line in text.lines() {
-            if let Some(path) = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "]
-                .iter().find_map(|prefix| line.strip_prefix(prefix)) {
+            if let Some(path) = [
+                "*** Update File: ",
+                "*** Add File: ",
+                "*** Delete File: ",
+                "*** Move to: ",
+            ]
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))
+            {
                 add(path);
             }
         }
@@ -271,17 +282,28 @@ pub fn show(ui: &mut egui::Ui, patch: &Patch<'_>, show_path: bool) {
         .min(pages - 1);
     if pages > 1 {
         ui.horizontal_wrapped(|ui| {
-            if crate::design::button(ui, egui::Button::new(crate::tr!("Vorherige Patchzeilen")),
-                (page == 0).then_some(crate::tr!("Der erste Abschnitt ist bereits sichtbar.")))
-                .clicked()
+            if crate::design::button(
+                ui,
+                egui::Button::new(crate::tr!("Vorherige Patchzeilen")),
+                (page == 0).then_some(crate::tr!("Der erste Abschnitt ist bereits sichtbar.")),
+            )
+            .clicked()
             {
                 page -= 1;
             }
-            ui.label(crate::tr!("Zeilenabschnitt {} / {pages} · {} Patchzeilen", page + 1,
-                rows.len(), pages = pages));
-            if crate::design::button(ui, egui::Button::new(crate::tr!("Weitere Patchzeilen")),
-                (page + 1 >= pages).then_some(crate::tr!("Der letzte Abschnitt ist bereits sichtbar.")))
-                .clicked()
+            ui.label(crate::tr!(
+                "Zeilenabschnitt {} / {pages} · {} Patchzeilen",
+                page + 1,
+                rows.len(),
+                pages = pages
+            ));
+            if crate::design::button(
+                ui,
+                egui::Button::new(crate::tr!("Weitere Patchzeilen")),
+                (page + 1 >= pages)
+                    .then_some(crate::tr!("Der letzte Abschnitt ist bereits sichtbar.")),
+            )
+            .clicked()
             {
                 page += 1;
             }

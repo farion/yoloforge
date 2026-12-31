@@ -14,8 +14,11 @@ internal object DevicePreferencesFormat {
         val raw = records[MARKER]
         require(raw is String) { "Device settings format marker missing; preferences unchanged" }
         val marker = JSONObject(raw)
-        require(marker.keys().asSequence().toSet() == setOf("format", "version") &&
-            marker.opt("format") == FORMAT && marker.opt("version") == VERSION) {
+        require(
+            marker.keys().asSequence().toSet() == setOf("format", "version") &&
+                marker.opt("format") == FORMAT &&
+                marker.opt("version") == VERSION
+        ) {
             "Unsupported device settings format/version: $raw; preferences unchanged"
         }
         validateValues(records - MARKER)
@@ -25,16 +28,23 @@ internal object DevicePreferencesFormat {
         records.forEach { (name, value) ->
             when {
                 name == "navigation" -> {
-                    require(value is String) { "$name: expected navigation JSON; preferences unchanged" }
+                    require(value is String) {
+                        "$name: expected navigation JSON; preferences unchanged"
+                    }
                     NavigationSnapshot.fromLegacyJson(JSONObject(value))
                 }
-                name == "intent-submit-mode" -> require(
-                    value is String && IntentSubmitMode.entries.any { it.name == value },
-                ) { "$name: unsupported saved mode $value; preferences unchanged" }
-                name.startsWith("direct-action/") -> require(value is Boolean) {
-                    "$name: expected a saved confirmation boolean; preferences unchanged"
-                }
-                else -> throw IllegalArgumentException("$name: unsupported device setting; preferences unchanged")
+                name == "intent-submit-mode" ->
+                    require(value is String && IntentSubmitMode.entries.any { it.name == value }) {
+                        "$name: unsupported saved mode $value; preferences unchanged"
+                    }
+                name.startsWith("direct-action/") ->
+                    require(value is Boolean) {
+                        "$name: expected a saved confirmation boolean; preferences unchanged"
+                    }
+                else ->
+                    throw IllegalArgumentException(
+                        "$name: unsupported device setting; preferences unchanged"
+                    )
             }
         }
     }

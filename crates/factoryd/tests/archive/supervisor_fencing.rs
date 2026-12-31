@@ -1,10 +1,11 @@
 #[path = "../support/task_submission.rs"]
 mod task_submission_support;
-use task_submission_support::task_submission;
 use super::*;
+use task_submission_support::task_submission;
 
 #[test]
-pub(super) fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_provenance() {
+pub(super) fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_provenance(
+) {
     for mode in ["stopped", "unverified", "fixed"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
@@ -29,8 +30,11 @@ pub(super) fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_
             }))
             .unwrap();
         let db = factoryd::database::Connection::open_test(&path).unwrap();
-        db.execute("UPDATE tickets SET execution_command=$2,status='in_progress' WHERE id=$1",
-            factoryd::database::params![ticket.id.to_string(),target.id.to_string()]).unwrap();
+        db.execute(
+            "UPDATE tickets SET execution_command=$2,status='in_progress' WHERE id=$1",
+            factoryd::database::params![ticket.id.to_string(), target.id.to_string()],
+        )
+        .unwrap();
         db.execute(
             "INSERT INTO stream_tickets(ticket_id,stream_id) VALUES($1,$2)",
             factoryd::database::params![ticket.id.to_string(), target.stream_id.to_string()],

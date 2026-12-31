@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Reject incomplete release sets or checksum mismatches before publishing."""
+
 import argparse
 import hashlib
 from pathlib import Path
 
 PLATFORMS = [
-    ("linux", "x86_64"), ("linux", "aarch64"),
+    ("linux", "x86_64"),
+    ("linux", "aarch64"),
     ("macos", "aarch64"),
     ("windows", "x86_64"),
 ]
@@ -29,7 +31,9 @@ def verify_assets(directory, expected):
     actual = {path.name for path in directory.iterdir() if path.is_file()}
     required = expected | {name + ".sha256" for name in expected}
     if actual != required:
-        raise ValueError(f"Release assets differ: missing={sorted(required - actual)}, unexpected={sorted(actual - required)}")
+        raise ValueError(
+            f"Release assets differ: missing={sorted(required - actual)}, unexpected={sorted(actual - required)}"
+        )
     sums = []
     for name in sorted(expected):
         path = directory / name

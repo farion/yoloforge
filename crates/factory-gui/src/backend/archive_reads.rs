@@ -2,7 +2,9 @@ use super::*;
 
 impl Backend {
     pub fn reconcile(&self, id: u64, method: String, path: String, body: Value) {
-        let Some(client) = self.client.clone() else { return; };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         let sender = self.sender();
         self.spawn_connected(async move {
             if matches!(method.as_str(), "LOCAL_SSH_SAVE" | "RUNNER_HELPER") {
@@ -145,35 +147,58 @@ impl Backend {
         self.intent_archive_read = None;
     }
 
-    pub fn intent_archive_page(&mut self, project: ProjectId, query: IntentArchiveQuery, request: u64) -> bool {
-        let Some(client) = self.client.clone() else { return false; };
+    pub fn intent_archive_page(
+        &mut self,
+        project: ProjectId,
+        query: IntentArchiveQuery,
+        request: u64,
+    ) -> bool {
+        let Some(client) = self.client.clone() else {
+            return false;
+        };
         let sender = self.sender();
         self.intent_archive_read = Some(AbortTask(self.spawn_connected(async move {
-            sender.send(Event::IntentArchivePage(request,
-                client.intent_archive(project, &query).await.map_err(|error| error.to_string())));
+            sender.send(Event::IntentArchivePage(
+                request,
+                client
+                    .intent_archive(project, &query)
+                    .await
+                    .map_err(|error| error.to_string()),
+            ));
         })));
         true
     }
 
     pub fn open_archived_intent(&self, id: TicketId, request: u64) -> bool {
-        let Some(client) = self.client.clone() else { return false; };
+        let Some(client) = self.client.clone() else {
+            return false;
+        };
         let sender = self.sender();
         self.spawn_connected(async move {
-            sender.send(Event::OpenArchivedIntent(request,
-                client.task_payload(id).await.map_err(|error| error.to_string())));
+            sender.send(Event::OpenArchivedIntent(
+                request,
+                client
+                    .task_payload(id)
+                    .await
+                    .map_err(|error| error.to_string()),
+            ));
         });
         true
     }
 
     pub fn task_history(&self, dialog: RequestId, ticket: TicketId, before: Option<u64>) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         let sender = self.sender();
         self.spawn_connected(async move {
             let mut path = format!("/v1/tasks/{ticket}/history");
             if let Some(before) = before {
                 path.push_str(&format!("?before={before}"));
             }
-            let result = client.management_request("GET", &path, &Value::Null).await
+            let result = client
+                .management_request("GET", &path, &Value::Null)
+                .await
                 .map_err(|e| e.to_string())
                 .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()));
             sender.send(Event::TaskHistory(dialog, before, result));
@@ -200,70 +225,133 @@ impl Backend {
     }
 
     pub fn notification_head(&self) {
-        let Some(client)=self.client.clone() else { return; };
-        let sender=self.sender();
-        let epoch=self.notification_epoch();
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let sender = self.sender();
+        let epoch = self.notification_epoch();
         self.spawn_connected(async move {
-            sender.send(Event::NotificationRead(epoch,Box::new(Event::Notifications(
-                client.notifications(None).await.map_err(|e|e.to_string()),false))));
+            sender.send(Event::NotificationRead(
+                epoch,
+                Box::new(Event::Notifications(
+                    client.notifications(None).await.map_err(|e| e.to_string()),
+                    false,
+                )),
+            ));
         });
     }
 
     pub fn unread_notifications(&self, before: Option<u64>) {
-        let Some(client) = self.client.clone() else { return; };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         let sender = self.sender();
-        let epoch=self.notification_epoch();
+        let epoch = self.notification_epoch();
         self.spawn_connected(async move {
-            sender.send(Event::NotificationRead(epoch,Box::new(Event::UnreadNotifications(client.unread_notifications(before).await
-                .map_err(|e| e.to_string()), before.is_some()))));
+            sender.send(Event::NotificationRead(
+                epoch,
+                Box::new(Event::UnreadNotifications(
+                    client
+                        .unread_notifications(before)
+                        .await
+                        .map_err(|e| e.to_string()),
+                    before.is_some(),
+                )),
+            ));
         });
     }
 
-    pub(crate) fn workspace_image_source(&self, command: CommandId, target: String) -> crate::image_viewer::Source {
+    pub(crate) fn workspace_image_source(
+        &self,
+        command: CommandId,
+        target: String,
+    ) -> crate::image_viewer::Source {
         crate::image_viewer::Source::Workspace {
-            client: self.client.clone(), runtime: self.runtime.handle().clone(), command, target,
+            client: self.client.clone(),
+            runtime: self.runtime.handle().clone(),
+            command,
+            target,
         }
     }
 
-    pub(crate) fn file_preview(&self, ctx: egui::Context, command: CommandId, target: String,
-        result: crate::conversation::FilePreviewResult) {
+    pub(crate) fn file_preview(
+        &self,
+        ctx: egui::Context,
+        command: CommandId,
+        target: String,
+        result: crate::conversation::FilePreviewResult,
+    ) {
         let Some(client) = self.client.clone() else {
             *result.lock().unwrap() = Some(Err(()));
             return;
         };
         self.spawn_connected(async move {
-            let preview = client.file_preview(command, &factory_protocol::file_preview::Request { target, offset: None, version: None }).await.map_err(|_| ());
+            let preview = client
+                .file_preview(
+                    command,
+                    &factory_protocol::file_preview::Request {
+                        target,
+                        offset: None,
+                        version: None,
+                    },
+                )
+                .await
+                .map_err(|_| ());
             *result.lock().unwrap() = Some(preview);
             ctx.request_repaint();
         });
     }
 
     pub(crate) fn save_workspace_file(&self, command: CommandId, target: String) {
-        let Some(client) = self.client.clone() else { return; };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         let sender = self.sender();
         self.spawn_connected(async move {
             let result = async {
                 let name = super::workspace_file::filename(&target).to_owned();
-                let path = tokio::task::spawn_blocking(move || rfd::FileDialog::new().set_file_name(name).save_file()).await?;
-                let Some(path) = path else { return Ok::<_, anyhow::Error>(crate::tr!("Export abgebrochen").to_string()); };
-                let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(std::path::Path::new(".")))?;
-                super::workspace_file::download(&client, command, &target, &mut file, u64::MAX).await?;
+                let path = tokio::task::spawn_blocking(move || {
+                    rfd::FileDialog::new().set_file_name(name).save_file()
+                })
+                .await?;
+                let Some(path) = path else {
+                    return Ok::<_, anyhow::Error>(crate::tr!("Export abgebrochen").to_string());
+                };
+                let mut file = tempfile::NamedTempFile::new_in(
+                    path.parent().unwrap_or(std::path::Path::new(".")),
+                )?;
+                super::workspace_file::download(&client, command, &target, &mut file, u64::MAX)
+                    .await?;
                 file.as_file().sync_all()?;
                 file.persist(&path).map_err(|e| e.error)?;
                 Ok(path.display().to_string())
-            }.await;
+            }
+            .await;
             sender.send(Event::Saved(result.map_err(|e| e.to_string())));
         });
     }
 
-    pub(crate) fn glb_preview(&self, ctx: egui::Context, command: CommandId, target: String) -> crate::glb_preview::Handle {
+    pub(crate) fn glb_preview(
+        &self,
+        ctx: egui::Context,
+        command: CommandId,
+        target: String,
+    ) -> crate::glb_preview::Handle {
         let (mut send, receive) = tokio::sync::oneshot::channel();
         let client = self.client.clone();
         self.spawn_connected(async move {
             let load = async {
-                let client = client.ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("Nicht verbunden")))?;
+                let client =
+                    client.ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("Nicht verbunden")))?;
                 let mut bytes = Vec::new();
-                super::workspace_file::download(&client, command, &target, &mut bytes, 64 * 1024 * 1024).await?;
+                super::workspace_file::download(
+                    &client,
+                    command,
+                    &target,
+                    &mut bytes,
+                    64 * 1024 * 1024,
+                )
+                .await?;
                 tokio::task::spawn_blocking(move || crate::glb_preview::decode(bytes)).await?
             };
             tokio::select! {
@@ -289,15 +377,25 @@ impl Backend {
                         c.archive_window(id, after, before).await
                     } else {
                         c.conversation_window(id, after, before).await
-                    }.map_err(|e| e.to_string())
+                    }
+                    .map_err(|e| e.to_string())
                 }
-            }).await;
+            })
+            .await;
             s.send(Event::Archive(id, request, mode, result.map(Box::new)));
         });
     }
 
-    pub fn overview_archive(&self, execution: CommandId, request: u64, commands: Vec<CommandId>, known: Vec<(CommandId, u64)>) -> bool {
-        let Some(client) = self.client.clone() else { return false; };
+    pub fn overview_archive(
+        &self,
+        execution: CommandId,
+        request: u64,
+        commands: Vec<CommandId>,
+        known: Vec<(CommandId, u64)>,
+    ) -> bool {
+        let Some(client) = self.client.clone() else {
+            return false;
+        };
         let sender = self.sender();
         self.spawn_connected(async move {
             let result = async {
@@ -307,18 +405,30 @@ impl Backend {
                     let mut unchanged = Vec::new();
                     for (id, sequence) in known {
                         let window = client.conversation_window(id, Some(sequence), None).await?;
-                        if window.latest_sequence != sequence { break; }
+                        if window.latest_sequence != sequence {
+                            break;
+                        }
                         unchanged.push((id, window));
                     }
-                    if unchanged.len() == commands.len() { return Ok(unchanged); }
+                    if unchanged.len() == commands.len() {
+                        return Ok(unchanged);
+                    }
                 }
                 let mut windows = Vec::new();
                 for command in commands {
-                    windows.push((command, client.conversation_window(command, None, None).await?));
+                    windows.push((
+                        command,
+                        client.conversation_window(command, None, None).await?,
+                    ));
                 }
                 Ok(windows)
-            }.await;
-            sender.send(Event::OverviewArchive(execution, request, result.map_err(|e: ClientError| e.to_string())));
+            }
+            .await;
+            sender.send(Event::OverviewArchive(
+                execution,
+                request,
+                result.map_err(|e: ClientError| e.to_string()),
+            ));
         });
         true
     }

@@ -2,35 +2,65 @@ use super::*;
 
 #[tokio::test]
 async fn journal_wakes_other_lanes_only_after_a_changed_transaction_commits() {
-    let temp=tempfile::tempdir().unwrap();
-    let runner=RunnerId::new();
-    let journal=Journal::open(&temp.path().join("journal"),"http://127.0.0.1:7432",runner).unwrap();
-    let command=RunnerCommand {
-        intent_key:None,id:CommandId::new(),stream_id:StreamId::new(),runner_id:runner,
-        ownership_epoch:1,kind:CommandKind::CheckOpenCode,state:CommandState::Pending,
-        result:None,created_unix_ms:1,workspace_spec:None,agent_spec:None,agent_progress:None,
+    let temp = tempfile::tempdir().unwrap();
+    let runner = RunnerId::new();
+    let journal = Journal::open(
+        &temp.path().join("journal"),
+        "http://127.0.0.1:7432",
+        runner,
+    )
+    .unwrap();
+    let command = RunnerCommand {
+        intent_key: None,
+        id: CommandId::new(),
+        stream_id: StreamId::new(),
+        runner_id: runner,
+        ownership_epoch: 1,
+        kind: CommandKind::CheckOpenCode,
+        state: CommandState::Pending,
+        result: None,
+        created_unix_ms: 1,
+        workspace_spec: None,
+        agent_spec: None,
+        agent_progress: None,
     };
     journal.receive(command.clone()).unwrap();
-    let writer=journal.maintenance_lane().unwrap();
-    let channel=journal.changed();
-    let changed=channel.notified();
+    let writer = journal.maintenance_lane().unwrap();
+    let channel = journal.changed();
+    let changed = channel.notified();
     tokio::pin!(changed);
     changed.as_mut().enable();
-    writer.write(|tx| {
-        tx.execute("UPDATE commands SET reported=1 WHERE id=?1",[command.id.to_string()])?;
-        Ok(())
-    }).unwrap();
-    tokio::time::timeout(Duration::from_millis(50),&mut changed).await.unwrap();
+    writer
+        .write(|tx| {
+            tx.execute(
+                "UPDATE commands SET reported=1 WHERE id=?1",
+                [command.id.to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    tokio::time::timeout(Duration::from_millis(50), &mut changed)
+        .await
+        .unwrap();
     assert!(journal.record(command.id).unwrap().unwrap().reported);
-    let unchanged=channel.notified();
+    let unchanged = channel.notified();
     tokio::pin!(unchanged);
     unchanged.as_mut().enable();
-    writer.write(|_|Ok(())).unwrap();
-    assert!(writer.write::<()>(|tx| {
-        tx.execute("UPDATE commands SET reported=0 WHERE id=?1",[command.id.to_string()])?;
-        anyhow::bail!("Rollback must not publish work");
-    }).is_err());
-    assert!(tokio::time::timeout(Duration::from_millis(20),&mut unchanged).await.is_err());
+    writer.write(|_| Ok(())).unwrap();
+    assert!(writer
+        .write::<()>(|tx| {
+            tx.execute(
+                "UPDATE commands SET reported=0 WHERE id=?1",
+                [command.id.to_string()],
+            )?;
+            anyhow::bail!("Rollback must not publish work");
+        })
+        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut unchanged)
+            .await
+            .is_err()
+    );
     assert!(journal.record(command.id).unwrap().unwrap().reported);
 }
 #[test]

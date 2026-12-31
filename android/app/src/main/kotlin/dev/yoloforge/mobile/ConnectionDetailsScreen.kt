@@ -30,9 +30,7 @@ import androidx.compose.ui.unit.dp
 /** Pure cached-data view. No request, storage read or refresh effect belongs here. */
 @Composable
 internal fun ConnectionDetailsScreen(state: ConnectionUiState) {
-    Surface {
-        ConnectionDetailsContent(state)
-    }
+    Surface { ConnectionDetailsContent(state) }
 }
 
 @Composable
@@ -43,29 +41,36 @@ private fun ConnectionDetailsContent(state: ConnectionUiState) {
             verticalAlignment = Alignment.Top,
         ) {
             ConnectionNode(
-                R.drawable.ic_device_mobile, "Dieses Gerät", "Bereit",
-                Color(FactoryStyle.GREEN), Modifier.weight(1f),
+                R.drawable.ic_device_mobile,
+                "Dieses Gerät",
+                "Bereit",
+                Color(FactoryStyle.GREEN),
+                Modifier.weight(1f),
             )
             Box(
                 Modifier.padding(top = 9.dp).size(48.dp, 42.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(2.dp).background(
-                        Color(if (state.active) state.color else FactoryStyle.LINE),
-                    ),
+                    Modifier.fillMaxWidth()
+                        .height(2.dp)
+                        .background(Color(if (state.active) state.color else FactoryStyle.LINE))
                 )
                 if (state.internet) {
                     Icon(
-                        painterResource(R.drawable.ic_globe), "Verbindung übers Internet",
+                        painterResource(R.drawable.ic_globe),
+                        "Verbindung übers Internet",
                         Modifier.size(24.dp).background(MaterialTheme.colorScheme.surface),
                         tint = Color(FactoryStyle.BLUE),
                     )
                 }
             }
             ConnectionNode(
-                R.drawable.ic_hard_drives, "Factory-Server", state.caption,
-                Color(state.color), Modifier.weight(1f),
+                R.drawable.ic_hard_drives,
+                "Factory-Server",
+                state.caption,
+                Color(state.color),
+                Modifier.weight(1f),
             )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -99,7 +104,9 @@ private fun ConnectionNode(
         Icon(painterResource(icon), null, Modifier.size(42.dp), tint = color)
         Text(title, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
         Text(
-            status, color = color, textAlign = TextAlign.Center,
+            status,
+            color = color,
+            textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -114,8 +121,6 @@ private fun ConnectionField(caption: String, value: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelMedium,
         )
-        SelectionContainer {
-            Text(value, style = MaterialTheme.typography.bodyLarge)
-        }
+        SelectionContainer { Text(value, style = MaterialTheme.typography.bodyLarge) }
     }
 }

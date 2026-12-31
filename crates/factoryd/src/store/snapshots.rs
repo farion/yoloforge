@@ -38,14 +38,24 @@ const INTENT_ARCHIVE_SQL: &str = "
 
 fn archive_row(row: &pg::Row) -> pg::Result<IntentArchiveRow> {
     Ok(IntentArchiveRow {
-        id:row.get::<_,String>("id")?.parse().map_err(|_|pg::Error::Conversion)?,
-        key:row.get("key")?,title:row.get("title")?,intent_title:row.get("intent_title")?,
-        has_prompt:row.get("has_prompt")?,preview:row.get("preview")?,
-        status:super::relational::read_status(&row.get::<_,String>("status")?).map_err(|_|pg::Error::Conversion)?,
-        state_changed_unix_ms:row.get("state_changed_ms")?,
-        execution_command:row.get::<_,Option<String>>("execution_command")?
-            .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
-        created_unix_ms:row.get("created_ms")?,attachment_count:row.get("attachment_count")?,
+        id: row
+            .get::<_, String>("id")?
+            .parse()
+            .map_err(|_| pg::Error::Conversion)?,
+        key: row.get("key")?,
+        title: row.get("title")?,
+        intent_title: row.get("intent_title")?,
+        has_prompt: row.get("has_prompt")?,
+        preview: row.get("preview")?,
+        status: super::relational::read_status(&row.get::<_, String>("status")?)
+            .map_err(|_| pg::Error::Conversion)?,
+        state_changed_unix_ms: row.get("state_changed_ms")?,
+        execution_command: row
+            .get::<_, Option<String>>("execution_command")?
+            .map(|id| id.parse().map_err(|_| pg::Error::Conversion))
+            .transpose()?,
+        created_unix_ms: row.get("created_ms")?,
+        attachment_count: row.get("attachment_count")?,
     })
 }
 
@@ -72,16 +82,27 @@ fn to_archive_context_ticket(mut t: Ticket) -> Ticket {
     t
 }
 
-pub(super) fn paged_intent_tickets(tx: &Transaction<'_>) -> Result<(Vec<Ticket>, Vec<Ticket>, ArchiveSummaries)> {
+pub(super) fn paged_intent_tickets(
+    tx: &Transaction<'_>,
+) -> Result<(Vec<Ticket>, Vec<Ticket>, ArchiveSummaries)> {
     let mut summaries = ArchiveSummaries::new();
     {
         let mut stmt = tx.prepare(
             "SELECT project_id, count(*), COALESCE(bit_xor(hashtextextended(id,revision)),0)
-             FROM archived_intents GROUP BY project_id"
+             FROM archived_intents GROUP BY project_id",
         )?;
-        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?, r.get::<_, i64>(2)?)))? {
+        for row in stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, usize>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })? {
             let (project, count, version) = row?;
-            summaries.insert(project.parse().map_err(|_| StoreError::Internal)?, IntentArchiveSummary { count, version });
+            summaries.insert(
+                project.parse().map_err(|_| StoreError::Internal)?,
+                IntentArchiveSummary { count, version },
+            );
         }
     }
     let mut statement = tx.prepare(
@@ -90,14 +111,18 @@ pub(super) fn paged_intent_tickets(tx: &Transaction<'_>) -> Result<(Vec<Ticket>,
          FROM tickets t LEFT JOIN archived a ON a.id=t.id
          WHERE (a.id IS NULL OR a.has_context)
            AND NOT EXISTS (SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-         ORDER BY t.rowid NULLS FIRST"
+         ORDER BY t.rowid NULLS FIRST",
     )?;
-    let selected = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?.parse::<TicketId>().map_err(|_| pg::Error::Conversion)?,
-            row.get::<_, bool>(1)?,
-        ))
-    })?.collect::<pg::Result<Vec<_>>>()?;
+    let selected = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?
+                    .parse::<TicketId>()
+                    .map_err(|_| pg::Error::Conversion)?,
+                row.get::<_, bool>(1)?,
+            ))
+        })?
+        .collect::<pg::Result<Vec<_>>>()?;
     let all_ids: Vec<TicketId> = selected.iter().map(|(id, _)| *id).collect();
     let loaded = super::relational::tickets_without_blobs(tx, &all_ids)?;
     let mut tickets = Vec::new();
@@ -113,7 +138,11 @@ pub(super) fn paged_intent_tickets(tx: &Transaction<'_>) -> Result<(Vec<Ticket>,
 }
 
 impl Store {
-    pub fn intent_archive(&self, project: ProjectId, query: IntentArchiveQuery) -> Result<IntentArchivePage> {
+    pub fn intent_archive(
+        &self,
+        project: ProjectId,
+        query: IntentArchiveQuery,
+    ) -> Result<IntentArchivePage> {
         let before = match (query.before_time, query.before_id) {
             (None, None) => None,
             (Some(time), Some(id)) if time <= i64::MAX as u64 => Some((time, id.to_string())),
@@ -126,17 +155,29 @@ impl Store {
         let tx = db.read_transaction()?;
         let rows = {
             let mut statement = tx.prepare(INTENT_ARCHIVE_SQL)?;
-            let rows = statement.query_map(params![project.to_string(), query.q,
-                before.as_ref().map(|(time, _)| *time), before.as_ref().map(|(_, id)| id),
-                INTENT_ARCHIVE_PAGE_SIZE + 1], archive_row)?;
+            let rows = statement.query_map(
+                params![
+                    project.to_string(),
+                    query.q,
+                    before.as_ref().map(|(time, _)| *time),
+                    before.as_ref().map(|(_, id)| id),
+                    INTENT_ARCHIVE_PAGE_SIZE + 1
+                ],
+                archive_row,
+            )?;
             rows.collect::<pg::Result<Vec<_>>>()?
         };
         tx.commit()?;
         let mut rows = rows;
         let next_before = if rows.len() > INTENT_ARCHIVE_PAGE_SIZE {
             rows.pop();
-            rows.last().map(|row| IntentArchiveCursor { created_unix_ms: row.created_unix_ms, id: row.id })
-        } else { None };
+            rows.last().map(|row| IntentArchiveCursor {
+                created_unix_ms: row.created_unix_ms,
+                id: row.id,
+            })
+        } else {
+            None
+        };
         Ok(IntentArchivePage { rows, next_before })
     }
 }

@@ -1,5 +1,5 @@
 #[cfg(test)]
-pub(super) fn blocker(row: Option<(String,String,bool,Option<String>)>) -> String {
+pub(super) fn blocker(row: Option<(String, String, bool, Option<String>)>) -> String {
     match row {
         None=>"Ziel-main ist nicht eindeutig festgelegt. Den Ziel-Runner und seine registrierte Arbeitskopie über die Projekt-main-target-Einstellung festlegen; der Factory-Merge bleibt erhalten.".into(),
         Some((_,_,false,_))=>"Der konfigurierte Zielbranch passt nicht mehr zum Projekt. Die main-target-Einstellung für den aktuellen Basisbranch erneut speichern.".into(),

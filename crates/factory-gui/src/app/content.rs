@@ -2,8 +2,18 @@ use super::*;
 
 impl App {
     pub(crate) fn view_intent_history(&mut self, id: TicketId) {
-        let Some(ticket) = self.snapshot.as_ref().and_then(|s| self.ticket_for_view(s, id)) else { return; };
-        let Dialog::Task(task) = Dialog::task_read_only(self.server.clone(), ticket.project_id, ticket, false) else { unreachable!() };
+        let Some(ticket) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| self.ticket_for_view(s, id))
+        else {
+            return;
+        };
+        let Dialog::Task(task) =
+            Dialog::task_read_only(self.server.clone(), ticket.project_id, ticket, false)
+        else {
+            unreachable!()
+        };
         self.dialog = Some(Dialog::IntentHistory { task });
     }
 
@@ -12,8 +22,14 @@ impl App {
             let close = dialog.show(ctx, self);
             if close {
                 if let Dialog::Form(form) = &dialog {
-                    if let Some(key) = form.follow_up_archive.as_ref().filter(|_| form.request.is_none()) {
-                        self.settings.dismissed_chat_archive_questions.insert(key.clone());
+                    if let Some(key) = form
+                        .follow_up_archive
+                        .as_ref()
+                        .filter(|_| form.request.is_none())
+                    {
+                        self.settings
+                            .dismissed_chat_archive_questions
+                            .insert(key.clone());
                         self.settings_dirty = true;
                     }
                 }
@@ -23,9 +39,19 @@ impl App {
             }
         }
         if self.dialog.is_none() {
-            while let Some(index) = self.pending_chat_archive_questions.iter().position(|(server, _)| server == &self.server) {
+            while let Some(index) = self
+                .pending_chat_archive_questions
+                .iter()
+                .position(|(server, _)| server == &self.server)
+            {
                 let key @ (_, id) = self.pending_chat_archive_questions.remove(index);
-                if self.settings.dismissed_chat_archive_questions.contains(&key) { continue; }
+                if self
+                    .settings
+                    .dismissed_chat_archive_questions
+                    .contains(&key)
+                {
+                    continue;
+                }
                 crate::directs::confirm_archive_id(self, id);
                 if let Some(Dialog::Form(form)) = &mut self.dialog {
                     form.follow_up_archive = Some(key);
@@ -45,10 +71,18 @@ impl App {
     pub(crate) fn accept_task_edit(&mut self, request: u64, edit: TaskEdit) {
         let ticket = edit.ticket;
         let enqueue = match self.dialog {
-            Some(Dialog::TaskEditing { request: pending, enqueue, .. }) if pending == request => Some(enqueue),
+            Some(Dialog::TaskEditing {
+                request: pending,
+                enqueue,
+                ..
+            }) if pending == request => Some(enqueue),
             _ => None,
         };
-        let reserved_from = self.settings.pending.iter().find(|r| r.id == request)
+        let reserved_from = self
+            .settings
+            .pending
+            .iter()
+            .find(|r| r.id == request)
             .and_then(|r| r.body["expected_revision"].as_u64());
         let newer = self
             .snapshot
@@ -59,7 +93,10 @@ impl App {
                     .find(|t| t.id == ticket.id && t.revision.0 > ticket.revision.0)
             })
             .cloned();
-        if newer.as_ref().is_some_and(|t| t.status != TicketState::Draft) {
+        if newer
+            .as_ref()
+            .is_some_and(|t| t.status != TicketState::Draft)
+        {
             self.notice(crate::tr!("Aufgabe wurde inzwischen geändert. Bitte den aktuellen Stand prüfen; lokale Entwürfe bleiben erhalten."));
             return;
         }
@@ -82,13 +119,16 @@ impl App {
         if let Dialog::Task(task) = &mut dialog {
             use crate::persistence::{DraftQueueResolution, TaskDraftBase};
             task.keep_queued = ticket.status != TicketState::Draft;
-            task.draft.edit_token = (ticket.status == TicketState::Draft).then_some(edit.edit_token);
+            task.draft.edit_token =
+                (ticket.status == TicketState::Draft).then_some(edit.edit_token);
             task.draft.local_mcps = Some(edit.local_mcps.clone());
             task.draft.include_project_knowledge = edit.include_project_knowledge;
             task.draft.grill_me = edit.grill_me.then_some(true);
             task.draft.base = Some(TaskDraftBase {
                 reasoning: task.draft.reasoning.clone(),
-                content: task.draft.content_digest(), model_known: false, implementer: None,
+                content: task.draft.content_digest(),
+                model_known: false,
+                implementer: None,
             });
             let mut keep_local = false;
             if let Some(draft) = self
@@ -100,7 +140,8 @@ impl App {
                 // Acquiring or renewing our reservation may increment the revision without
                 // changing the draft content. Only advance a local draft based on that input.
                 if reserved_from == Some(draft.revision.0)
-                    && draft.revision.0.checked_add(1) == Some(ticket.revision.0) {
+                    && draft.revision.0.checked_add(1) == Some(ticket.revision.0)
+                {
                     draft.revision = ticket.revision;
                 }
                 draft.edit_token = task.draft.edit_token;
@@ -132,9 +173,13 @@ impl App {
         }
         if let Some(enqueue) = enqueue {
             self.dialog = Some(if enqueue {
-                let Dialog::Task(task) = dialog else { unreachable!() };
+                let Dialog::Task(task) = dialog else {
+                    unreachable!()
+                };
                 Dialog::TaskQueue(task)
-            } else { dialog });
+            } else {
+                dialog
+            });
         }
     }
 
@@ -168,15 +213,21 @@ impl App {
     ) -> egui::Vec2 {
         // Read only the header, once per immutable attachment identity. Geometry
         // is known before the asynchronous texture arrives, so rows never reflow.
-        let dimensions = *self.preview_dimensions.entry(key.to_owned()).or_insert_with(|| {
-            let _span = crate::render_profile::Span::new("image.dimensions");
-            use base64::Engine;
-            let bytes = base64::engine::general_purpose::STANDARD.decode(&image.data).ok()?;
-            let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-                .with_guessed_format().ok()?;
-            let (width, height) = reader.into_dimensions().ok()?;
-            (width > 0 && height > 0).then(|| egui::vec2(width as f32, height as f32))
-        });
+        let dimensions = *self
+            .preview_dimensions
+            .entry(key.to_owned())
+            .or_insert_with(|| {
+                let _span = crate::render_profile::Span::new("image.dimensions");
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(&image.data)
+                    .ok()?;
+                let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                    .with_guessed_format()
+                    .ok()?;
+                let (width, height) = reader.into_dimensions().ok()?;
+                (width > 0 && height > 0).then(|| egui::vec2(width as f32, height as f32))
+            });
         dimensions.map_or(bounds, |size| {
             size * (bounds.x / size.x).min(bounds.y / size.y).min(1.0)
         })
@@ -220,33 +271,50 @@ impl App {
             Some(Ok(texture)) => {
                 let fit = texture.size_vec2();
                 let scale = (size.x / fit.x).min(size.y / fit.y).min(1.0);
-                egui::Image::new(texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), fit * scale));
+                egui::Image::new(texture)
+                    .paint_at(ui, egui::Rect::from_center_size(rect.center(), fit * scale));
             }
             state => {
                 if state.is_none() {
                     let _bar = design::image_loading_bar(ui, rect);
                     #[cfg(test)]
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-image-loading", &key)), _bar));
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new(("test-image-loading", &key)), _bar)
+                    });
                 }
                 let label = if state.is_some() {
                     crate::tr!("Bildvorschau nicht verfügbar")
-                } else { crate::tr!("Bild lädt …") };
+                } else {
+                    crate::tr!("Bild lädt …")
+                };
                 // Placeholder text must not expand short or narrow image rows.
-                ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).text(
-                    rect.center(), egui::Align2::CENTER_CENTER, label,
-                    egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(),
-                );
+                ui.painter()
+                    .with_clip_rect(rect.intersect(ui.clip_rect()))
+                    .text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        ui.visuals().text_color(),
+                    );
             }
         }
         let response = if let Some(Err(error)) = self.previews.peek(&key).and_then(Option::as_ref) {
             response.on_hover_text(error)
-        } else { response };
+        } else {
+            response
+        };
         #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect));
-        response.widget_info(|| egui::WidgetInfo::labeled(
-            egui::WidgetType::Button, ui.is_enabled(),
-            crate::tr!("Bild {name} vergrößern", name = image.name),
-        ));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect)
+        });
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                crate::tr!("Bild {name} vergrößern", name = image.name),
+            )
+        });
         response
     }
 
@@ -264,9 +332,16 @@ impl App {
     }
 
     pub(crate) fn publication_notification_status(&self, n: &Notification) -> Option<&'static str> {
-        if n.kind != "command.updated" { return None; }
-        let command = self.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| Some(c.id) == n.command_id));
-        if command.is_some_and(command_publication_blocked) || n.title == "Intent: Übernahme blockiert" {
+        if n.kind != "command.updated" {
+            return None;
+        }
+        let command = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.commands.iter().find(|c| Some(c.id) == n.command_id));
+        if command.is_some_and(command_publication_blocked)
+            || n.title == "Intent: Übernahme blockiert"
+        {
             Some(crate::tr!("Übernahme blockiert"))
         } else if n.title == "Intent: Übernahme noch nicht bestätigt" {
             Some(crate::tr!("Agentenlauf abgeschlossen"))
@@ -277,11 +352,18 @@ impl App {
 
     pub(crate) fn notification_label(&self, n: &Notification) -> String {
         let snapshot = self.snapshot.as_deref();
-        let project = n.project_id.and_then(|id| snapshot?.projects.iter().find(|p| p.id == id));
+        let project = n
+            .project_id
+            .and_then(|id| snapshot?.projects.iter().find(|p| p.id == id));
         let project_name = project.map_or("Factory", |p| p.name.as_str());
         let ticket = snapshot.and_then(|s| {
-            let mut matches = s.tickets.iter().filter(|t| Some(t.project_id) == n.project_id
-                && n.ticket_id.map_or_else(|| n.command_id.is_some() && t.execution_command == n.command_id, |id| t.id == id));
+            let mut matches = s.tickets.iter().filter(|t| {
+                Some(t.project_id) == n.project_id
+                    && n.ticket_id.map_or_else(
+                        || n.command_id.is_some() && t.execution_command == n.command_id,
+                        |id| t.id == id,
+                    )
+            });
             let ticket = matches.next()?;
             matches.next().is_none().then_some(ticket)
         });
@@ -291,29 +373,54 @@ impl App {
         }
         if n.kind == "command.updated" {
             if n.title == "Aufgabe abgeschlossen" {
-                return key.map_or_else(|| format!("{project_name}: {}", crate::tr!("Intent abgeschlossen")),
-                    |key| crate::tr!("{key} abgeschlossen", key = key));
+                return key.map_or_else(
+                    || format!("{project_name}: {}", crate::tr!("Intent abgeschlossen")),
+                    |key| crate::tr!("{key} abgeschlossen", key = key),
+                );
             }
         }
         if n.kind == INTENT_ATTENTION_EVENT {
-            return format!("{}: {}", key.unwrap_or(project_name), crate::tr!("Intent braucht Aufmerksamkeit"));
+            return format!(
+                "{}: {}",
+                key.unwrap_or(project_name),
+                crate::tr!("Intent braucht Aufmerksamkeit")
+            );
         }
         format!("{project_name}: {}", n.title)
     }
 
     pub(super) fn notification_needs_attention(&self, n: &Notification) -> bool {
-        if n.read { return false; }
+        if n.read {
+            return false;
+        }
         match n.kind.as_str() {
-            INTENT_ATTENTION_EVENT => n.ticket_id.is_some_and(|id|
-                self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id))
-                    .is_none_or(|t| t.status.requires_attention() && t.execution_command == n.command_id
-                        && matches!(t.status.lifecycle(), TicketState::RecoveryQueued | TicketState::InProgress)
-                        || t.status.requires_attention() && t.execution_command.is_none() && t.requested_session == n.command_id
-                            && matches!(t.status.lifecycle(), TicketState::Backlog | TicketState::Ready))),
+            INTENT_ATTENTION_EVENT => n.ticket_id.is_some_and(|id| {
+                self.snapshot
+                    .as_ref()
+                    .and_then(|s| s.tickets.iter().find(|t| t.id == id))
+                    .is_none_or(|t| {
+                        t.status.requires_attention()
+                            && t.execution_command == n.command_id
+                            && matches!(
+                                t.status.lifecycle(),
+                                TicketState::RecoveryQueued | TicketState::InProgress
+                            )
+                            || t.status.requires_attention()
+                                && t.execution_command.is_none()
+                                && t.requested_session == n.command_id
+                                && matches!(
+                                    t.status.lifecycle(),
+                                    TicketState::Backlog | TicketState::Ready
+                                )
+                    })
+            }),
             "scheduler.blocked" => true,
-            "question.created" | "question.updated" => n.question_id.is_some_and(|id|
-                self.snapshot.as_ref().and_then(|s| s.questions.iter().find(|q| q.id == id))
-                    .is_none_or(|q| needs_answer(q) && visible_question(q))),
+            "question.created" | "question.updated" => n.question_id.is_some_and(|id| {
+                self.snapshot
+                    .as_ref()
+                    .and_then(|s| s.questions.iter().find(|q| q.id == id))
+                    .is_none_or(|q| needs_answer(q) && visible_question(q))
+            }),
             _ => false,
         }
     }

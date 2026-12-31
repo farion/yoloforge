@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'YoloForge'
-include ':app'
+include ':app', ':shared'

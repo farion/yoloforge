@@ -79,20 +79,34 @@ pub(crate) fn verify(workspace: &Workspace, ids: &[String]) -> Result<()> {
 /// only the granted files and directory boundaries; there is no pinned Git base.
 fn verify_checkout(root: &Path, ids: &[String]) -> Result<()> {
     ensure!(ids.len() <= 32, "Zu viele Repo-Skills");
-    if ids.is_empty() { return Ok(()); }
+    if ids.is_empty() {
+        return Ok(());
+    }
     for relative in [".opencode", ".opencode/skills"] {
-        ensure!(fs::symlink_metadata(root.join(relative))?.is_dir(), "Repo-Skill-Quelle ist kein regulärer Ordner");
+        ensure!(
+            fs::symlink_metadata(root.join(relative))?.is_dir(),
+            "Repo-Skill-Quelle ist kein regulärer Ordner"
+        );
     }
     let mut total = 0;
     for id in ids {
         ensure!(valid_repo_skill_id(id), "Ungültige Skill-ID");
         let directory = root.join(".opencode/skills").join(id);
-        ensure!(fs::symlink_metadata(&directory)?.is_dir(), "Repo-Skill-Verzeichnis ist kein regulärer Ordner");
-        ensure!(fs::symlink_metadata(directory.join("SKILL.md"))?.is_file(), "Repo-Skill enthält keine reguläre SKILL.md");
+        ensure!(
+            fs::symlink_metadata(&directory)?.is_dir(),
+            "Repo-Skill-Verzeichnis ist kein regulärer Ordner"
+        );
+        ensure!(
+            fs::symlink_metadata(directory.join("SKILL.md"))?.is_file(),
+            "Repo-Skill enthält keine reguläre SKILL.md"
+        );
         let mut count = 0;
         inspect_checkout(&directory, 0, &mut count)?;
         total += count;
-        ensure!(total <= 256, "Zu viele Dateien in freigegebenen Repo-Skills");
+        ensure!(
+            total <= 256,
+            "Zu viele Dateien in freigegebenen Repo-Skills"
+        );
     }
     Ok(())
 }
@@ -105,8 +119,10 @@ fn inspect_checkout(directory: &Path, depth: u8, count: &mut usize) -> Result<()
         if metadata.is_dir() {
             inspect_checkout(&entry.path(), depth + 1, count)?;
         } else {
-            ensure!(metadata.is_file() && metadata.len() <= 1024 * 1024,
-                "Repo-Skill enthält keine reguläre Datei oder überschreitet das Dateilimit");
+            ensure!(
+                metadata.is_file() && metadata.len() <= 1024 * 1024,
+                "Repo-Skill enthält keine reguläre Datei oder überschreitet das Dateilimit"
+            );
             *count += 1;
             ensure!(*count <= 128, "Repo-Skill hat zu viele Dateien");
         }

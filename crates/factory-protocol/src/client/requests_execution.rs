@@ -169,42 +169,94 @@ impl FactoryClient {
         command: CommandId,
         epoch: u64,
     ) -> Result<bool, ClientError> {
-        Self::decode(self.http
-            .get(format!("{}/v1/runners/{runner}/commands/{command}/input-cleanup", self.base))
-            .header(RUNNER_HEADER, registration.to_string())
-            .query(&[("epoch", epoch)])
-            .send().await).await
+        Self::decode(
+            self.http
+                .get(format!(
+                    "{}/v1/runners/{runner}/commands/{command}/input-cleanup",
+                    self.base
+                ))
+                .header(RUNNER_HEADER, registration.to_string())
+                .query(&[("epoch", epoch)])
+                .send()
+                .await,
+        )
+        .await
     }
 
     pub async fn pending_input_purges(
-        &self, runner: RunnerId, registration: RegistrationId,
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
     ) -> Result<Vec<input_purges::InputPurgeJob>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/input-purges"),registration).await
+        self.queue(format!("/v1/runners/{runner}/input-purges"), registration)
+            .await
     }
 
-    pub async fn agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId)
-        -> Result<Option<project_agents::SessionDeletion>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/agent-session-deletions"),registration).await
+    pub async fn agent_session_deletion(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+    ) -> Result<Option<project_agents::SessionDeletion>, ClientError> {
+        self.queue(
+            format!("/v1/runners/{runner}/agent-session-deletions"),
+            registration,
+        )
+        .await
     }
 
-    pub async fn report_agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId,
-        root: CommandId, report: &project_agents::DeletionReport) -> Result<(), ClientError> {
-        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/agent-session-deletions/{root}", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(report).send().await).await
+    pub async fn report_agent_session_deletion(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        root: CommandId,
+        report: &project_agents::DeletionReport,
+    ) -> Result<(), ClientError> {
+        Self::decode(
+            self.http
+                .put(format!(
+                    "{}/v1/runners/{runner}/agent-session-deletions/{root}",
+                    self.base
+                ))
+                .header(RUNNER_HEADER, registration.to_string())
+                .json(report)
+                .send()
+                .await,
+        )
+        .await
     }
 
     pub async fn input_purge_status(
-        &self, ticket: TicketId,
+        &self,
+        ticket: TicketId,
     ) -> Result<input_purges::InputPurgeStatus, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/tasks/{ticket}/input-purge", self.base)).send().await).await
+        Self::decode(
+            self.http
+                .get(format!("{}/v1/tasks/{ticket}/input-purge", self.base))
+                .send()
+                .await,
+        )
+        .await
     }
 
     pub async fn report_input_purge(
-        &self, runner: RunnerId, registration: RegistrationId, request: RequestId,
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        request: RequestId,
         body: &input_purges::InputPurgeReport,
     ) -> Result<input_purges::InputPurgeStatus, ClientError> {
-        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/input-purges/{request}", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+        Self::decode(
+            self.http
+                .put(format!(
+                    "{}/v1/runners/{runner}/input-purges/{request}",
+                    self.base
+                ))
+                .header(RUNNER_HEADER, registration.to_string())
+                .json(body)
+                .send()
+                .await,
+        )
+        .await
     }
 
     pub async fn terminal_cleanup_commands(
@@ -212,20 +264,52 @@ impl FactoryClient {
         runner: RunnerId,
         registration: RegistrationId,
     ) -> Result<Vec<RunnerCommand>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/runtime-cleanups"),registration).await
+        self.queue(
+            format!("/v1/runners/{runner}/runtime-cleanups"),
+            registration,
+        )
+        .await
     }
 
-    pub async fn worktree_cleanup_allowed(&self, runner: RunnerId, registration: RegistrationId,
-        candidate: &crate::worktree_cleanup::Candidate) -> Result<bool, ClientError> {
-        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/worktree-cleanups/check", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(candidate).send().await).await
+    pub async fn worktree_cleanup_allowed(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        candidate: &crate::worktree_cleanup::Candidate,
+    ) -> Result<bool, ClientError> {
+        Self::decode(
+            self.http
+                .post(format!(
+                    "{}/v1/runners/{runner}/worktree-cleanups/check",
+                    self.base
+                ))
+                .header(RUNNER_HEADER, registration.to_string())
+                .json(candidate)
+                .send()
+                .await,
+        )
+        .await
     }
 
-    pub async fn worktree_cleanups_allowed(&self,runner:RunnerId,registration:RegistrationId,
-        candidates:&[crate::worktree_cleanup::Candidate])->Result<Vec<bool>,ClientError> {
-        if candidates.is_empty() {return Ok(Vec::new());}
-        let response=self.http.post(format!("{}/v1/runners/{runner}/worktree-cleanups/check",self.base))
-            .header(RUNNER_HEADER,registration.to_string()).json(candidates).send().await;
+    pub async fn worktree_cleanups_allowed(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        candidates: &[crate::worktree_cleanup::Candidate],
+    ) -> Result<Vec<bool>, ClientError> {
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let response = self
+            .http
+            .post(format!(
+                "{}/v1/runners/{runner}/worktree-cleanups/check",
+                self.base
+            ))
+            .header(RUNNER_HEADER, registration.to_string())
+            .json(candidates)
+            .send()
+            .await;
         Self::decode(response).await
     }
 
@@ -252,14 +336,21 @@ impl FactoryClient {
         epoch: u64,
         bytes: Vec<u8>,
     ) -> anyhow::Result<BundleReceipt> {
-        self.upload_snapshot_bundle(runner, registration, id, epoch, None, bytes).await
+        self.upload_snapshot_bundle(runner, registration, id, epoch, None, bytes)
+            .await
     }
 
     pub async fn upload_snapshot_bundle(
-        &self, runner: RunnerId, registration: RegistrationId, id: CommandId, epoch: u64,
-        snapshot: Option<&str>, bytes: Vec<u8>,
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        id: CommandId,
+        epoch: u64,
+        snapshot: Option<&str>,
+        bytes: Vec<u8>,
     ) -> anyhow::Result<BundleReceipt> {
-        self.deliver_snapshot(runner, registration, id, epoch, snapshot, bytes).await
+        self.deliver_snapshot(runner, registration, id, epoch, snapshot, bytes)
+            .await
     }
 
     pub async fn download_checkpoint_bundle(
@@ -381,7 +472,18 @@ impl FactoryClient {
         id: CommandId,
         epoch: u64,
     ) -> Result<Option<RuntimeTermination>, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Termination,&serde_json::json!({"epoch":epoch})).await {
+        if let Some(result) = self
+            .reports
+            .report(
+                &self.base,
+                runner,
+                registration,
+                id,
+                ReportKind::Termination,
+                &serde_json::json!({"epoch":epoch}),
+            )
+            .await
+        {
             return result;
         }
         Self::decode(

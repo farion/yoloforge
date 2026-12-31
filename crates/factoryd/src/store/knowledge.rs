@@ -1,9 +1,15 @@
 use super::*;
 
 pub(super) fn render_note(note: &KnowledgeNote) -> String {
-    format!("\n[Knowledge {} revision {} | branch: {}]\n{}\nSource: {}\n{}\n",
-        note.id, note.revision.0, note.branch.as_deref().unwrap_or("project-wide"),
-        note.title, note.source, note.content)
+    format!(
+        "\n[Knowledge {} revision {} | branch: {}]\n{}\nSource: {}\n{}\n",
+        note.id,
+        note.revision.0,
+        note.branch.as_deref().unwrap_or("project-wide"),
+        note.title,
+        note.source,
+        note.content
+    )
 }
 
 pub(super) fn validate_plan(profile: &ExecutionProfile) -> Result<()> {
@@ -64,7 +70,9 @@ fn scope(tx: &Transaction<'_>, project: ProjectId, ticket: Option<TicketId>) -> 
 impl Store {
     pub fn knowledge_note(&self, id: KnowledgeId) -> Result<KnowledgeNote> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         super::catalog_storage::load_knowledge(&db, id)?.ok_or(StoreError::NotFound)
     }
     pub fn create_knowledge(&self, body: CreateKnowledge) -> Result<KnowledgeNote> {
@@ -109,7 +117,8 @@ impl Store {
             }
         }
         let mut previous = if let Some(replacement) = &body.supersedes {
-            let old = super::catalog_storage::load_knowledge(tx, replacement.id)?.ok_or(StoreError::NotFound)?;
+            let old = super::catalog_storage::load_knowledge(tx, replacement.id)?
+                .ok_or(StoreError::NotFound)?;
             if old.project_id != body.project_id
                 || old.ticket_id != body.ticket_id
                 || old.branch != body.branch
@@ -165,7 +174,8 @@ impl Store {
             &format!("knowledge.retire/{id}"),
             &body,
             |tx| {
-                let mut note = super::catalog_storage::load_knowledge(tx, id)?.ok_or(StoreError::NotFound)?;
+                let mut note =
+                    super::catalog_storage::load_knowledge(tx, id)?.ok_or(StoreError::NotFound)?;
                 if note.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(note.revision));
                 }
@@ -229,7 +239,7 @@ impl Store {
         if let Some(value) = selected_branch {
             branch(value)?;
         }
-        let project_value=super::relational::load_project(tx,project)?;
+        let project_value = super::relational::load_project(tx, project)?;
         let plan = project_value.profile.context_planning;
         let tokenizer = plan.as_ref().map(|p| tokenizer(p.tokenizer)).transpose()?;
         // Filter scope in SQL before limiting; unrelated ticket notes cannot crowd out project notes.

@@ -9,7 +9,7 @@ use tokio::{
 };
 
 pub struct Control {
-    pub startup:tokio::sync::watch::Sender<Option<Result<(),String>>>,
+    pub startup: tokio::sync::watch::Sender<Option<Result<(), String>>>,
     listener: TcpListener,
     endpoint: Endpoint,
     _lock: std::fs::File,
@@ -45,7 +45,7 @@ pub async fn listen(args: &Args) -> Result<Option<Control>> {
         std::env::current_dir()?.join(journal)
     };
     let endpoint = Endpoint {
-        startup_notification:true,
+        startup_notification: true,
         port: listener.local_addr()?.port(),
         secret: format!(
             "{}{}",
@@ -56,14 +56,14 @@ pub async fn listen(args: &Args) -> Result<Option<Control>> {
         runner: args.id.to_string(),
         server: args.server.clone(),
         journal,
-        instance_id: args.instance_id.map(|id|id.to_string()),
+        instance_id: args.instance_id.map(|id| id.to_string()),
     };
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(&serde_json::to_vec(&endpoint)?)?;
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(Some(Control {
-        startup:tokio::sync::watch::channel(None).0,
+        startup: tokio::sync::watch::channel(None).0,
         listener,
         endpoint,
         _lock: lock,
@@ -89,20 +89,31 @@ pub async fn serve(control: &Option<Control>) -> Result<()> {
         ) {
             continue;
         }
-        if request == format!("{} startup\n",control.endpoint.secret) {
-            let mut startup=control.startup.subscribe();
-            let pid=control.endpoint.pid;
+        if request == format!("{} startup\n", control.endpoint.secret) {
+            let mut startup = control.startup.subscribe();
+            let pid = control.endpoint.pid;
             // A pending registration must not block ping or shutdown.
             tokio::spawn(async move {
-                let result=tokio::time::timeout(factory_core::UNREACHABLE_AFTER,async {
-                    startup.wait_for(Option::is_some).await.ok().and_then(|state|state.clone())
-                }).await;
-                let response=match result {
-                    Ok(Some(Ok(())))=>format!("OK {pid}\n"),
-                    Ok(Some(Err(reason)))=>format!("ERROR {pid} {}\n",reason.replace(['\r','\n']," ")),
-                    _=>format!("ERROR {pid} Factory-Anmeldung nicht rechtzeitig bestätigt\n"),
+                let result = tokio::time::timeout(factory_core::UNREACHABLE_AFTER, async {
+                    startup
+                        .wait_for(Option::is_some)
+                        .await
+                        .ok()
+                        .and_then(|state| state.clone())
+                })
+                .await;
+                let response = match result {
+                    Ok(Some(Ok(()))) => format!("OK {pid}\n"),
+                    Ok(Some(Err(reason))) => {
+                        format!("ERROR {pid} {}\n", reason.replace(['\r', '\n'], " "))
+                    }
+                    _ => format!("ERROR {pid} Factory-Anmeldung nicht rechtzeitig bestätigt\n"),
                 };
-                let _=tokio::time::timeout(Duration::from_secs(1),stream.get_mut().write_all(response.as_bytes())).await;
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    stream.get_mut().write_all(response.as_bytes()),
+                )
+                .await;
             });
             continue;
         }

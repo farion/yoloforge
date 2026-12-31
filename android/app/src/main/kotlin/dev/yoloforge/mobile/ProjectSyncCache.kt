@@ -4,21 +4,22 @@ import org.json.JSONObject
 
 /** UI-thread state scoped to a project and a running Factory, not to a screen. */
 internal class ProjectSyncCache {
-    data class Scope(private val project: String, private val bootId: String) {
-        fun project(): String = project
-        fun bootId(): String = bootId
-    }
+    data class Scope(val project: String, val bootId: String)
 
-    data class Read(private val scope: Scope, val eventCursor: Long = 0,
-                    val compare: Boolean = false, val allCopies: Boolean = false) {
-        fun scope(): Scope = scope
-    }
+    data class Read(
+        val scope: Scope,
+        val eventCursor: Long = 0,
+        val compare: Boolean = false,
+        val allCopies: Boolean = false,
+    )
 
     private var scope: Scope? = null
     private var pending: Read? = null
     private var status: JSONObject? = null
     private var failed = false
-    private var targetCursor = ""
+    var targetCursor = ""
+        private set
+
     private var observed: Read? = null
 
     fun select(project: String?, bootId: String) {
@@ -32,8 +33,10 @@ internal class ProjectSyncCache {
         observed = null
     }
 
-    fun status(project: String?): JSONObject? = if (scope != null && scope?.project() == project) status else null
-    fun failed(project: String?): Boolean = scope != null && scope?.project() == project && failed
+    fun status(project: String?): JSONObject? =
+        if (scope != null && scope?.project == project) status else null
+
+    fun failed(project: String?): Boolean = scope != null && scope?.project == project && failed
 
     fun begin(eventCursor: Long = 0, compare: Boolean = false, allCopies: Boolean = false): Read? {
         val selected = scope ?: return null
@@ -42,8 +45,6 @@ internal class ProjectSyncCache {
         if (!failed && observed == next) return null
         return next.also { pending = it }
     }
-
-    fun targetCursor(): String = targetCursor
 
     fun showTargetsAfter(cursor: String) {
         targetCursor = cursor
@@ -56,7 +57,7 @@ internal class ProjectSyncCache {
     fun complete(read: Read?, response: JSONObject?): Boolean {
         if (read == null || read !== pending) return false
         pending = null
-        if (response == null || scope?.bootId() != IntentFlow.field(response, "boot_id")) {
+        if (response == null || scope?.bootId != IntentFlow.field(response, "boot_id")) {
             val changed = !failed && status == null
             failed = true
             return changed

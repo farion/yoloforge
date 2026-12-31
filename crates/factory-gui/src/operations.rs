@@ -18,7 +18,10 @@ pub async fn reconcile(method: &str, path: &str, body: &Value) -> Result<Value, 
     }
     // These commands do not have a Factory receipt. A timed-out SSH helper
     // may still be running on its host; never execute it a second time here.
-    Err(Failure { uncertain: false, message: helper_next_step(body).into() })
+    Err(Failure {
+        uncertain: false,
+        message: helper_next_step(body).into(),
+    })
 }
 
 pub(crate) fn helper_next_step(body: &Value) -> &'static str {
@@ -62,7 +65,10 @@ pub async fn execute(method: &str, path: &str, body: &Value) -> Result<Value, Fa
             .and_then(|v| v)
         }
         "RUNNER_HELPER" => runner_helper(body).await,
-        _ => Err(anyhow::anyhow!("{}", crate::tr!("Unbekannte lokale Operation", ))),
+        _ => Err(anyhow::anyhow!(
+            "{}",
+            crate::tr!("Unbekannte lokale Operation",)
+        )),
     };
     result.map_err(|e| Failure {
         uncertain: method == "RUNNER_HELPER"
@@ -75,7 +81,9 @@ pub async fn execute(method: &str, path: &str, body: &Value) -> Result<Value, Fa
 async fn runner_helper(body: &Value) -> Result<Value> {
     let runner: RunnerId = serde_json::from_value(body["runner_id"].clone())?;
     let id: CommandId = serde_json::from_value(body["command_id"].clone())?;
-    let operation = body["operation"].as_str().context(crate::tr!("Operation fehlt"))?;
+    let operation = body["operation"]
+        .as_str()
+        .context(crate::tr!("Operation fehlt"))?;
     let get = |key: &str| body[key].as_str().unwrap_or("");
     let remote = get("transport") == "ssh";
     let command = if remote {
@@ -124,7 +132,7 @@ async fn runner_helper(body: &Value) -> Result<Value> {
                     get("hosting_config"),
                 ]);
             }
-            _ => anyhow::bail!("{}", crate::tr!("Nicht unterstützte Runner-Operation", )),
+            _ => anyhow::bail!("{}", crate::tr!("Nicht unterstützte Runner-Operation",)),
         }
         if !get("opencode_registration").is_empty() {
             command.args(["--opencode-registration", get("opencode_registration")]);
@@ -144,7 +152,9 @@ async fn runner_helper(body: &Value) -> Result<Value> {
         .kill_on_drop(true);
     let output = tokio::time::timeout(std::time::Duration::from_secs(180), command.output())
         .await
-        .context(crate::tr!("Runner-Helfer ohne Bestätigung abgebrochen; Ausgang vor Wiederholung prüfen"))??;
+        .context(crate::tr!(
+            "Runner-Helfer ohne Bestätigung abgebrochen; Ausgang vor Wiederholung prüfen"
+        ))??;
     // Never hide unsuccessful status; preserve complete helper output in the private result.
     let result = json!({"success": output.status.success(), "exit_code": output.status.code(), "stdout": String::from_utf8_lossy(&output.stdout), "stderr": String::from_utf8_lossy(&output.stderr)});
     Ok(result)

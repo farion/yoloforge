@@ -17,10 +17,14 @@ async fn restart_after_interrupted_handoff_selects_automatic_session_recovery() 
         "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
         "ownership_epoch":1, "kind":"run_agent", "state":"failed", "created_unix_ms":1,
         "agent_spec":{"prompt":"Original request", "profile":ExecutionProfile::default()}
-    })).unwrap();
+    }))
+    .unwrap();
     let session = command.session_id();
     let app = Router::new().fallback(move |request: Request| {
-        assert_eq!(request.uri().path(), format!("/api/session/{session}/message"));
+        assert_eq!(
+            request.uri().path(),
+            format!("/api/session/{session}/message")
+        );
         assert_eq!(request.uri().query(), Some("order=desc&limit=8"));
         async { Json(json!({"data":interrupted_handoff()})) }
     });
@@ -29,9 +33,13 @@ async fn restart_after_interrupted_handoff_selects_automatic_session_recovery() 
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = OpenCodeClient::from_credentials(endpoint, "test".into()).unwrap();
     let tail = interrupted_handoff();
-    let summary = failure_summary(&client, &command, Some(&tail[3]), Some(10.0)).await.unwrap();
+    let summary = failure_summary(&client, &command, Some(&tail[3]), Some(10.0))
+        .await
+        .unwrap();
     server.abort();
-    command.result = Some(CommandOutput::Agent { agent: progress(&command, AgentPhase::Failed, summary) });
+    command.result = Some(CommandOutput::Agent {
+        agent: progress(&command, AgentPhase::Failed, summary),
+    });
     assert!(resumable_interrupted_implementation(&command));
     assert!(!review_handoff_ready(&command));
 }

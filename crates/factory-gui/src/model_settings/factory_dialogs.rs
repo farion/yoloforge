@@ -2,16 +2,25 @@ use super::*;
 
 pub(crate) fn claude_runner_result(app: &mut App, outcome: &crate::local_runners::Outcome) {
     let pane = &mut app.models.pane;
-    let Some(saving) = pane.claude_save.as_mut().filter(|saving| saving.awaiting_runner) else { return };
+    let Some(saving) = pane
+        .claude_save
+        .as_mut()
+        .filter(|saving| saving.awaiting_runner)
+    else {
+        return;
+    };
     match outcome {
-        crate::local_runners::Outcome::Finished(_) | crate::local_runners::Outcome::ClaudeConsentSaved(_) => {
+        crate::local_runners::Outcome::Finished(_)
+        | crate::local_runners::Outcome::ClaudeConsentSaved(_) => {
             saving.runners.pop_front();
             saving.awaiting_runner = false;
             pane.claude_refresh = None;
         }
         // The normal report handler displays the precise process/server error.
         // Keep already applied permissions; another Save retries only missing ones.
-        _ => { pane.claude_save = None; }
+        _ => {
+            pane.claude_save = None;
+        }
     }
 }
 
@@ -38,17 +47,32 @@ pub fn show_factory(ui: &mut egui::Ui, app: &mut App, defaults_bottom: Option<f3
 }
 
 pub(crate) fn factory_defaults_can_save(app: &App) -> bool {
-    app.online && app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin)
+    app.online
+        && app
+            .access
+            .as_ref()
+            .is_some_and(|a| a.role == DeviceRole::Admin)
         && app.models.pane.defaults_reload.is_none()
         && match app.models.pane.save {
             None => app.models.pane.draft.is_some(),
-            Some(id) => !app.in_flight.contains(&id) && app.settings.pending.iter()
-                .any(|request| request.server == app.server && request.id == id),
+            Some(id) => {
+                !app.in_flight.contains(&id)
+                    && app
+                        .settings
+                        .pending
+                        .iter()
+                        .any(|request| request.server == app.server && request.id == id)
+            }
         }
 }
 
 pub(crate) fn factory_defaults_saving(app: &App) -> bool {
-    app.models.pane.defaults_reload.is_some() || app.models.pane.save.is_some_and(|id| app.in_flight.contains(&id))
+    app.models.pane.defaults_reload.is_some()
+        || app
+            .models
+            .pane
+            .save
+            .is_some_and(|id| app.in_flight.contains(&id))
 }
 
 pub(crate) fn save_factory_defaults(app: &mut App) {
@@ -66,7 +90,9 @@ pub(crate) fn save_factory_defaults(app: &mut App) {
 
 pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
     let mut pane = std::mem::take(&mut app.models.pane);
-    if let Some(dialog)=&mut pane.cloud_usage {dialog.show(ctx,app);}
+    if let Some(dialog) = &mut pane.cloud_usage {
+        dialog.show(ctx, app);
+    }
     if let Some(result) = pane.key_request.and_then(|id| app.responses.remove(&id)) {
         pane.key_request = None;
         match result {
@@ -81,7 +107,9 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                 let mut factory = std::mem::take(&mut app.models.factory);
                 factory.fetch(app, "/v1/model-settings");
                 app.models.factory = factory;
-                let automatic = serde_json::from_value::<ModelSelection>(value["automatic_default"].clone()).ok();
+                let automatic =
+                    serde_json::from_value::<ModelSelection>(value["automatic_default"].clone())
+                        .ok();
                 if setup_access_connected(app, automatic.clone()) {
                     // The onboarding continues directly to project creation.
                 } else if let Some(model) = automatic {
@@ -91,8 +119,11 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                 } else {
                     app.notice_success(if pane.provider == Provider::ClaudeAgent {
                         crate::tr!("Claude-Agent-Zugang gespeichert.")
-                    } else if edited { crate::tr!("Modellzugang gespeichert.") }
-                    else { crate::tr!("Modellzugang verbunden.") });
+                    } else if edited {
+                        crate::tr!("Modellzugang gespeichert.")
+                    } else {
+                        crate::tr!("Modellzugang verbunden.")
+                    });
                 }
             }
             Ok(_) => app.notice_error(crate::tr!("Der Modellzugang wurde nicht bestätigt.")),
@@ -103,7 +134,13 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
         pane.show_remove_dialog(ctx, app);
     } else if pane.login.is_some() {
         pane.show_login(ctx, app);
-    } else if pane.naming && (pane.editing_access.is_some() || matches!(pane.provider, Provider::Key(_) | Provider::OpenCodeFree | Provider::ClaudeAgent)) {
+    } else if pane.naming
+        && (pane.editing_access.is_some()
+            || matches!(
+                pane.provider,
+                Provider::Key(_) | Provider::OpenCodeFree | Provider::ClaudeAgent
+            ))
+    {
         pane.show_key_dialog(ctx, app);
     } else if pane.naming {
         let mut close = false;
@@ -115,8 +152,11 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                         .x
                         .min(380.0),
                 );
-                let title = if pane.provider == Provider::Copilot { crate::tr!("GitHub-Copilot-Zugang benennen") }
-                    else { crate::tr!("OpenAI-Zugang benennen") };
+                let title = if pane.provider == Provider::Copilot {
+                    crate::tr!("GitHub-Copilot-Zugang benennen")
+                } else {
+                    crate::tr!("OpenAI-Zugang benennen")
+                };
                 close = design::dialog_header(ui, title).clicked();
                 ui.separator();
                 ui.label("Name");
@@ -124,7 +164,9 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                     design::singleline(&mut pane.name)
                         .hint_text(design::input_hint(if pane.provider == Provider::Copilot {
                             crate::tr!("z. B. Arbeit")
-                        } else { crate::tr!("z. B. OpenAI Arbeit") }))
+                        } else {
+                            crate::tr!("z. B. OpenAI Arbeit")
+                        }))
                         .desired_width(f32::INFINITY),
                 );
                 if std::mem::take(&mut pane.focus_name) {
@@ -140,19 +182,25 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                 if duplicate {
                     ui.colored_label(RED, crate::tr!("Dieser Name ist bereits vergeben."));
                 }
-                let blocked = design::offline(app.online).or(oauth_pending(app, None)).or(name_blocked(name, duplicate));
+                let blocked = design::offline(app.online)
+                    .or(oauth_pending(app, None))
+                    .or(name_blocked(name, duplicate));
                 ui.separator();
                 let bottom = ui.cursor().top();
                 let (submit, cancel) = design::settings_footer(ui, bottom, |ui| {
                     let submit = design::accent_button(
-                        ui, egui::Button::new(crate::tr!("Weiter zur Anmeldung")), blocked,
+                        ui,
+                        egui::Button::new(crate::tr!("Weiter zur Anmeldung")),
+                        blocked,
                         crate::app::BLUE.gamma_multiply(0.7),
-                    ).clicked();
+                    )
+                    .clicked();
                     let cancel = ui.button(crate::tr!("Abbrechen")).clicked();
                     (submit, cancel)
                 });
                 close |= cancel;
-                if !close && blocked.is_none()
+                if !close
+                    && blocked.is_none()
                     && (submit
                         || (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
                 {

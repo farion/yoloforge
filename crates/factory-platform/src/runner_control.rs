@@ -16,7 +16,7 @@ pub struct Endpoint {
     pub runner: String,
     pub server: String,
     pub journal: PathBuf,
-    #[serde(default, skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_id: Option<String>,
     #[serde(default)]
     pub startup_notification: bool,
@@ -42,24 +42,38 @@ impl Endpoint {
     }
 
     /// One notification from the authenticated local process, not a Factory poll.
-    pub async fn await_startup(&self, timeout:Duration)->Result<()> {
-        use tokio::io::{AsyncBufReadExt,AsyncReadExt,AsyncWriteExt};
+    pub async fn await_startup(&self, timeout: Duration) -> Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
         self.validate()?;
-        ensure!(self.startup_notification,"Runner unterstützt keine Startmeldung");
-        tokio::time::timeout(timeout,async {
-            let mut stream=tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST,self.port)).await?;
-            stream.write_all(format!("{} startup\n",self.secret).as_bytes()).await?;
-            let mut response=String::new();
-            tokio::io::BufReader::new(stream).take(4096).read_line(&mut response).await?;
-            if let Some(reason)=response.strip_prefix(&format!("ERROR {} ",self.pid)) {
-                anyhow::bail!("{}",reason.trim_end());
+        ensure!(
+            self.startup_notification,
+            "Runner unterstützt keine Startmeldung"
+        );
+        tokio::time::timeout(timeout, async {
+            let mut stream =
+                tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).await?;
+            stream
+                .write_all(format!("{} startup\n", self.secret).as_bytes())
+                .await?;
+            let mut response = String::new();
+            tokio::io::BufReader::new(stream)
+                .take(4096)
+                .read_line(&mut response)
+                .await?;
+            if let Some(reason) = response.strip_prefix(&format!("ERROR {} ", self.pid)) {
+                anyhow::bail!("{}", reason.trim_end());
             }
-            ensure!(!response.is_empty(),"Lokaler Runner hat die Verbindung vor der Factory-Anmeldung beendet");
+            ensure!(
+                !response.is_empty(),
+                "Lokaler Runner hat die Verbindung vor der Factory-Anmeldung beendet"
+            );
             self.confirm(&response)
-        }).await.map_err(|_|anyhow::anyhow!("Zeitüberschreitung bei der Factory-Anmeldung"))?
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("Zeitüberschreitung bei der Factory-Anmeldung"))?
     }
 
-    fn validate(&self)->Result<()> {
+    fn validate(&self) -> Result<()> {
         ensure!(
             self.secret.len() == 72
                 && self
@@ -71,7 +85,7 @@ impl Endpoint {
         Ok(())
     }
 
-    fn confirm(&self,response:&str)->Result<()> {
+    fn confirm(&self, response: &str) -> Result<()> {
         ensure!(
             response == format!("OK {}\n", self.pid),
             "Runner control identity not confirmed"

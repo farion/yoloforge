@@ -9,26 +9,33 @@ class KotlinSizeTests(unittest.TestCase):
     def test_windows_runner_paths_keep_verbatim_prefixes(self):
         long_path = "C:\\runner\\" + "nested\\" * 60 + "android"
         self.assertEqual("\\\\?\\" + long_path, io_path(long_path, windows=True))
-        self.assertEqual("\\\\?\\UNC\\host\\share\\android",
-                         io_path("\\\\host\\share\\android", windows=True))
+        self.assertEqual(
+            "\\\\?\\UNC\\host\\share\\android", io_path("\\\\host\\share\\android", windows=True)
+        )
         self.assertEqual("\\\\?\\C:\\runner", io_path("\\\\?\\C:\\runner", windows=True))
         self.assertEqual("/runner/android", io_path("/runner/android", windows=False))
 
     def test_blank_lines_and_nested_comments_are_not_code(self):
-        self.assertEqual(2, code_lines(
-            "// comment\n\nclass Example {\n/* outer\n/* inner */\n*/\n}\n"))
+        self.assertEqual(
+            2, code_lines("// comment\n\nclass Example {\n/* outer\n/* inner */\n*/\n}\n")
+        )
 
     def test_strings_characters_and_backtick_names_are_not_comments(self):
-        self.assertEqual(5, code_lines(
-            'val url = "https://factory.example"\n'
-            'val escaped = "\\"/* still a string"\n'
-            'val quote = \'\\\'\'\n'
-            'val `/* not a comment */` = 1\n'
-            'val end = "end" // trailing comment\n'))
+        self.assertEqual(
+            5,
+            code_lines(
+                'val url = "https://factory.example"\n'
+                'val escaped = "\\"/* still a string"\n'
+                "val quote = '\\''\n"
+                "val `/* not a comment */` = 1\n"
+                'val end = "end" // trailing comment\n'
+            ),
+        )
 
     def test_raw_strings_count_content_and_do_not_hide_code(self):
-        self.assertEqual(5, code_lines(
-            'val content = """\n// content\n/* content */\n"""\nval end = 1\n'))
+        self.assertEqual(
+            5, code_lines('val content = """\n// content\n/* content */\n"""\nval end = 1\n')
+        )
 
     def test_exact_limit_is_allowed_and_nested_and_top_level_code_are_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -42,7 +49,9 @@ class KotlinSizeTests(unittest.TestCase):
 
     def test_windows_paths_preserve_drive_unc_and_existing_verbatim_prefixes(self):
         self.assertEqual(r"\\?\C:\checkout\android", io_path(r"C:\checkout\android", windows=True))
-        self.assertEqual(r"\\?\UNC\server\share\android", io_path(r"\\server\share\android", windows=True))
+        self.assertEqual(
+            r"\\?\UNC\server\share\android", io_path(r"\\server\share\android", windows=True)
+        )
         self.assertEqual(r"\\?\C:\checkout", io_path(r"\\?\C:\checkout", windows=True))
         self.assertEqual("/checkout/android", io_path("/checkout/android", windows=False))
 
@@ -61,14 +70,31 @@ class KotlinSizeTests(unittest.TestCase):
     def test_every_source_set_including_kotlin_tests_is_checked(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for source in ("main", "test", "androidTest", "release"):
-                path = root / f"app/src/{source}/kotlin/Large.kt"
-                path.parent.mkdir(parents=True)
-                path.write_text("fun action() = Unit\n" * 801)
-            generated = root / "app/build/generated/Large.kt"
-            generated.parent.mkdir(parents=True)
-            generated.write_text("generated\n" * 801)
-            self.assertEqual(4, len(list(violations(root))))
+            expected = []
+            modules = {
+                "app": ("main", "test", "androidTest", "release"),
+                "shared": (
+                    "commonMain",
+                    "commonTest",
+                    "androidMain",
+                    "androidUnitTest",
+                    "androidInstrumentedTest",
+                    "iosMain",
+                    "iosTest",
+                    "iosArm64Main",
+                    "iosSimulatorArm64Test",
+                ),
+            }
+            for module, sets in modules.items():
+                for source in sets:
+                    path = root / module / "src" / source / "kotlin/dev/yoloforge/mobile/Large.kt"
+                    path.parent.mkdir(parents=True)
+                    path.write_text("fun action() = Unit\n" * 801, encoding="utf-8")
+                    expected.append((Path(io_path(path)), 801))
+                generated = root / module / "build/generated/Large.kt"
+                generated.parent.mkdir(parents=True)
+                generated.write_text("generated\n" * 801, encoding="utf-8")
+            self.assertCountEqual(expected, violations(root))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,13 @@ use std::{fmt, time::Duration};
 use uuid::Uuid;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum CheckoutPhase { Waiting, Syncing, Current, LocalChanges, Unavailable }
+pub enum CheckoutPhase {
+    Waiting,
+    Syncing,
+    Current,
+    LocalChanges,
+    Unavailable,
+}
 pub fn default_session_limit() -> u8 {
     2
 }
@@ -16,18 +22,18 @@ pub use runner_paths::absolute_runner_path;
 mod harness;
 pub use harness::*;
 mod native_questions;
-pub use native_questions::*;
 pub use images::*;
+pub use native_questions::*;
 mod project_logo;
 pub use project_logo::*;
-pub mod prompts;
-pub mod direct_recovery;
 mod archive_files;
+pub mod direct_recovery;
+pub mod prompts;
 pub use archive_files::*;
-pub mod statistics;
-pub mod statistics_native;
-pub mod statistics_measurements;
 mod input_purge;
+pub mod statistics;
+pub mod statistics_measurements;
+pub mod statistics_native;
 pub use input_purge::*;
 pub const TASK_IMAGES_CAPABILITY: &str = "task-images-v1";
 pub const CONTEXT_PLANNING_CAPABILITY: &str = "context-planning-v1";
@@ -375,6 +381,8 @@ impl Question {
     }
 }
 
+mod command_publication;
+pub use command_publication::*;
 include!("command_domain.rs");
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -437,16 +445,22 @@ pub struct ProjectSetup {
 }
 impl ProjectSetup {
     pub fn has_local_target(&self) -> bool {
-        std::path::Path::new(&self.repository_source).is_absolute() && self.repository_path.is_empty()
+        std::path::Path::new(&self.repository_source).is_absolute()
+            && self.repository_path.is_empty()
     }
 }
 pub const PROJECT_SETUP_CAPABILITY: &str = "project-setup-v2";
 pub const SYNC_REPOSITORY_PREFIX: &str = "factory:sync:";
 pub fn sync_commit(source: &str) -> Option<&str> {
-    source.strip_prefix(SYNC_REPOSITORY_PREFIX).filter(|oid| valid_git_oid(oid))
+    source
+        .strip_prefix(SYNC_REPOSITORY_PREFIX)
+        .filter(|oid| valid_git_oid(oid))
 }
 pub fn valid_git_oid(oid: &str) -> bool {
-    matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    matches!(oid.len(), 40 | 64)
+        && oid
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 pub fn managed_repository(source: &str) -> bool {
     source == "factory:managed" || sync_commit(source).is_some()
@@ -536,7 +550,7 @@ pub enum ConnectionState {
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 pub const UNREACHABLE_AFTER: Duration = Duration::from_secs(180);
 /// One liveness boundary for persisted Runner, instance and Sync projections.
-pub const RUNNER_LEASE_MS:u64=UNREACHABLE_AFTER.as_millis() as u64;
+pub const RUNNER_LEASE_MS: u64 = UNREACHABLE_AFTER.as_millis() as u64;
 
 impl ConnectionState {
     pub fn from_age(age: Duration) -> Self {
@@ -564,8 +578,10 @@ pub enum StreamState {
 }
 
 mod intent_state;
-pub use intent_state::{TicketState,IntentOverviewColumn,INTENT_STATE_CAPABILITY,
-    PREVIOUS_INTENT_STATE_CAPABILITY,supports_intent_state_capability};
+pub use intent_state::{
+    supports_intent_state_capability, ComposerMode, IntentOverviewColumn, TicketState,
+    INTENT_STATE_CAPABILITY, PREVIOUS_INTENT_STATE_CAPABILITY,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -577,5 +593,5 @@ pub enum OpenCodeStatus {
 }
 mod usage;
 pub use usage::*;
-pub mod resources;
 pub mod native_archive;
+pub mod resources;

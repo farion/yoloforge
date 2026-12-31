@@ -9,8 +9,9 @@ static IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn read(path: &Path) -> Result<Option<Value>> {
     match fs::read(path) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)
-            .map_err(|error| anyhow::anyhow!("{}: {error}; file unchanged", path.display()))?)),
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).map_err(|error| {
+            anyhow::anyhow!("{}: {error}; file unchanged", path.display())
+        })?)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| path.display().to_string()),
     }
@@ -21,13 +22,23 @@ fn envelope(kind: &str, data: Value) -> Value {
 }
 
 fn payload<'a>(value: &'a Value, kind: &str) -> Result<&'a Value> {
-    let object = value.as_object().context("local document must be an object; file unchanged")?;
-    ensure!(object.get("format").and_then(Value::as_str) == Some(kind),
-        "unsupported local format: {}; file unchanged", value["format"]);
-    ensure!(object.get("version").and_then(Value::as_u64) == Some(VERSION),
-        "unsupported {kind} version: {}; supported: {VERSION}; file unchanged", value["version"]);
-    ensure!(object.len() == 3 && object.contains_key("data"),
-        "unsupported {kind} envelope fields; file unchanged");
+    let object = value
+        .as_object()
+        .context("local document must be an object; file unchanged")?;
+    ensure!(
+        object.get("format").and_then(Value::as_str) == Some(kind),
+        "unsupported local format: {}; file unchanged",
+        value["format"]
+    );
+    ensure!(
+        object.get("version").and_then(Value::as_u64) == Some(VERSION),
+        "unsupported {kind} version: {}; supported: {VERSION}; file unchanged",
+        value["version"]
+    );
+    ensure!(
+        object.len() == 3 && object.contains_key("data"),
+        "unsupported {kind} envelope fields; file unchanged"
+    );
     Ok(&object["data"])
 }
 
@@ -51,21 +62,34 @@ fn upgrade_v1_drafts(data: &mut Value) -> Result<()> {
     let inherited = serde_json::to_value(Reasoning::default())?;
     let upgrade = |draft: &mut Value| {
         if let Some(fields) = draft.as_object_mut() {
-            fields.entry("reasoning").or_insert_with(|| inherited.clone());
+            fields
+                .entry("reasoning")
+                .or_insert_with(|| inherited.clone());
             if let Some(base) = fields.get_mut("base").and_then(Value::as_object_mut) {
                 base.entry("reasoning").or_insert_with(|| inherited.clone());
             }
         }
     };
-    for key in ["task_drafts", "session_prompts", "direct_intent_drafts", "offline_tasks"] {
-        let Some(items) = data.get_mut(key).and_then(Value::as_array_mut) else { continue };
+    for key in [
+        "task_drafts",
+        "session_prompts",
+        "direct_intent_drafts",
+        "offline_tasks",
+    ] {
+        let Some(items) = data.get_mut(key).and_then(Value::as_array_mut) else {
+            continue;
+        };
         for item in items {
             if key == "task_drafts" {
                 upgrade(item);
             } else {
-                if let Some(draft) = item.get_mut("draft") { upgrade(draft); }
+                if let Some(draft) = item.get_mut("draft") {
+                    upgrade(draft);
+                }
                 if key == "offline_tasks" {
-                    if let Some(edit) = item.get_mut("edit") { upgrade(edit); }
+                    if let Some(edit) = item.get_mut("edit") {
+                        upgrade(edit);
+                    }
                 }
             }
         }
@@ -77,20 +101,43 @@ fn upgrade_v1_drafts(data: &mut Value) -> Result<()> {
 // Later additive preferences (e.g. workspaces and dismissed archive questions)
 // inherit their serde defaults. Making a new key mandatory needs a migration.
 const V1_REQUIRED: &[&str] = &[
-    "archived_orchestrator_failures", "bridge_retired_delivery", "cached_projects",
-    "desktop_notifications", "direct_intent_drafts", "executed_direct_actions",
-    "form_drafts", "hide_overview_session_activity", "language", "local_copies",
-    "local_copy_migrations", "local_factory_claude_login", "merger_drafts",
-    "merger_submissions", "offline_tasks", "page", "pending", "pending_chat_prompts",
-    "pending_direct_actions", "project", "project_saves", "question_drafts",
-    "session_prompts", "sidebar_collapsed", "task_as_draft", "task_drafts", "task_keep_open",
+    "archived_orchestrator_failures",
+    "bridge_retired_delivery",
+    "cached_projects",
+    "desktop_notifications",
+    "direct_intent_drafts",
+    "executed_direct_actions",
+    "form_drafts",
+    "hide_overview_session_activity",
+    "language",
+    "local_copies",
+    "local_copy_migrations",
+    "local_factory_claude_login",
+    "merger_drafts",
+    "merger_submissions",
+    "offline_tasks",
+    "page",
+    "pending",
+    "pending_chat_prompts",
+    "pending_direct_actions",
+    "project",
+    "project_saves",
+    "question_drafts",
+    "session_prompts",
+    "sidebar_collapsed",
+    "task_as_draft",
+    "task_drafts",
+    "task_keep_open",
 ];
 
 fn decode_settings(value: &Value) -> Result<Settings> {
     let mut data = payload(value, DESKTOP)?.clone();
     upgrade_v1_drafts(&mut data)?;
     for key in V1_REQUIRED {
-        ensure!(data.get(*key).is_some(), "desktop.data.{key}: missing field; file unchanged");
+        ensure!(
+            data.get(*key).is_some(),
+            "desktop.data.{key}: missing field; file unchanged"
+        );
     }
     let settings = Settings::deserialize(&data)
         .map_err(|error| anyhow::anyhow!("desktop.data: {error}; file unchanged"))?;
@@ -100,7 +147,9 @@ fn decode_settings(value: &Value) -> Result<Settings> {
     // that schema evolves. Keep the desktop document itself strictly versioned.
     check_preserved(&data, &normalized, "desktop.data")?;
     for (key, value) in normalized.as_object().expect("settings object") {
-        let Some(stored) = data.get(key) else { continue; };
+        let Some(stored) = data.get(key) else {
+            continue;
+        };
         if key != "cached_projects" {
             check_preserved(value, stored, &format!("desktop.data.{key}"))?;
         }
@@ -113,11 +162,16 @@ fn decode_connection(value: &Value) -> Result<RememberedConnection> {
     let connection = if data.is_null() {
         RememberedConnection::Disconnected(())
     } else {
-        RememberedConnection::Connected(serde_json::from_value(data.clone())
-            .map_err(|error| anyhow::anyhow!("connection.data: {error}; file unchanged"))?)
+        RememberedConnection::Connected(
+            serde_json::from_value(data.clone())
+                .map_err(|error| anyhow::anyhow!("connection.data: {error}; file unchanged"))?,
+        )
     };
     if let RememberedConnection::Connected(profile) = &connection {
-        ensure!(profile.local.is_some(), "connection.data.local: explicit boolean required; file unchanged");
+        ensure!(
+            profile.local.is_some(),
+            "connection.data.local: explicit boolean required; file unchanged"
+        );
     }
     check_preserved(data, &serde_json::to_value(&connection)?, "connection.data")?;
     Ok(connection)
@@ -137,12 +191,18 @@ pub(super) fn check_preserved(source: &Value, target: &Value, path: &str) -> Res
             }
         }
         (Value::Array(source), Value::Array(target)) => {
-            ensure!(source.len() == target.len(), "{path}: unsupported array; file unchanged");
+            ensure!(
+                source.len() == target.len(),
+                "{path}: unsupported array; file unchanged"
+            );
             for (index, (source, target)) in source.iter().zip(target).enumerate() {
                 check_preserved(source, target, &format!("{path}[{index}]"))?;
             }
         }
-        _ => ensure!(source == target, "{path}: unsupported value; file unchanged"),
+        _ => ensure!(
+            source == target,
+            "{path}: unsupported value; file unchanged"
+        ),
     }
     Ok(())
 }
@@ -157,7 +217,9 @@ fn atomic_write(path: &Path, value: &Value) -> Result<()> {
     buffer.flush()?;
     drop(buffer);
     temporary.as_file().sync_all()?;
-    temporary.persist(path).with_context(|| path.display().to_string())?;
+    temporary
+        .persist(path)
+        .with_context(|| path.display().to_string())?;
     factory_platform::sync_dir(directory)
 }
 
@@ -183,8 +245,13 @@ pub(super) fn load_settings_in(directory: &Path) -> Result<Settings> {
         None => (None, false),
     };
     if write_connection {
-        atomic_write(&connection_path, &envelope(CONNECTION,
-            serde_json::to_value(connection.as_ref().expect("imported connection"))?))?;
+        atomic_write(
+            &connection_path,
+            &envelope(
+                CONNECTION,
+                serde_json::to_value(connection.as_ref().expect("imported connection"))?,
+            ),
+        )?;
     }
     settings.server.clear();
     settings.credential_file = None;
@@ -199,7 +266,13 @@ pub(super) fn load_settings_in(directory: &Path) -> Result<Settings> {
 
 pub(super) fn save_settings_in(directory: &Path, settings: &Settings) -> Result<()> {
     if let Some(reason) = &settings.load_error {
-        anyhow::bail!("{}", crate::tr!("Einstellungen konnten nicht geladen werden: {e}", e = reason));
+        anyhow::bail!(
+            "{}",
+            crate::tr!(
+                "Einstellungen konnten nicht geladen werden: {e}",
+                e = reason
+            )
+        );
     }
     let _guard = IO.lock().unwrap_or_else(|p| p.into_inner());
     let path = directory.join("desktop.json");
@@ -224,13 +297,19 @@ pub(super) fn load_connection_in(directory: &Path) -> Result<Option<RememberedCo
         Some(value) => {
             let connection = super::bridge::connection(value)?;
             validate_desktop_before_connection_write(directory)?;
-            atomic_write(&path, &envelope(CONNECTION, serde_json::to_value(&connection)?))?;
+            atomic_write(
+                &path,
+                &envelope(CONNECTION, serde_json::to_value(&connection)?),
+            )?;
             Ok(Some(connection))
         }
     }
 }
 
-pub(super) fn save_connection_in(directory: &Path, connection: &RememberedConnection) -> Result<()> {
+pub(super) fn save_connection_in(
+    directory: &Path,
+    connection: &RememberedConnection,
+) -> Result<()> {
     let _guard = IO.lock().unwrap_or_else(|p| p.into_inner());
     let path = directory.join("last-factory.json");
     if let Some(existing) = read(&path)? {

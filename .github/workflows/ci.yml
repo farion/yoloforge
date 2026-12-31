@@ -21,6 +21,8 @@ concurrency:
 jobs:
   api-docs:
     runs-on: ubuntu-24.04
+    env:
+      RUSTUP_TOOLCHAIN: 1.98.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,13 +31,36 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install source size checker
-        run: sudo apt-get update && sudo apt-get install -y cloc
+      - name: Install source checks and formatters
+        run: |
+          sudo apt-get update && sudo apt-get install -y cloc
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+          python3 -m pip install 'ruff==0.14.10'
       - name: Shared source preflight
         run: python3 scripts/preflight.py --scope source
+      - name: Check Rust, Python and Kotlin formatting
+        run: bash scripts/format.sh --check
   build:
     if: ${{ inputs.android_only != true }}
     uses: ./.github/workflows/build.yml
+  shared-ios:
+    if: ${{ inputs.android_only != true }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Compile shared mobile code for iOS devices and test on the simulator
+        working-directory: android
+        run: ./gradlew --no-daemon :shared:compileKotlinIosArm64 :shared:iosSimulatorArm64Test
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -1,6 +1,10 @@
 use super::*;
 
-pub(super) fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>) -> Result<SessionPage> {
+pub(super) fn session_page(
+    tx: &Transaction<'_>,
+    query: &ViewQuery,
+    project: Option<ProjectId>,
+) -> Result<SessionPage> {
     let mut scope=String::from("FROM (
         SELECT 'run' AS kind,c.id,c.created_ms AS created,
             (EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=
@@ -25,13 +29,13 @@ pub(super) fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Optio
         FROM directs d WHERE NOT d.deleted AND d.project_id=$1 AND $2 IN ('all','directs')
             AND NOT d.release_agent
         ) page WHERE true");
-    let mut values=params![project.map(|id|id.to_string()),query.role];
+    let mut values = params![project.map(|id| id.to_string()), query.role];
     // Session titles are list metadata in excerpts, not prompt bodies. Search
     // is applied in SQL before limiting the page.
     if !query.q.is_empty() {
         values.push(crate::database::ToValue::to_value(&query.q));
         let q = values.len();
-        let title_join=super::super::directs::TITLE_JOIN;
+        let title_join = super::super::directs::TITLE_JOIN;
         scope.push_str(&format!(" AND (EXISTS(SELECT 1 FROM directs d {title_join} WHERE page.kind='direct' AND d.id=page.id
             AND (strpos(factory_archive_lower(d.reference),factory_archive_lower(${q}))>0
                 OR strpos(factory_archive_lower(direct_title.title),factory_archive_lower(${q}))>0))
@@ -42,45 +46,124 @@ pub(super) fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Optio
     }
     // Both tabs use the same project/role/search predicate as the rows, before
     // adding the selected bucket and cursor. The transaction shares one snapshot.
-    let counts=if matches!(query.role.as_str(),"directs"|"activity"|"supervisor"|"memorizer"|"orchestrator") {
-        Some(tx.query_row(&format!("SELECT count(*) FILTER (WHERE NOT archived),
-            count(*) FILTER (WHERE archived) {scope}"),values.clone(),|row|Ok(ActivityCounts {
-                active:row.get(0)?,archive:row.get(1)?,
-            }))?)
-    } else {None};
+    let counts = if matches!(
+        query.role.as_str(),
+        "directs" | "activity" | "supervisor" | "memorizer" | "orchestrator"
+    ) {
+        Some(tx.query_row(
+            &format!(
+                "SELECT count(*) FILTER (WHERE NOT archived),
+            count(*) FILTER (WHERE archived) {scope}"
+            ),
+            values.clone(),
+            |row| {
+                Ok(ActivityCounts {
+                    active: row.get(0)?,
+                    archive: row.get(1)?,
+                })
+            },
+        )?)
+    } else {
+        None
+    };
     values.push(crate::database::ToValue::to_value(&query.closed));
-    let mut sql=format!("SELECT kind,id,created::text AS created_value {scope} AND archived=${}::boolean",values.len());
-    if let (Some(time),Some(id))=(query.before_key,query.before_id.as_ref()) {
-        let operator=if query.reverse {">"} else {"<"};
-        sql.push_str(&format!(" AND (created,id){operator}(${}::bigint,${})",values.len()+1,values.len()+2));
+    let mut sql = format!(
+        "SELECT kind,id,created::text AS created_value {scope} AND archived=${}::boolean",
+        values.len()
+    );
+    if let (Some(time), Some(id)) = (query.before_key, query.before_id.as_ref()) {
+        let operator = if query.reverse { ">" } else { "<" };
+        sql.push_str(&format!(
+            " AND (created,id){operator}(${}::bigint,${})",
+            values.len() + 1,
+            values.len() + 2
+        ));
         values.push(crate::database::ToValue::to_value(&time));
         values.push(crate::database::ToValue::to_value(id));
     }
-    let limit=query.page_size.unwrap_or(PAGE_SIZE);
-    let order=if query.reverse {"ASC"} else {"DESC"};
-    sql.push_str(&format!(" ORDER BY created {order},id {order} LIMIT {}",limit+1));
-    let mut statement=tx.prepare(&sql)?;
-    let mut rows=statement.query_map(values,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
-        row.get::<_,String>(2)?.parse::<u64>().map_err(|_|pg::Error::Conversion)?)))?
-        .collect::<std::result::Result<Vec<_>,_>>()?;
-    let more=rows.len()>limit;
-    if more {rows.pop();}
-    if query.reverse {rows.reverse();}
-    let first=rows.first().map(|(_,id,time)|PageCursor {id:id.clone(),sort_key:*time});
-    let last=rows.last().map(|(_,id,time)|PageCursor {id:id.clone(),sort_key:*time});
-    let previous=first.filter(|_|if query.reverse {more} else {query.before_id.is_some()});
-    let next=last.filter(|_|if query.reverse {query.before_id.is_some()} else {more});
-    let direct_ids=rows.iter().filter(|(kind,_,_)|kind=="direct").map(|(_,id,_)|id.clone()).collect::<Vec<_>>();
-    let directs=super::super::workflow_storage::directs_for_ids(tx,direct_ids)?;
-    let ids=rows.iter().filter(|(kind,_,_)|kind=="run").map(|(_,id,_)|id.clone())
-        .chain(directs.iter().filter_map(|d|d.current_command_id).map(|id|id.to_string())).collect::<Vec<_>>();
-    let commands=super::super::command_storage::list_select(tx,"SELECT c.id FROM commands c
-        WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
-    Ok(SessionPage {commands,directs,next,previous,counts})
+    let limit = query.page_size.unwrap_or(PAGE_SIZE);
+    let order = if query.reverse { "ASC" } else { "DESC" };
+    sql.push_str(&format!(
+        " ORDER BY created {order},id {order} LIMIT {}",
+        limit + 1
+    ));
+    let mut statement = tx.prepare(&sql)?;
+    let mut rows = statement
+        .query_map(values, |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?
+                    .parse::<u64>()
+                    .map_err(|_| pg::Error::Conversion)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let more = rows.len() > limit;
+    if more {
+        rows.pop();
+    }
+    if query.reverse {
+        rows.reverse();
+    }
+    let first = rows.first().map(|(_, id, time)| PageCursor {
+        id: id.clone(),
+        sort_key: *time,
+    });
+    let last = rows.last().map(|(_, id, time)| PageCursor {
+        id: id.clone(),
+        sort_key: *time,
+    });
+    let previous = first.filter(|_| {
+        if query.reverse {
+            more
+        } else {
+            query.before_id.is_some()
+        }
+    });
+    let next = last.filter(|_| {
+        if query.reverse {
+            query.before_id.is_some()
+        } else {
+            more
+        }
+    });
+    let direct_ids = rows
+        .iter()
+        .filter(|(kind, _, _)| kind == "direct")
+        .map(|(_, id, _)| id.clone())
+        .collect::<Vec<_>>();
+    let directs = super::super::workflow_storage::directs_for_ids(tx, direct_ids)?;
+    let ids = rows
+        .iter()
+        .filter(|(kind, _, _)| kind == "run")
+        .map(|(_, id, _)| id.clone())
+        .chain(
+            directs
+                .iter()
+                .filter_map(|d| d.current_command_id)
+                .map(|id| id.to_string()),
+        )
+        .collect::<Vec<_>>();
+    let commands = super::super::command_storage::list_select(
+        tx,
+        "SELECT c.id FROM commands c
+        WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",
+        [ids],
+    )?;
+    Ok(SessionPage {
+        commands,
+        directs,
+        next,
+        previous,
+        counts,
+    })
 }
 
-pub(super) fn overview_integration_activity(db: &Connection, tickets: &[String])
-    -> Result<std::collections::BTreeMap<TicketId,IntegrationPreview>> {
+pub(super) fn overview_integration_activity(
+    db: &Connection,
+    tickets: &[String],
+) -> Result<std::collections::BTreeMap<TicketId, IntegrationPreview>> {
     // Same source identity as integration_transition; never borrow the project's
     // head-of-queue or another intent's Integrator. All data is already stored.
     let rows=db.prepare("SELECT t.id,
@@ -101,21 +184,38 @@ pub(super) fn overview_integration_activity(db: &Connection, tickets: &[String])
         .query_map([tickets.to_vec()],|row|Ok((row.get::<_,String>(0)?,
             row.get::<_,Option<String>>(1)?,row.get::<_,Option<String>>(3)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
-    let mut result=std::collections::BTreeMap::<TicketId,IntegrationPreview>::new();
-    for (ticket,command,line) in rows {
-        let activity=result.entry(ticket.parse().map_err(|_|StoreError::Internal)?).or_default();
-        activity.command=command.map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()?;
-        if let Some(line)=line.filter(|line|!line.is_empty()) {
-            activity.git_commands.push(format!("$ git {}",if line.chars().count()>320 {
-                line.chars().take(320).chain(std::iter::once('…')).collect::<String>()
-            } else {line}));
+    let mut result = std::collections::BTreeMap::<TicketId, IntegrationPreview>::new();
+    for (ticket, command, line) in rows {
+        let activity = result
+            .entry(ticket.parse().map_err(|_| StoreError::Internal)?)
+            .or_default();
+        activity.command = command
+            .map(|id| id.parse().map_err(|_| StoreError::Internal))
+            .transpose()?;
+        if let Some(line) = line.filter(|line| !line.is_empty()) {
+            activity.git_commands.push(format!(
+                "$ git {}",
+                if line.chars().count() > 320 {
+                    line.chars()
+                        .take(320)
+                        .chain(std::iter::once('…'))
+                        .collect::<String>()
+                } else {
+                    line
+                }
+            ));
         }
     }
     Ok(result)
 }
 
-pub(super) fn intent_integration_source(db: &crate::database::Transaction<'_>, ticket: &IntentRow) -> Result<Option<(u64,bool,u64)>> {
-    let Some(execution) = ticket.execution_command else { return Ok(None); };
+pub(super) fn intent_integration_source(
+    db: &crate::database::Transaction<'_>,
+    ticket: &IntentRow,
+) -> Result<Option<(u64, bool, u64)>> {
+    let Some(execution) = ticket.execution_command else {
+        return Ok(None);
+    };
     // Same reviewed-source relation used by integration_transition. Never
     // select the head of the project's queue for an individual Intent.
     let selected = db.query_row("SELECT i.sequence,p.paused,r.revision
@@ -129,8 +229,12 @@ pub(super) fn intent_integration_source(db: &crate::database::Transaction<'_>, t
     Ok(selected)
 }
 
-pub(in crate::store) fn integration_detail(db:&crate::database::Transaction<'_>,project:ProjectId,ids:&[String],paused:bool)
-    ->Result<std::collections::BTreeMap<u64,IntentIntegration>> {
+pub(in crate::store) fn integration_detail(
+    db: &crate::database::Transaction<'_>,
+    project: ProjectId,
+    ids: &[String],
+    paused: bool,
+) -> Result<std::collections::BTreeMap<u64, IntentIntegration>> {
     // Keep logical merge steps, not repository setup or ancestry probes that
     // returned false. A successful ancestry check also covers fast-forwards.
     // commands.created_ms is NUMERIC(20,0), so UNION promotes every timestamp
@@ -195,33 +299,54 @@ pub(in crate::store) fn integration_detail(db:&crate::database::Transaction<'_>,
              };
              Ok((r.get::<_,u64>(13)?,IntentIntegrationStep {at_ms,event,log,validation_log_run,git_log_sequence:r.get(7)?}))
         })?.collect::<pg::Result<Vec<_>>>()?;
-    let mut steps=std::collections::BTreeMap::<_,Vec<_>>::new();
-    for (id,step) in rows {steps.entry(id).or_default().push(step);}
-    let mut runs=std::collections::BTreeMap::<_,Vec<_>>::new();
-    for run in super::super::project_checks::integration_runs_metadata(db,project,ids)? {
+    let mut steps = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (id, step) in rows {
+        steps.entry(id).or_default().push(step);
+    }
+    let mut runs = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for run in super::super::project_checks::integration_runs_metadata(db, project, ids)? {
         runs.entry(run.integration).or_default().push(run);
     }
-    let mut handoffs=std::collections::BTreeMap::<_,Vec<_>>::new();
-    for handoff in super::super::project_checks::integration_handoffs(db,project,ids)? {
-        handoffs.entry(handoff.integration.ok_or(StoreError::Internal)?).or_default().push(handoff);
+    let mut handoffs = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for handoff in super::super::project_checks::integration_handoffs(db, project, ids)? {
+        handoffs
+            .entry(handoff.integration.ok_or(StoreError::Internal)?)
+            .or_default()
+            .push(handoff);
     }
-    let mut timelines=super::super::project_merger::integration_views(db,project,ids,paused)?;
-    ids.iter().map(|id| {
-        let sequence=id.parse().map_err(|_|StoreError::Internal)?;
-        let mut timeline=timelines.remove(&sequence).ok_or(StoreError::Internal)?;
-        timeline.validations=runs.remove(&sequence).unwrap_or_default();
-        timeline.handoffs=handoffs.remove(&sequence).unwrap_or_default();
-        let progress=timeline.tasks.iter().find(|task|task.integration==sequence)
-            .ok_or(StoreError::Internal)?.progress.clone();
-        Ok((sequence,IntentIntegration {progress,steps:steps.remove(&sequence).unwrap_or_default(),timeline:Some(timeline)}))
-    }).collect()
+    let mut timelines = super::super::project_merger::integration_views(db, project, ids, paused)?;
+    ids.iter()
+        .map(|id| {
+            let sequence = id.parse().map_err(|_| StoreError::Internal)?;
+            let mut timeline = timelines.remove(&sequence).ok_or(StoreError::Internal)?;
+            timeline.validations = runs.remove(&sequence).unwrap_or_default();
+            timeline.handoffs = handoffs.remove(&sequence).unwrap_or_default();
+            let progress = timeline
+                .tasks
+                .iter()
+                .find(|task| task.integration == sequence)
+                .ok_or(StoreError::Internal)?
+                .progress
+                .clone();
+            Ok((
+                sequence,
+                IntentIntegration {
+                    progress,
+                    steps: steps.remove(&sequence).unwrap_or_default(),
+                    timeline: Some(timeline),
+                },
+            ))
+        })
+        .collect()
 }
 
 pub(super) fn integration_log_preview(bytes: &[u8]) -> String {
     // The byte budget can end in the middle of a UTF-8 character.
     match std::str::from_utf8(bytes) {
-        Ok(text)=>text.to_owned(),
-        Err(error) if error.error_len().is_none()=>String::from_utf8_lossy(&bytes[..error.valid_up_to()]).into_owned(),
-        Err(_)=>String::from_utf8_lossy(bytes).into_owned(),
+        Ok(text) => text.to_owned(),
+        Err(error) if error.error_len().is_none() => {
+            String::from_utf8_lossy(&bytes[..error.valid_up_to()]).into_owned()
+        }
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
     }
 }

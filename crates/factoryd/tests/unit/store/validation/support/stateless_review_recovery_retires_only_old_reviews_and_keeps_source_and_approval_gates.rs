@@ -1,43 +1,39 @@
-#[test]
-fn stateless_queued_rework_survives_review_policy_changes_until_dispatch() {
-    let source = include_str!("../../../../../src/store/validation.rs");
-    let resolve = source.split_once("pub(super) fn resolve(").unwrap().1
-        .split_once("pub(super) fn start(").unwrap().0;
-    assert!(resolve.split_once("if !current_review(&reviewer)").unwrap().1
-        .contains("TicketState::ReworkQueued"));
-    let dispatch = source.split_once("pub(super) fn dispatch(").unwrap().1;
-    assert!(dispatch.contains("t.execution_command=v.source_id"));
-    assert!(dispatch.contains("v.followup IS NOT NULL AND t.status='rework_queued'"));
-    assert!(dispatch.contains("followup = followup"));
-    assert!(dispatch.contains("Some(previous.id)"));
-    assert!(!dispatch.contains("current_review("));
-    assert!(!dispatch.contains("retry_review("));
+fn historical_reviewer() -> RunnerCommand {
+    serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1,
+        "agent_spec":{"role":"reviewer","prompt":DEFECT_POLICY,"profile":ExecutionProfile::default()}
+    })).unwrap()
 }
 
 #[test]
-fn stateless_review_recovery_retires_only_old_reviews_and_keeps_source_and_approval_gates() {
-    let source = include_str!("../../../../../src/store/validation.rs");
-    let recovery = source.split("fn recover_exhausted(").nth(1).unwrap().split("#[cfg(test)]").next().unwrap();
-    assert!(recovery.contains("v.source_id=t.execution_command"));
-    assert!(recovery.contains("v.rework_id IS NULL"));
-    assert!(recovery.contains("m.held=1"));
-    assert!(recovery.contains("retry_review(tx"));
-    let retry = source.rsplit("fn retry_review(").next().unwrap()
-        .split("pub(super) fn resume_after_clarification").next().unwrap();
-    assert!(retry.contains("delivery::defer"));
-    assert!(retry.contains("SET retired=1"));
-    assert!(retry.contains("TicketState::ValidationReviewFailed"));
-    assert_eq!(TicketState::ValidationReviewFailed.lifecycle(), TicketState::Validating);
-    for text in [recovery, retry] {
-        assert!(!text.contains("ValidationExhausted"));
-        assert!(!text.contains("require_intent_attention"));
-        assert!(!text.contains("enqueue_with"));
-        assert!(!text.contains("validation.approved"));
-        assert!(!text.contains("execution_command ="));
-    }
-    let start = source.rsplit("pub(super) fn start(").next().unwrap()
-        .split("fn configure_review").next().unwrap();
-    assert!(start.contains("m.stream_id=c.stream_id AND m.held=1"));
-    assert!(start.contains("q.state IN ('pending','answer_queued','rejected')"));
-    assert!(start.contains("v.source_id=c.id AND v.retired=0"));
+fn stateless_queued_rework_survives_review_policy_changes_until_dispatch() {
+    let reviewer = historical_reviewer();
+    assert!(!current_review(&reviewer));
+    let followup = "Nur die fehlende Berechtigungsprüfung ergänzen.";
+    let request = rework_request(Revision(71), "Nutzerziel", followup);
+    assert_eq!(request.expected_revision, Revision(71));
+    assert_eq!(request.kind, CommandKind::RunAgent);
+    let prompt = request.prompt.unwrap();
+    assert!(prompt.contains("Nutzerziel"));
+    assert_eq!(prompt.matches(followup).count(), 1);
+}
+
+#[test]
+fn stateless_review_recovery_keeps_source_identity_and_reports_the_error() {
+    let source = CommandId::new();
+    let mut reviewer = historical_reviewer();
+    let (_, fallback, _) = review_retry(Some(source), &reviewer, "Old policy");
+    assert!(fallback.starts_with("Old policy"));
+    reviewer.result = Some(CommandOutput::ReviewError {
+        review_error: "Agent offline".into(),
+    });
+    let (state, note, event) = review_retry(Some(source), &reviewer, "Old policy");
+    assert_eq!(state, TicketState::ValidationReviewFailed);
+    assert_eq!(state.lifecycle(), TicketState::Validating);
+    assert!(note.starts_with("Agent offline"));
+    assert_eq!(
+        event,
+        serde_json::json!({"source_command_id":source,"command_id":reviewer.id})
+    );
 }

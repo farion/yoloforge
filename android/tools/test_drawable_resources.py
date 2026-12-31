@@ -1,25 +1,21 @@
 """Catch orphaned drawable icons before the Android lint build."""
+
 from pathlib import Path
 import re
 import unittest
 import xml.etree.ElementTree as ET
+from mobile_sources import android_references, android_resources
 
 
 MAIN = Path(__file__).resolve().parents[1] / "app/src/main"
 
 
 class DrawableResourcesTest(unittest.TestCase):
-    def test_acceptance_actions_use_plain_check(self):
-        source = MAIN / "kotlin/dev/yoloforge/mobile"
-        card = (source / "WorkCardView.kt").read_text(encoding="utf-8")
-        details = (source / "ActivityIntentDetails.kt").read_text(encoding="utf-8")
-        self.assertIn(
-            "Icon(painterResource(R.drawable.ic_check), IntentAction.Accept.label,", card)
-        self.assertNotIn("intentAcceptButton", details)
-        self.assertRegex(
-            details,
-            r'if \(includeAccept && IntentFlow\.permits\(ticket, "accept"\)\) menu\.action\('
-            r'\s*action\.label,\s*R\.drawable\.ic_check,')
+    def test_user_action_icon_and_accessibility_strings_exist_in_both_locales(self):
+        for folder in ("values", "values-en"):
+            resources = ET.parse(MAIN / "res" / folder / "strings.xml").getroot()
+            self.assertTrue(resources.find("string[@name='user_action_required']").text)
+        self.assertTrue(ET.parse(MAIN / "res/drawable/ic_user.xml").getroot().findall("path"))
 
     def test_plain_check_has_no_circle(self):
         vector = ET.parse(MAIN / "res/drawable/ic_check.xml").getroot()
@@ -32,17 +28,19 @@ class DrawableResourcesTest(unittest.TestCase):
 
     def test_drawable_icons_have_production_references(self):
         references = set()
-        for path in MAIN.rglob("*"):
-            if path.suffix not in {".kt", ".java", ".xml"}:
-                continue
-            references.update(re.findall(
-                r"(?:\bR\.drawable\.|@drawable/)(ic_\w+)\b",
-                path.read_text(encoding="utf-8")))
-        icons = {path.stem for path in (MAIN / "res").glob("drawable*/ic_*.xml")}
+        for source in android_references():
+            references.update(re.findall(r"(?:\bR\.drawable\.|@drawable/)(ic_\w+)\b", source))
+        icons = {
+            path.stem
+            for folder in android_resources()
+            for path in folder.glob("res/drawable*/ic_*.xml")
+        }
         self.assertTrue(icons, "Expected production drawable icons")
         self.assertEqual(
-            [], sorted(icons - references),
-            "Remove unused icons rather than suppressing UnusedResources lint")
+            [],
+            sorted(icons - references),
+            "Remove unused icons rather than suppressing UnusedResources lint",
+        )
 
 
 if __name__ == "__main__":

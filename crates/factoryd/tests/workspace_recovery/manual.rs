@@ -79,27 +79,66 @@ pub(super) fn deleting_failed_intent_is_fenced_and_preserves_execution_history()
     let path = dir.path().join("db");
     let (store, ticket, failed) = failed_git(&path);
     let body = DeleteFailedTask {
-        request_id: RequestId::new(), expected_revision: ticket.revision, failed_command: failed.id,
+        request_id: RequestId::new(),
+        expected_revision: ticket.revision,
+        failed_command: failed.id,
     };
-    assert!(store.delete_failed_task(ticket.id, DeleteFailedTask {
-        request_id: RequestId::new(), expected_revision: Revision(ticket.revision.0 - 1), ..body.clone()
-    }).is_err());
-    assert!(store.delete_failed_task(ticket.id, DeleteFailedTask {
-        request_id: RequestId::new(), failed_command: CommandId::new(), ..body.clone()
-    }).is_err());
+    assert!(store
+        .delete_failed_task(
+            ticket.id,
+            DeleteFailedTask {
+                request_id: RequestId::new(),
+                expected_revision: Revision(ticket.revision.0 - 1),
+                ..body.clone()
+            }
+        )
+        .is_err());
+    assert!(store
+        .delete_failed_task(
+            ticket.id,
+            DeleteFailedTask {
+                request_id: RequestId::new(),
+                failed_command: CommandId::new(),
+                ..body.clone()
+            }
+        )
+        .is_err());
     assert_eq!(store.task_payload(ticket.id).unwrap().id, ticket.id);
     let deleted = store.delete_failed_task(ticket.id, body.clone()).unwrap();
     assert_eq!(deleted.status, TicketState::Cancelled);
     drop(store);
     let store = Store::open_test(&path).unwrap();
-    assert_eq!(store.delete_failed_task(ticket.id, body).unwrap().revision, deleted.revision);
+    assert_eq!(
+        store.delete_failed_task(ticket.id, body).unwrap().revision,
+        deleted.revision
+    );
     assert!(store.task_payload(ticket.id).is_err());
-    assert!(!store.snapshot().unwrap().tickets.iter().any(|t| t.id == ticket.id));
-    assert_eq!(store.command_payload(failed.id).unwrap().state, CommandState::Failed);
-    assert!(store.task_history(ticket.id, None).unwrap().entries.iter().any(|e| e.message == "Push not confirmed"));
-    assert!(store.retry_task(ticket.id, RetryTask {
-        request_id: RequestId::new(), expected_revision: deleted.revision, previous_command: failed.id,
-    }).is_err());
+    assert!(!store
+        .snapshot()
+        .unwrap()
+        .tickets
+        .iter()
+        .any(|t| t.id == ticket.id));
+    assert_eq!(
+        store.command_payload(failed.id).unwrap().state,
+        CommandState::Failed
+    );
+    assert!(store
+        .task_history(ticket.id, None)
+        .unwrap()
+        .entries
+        .iter()
+        .any(|e| e.message == "Push not confirmed"));
+    assert!(store
+        .retry_task(
+            ticket.id,
+            RetryTask {
+                request_id: RequestId::new(),
+                expected_revision: deleted.revision,
+                previous_command: failed.id,
+            }
+        )
+        .is_err());
 }
 
 #[test]
@@ -108,7 +147,7 @@ pub(super) fn manual_retry_is_durable_deduplicated_and_not_limited_by_automatic_
     let path = dir.path().join("db");
     let (s, mut ticket, mut failed) = failed_git(&path);
     for _ in 0..4 {
-        ticket=s.task_payload(ticket.id).unwrap();
+        ticket = s.task_payload(ticket.id).unwrap();
         let body = RetryTask {
             request_id: RequestId::new(),
             expected_revision: ticket.revision,

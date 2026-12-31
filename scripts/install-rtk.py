@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Install the Factory's checksum-pinned RTK OSS, without global agent hooks."""
+
 import argparse
 import hashlib
 import io
@@ -39,7 +40,9 @@ def main():
     parser.add_argument("--directory", type=Path, required=True)
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text())
-    system = {"Darwin": "macos", "Windows": "windows"}.get(platform.system(), platform.system().lower())
+    system = {"Darwin": "macos", "Windows": "windows"}.get(
+        platform.system(), platform.system().lower()
+    )
     arch = {"AMD64": "x86_64", "arm64": "aarch64"}.get(platform.machine(), platform.machine())
     pin = manifest["targets"][f"{system}-{arch}"]
     url = f"https://github.com/rtk-ai/rtk/releases/download/v{manifest['version']}/{pin['asset']}"
@@ -47,7 +50,9 @@ def main():
         data = response.read(64 * 1024 * 1024 + 1)
     if len(data) > 64 * 1024 * 1024:
         raise ValueError("RTK archive exceeds download budget")
-    binary = verified(executable(verified(data, pin["archive_sha256"]), pin["asset"]), pin["binary_sha256"])
+    binary = verified(
+        executable(verified(data, pin["archive_sha256"]), pin["asset"]), pin["binary_sha256"]
+    )
     args.directory.mkdir(parents=True, exist_ok=True)
     target = args.directory / ("rtk.exe" if system == "windows" else "rtk")
     with tempfile.NamedTemporaryFile(dir=args.directory, delete=False) as staged:

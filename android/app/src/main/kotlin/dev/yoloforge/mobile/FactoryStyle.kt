@@ -1,10 +1,5 @@
 package dev.yoloforge.mobile
 
-import androidx.core.view.size
-import androidx.lifecycle.findViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.findViewTreeSavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
@@ -48,11 +43,15 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
-import java.util.function.Supplier
+import androidx.core.view.size
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.findViewTreeSavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlin.math.max
 import kotlin.math.min
 
-/** Android counterparts of the desktop palette and component treatments.  */
+/** Android counterparts of the desktop palette and component treatments. */
 internal object FactoryStyle {
     const val PANEL: Int = -0xe9e6e1
     const val SHELL: Int = -0xece9e4
@@ -80,33 +79,36 @@ internal object FactoryStyle {
     const val PETROL: Int = -0xbe524b
     const val FACTORY_BACKGROUND: Int = -0xebd5d2
 
-    @JvmStatic
     fun markFactoryOrder(view: View) {
         markFactory(view, false)
     }
 
-    @JvmStatic
     fun markFactoryHandoff(view: View) {
         markFactory(view, true)
     }
 
     private fun markFactory(view: View, right: Boolean) {
         val width = dp(view.getContext(), 6)
-        view.setBackground(object : ColorDrawable(FACTORY_BACKGROUND) {
-            private val marker = Paint()
-            override fun draw(canvas: Canvas) {
-                super.draw(canvas)
-                val bounds = getBounds()
-                marker.setColor(PETROL)
-                canvas.drawRect(
-                    (if (right) max(bounds.left, bounds.right - width) else bounds.left).toFloat(),
-                    bounds.top.toFloat(),
-                    (if (right) bounds.right else min(bounds.right, bounds.left + width)).toFloat(),
-                    bounds.bottom.toFloat(),
-                    marker
-                )
+        view.setBackground(
+            object : ColorDrawable(FACTORY_BACKGROUND) {
+                private val marker = Paint()
+
+                override fun draw(canvas: Canvas) {
+                    super.draw(canvas)
+                    val bounds = getBounds()
+                    marker.setColor(PETROL)
+                    canvas.drawRect(
+                        (if (right) max(bounds.left, bounds.right - width) else bounds.left)
+                            .toFloat(),
+                        bounds.top.toFloat(),
+                        (if (right) bounds.right else min(bounds.right, bounds.left + width))
+                            .toFloat(),
+                        bounds.bottom.toFloat(),
+                        marker,
+                    )
+                }
             }
-        })
+        )
     }
 
     const val FLOW_HEADER: Int = -0xe2ddd5
@@ -117,13 +119,12 @@ internal object FactoryStyle {
     const val LIST_CARD_TITLE_SIZE: Int = 16
     const val LIST_CARD_DETAIL_SIZE: Int = 14
 
-    @JvmStatic
     fun projectIdentity(
         slot: LinearLayout,
         bitmap: Bitmap?,
         name: String?,
         key: String,
-        tooltip: String?
+        tooltip: String?,
     ) {
         slot.removeAllViews()
         if (tooltip == null) return
@@ -134,15 +135,13 @@ internal object FactoryStyle {
         slot.addView(identity, params)
     }
 
-    /** Keep the action genuinely disabled and expose its reason to hover and accessibility.  */
-    @JvmStatic
+    /** Keep the action genuinely disabled and expose its reason to hover and accessibility. */
     fun actionAvailability(view: View, reason: String?, actionTooltip: CharSequence?) {
         view.setEnabled(reason == null)
         view.setTooltipText(if (reason == null) actionTooltip else reason)
         if (Build.VERSION.SDK_INT >= 30) view.setStateDescription(reason)
     }
 
-    @JvmStatic
     fun infoText(info: InfoTooltip): CharSequence {
         val text = SpannableStringBuilder()
         appendInfoHeading(text, info.title)
@@ -158,121 +157,137 @@ internal object FactoryStyle {
     private fun appendInfoHeading(text: SpannableStringBuilder, heading: String?) {
         val start = text.length
         text.append(heading)
-        text.setSpan(
-            StyleSpan(Typeface.BOLD),
-            start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
+        text.setSpan(StyleSpan(Typeface.BOLD), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
-    @JvmStatic
     fun infoTooltip(view: View, info: InfoTooltip) {
         view.setContentDescription(info.plainText())
-        passiveTooltip(view, Supplier { componentTooltipContent(view.getContext(), info) })
+        passiveTooltip(view, { componentTooltipContent(view.getContext(), info) })
     }
 
-    @JvmStatic
-    fun componentTooltipContent(context: Context, info: InfoTooltip): View = InfoTooltipContent(context, info)
+    fun componentTooltipContent(context: Context, info: InfoTooltip): View =
+        InfoTooltipContent(context, info)
 
-    /** Native tooltips cannot color their text; use an accessible status popup.  */
-    @JvmStatic
+    /** Native tooltips cannot color their text; use an accessible status popup. */
     fun statusTooltip(view: View, detail: String?, color: Int) {
         if (Build.VERSION.SDK_INT >= 30) view.setStateDescription(detail)
-        passiveTooltip(view, Supplier {
-            InfoTooltipContent(view.context, detail = detail, color = color)
-        })
+        passiveTooltip(view, { InfoTooltipContent(view.context, detail = detail, color = color) })
     }
 
-    private fun passiveTooltip(view: View, content: Supplier<View?>) {
+    private fun passiveTooltip(view: View, content: () -> View?) {
         view.setTooltipText(null)
         val current = arrayOfNulls<PopupWindow>(1)
-        val dismiss = Runnable {
+        val dismiss: () -> Unit = {
             if (current[0] != null) {
                 current[0]!!.dismiss()
                 current[0] = null
             }
         }
-        val show = Runnable {
-            dismiss.run()
-            val label = content.get()
+        val show: () -> Unit = {
+            dismiss()
+            val label = content()
             label!!.setViewTreeLifecycleOwner(view.findViewTreeLifecycleOwner())
             label.setViewTreeSavedStateRegistryOwner(view.findViewTreeSavedStateRegistryOwner())
-            val maxWidth = min(
-                dp(view.getContext(), 360),
-                view.getResources().getDisplayMetrics().widthPixels - dp(view.getContext(), 32)
-            )
-            label!!.measure(
+            val maxWidth =
+                min(
+                    dp(view.getContext(), 360),
+                    view.getResources().getDisplayMetrics().widthPixels - dp(view.getContext(), 32),
+                )
+            label.measure(
                 View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             )
             val popup = PopupWindow(label, -2, -2, false)
-            popup.setWidth(label!!.getMeasuredWidth())
+            popup.setWidth(label.getMeasuredWidth())
             popup.setTouchable(false)
             popup.setElevation(dp(view.getContext(), 4).toFloat())
             popup.showAsDropDown(view, 0, dp(view.getContext(), 4), Gravity.CENTER_HORIZONTAL)
             current[0] = popup
-            label!!.postDelayed(dismiss, 5000)
+            label.postDelayed(dismiss, 5000)
         }
-        view.setOnLongClickListener(OnLongClickListener { v: View? ->
-            show.run()
-            true
-        })
-        view.setOnHoverListener(OnHoverListener { v: View?, event: MotionEvent? ->
-            if (event!!.getAction() == MotionEvent.ACTION_HOVER_ENTER) show.run()
-            else if (event.getAction() == MotionEvent.ACTION_HOVER_EXIT) dismiss.run()
-            false
-        })
-        view.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {}
-            override fun onViewDetachedFromWindow(v: View) {
-                dismiss.run()
+        view.setOnLongClickListener(
+            OnLongClickListener { v: View? ->
+                show()
+                true
             }
-        })
+        )
+        view.setOnHoverListener(
+            OnHoverListener { v: View?, event: MotionEvent? ->
+                if (event!!.getAction() == MotionEvent.ACTION_HOVER_ENTER) show()
+                else if (event.getAction() == MotionEvent.ACTION_HOVER_EXIT) dismiss()
+                false
+            }
+        )
+        view.addOnAttachStateChangeListener(
+            object : OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {}
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    dismiss()
+                }
+            }
+        )
     }
 
-    /** Disabled Android views handle hover, but Android suppresses their native touch tooltips.  */
-    @JvmStatic
-    fun disabledTooltips(context: Context, root: Supplier<View?>): GestureDetector {
-        return GestureDetector(context, object : SimpleOnGestureListener() {
-            private var target: View? = null
-            private var tooltip: PopupWindow? = null
-            override fun onDown(event: MotionEvent): Boolean {
-                if (tooltip != null) {
-                    tooltip!!.dismiss()
-                    tooltip = null
-                }
-                target = findTooltipTarget(root.get(), event.getRawX(), event.getRawY())
-                if (target != null && (target!!.isEnabled() || target!!.getTooltipText() == null)) target =
-                    null
-                return target != null
-            }
+    /** Disabled Android views handle hover, but Android suppresses their native touch tooltips. */
+    fun disabledTooltips(context: Context, root: () -> View?): GestureDetector {
+        return GestureDetector(
+            context,
+            object : SimpleOnGestureListener() {
+                private var target: View? = null
+                private var tooltip: PopupWindow? = null
 
-            override fun onLongPress(event: MotionEvent) {
-                val x = event.getRawX()
-                val y = event.getRawY()
-                if (target == null || target!!.isEnabled() || target!!.getTooltipText() == null || target !== findTooltipTarget(
-                        root.get(),
-                        x,
-                        y
+                override fun onDown(event: MotionEvent): Boolean {
+                    if (tooltip != null) {
+                        tooltip!!.dismiss()
+                        tooltip = null
+                    }
+                    target = findTooltipTarget(root(), event.getRawX(), event.getRawY())
+                    if (
+                        target != null &&
+                            (target!!.isEnabled() || target!!.getTooltipText() == null)
                     )
-                ) return
-                val label = TextView(context)
-                label.setText(target!!.getTooltipText())
-                label.setTextColor(TEXT)
-                label.setTextSize(14f)
-                label.setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8))
-                label.setMaxWidth(min(dp(context, 300), root.get()!!.getWidth()))
-                label.setBackground(fill(context, INPUT, 4))
-                val popup = PopupWindow(label, -2, -2, false)
-                popup.setTouchable(false)
-                popup.setElevation(dp(context, 4).toFloat())
-                popup.showAsDropDown(target, 0, dp(context, 4), Gravity.CENTER_HORIZONTAL)
-                tooltip = popup
-                label.postDelayed(Runnable {
-                    popup.dismiss()
-                    if (tooltip === popup) tooltip = null
-                }, 2500)
-            }
-        })
+                        target = null
+                    return target != null
+                }
+
+                override fun onLongPress(event: MotionEvent) {
+                    val x = event.getRawX()
+                    val y = event.getRawY()
+                    if (
+                        target == null ||
+                            target!!.isEnabled() ||
+                            target!!.getTooltipText() == null ||
+                            target !== findTooltipTarget(root(), x, y)
+                    )
+                        return
+                    val label = TextView(context)
+                    label.setText(target!!.getTooltipText())
+                    label.setTextColor(TEXT)
+                    label.setTextSize(14f)
+                    label.setPadding(
+                        dp(context, 12),
+                        dp(context, 8),
+                        dp(context, 12),
+                        dp(context, 8),
+                    )
+                    label.setMaxWidth(min(dp(context, 300), root()!!.getWidth()))
+                    label.setBackground(fill(context, INPUT, 4))
+                    val popup = PopupWindow(label, -2, -2, false)
+                    popup.setTouchable(false)
+                    popup.setElevation(dp(context, 4).toFloat())
+                    popup.showAsDropDown(target, 0, dp(context, 4), Gravity.CENTER_HORIZONTAL)
+                    tooltip = popup
+                    label.postDelayed(
+                        {
+                            popup.dismiss()
+                            if (tooltip === popup) tooltip = null
+                        },
+                        2500,
+                    )
+                }
+            },
+        )
     }
 
     private fun findTooltipTarget(view: View?, x: Float, y: Float): View? {
@@ -280,11 +295,11 @@ internal object FactoryStyle {
         val position = IntArray(2)
         view.getLocationOnScreen(position)
         val visible = Rect()
-        if (!view.getLocalVisibleRect(visible) || !visible.contains(
-                (x - position[0]).toInt(),
-                (y - position[1]).toInt()
-            )
-        ) return null
+        if (
+            !view.getLocalVisibleRect(visible) ||
+                !visible.contains((x - position[0]).toInt(), (y - position[1]).toInt())
+        )
+            return null
         if (view is ViewGroup) {
             for (i in view.size - 1 downTo 0) {
                 val target = findTooltipTarget(view.getChildAt(i), x, y)
@@ -294,12 +309,10 @@ internal object FactoryStyle {
         return if (view.isClickable() || view.getTooltipText() != null) view else null
     }
 
-    @JvmStatic
     fun dp(context: Context, n: Int): Int {
         return Math.round(n * context.getResources().getDisplayMetrics().density)
     }
 
-    @JvmStatic
     fun fill(context: Context, color: Int, radius: Int): GradientDrawable {
         val shape = GradientDrawable()
         shape.setColor(color)
@@ -307,12 +320,10 @@ internal object FactoryStyle {
         return shape
     }
 
-    @JvmStatic
     fun interactive(context: Context, color: Int, radius: Int): Drawable {
         return ripple(context, fill(context, color, radius), radius)
     }
 
-    @JvmStatic
     fun navigationActionBackground(context: Context): Drawable {
         val background = StateListDrawable()
         background.addState(intArrayOf(-android.R.attr.state_enabled), fill(context, 0x00000000, 4))
@@ -320,26 +331,26 @@ internal object FactoryStyle {
         return background
     }
 
-    @JvmStatic
     fun agentNavigationBackground(context: Context): Drawable {
         return hoverBackground(context, CONTROL, NESTED_ACTION_HOVER, 4)
     }
 
-    @JvmStatic
     fun updateAgentNavigationIcon(icon: ImageView, working: Boolean) {
         if (icon.getTag() !is Boolean) {
-            icon.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(view: View) {
-                    // Legacy View animations can remain assigned after cancellation.
-                    // Start a fresh fade when the icon returns to a window.
-                    icon.clearAnimation()
-                    updateAgentNavigationIcon(icon, java.lang.Boolean.TRUE == icon.getTag())
-                }
+            icon.addOnAttachStateChangeListener(
+                object : OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(view: View) {
+                        // Legacy View animations can remain assigned after cancellation.
+                        // Start a fresh fade when the icon returns to a window.
+                        icon.clearAnimation()
+                        updateAgentNavigationIcon(icon, java.lang.Boolean.TRUE == icon.getTag())
+                    }
 
-                override fun onViewDetachedFromWindow(view: View) {
-                    icon.clearAnimation()
+                    override fun onViewDetachedFromWindow(view: View) {
+                        icon.clearAnimation()
+                    }
                 }
-            })
+            )
         }
         if (working != icon.getTag()) {
             icon.clearAnimation()
@@ -354,50 +365,44 @@ internal object FactoryStyle {
         context: Context,
         color: Int,
         hoverColor: Int,
-        radius: Int
+        radius: Int,
     ): Drawable {
         val background = StateListDrawable()
         background.addState(
             intArrayOf(
                 android.R.attr.state_enabled,
                 android.R.attr.state_hovered,
-                -android.R.attr.state_pressed
+                -android.R.attr.state_pressed,
             ),
-            fill(context, hoverColor, radius)
+            fill(context, hoverColor, radius),
         )
         background.addState(intArrayOf(), interactive(context, color, radius))
         return background
     }
 
-    @JvmStatic
     fun outlined(context: Context, color: Int, radius: Int, border: Int): GradientDrawable {
         val shape = fill(context, color, radius)
         shape.setStroke(dp(context, 1), border)
         return shape
     }
 
-    @JvmStatic
     fun tileFill(opaqueColor: Int): Int {
         return (opaqueColor and 0x00ffffff) or -0x34000000
     }
 
-    @JvmStatic
     fun intentCardBackground(context: Context, border: Int): Drawable {
         return listCardBackground(context, border, tileFill(FLOW_CARD))
     }
 
-    @JvmStatic
     fun syncCardBackground(context: Context, border: Int, syncing: Boolean): Drawable {
         return listCardBackground(context, border, tileFill(if (syncing) -0xd6ac7f else FLOW_CARD))
     }
 
     private fun listCardBackground(context: Context, border: Int, color: Int): Drawable {
-        val layers = LayerDrawable(
-            arrayOf<Drawable>(
-                outlined(context, color, 10, border),
-                fill(context, border, 2)
+        val layers =
+            LayerDrawable(
+                arrayOf<Drawable>(outlined(context, color, 10, border), fill(context, border, 2))
             )
-        )
         layers.setLayerWidth(1, dp(context, 3))
         layers.setLayerGravity(1, Gravity.START or Gravity.FILL_VERTICAL)
         layers.setLayerInset(1, 0, dp(context, 12), 0, dp(context, 12))
@@ -405,17 +410,20 @@ internal object FactoryStyle {
     }
 
     private fun ripple(context: Context, background: Drawable?, radius: Int): Drawable {
-        val states = arrayOf<IntArray>(
-            intArrayOf(android.R.attr.state_pressed), intArrayOf(android.R.attr.state_focused),
-            intArrayOf(android.R.attr.state_hovered), intArrayOf()
-        )
+        val states =
+            arrayOf<IntArray>(
+                intArrayOf(android.R.attr.state_pressed),
+                intArrayOf(android.R.attr.state_focused),
+                intArrayOf(android.R.attr.state_hovered),
+                intArrayOf(),
+            )
         return RippleDrawable(
             ColorStateList(states, intArrayOf(-0x5fc9beaf, -0x7fc9beaf, -0x7fc9beaf, 0x50364151)),
-            background, fill(context, -0x1, radius)
+            background,
+            fill(context, -0x1, radius),
         )
     }
 
-    @JvmStatic
     fun label(context: Context?, text: CharSequence?, size: Int, color: Int): TextView {
         val view = TextView(context)
         view.setText(text)
@@ -424,11 +432,9 @@ internal object FactoryStyle {
         return view
     }
 
-    @JvmStatic
     fun button(context: Context, text: String?, primary: Boolean): Button {
         return button(context, text, if (primary) PRIMARY else CONTROL)
     }
-
 
     private fun button(context: Context, text: String?, color: Int): Button {
         val button = Button(context)
@@ -447,31 +453,26 @@ internal object FactoryStyle {
         button.setMinimumWidth(0)
         // Keep the touch area taller than the visible button.
         val verticalInset = dp(context, 6)
-        val background = if (color == PRIMARY) hoverBackground(
-            context,
-            color,
-            PRIMARY_HOVER,
-            4
-        ) else interactive(context, color, 4)
+        val background =
+            if (color == PRIMARY) hoverBackground(context, color, PRIMARY_HOVER, 4)
+            else interactive(context, color, 4)
         button.setBackground(InsetDrawable(background, 0, verticalInset, 0, verticalInset))
         val verticalPadding = verticalInset + dp(context, 6)
         button.setPaddingRelative(
             dp(context, 14),
             verticalPadding,
             dp(context, 14),
-            verticalPadding
+            verticalPadding,
         )
         return button
     }
 
-    @JvmStatic
     fun filterTab(context: Context, title: String?, count: Int): Button {
         val tab = button(context, title + " (" + count + ")", false)
         tab.setPaddingRelative(dp(context, 6), 0, dp(context, 6), 0)
         return tab
     }
 
-    @JvmStatic
     fun sessionTab(context: Context, title: String?, active: Boolean): Button {
         val tab = button(context, title, false)
         tab.setSingleLine(true)
@@ -480,7 +481,6 @@ internal object FactoryStyle {
         return tab
     }
 
-    @JvmStatic
     fun intentDetailsTab(context: Context, active: Boolean): Button {
         val tab = sessionTab(context, "Intent", active)
         tab.setTooltipText(tab.getText())
@@ -490,12 +490,11 @@ internal object FactoryStyle {
         return tab
     }
 
-    @JvmStatic
     fun phaseTab(
         context: Context,
         title: String?,
         active: Boolean,
-        status: IntentFlow.PhaseStatus
+        status: IntentFlow.PhaseStatus,
     ): Button {
         val tab = sessionTab(context, title, active)
         val description = title + " — " + context.getString(status.label)
@@ -509,15 +508,17 @@ internal object FactoryStyle {
             rotation.setDrawable(glyph)
             val spin = spin(rotation)
             glyph = rotation
-            tab.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(view: View) {
-                    spin.start()
-                }
+            tab.addOnAttachStateChangeListener(
+                object : OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(view: View) {
+                        spin.start()
+                    }
 
-                override fun onViewDetachedFromWindow(view: View) {
-                    spin.cancel()
+                    override fun onViewDetachedFromWindow(view: View) {
+                        spin.cancel()
+                    }
                 }
-            })
+            )
         }
         setPhaseTabIcon(tab, glyph)
         return tab
@@ -530,7 +531,6 @@ internal object FactoryStyle {
         tab.setCompoundDrawablePadding(dp(tab.getContext(), 6))
     }
 
-    @JvmStatic
     fun selectFilterTab(tab: Button, active: Boolean) {
         val context = tab.getContext()
         tab.setSelected(active)
@@ -545,7 +545,6 @@ internal object FactoryStyle {
         tab.setForeground(stripe)
     }
 
-    @JvmStatic
     fun input(field: EditText, hint: String) {
         val context = field.getContext()
         inputText(field, hint, 15)
@@ -563,7 +562,7 @@ internal object FactoryStyle {
             StyleSpan(Typeface.ITALIC),
             0,
             hint.length,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
         )
         field.setHint(placeholder)
         field.setHintTextColor(HINT)
@@ -579,7 +578,6 @@ internal object FactoryStyle {
         return shape
     }
 
-    @JvmStatic
     fun pill(context: Context, text: String?, color: Int): TextView {
         val view = label(context, text, 12, Color.WHITE)
         view.setBackground(fill(context, pillFill(color), 6))
@@ -589,42 +587,47 @@ internal object FactoryStyle {
         return view
     }
 
-    @JvmStatic
     fun statusIcon(color: Int): Int {
-        return if (color == GREEN) dev.yoloforge.mobile.R.drawable.ic_check_circle else if (color == BLUE) dev.yoloforge.mobile.R.drawable.ic_gear_six else if (color == AMBER) dev.yoloforge.mobile.R.drawable.ic_clock else if (color == PURPLE) dev.yoloforge.mobile.R.drawable.ic_question else if (color == RED) dev.yoloforge.mobile.R.drawable.ic_warning_circle else dev.yoloforge.mobile.R.drawable.ic_minus
+        return if (color == GREEN) dev.yoloforge.mobile.R.drawable.ic_check_circle
+        else if (color == BLUE) dev.yoloforge.mobile.R.drawable.ic_gear_six
+        else if (color == AMBER) dev.yoloforge.mobile.R.drawable.ic_clock
+        else if (color == PURPLE) dev.yoloforge.mobile.R.drawable.ic_question
+        else if (color == RED) dev.yoloforge.mobile.R.drawable.ic_warning_circle
+        else dev.yoloforge.mobile.R.drawable.ic_minus
     }
 
-    @JvmStatic
     fun statusPill(context: Context, text: String?, color: Int): TextView {
         return statusPill(context, text, color, labeledStatusIcon(text, color))
     }
 
-    @JvmStatic
     fun labeledStatusIcon(status: String?, color: Int): Int {
         if (color == PURPLE && status == "Bereit") return R.drawable.ic_chat_circle_text
-        if (IntentState.entries.any { it.pillStatus == "technical" && (it.de == status || it.en == status) })
+        if (
+            IntentState.entries.any {
+                it.pillStatus == "technical" && (it.de == status || it.en == status)
+            }
+        )
             return R.drawable.ic_clock
         val acceptance = IntentState.WaitingAcceptance
         return if (color == PURPLE && (acceptance.de == status || acceptance.en == status))
             dev.yoloforge.mobile.R.drawable.ic_check_circle
-        else
-            statusIcon(color)
+        else statusIcon(color)
     }
 
-    @JvmStatic
     fun intentCardStatusPill(
         context: Context,
         reference: String,
         status: String?,
-        color: Int
+        color: Int,
     ): TextView {
         return statusPill(
-            context, if (reference.isEmpty()) status else reference + ": " + status, color,
-            if (color == MUTED) 0 else labeledStatusIcon(status, color)
+            context,
+            if (reference.isEmpty()) status else reference + ": " + status,
+            color,
+            if (color == MUTED) 0 else labeledStatusIcon(status, color),
         )
     }
 
-    @JvmStatic
     fun pulseWorkIcon(icon: ImageView) {
         if (!ValueAnimator.areAnimatorsEnabled()) return
         val pulse = AlphaAnimation(1f, .44f)
@@ -646,12 +649,10 @@ internal object FactoryStyle {
         return view
     }
 
-    @JvmStatic
     fun updateStatusPill(view: TextView, text: String?, color: Int) {
         updateStatusPill(view, text, color, labeledStatusIcon(text, color))
     }
 
-    @JvmStatic
     fun updatePhasePill(view: TextView, text: String?, status: IntentFlow.PhaseStatus) {
         updateStatusPill(view, text, status.color, status.icon)
     }
@@ -696,7 +697,6 @@ internal object FactoryStyle {
         return spin
     }
 
-    @JvmStatic
     fun intentCardAcceptAction(context: Context, resource: Int, label: String?): ImageButton {
         val button = ImageButton(context)
         button.setImageResource(resource)
@@ -711,11 +711,10 @@ internal object FactoryStyle {
         return button
     }
 
-    @JvmStatic
     fun attachIntentCardAction(
         list: LinearLayout,
         card: LinearLayout,
-        action: ImageButton?
+        action: ImageButton?,
     ): LinearLayout {
         val context = list.getContext()
         val index = list.indexOfChild(card)
@@ -732,17 +731,17 @@ internal object FactoryStyle {
         return row
     }
 
-    @JvmStatic
     fun pillFill(color: Int): Int {
         // Same opaque light card-pill fill as desktop, regardless of its surface.
-        return (-0x1000000 or (((color shr 16 and 255) * 45 + (FLOW_CARD shr 16 and 255) * 55) / 100 shl 16)
-                or (((color shr 8 and 255) * 45 + (FLOW_CARD shr 8 and 255) * 55) / 100 shl 8)
-                or ((color and 255) * 45 + (FLOW_CARD and 255) * 55) / 100)
+        return (-0x1000000 or
+            (((color shr 16 and 255) * 45 + (FLOW_CARD shr 16 and 255) * 55) / 100 shl 16) or
+            (((color shr 8 and 255) * 45 + (FLOW_CARD shr 8 and 255) * 55) / 100 shl 8) or
+            ((color and 255) * 45 + (FLOW_CARD and 255) * 55) / 100)
     }
 
     private class StatusPill(context: Context?) : TextView(context) {
-        @JvmField
         var spin: ObjectAnimator? = null
+
         fun updateAnimation() {
             if (spin == null) return
             if (isAttachedToWindow() && isShown()) {
@@ -761,7 +760,7 @@ internal object FactoryStyle {
         }
 
         override fun onVisibilityChanged(view: View, visibility: Int) {
-            super.onVisibilityChanged(view!!, visibility)
+            super.onVisibilityChanged(view, visibility)
             updateAnimation()
         }
     }

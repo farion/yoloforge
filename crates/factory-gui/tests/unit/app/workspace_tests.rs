@@ -45,9 +45,15 @@ fn workspace_round_trip_restores_order_selection_views_and_all_tab_kinds_without
     assert!(restarted.tabs[0].show_versions);
     assert_eq!(restarted.tabs[1].direct_id, Some(direct));
     assert!(restarted.tabs[2].merger);
-    assert!(restarted.tabs.iter().all(|tab| tab.archives.is_empty() && tab.loading.is_empty()));
+    assert!(restarted
+        .tabs
+        .iter()
+        .all(|tab| tab.archives.is_empty() && tab.loading.is_empty()));
     restarted.remember_workspace(true);
-    assert_eq!(serde_json::to_value(&restarted.settings.workspaces).unwrap(), expected);
+    assert_eq!(
+        serde_json::to_value(&restarted.settings.workspaces).unwrap(),
+        expected
+    );
 }
 
 #[test]
@@ -69,7 +75,10 @@ fn workspace_changes_replace_tabs_and_keep_home_selected_and_peer_windows_isolat
     app.remember_workspace(true);
     app.settings_dirty = false;
     app.remember_workspace(true);
-    assert!(!app.settings_dirty, "unchanged navigation does not cause disk writes");
+    assert!(
+        !app.settings_dirty,
+        "unchanged navigation does not cause disk writes"
+    );
     app.restore_workspace();
     assert_eq!(app.tabs.len(), 1);
     assert_eq!(app.active_tab, 0);
@@ -101,7 +110,9 @@ fn workspace_restore_bounds_selection_and_reads_archived_destinations_once() {
     app.settings.workspaces[0].active_tab = usize::MAX;
     app.restore_workspace();
     assert_eq!(app.active_tab, 1);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(desktop_reads::CAPABILITY.into());
+    Arc::make_mut(app.snapshot.as_mut().unwrap())
+        .server_capabilities
+        .push(desktop_reads::CAPABILITY.into());
     app.load_active_workspace_context();
     assert!(app.intent_context_pending.contains(&intent));
     app.load_active_workspace_context();

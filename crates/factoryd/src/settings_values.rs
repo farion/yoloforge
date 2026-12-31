@@ -131,7 +131,7 @@ pub(super) async fn issue(
         Err(error) => return *error,
     };
     let entry = &guard.entries[&runner];
-    if !entry.input.capabilities.iter().any(|cap| cap == CAPABILITY) {
+    if !entry.supports(CAPABILITY) {
         return private(
             Json(Option::<factory_protocol::settings_values::RunGrant>::None).into_response(),
         );

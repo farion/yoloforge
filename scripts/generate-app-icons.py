@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate platform icons from assets/icons (uv run --with pillow ...)."""
+
 import base64
 import hashlib
 import io
@@ -30,8 +31,15 @@ def generate():
     outputs["deploy/yoloforge.ico"] = ico.getvalue()
     # Modern macOS PNG icon representations, including Retina sizes.
     chunks = []
-    for kind, size in [(b"icp4", 16), (b"icp5", 32), (b"icp6", 64),
-                       (b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)]:
+    for kind, size in [
+        (b"icp4", 16),
+        (b"icp5", 32),
+        (b"icp6", 64),
+        (b"ic07", 128),
+        (b"ic08", 256),
+        (b"ic09", 512),
+        (b"ic10", 1024),
+    ]:
         image = png(logo, size)
         chunks.append(kind + struct.pack(">I", len(image) + 8) + image)
     data = b"".join(chunks)
@@ -47,8 +55,10 @@ def generate():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     manifest = {
-        "sources": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
-                    for p in (transparent, opaque)},
+        "sources": {
+            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in (transparent, opaque)
+        },
         "outputs": {name: hashlib.sha256(data).hexdigest() for name, data in outputs.items()},
     }
     (ROOT / "assets/icons/generated.json").write_text(json.dumps(manifest, indent=2) + "\n")

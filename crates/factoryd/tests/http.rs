@@ -23,12 +23,9 @@ async fn server_with_proxy(proxy: Option<factoryd::TrustedClientProxy>) -> Serve
     // Schema/pool initialization is synchronous; finish it before starting
     // client request deadlines on the current-thread test runtime.
     let store = factoryd::store::Store::open_test(std::path::Path::new(":memory:")).unwrap();
-    let fixture_store=store.clone();
+    let fixture_store = store.clone();
     let task = tokio::spawn(async move {
-        let router = factoryd::router(
-            TOKEN,
-            store,
-        );
+        let router = factoryd::router(TOKEN, store);
         let router = match proxy {
             Some(proxy) => router.layer(axum::Extension(proxy)),
             None => router,
@@ -40,7 +37,11 @@ async fn server_with_proxy(proxy: Option<factoryd::TrustedClientProxy>) -> Serve
         .await
         .unwrap();
     });
-    Server { url, task, store: fixture_store }
+    Server {
+        url,
+        task,
+        store: fixture_store,
+    }
 }
 fn runner() -> RegisterRunner {
     RegisterRunner {
@@ -62,14 +63,17 @@ fn request(
     client
         .request(method, format!("{}{path}", server.url))
         .bearer_auth(TOKEN)
-        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+        .header(
+            VERSION_HEADER,
+            factory_protocol::PROTOCOL_VERSION.to_string(),
+        )
 }
 
-#[path = "http/resources.rs"]
-mod resources;
-#[path = "http/presence.rs"]
-mod presence;
-#[path = "http/management.rs"]
-mod management;
 #[path = "http/authentication.rs"]
 mod authentication;
+#[path = "http/management.rs"]
+mod management;
+#[path = "http/presence.rs"]
+mod presence;
+#[path = "http/resources.rs"]
+mod resources;

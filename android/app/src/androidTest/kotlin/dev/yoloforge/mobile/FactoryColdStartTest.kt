@@ -7,11 +7,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FactoryColdStartTest {
-    @Test fun savedFactoryIsUsedOnEveryFreshLaunchEvenWhenItIsOffline() {
+    @Test
+    fun savedFactoryIsUsedOnEveryFreshLaunchEvenWhenItIsOffline() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val vault = Vault(context)
         val previous = vault.get("credentials")
-        val credentials = JSONObject().put("base", "http://127.0.0.1:1").put("token", "cold-start-fixture")
+        val credentials =
+            JSONObject().put("base", "http://127.0.0.1:1").put("token", "cold-start-fixture")
         try {
             vault.put("credentials", credentials)
             // Separate launches deliberately pass no saved Bundle or retained ViewModel.
@@ -21,7 +23,10 @@ class FactoryColdStartTest {
                         assertTrue(activity.hasScreen)
                         assertEquals("Verbinden", activity.screenTitle)
                         assertEquals(credentials.getString("base"), activity.api().base)
-                        assertEquals(credentials.toString(), Vault(context).get("credentials").toString())
+                        assertEquals(
+                            credentials.toString(),
+                            Vault(context).get("credentials").toString(),
+                        )
                     }
                 }
             }
@@ -30,7 +35,8 @@ class FactoryColdStartTest {
         }
     }
 
-    @Test fun freshLaunchWithoutCredentialsStillShowsOnboarding() {
+    @Test
+    fun freshLaunchWithoutCredentialsStillShowsOnboarding() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val vault = Vault(context)
         val previous = vault.get("credentials")

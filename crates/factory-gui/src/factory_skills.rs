@@ -100,7 +100,12 @@ impl Catalog {
                 crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
             }
         } else if self.failed
-            && design::button(ui, egui::Button::new(crate::tr!("Factory-Skills erneut laden")), design::offline(online)).clicked()
+            && design::button(
+                ui,
+                egui::Button::new(crate::tr!("Factory-Skills erneut laden")),
+                design::offline(online),
+            )
+            .clicked()
         {
             self.failed = false;
         }
@@ -126,9 +131,9 @@ impl Catalog {
                     self.draft = None;
                     app.notice_success(crate::tr!("Skill importiert."));
                 }
-                None => {
-                    app.notice_error(crate::tr!("Skill konnte nicht importiert werden. Der Entwurf bleibt erhalten."))
-                }
+                None => app.notice_error(crate::tr!(
+                    "Skill konnte nicht importiert werden. Der Entwurf bleibt erhalten."
+                )),
             }
         }
         if let Some(picker) = self.picker.as_ref() {
@@ -156,10 +161,17 @@ impl Catalog {
             }
         }
         design::section_heading(ui, crate::tr!("Skills importieren"));
-        if design::button(ui, egui::Button::new(crate::tr!("Skill importieren")), design::offline(app.online)
-            .or(design::saving(self.save.is_some()))
-            .or(self.entries.is_none().then_some(crate::tr!("Lade zuerst den Skill-Katalog."))))
-            .clicked()
+        if design::button(
+            ui,
+            egui::Button::new(crate::tr!("Skill importieren")),
+            design::offline(app.online)
+                .or(design::saving(self.save.is_some()))
+                .or(self
+                    .entries
+                    .is_none()
+                    .then_some(crate::tr!("Lade zuerst den Skill-Katalog."))),
+        )
+        .clicked()
         {
             self.draft.get_or_insert_with(ImportDraft::default);
             self.open = true;
@@ -190,8 +202,12 @@ impl Catalog {
                                             ui,
                                             egui_phosphor::regular::PLUS,
                                             crate::tr!("Neue Skill-Version importieren"),
-                                            design::offline(app.online).or(self.draft.is_some()
-                                                .then_some(crate::tr!("Ein Skill-Import ist bereits geöffnet."))),
+                                            design::offline(app.online).or(self
+                                                .draft
+                                                .is_some()
+                                                .then_some(crate::tr!(
+                                                    "Ein Skill-Import ist bereits geöffnet."
+                                                ))),
                                         )
                                         .clicked()
                                     {
@@ -205,9 +221,12 @@ impl Catalog {
                                     ui.with_layout(
                                         egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
-                                            design::InfoTooltip::new(&entry.name, &entry.reference.id)
-                                                .section(crate::tr!("Beschreibung"), &entry.description)
-                                                .show(ui.add(egui::Label::new(&entry.name).truncate()));
+                                            design::InfoTooltip::new(
+                                                &entry.name,
+                                                &entry.reference.id,
+                                            )
+                                            .section(crate::tr!("Beschreibung"), &entry.description)
+                                            .show(ui.add(egui::Label::new(&entry.name).truncate()));
                                         },
                                     );
                                 },
@@ -230,7 +249,8 @@ impl Catalog {
                 .max()
                 .unwrap_or(0)
         });
-        let blocked = design::offline(app.online).or(design::saving(self.save.is_some()))
+        let blocked = design::offline(app.online)
+            .or(design::saving(self.save.is_some()))
             .or(design::picking(self.picker.is_some()));
         let mut pick = None;
         let (submit, close) = settings_modal(
@@ -244,10 +264,22 @@ impl Catalog {
                     .show(ui, |ui| {
                         design::action_scope(ui, blocked, |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                if design::button(ui, egui::Button::new(crate::tr!("SKILL.md auswählen …")), blocked).clicked() {
+                                if design::button(
+                                    ui,
+                                    egui::Button::new(crate::tr!("SKILL.md auswählen …")),
+                                    blocked,
+                                )
+                                .clicked()
+                                {
                                     pick = Some(false);
                                 }
-                                if design::button(ui, egui::Button::new(crate::tr!("Skill-Ordner auswählen …")), blocked).clicked() {
+                                if design::button(
+                                    ui,
+                                    egui::Button::new(crate::tr!("Skill-Ordner auswählen …")),
+                                    blocked,
+                                )
+                                .clicked()
+                                {
                                     pick = Some(true);
                                 }
                             });
@@ -256,10 +288,17 @@ impl Catalog {
                                 ui.strong(&selection.metadata.name);
                                 ui.label(&selection.metadata.description);
                                 if current > 0 {
-                                    design::action_widget(ui, egui::Checkbox::new(
-                                        &mut draft.new_version,
-                                        crate::tr!("Als neue Version v{} importieren", current + 1),
-                                    ), None);
+                                    design::action_widget(
+                                        ui,
+                                        egui::Checkbox::new(
+                                            &mut draft.new_version,
+                                            crate::tr!(
+                                                "Als neue Version v{} importieren",
+                                                current + 1
+                                            ),
+                                        ),
+                                        None,
+                                    );
                                 }
                                 ui.add_space(design::SETTINGS_FIELD_GAP);
                                 for name in selection.files.keys() {

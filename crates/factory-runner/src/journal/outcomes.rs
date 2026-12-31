@@ -39,74 +39,164 @@ CREATE TABLE command_integration_results(
 
 pub(super) fn phase(value: AgentPhase) -> &'static str {
     match value {
-        AgentPhase::Starting=>"starting",AgentPhase::Running=>"running",
-        AgentPhase::WaitingInput=>"waiting_input",AgentPhase::Finalizing=>"finalizing",
-        AgentPhase::Unknown=>"unknown",AgentPhase::Succeeded=>"succeeded",
-        AgentPhase::Failed=>"failed",AgentPhase::Interrupted=>"interrupted",
+        AgentPhase::Starting => "starting",
+        AgentPhase::Running => "running",
+        AgentPhase::WaitingInput => "waiting_input",
+        AgentPhase::Finalizing => "finalizing",
+        AgentPhase::Unknown => "unknown",
+        AgentPhase::Succeeded => "succeeded",
+        AgentPhase::Failed => "failed",
+        AgentPhase::Interrupted => "interrupted",
     }
 }
 pub(super) fn parse_phase(value: &str) -> Result<AgentPhase> {
     Ok(match value {
-        "starting"=>AgentPhase::Starting,"running"=>AgentPhase::Running,
-        "waiting_input"=>AgentPhase::WaitingInput,"finalizing"=>AgentPhase::Finalizing,
-        "unknown"=>AgentPhase::Unknown,"succeeded"=>AgentPhase::Succeeded,
-        "failed"=>AgentPhase::Failed,"interrupted"=>AgentPhase::Interrupted,
-        _=>bail!("Unknown persisted agent phase {value}; restore the journal"),
+        "starting" => AgentPhase::Starting,
+        "running" => AgentPhase::Running,
+        "waiting_input" => AgentPhase::WaitingInput,
+        "finalizing" => AgentPhase::Finalizing,
+        "unknown" => AgentPhase::Unknown,
+        "succeeded" => AgentPhase::Succeeded,
+        "failed" => AgentPhase::Failed,
+        "interrupted" => AgentPhase::Interrupted,
+        _ => bail!("Unknown persisted agent phase {value}; restore the journal"),
     })
 }
-pub(super) fn save(tx: &Transaction<'_>, command: CommandId, source: &str, value: &Option<CommandOutput>) -> Result<()> {
-    let id=command.to_string();
-    tx.execute("DELETE FROM command_outcomes WHERE command_id=?1 AND source=?2",params![id,source])?;
-    let Some(value)=value else{return Ok(())};
-    let (kind,error,summary,succeeded,version)=match value {
-        CommandOutput::TargetGit{git_summary,git_succeeded}=>("target_git",None,Some(git_summary),Some(*git_succeeded),None),
-        CommandOutput::Review{..}=>("review",None,None,None,None),
-        CommandOutput::Integration{..}=>("integration",None,None,None,None),
-        CommandOutput::ReviewError{review_error}=>("review_error",Some(review_error),None,None,None),
-        CommandOutput::Checkpoint{..}=>("checkpoint",None,None,None,None),
-        CommandOutput::CheckpointError{checkpoint_error}=>("checkpoint_error",Some(checkpoint_error),None,None,None),
-        CommandOutput::OpenCode(OpenCodeStatus::NotConfigured)=>("not_configured",None,None,None,None),
-        CommandOutput::OpenCode(OpenCodeStatus::Unavailable)=>("unavailable",None,None,None,None),
-        CommandOutput::OpenCode(OpenCodeStatus::Ready{version})=>("ready",None,None,None,Some(version)),
-        CommandOutput::OpenCode(OpenCodeStatus::Unsupported{version})=>("unsupported",None,None,None,Some(version)),
-        CommandOutput::Workspace{..}=>("workspace",None,None,None,None),
-        CommandOutput::WorkspaceError{workspace_error}=>("workspace_error",Some(workspace_error),None,None,None),
-        CommandOutput::Agent{..}=>("agent",None,None,None,None),
+pub(super) fn save(
+    tx: &Transaction<'_>,
+    command: CommandId,
+    source: &str,
+    value: &Option<CommandOutput>,
+) -> Result<()> {
+    let id = command.to_string();
+    tx.execute(
+        "DELETE FROM command_outcomes WHERE command_id=?1 AND source=?2",
+        params![id, source],
+    )?;
+    let Some(value) = value else { return Ok(()) };
+    let (kind, error, summary, succeeded, version) = match value {
+        CommandOutput::TargetGit {
+            git_summary,
+            git_succeeded,
+        } => (
+            "target_git",
+            None,
+            Some(git_summary),
+            Some(*git_succeeded),
+            None,
+        ),
+        CommandOutput::Review { .. } => ("review", None, None, None, None),
+        CommandOutput::Integration { .. } => ("integration", None, None, None, None),
+        CommandOutput::ReviewError { review_error } => {
+            ("review_error", Some(review_error), None, None, None)
+        }
+        CommandOutput::Checkpoint { .. } => ("checkpoint", None, None, None, None),
+        CommandOutput::CheckpointError { checkpoint_error } => {
+            ("checkpoint_error", Some(checkpoint_error), None, None, None)
+        }
+        CommandOutput::OpenCode(OpenCodeStatus::NotConfigured) => {
+            ("not_configured", None, None, None, None)
+        }
+        CommandOutput::OpenCode(OpenCodeStatus::Unavailable) => {
+            ("unavailable", None, None, None, None)
+        }
+        CommandOutput::OpenCode(OpenCodeStatus::Ready { version }) => {
+            ("ready", None, None, None, Some(version))
+        }
+        CommandOutput::OpenCode(OpenCodeStatus::Unsupported { version }) => {
+            ("unsupported", None, None, None, Some(version))
+        }
+        CommandOutput::Workspace { .. } => ("workspace", None, None, None, None),
+        CommandOutput::WorkspaceError { workspace_error } => {
+            ("workspace_error", Some(workspace_error), None, None, None)
+        }
+        CommandOutput::Agent { .. } => ("agent", None, None, None, None),
     };
     tx.execute("INSERT INTO command_outcomes(command_id,source,kind,error_message,git_summary,git_succeeded,opencode_version)
         VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,source,kind,error,summary,succeeded,version])?;
     match value {
-        CommandOutput::Agent{agent:a}=>{
-            tx.execute("INSERT INTO command_agent_results VALUES(?1,?2,?3,?4,?5,?6)",
-                params![id,source,a.session_id,a.message_id,phase(a.phase),a.summary])?;
+        CommandOutput::Agent { agent: a } => {
+            tx.execute(
+                "INSERT INTO command_agent_results VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    id,
+                    source,
+                    a.session_id,
+                    a.message_id,
+                    phase(a.phase),
+                    a.summary
+                ],
+            )?;
         }
-        CommandOutput::Workspace{workspace:w}=>{
-            tx.execute("INSERT INTO command_workspace_results VALUES(?1,?2,?3,?4,?5)",params![id,source,w.path,w.branch,w.base_commit])?;
+        CommandOutput::Workspace { workspace: w } => {
+            tx.execute(
+                "INSERT INTO command_workspace_results VALUES(?1,?2,?3,?4,?5)",
+                params![id, source, w.path, w.branch, w.base_commit],
+            )?;
         }
-        CommandOutput::Checkpoint{checkpoint:c}=>{
-            tx.execute("INSERT INTO command_checkpoint_results VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![id,source,c.commit,c.parent,c.tree,c.bundle_path,c.bundle_sha256,c.bundle_bytes.to_string(),c.manifest_path])?;
+        CommandOutput::Checkpoint { checkpoint: c } => {
+            tx.execute(
+                "INSERT INTO command_checkpoint_results VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![
+                    id,
+                    source,
+                    c.commit,
+                    c.parent,
+                    c.tree,
+                    c.bundle_path,
+                    c.bundle_sha256,
+                    c.bundle_bytes.to_string(),
+                    c.manifest_path
+                ],
+            )?;
         }
-        CommandOutput::Review{review:r}=>{
+        CommandOutput::Review { review: r } => {
             tx.execute("INSERT INTO command_review_results VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
                 params![id,source,r.checkpoint.to_string(),r.target_commit,r.candidate_commit,r.tree,r.image,r.test_exit_code,
                     r.removal.runtime.started_at,r.removal.runtime.container_id,r.removal.daemon_id,r.removal.observed_unix_ms.to_string(),r.log_path])?;
         }
-        CommandOutput::Integration{integration:i}=>{
-            tx.execute("INSERT INTO command_integration_results VALUES(?1,?2,?3,?4,?5,?6)",
-                params![id,source,i.review_command.to_string(),i.target_branch,i.previous_commit,i.commit])?;
+        CommandOutput::Integration { integration: i } => {
+            tx.execute(
+                "INSERT INTO command_integration_results VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    id,
+                    source,
+                    i.review_command.to_string(),
+                    i.target_branch,
+                    i.previous_commit,
+                    i.commit
+                ],
+            )?;
         }
-        _=>{}
+        _ => {}
     }
     Ok(())
 }
-pub(super) fn load(db: &Connection,command: CommandId,source: &str)->Result<Option<CommandOutput>> {
-    let id=command.to_string();
-    let header=db.query_row("SELECT kind,error_message,git_summary,git_succeeded,opencode_version
-        FROM command_outcomes WHERE command_id=?1 AND source=?2",params![id,source],|r|Ok((
-            r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?,
-            r.get::<_,Option<bool>>(3)?,r.get::<_,Option<String>>(4)?))).optional()?;
-    let Some((kind,error,summary,succeeded,version))=header else{return Ok(None)};
+pub(super) fn load(
+    db: &Connection,
+    command: CommandId,
+    source: &str,
+) -> Result<Option<CommandOutput>> {
+    let id = command.to_string();
+    let header = db
+        .query_row(
+            "SELECT kind,error_message,git_summary,git_succeeded,opencode_version
+        FROM command_outcomes WHERE command_id=?1 AND source=?2",
+            params![id, source],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<bool>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((kind, error, summary, succeeded, version)) = header else {
+        return Ok(None);
+    };
     Ok(Some(match kind.as_str() {
         "target_git"=>CommandOutput::TargetGit{git_summary:summary.context("Missing Git summary")?,git_succeeded:succeeded.context("Missing Git outcome")?},
         "review_error"=>CommandOutput::ReviewError{review_error:error.context("Missing review error")?},

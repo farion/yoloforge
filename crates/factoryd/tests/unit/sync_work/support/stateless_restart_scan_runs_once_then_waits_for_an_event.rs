@@ -9,7 +9,12 @@ async fn stateless_restart_scan_runs_once_then_waits_for_an_event() {
         assert_eq!(work.next().await, projects);
         let mut idle = std::pin::pin!(work.next());
         for _ in 0..100 {
-            assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(idle.as_mut().poll(cx).is_pending())).await);
+            assert!(
+                std::future::poll_fn(|cx| std::task::Poll::Ready(
+                    idle.as_mut().poll(cx).is_pending()
+                ))
+                .await
+            );
         }
     }
 }

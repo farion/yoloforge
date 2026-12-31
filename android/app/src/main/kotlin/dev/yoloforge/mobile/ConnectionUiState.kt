@@ -12,13 +12,11 @@ internal data class ConnectionUiState(
     val role: String? = null,
 )
 
-internal data class ConnectionDetails(
-    val pendingCount: Int?,
-    val role: String?,
-)
+internal data class ConnectionDetails(val pendingCount: Int?, val role: String?)
 
 /** A source represents one authenticated client, not just one server address. */
 internal interface ConnectionDetailsSource {
     val endpoint: String
+
     fun read(): ConnectionDetails
 }

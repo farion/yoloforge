@@ -54,19 +54,33 @@ pub(super) fn log_export_dialog(ctx: &egui::Context, options: &mut Option<bool>)
     }
 }
 
-pub(super) fn log_source_name(runners: &std::collections::BTreeMap<RunnerId, String>, source: LogSource) -> String {
+pub(super) fn log_source_name(
+    runners: &std::collections::BTreeMap<RunnerId, String>,
+    source: LogSource,
+) -> String {
     match source {
         LogSource::Gui => "GUI".into(),
         LogSource::Factory => "Factory".into(),
-        LogSource::Runner(id) => format!("Runner · {}", runners.get(&id).cloned().unwrap_or_else(|| id.to_string())),
+        LogSource::Runner(id) => format!(
+            "Runner · {}",
+            runners.get(&id).cloned().unwrap_or_else(|| id.to_string())
+        ),
     }
 }
 
 pub(crate) fn log_event_source(event: &FactoryEvent) -> LogSource {
     let payload = &event.payload;
     // Pending/created commands show Factory scheduling, not runner activity.
-    if event.kind == "command.updated" && matches!(payload["state"].as_str(), Some("accepted" | "succeeded" | "failed")) {
-        if let Some(id) = payload.get("runner_id").and_then(|value| serde_json::from_value(value.clone()).ok()) {
+    if event.kind == "command.updated"
+        && matches!(
+            payload["state"].as_str(),
+            Some("accepted" | "succeeded" | "failed")
+        )
+    {
+        if let Some(id) = payload
+            .get("runner_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+        {
             return LogSource::Runner(id);
         }
     }
@@ -77,9 +91,19 @@ pub(crate) fn log_event_message(event: &FactoryEvent) -> String {
     let payload = &event.payload;
     let description = event.kind.as_str();
     let state = payload["state"].as_str();
-    let kind = payload["kind"].as_str().filter(|_| event.kind.starts_with("command."));
+    let kind = payload["kind"]
+        .as_str()
+        .filter(|_| event.kind.starts_with("command."));
     let phase = payload["agent_progress"]["phase"].as_str();
-    let detail = state.into_iter().chain(kind).chain(phase).collect::<Vec<_>>().join(" · ");
-    if detail.is_empty() { format!("{description} · {}", event.aggregate_id) }
-    else { format!("{description} · {detail} · {}", event.aggregate_id) }
+    let detail = state
+        .into_iter()
+        .chain(kind)
+        .chain(phase)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if detail.is_empty() {
+        format!("{description} · {}", event.aggregate_id)
+    } else {
+        format!("{description} · {detail} · {}", event.aggregate_id)
+    }
 }

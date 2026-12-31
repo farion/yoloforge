@@ -14,14 +14,20 @@ pub(crate) fn adopt() {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
     match login_path(&shell, Duration::from_secs(5)) {
         Some(path) => std::env::set_var("PATH", path),
-        None => eprintln!("Login-Shell-PATH nicht ermittelt; lokale Runner nutzen den PATH von macOS"),
+        None => {
+            eprintln!("Login-Shell-PATH nicht ermittelt; lokale Runner nutzen den PATH von macOS")
+        }
     }
 }
 
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn login_path(shell: &std::ffi::OsStr, timeout: Duration) -> Option<String> {
-    use std::{io::{ErrorKind, Read}, os::fd::AsRawFd, process::{Child, Command, Stdio}};
+    use std::{
+        io::{ErrorKind, Read},
+        os::fd::AsRawFd,
+        process::{Child, Command, Stdio},
+    };
     const MAX_OUTPUT: usize = 1024 * 1024;
     // Always clean up, including successful queries and early I/O failures.
     struct Shell(Child);
@@ -34,13 +40,15 @@ fn login_path(shell: &std::ffi::OsStr, timeout: Duration) -> Option<String> {
     }
     let mut command = Command::new(shell);
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = Shell(command
-        .args(["-ilc", &format!("printf '{MARKER}%s{MARKER}' \"$PATH\"")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?);
+    let mut child = Shell(
+        command
+            .args(["-ilc", &format!("printf '{MARKER}%s{MARKER}' \"$PATH\"")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?,
+    );
     let mut stdout = child.0.stdout.take()?;
     let fd = stdout.as_raw_fd();
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -85,7 +93,10 @@ fn extract(output: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/login_path/support/extract_ignores_shell_startup_output.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/login_path/support/extract_ignores_shell_startup_output.rs"
+));
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/login_path/support/login_path_reads_the_shell_path_and_gives_up_on_a_hanging_shell.rs"));

@@ -24,22 +24,42 @@ pub struct Plan {
     pub(crate) create_local: bool,
 }
 fn directory(root: &Path, spec: &WorkspaceSpec) -> Result<PathBuf> {
-    let project = crate::paths::repositories(root,spec.project_id)?;
-    if spec.setup.as_ref().is_some_and(|setup| setup.repository_source == CHECKPOINT_REPOSITORY) {
-        let checkpoint = spec.checkpoint.as_ref().context("Checkpoint repository requires an import")?;
-        Ok(project.join("imports").join(crate::paths::name(root,checkpoint.command_id)?))
-    } else {
-        Ok(project)
-    }
-}
-fn repository_path(root: &Path, dir: &Path, spec: &WorkspaceSpec, command: CommandId) -> Result<PathBuf> {
-    let name = crate::paths::name(root,command)?;
+    let project = crate::paths::repositories(root, spec.project_id)?;
     if spec
         .setup
         .as_ref()
         .is_some_and(|setup| setup.repository_source == CHECKPOINT_REPOSITORY)
     {
-        Ok(crate::paths::group(root,".r").join(if crate::paths::compact(root) { name } else { name.replace('-', "") }))
+        let checkpoint = spec
+            .checkpoint
+            .as_ref()
+            .context("Checkpoint repository requires an import")?;
+        Ok(project
+            .join("imports")
+            .join(crate::paths::name(root, checkpoint.command_id)?))
+    } else {
+        Ok(project)
+    }
+}
+fn repository_path(
+    root: &Path,
+    dir: &Path,
+    spec: &WorkspaceSpec,
+    command: CommandId,
+) -> Result<PathBuf> {
+    let name = crate::paths::name(root, command)?;
+    if spec
+        .setup
+        .as_ref()
+        .is_some_and(|setup| setup.repository_source == CHECKPOINT_REPOSITORY)
+    {
+        Ok(
+            crate::paths::group(root, ".r").join(if crate::paths::compact(root) {
+                name
+            } else {
+                name.replace('-', "")
+            }),
+        )
     } else {
         Ok(dir.join(name))
     }
@@ -49,11 +69,27 @@ pub fn resolve(db: &rusqlite::Connection, spec: &WorkspaceSpec, root: &Path) -> 
     let root = fs::canonicalize(root)?;
     if let Some(oid) = sync_commit(&setup.repository_source) {
         let path = crate::project_sync::repo(&root, spec.project_id)?;
-        ensure!(fs::canonicalize(&path)? == path && git(&path, &["rev-parse", "--is-bare-repository"])
-            .context("Git-Cache konnte nicht als Bare-Repository geprüft werden")? == "true", "Factory sync repository missing");
-        ensure!(git(&path, &["rev-parse", "--verify", &format!("refs/factory/commits/{oid}^{{commit}}")])
-            .with_context(|| format!("Git-Basis refs/factory/commits/{oid} konnte nicht gelesen werden"))? == oid,
-            "Git-Basis refs/factory/commits/{oid} verweist auf einen anderen Commit");
+        ensure!(
+            fs::canonicalize(&path)? == path
+                && git(&path, &["rev-parse", "--is-bare-repository"])
+                    .context("Git-Cache konnte nicht als Bare-Repository geprüft werden")?
+                    == "true",
+            "Factory sync repository missing"
+        );
+        ensure!(
+            git(
+                &path,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    &format!("refs/factory/commits/{oid}^{{commit}}")
+                ]
+            )
+            .with_context(|| format!(
+                "Git-Basis refs/factory/commits/{oid} konnte nicht gelesen werden"
+            ))? == oid,
+            "Git-Basis refs/factory/commits/{oid} verweist auf einen anderen Commit"
+        );
         return Ok(path);
     }
     let dir = directory(&root, spec)?;
@@ -67,8 +103,8 @@ pub fn resolve(db: &rusqlite::Connection, spec: &WorkspaceSpec, root: &Path) -> 
         plan.ready && plan.source == setup.repository_source && plan.branch == spec.base_branch,
         "Managed repository binding differs"
     );
-    let legacy_checkpoint_parent = crate::paths::group(&root,".checkpoint-repositories");
-    let checkpoint_parent = crate::paths::group(&root,".r");
+    let legacy_checkpoint_parent = crate::paths::group(&root, ".checkpoint-repositories");
+    let checkpoint_parent = crate::paths::group(&root, ".r");
     ensure!(
         (plan.path.parent() == Some(dir.as_path())
             || (setup.repository_source == CHECKPOINT_REPOSITORY
@@ -88,27 +124,40 @@ pub fn resolve(db: &rusqlite::Connection, spec: &WorkspaceSpec, root: &Path) -> 
 /// write connection or a second writer. An unbound missing directory is normal;
 /// an existing unimported binding or an identity conflict is not silently ignored.
 pub(crate) fn resolve_legacy(
-    journal_path: &Path, server: &str, runner: RunnerId, spec: &WorkspaceSpec, root: &Path,
+    journal_path: &Path,
+    server: &str,
+    runner: RunnerId,
+    spec: &WorkspaceSpec,
+    root: &Path,
 ) -> Result<Option<PathBuf>> {
     let dir = directory(root, spec)?;
-    let mut db = rusqlite::Connection::open_with_flags(journal_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    let mut db = rusqlite::Connection::open_with_flags(
+        journal_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
     db.busy_timeout(std::time::Duration::from_secs(3))?;
     let tx = db.transaction()?;
     let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    ensure!((21..=crate::journal::SCHEMA_VERSION).contains(&version),
-        "Repository journal needs migration; start the matching Runner before sync");
-    let (saved_server, saved_runner): (String, String) = tx.query_row(
-        "SELECT server,runner FROM identity WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    ensure!(saved_server == server.trim_end_matches('/') && saved_runner == runner.to_string(),
-        "Repository journal belongs to another Factory or Runner");
+    ensure!(
+        (21..=crate::journal::SCHEMA_VERSION).contains(&version),
+        "Repository journal needs migration; start the matching Runner before sync"
+    );
+    let (saved_server, saved_runner): (String, String) =
+        tx.query_row("SELECT server,runner FROM identity WHERE id=1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    ensure!(
+        saved_server == server.trim_end_matches('/') && saved_runner == runner.to_string(),
+        "Repository journal belongs to another Factory or Runner"
+    );
     if Journal::repository_binding(&tx, &dir)?.is_none() {
         match fs::symlink_metadata(&dir) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
-            Ok(metadata) => ensure!(metadata.is_dir() && fs::canonicalize(&dir)? == dir,
-                "Managed repository directory replaced; restore its original path before sync"),
+            Ok(metadata) => ensure!(
+                metadata.is_dir() && fs::canonicalize(&dir)? == dir,
+                "Managed repository directory replaced; restore its original path before sync"
+            ),
         }
         require_no_legacy_binding(&dir)?;
         return Ok(None);
@@ -129,10 +178,17 @@ fn save(j: &Journal, r: &mut Record, p: &Plan) -> Result<()> {
     tokio::task::block_in_place(|| j.save(r))
 }
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed/support/ensure_repository.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/managed/support/ensure_repository.rs"
+));
 
-pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &Args,
-    startup: &crate::startup::Updates) -> Result<()> {
+pub async fn ensure_repository_with_startup(
+    j: &Journal,
+    r: &mut Record,
+    args: &Args,
+    startup: &crate::startup::Updates,
+) -> Result<()> {
     let spec = r
         .command
         .workspace_spec
@@ -166,10 +222,14 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
             && spec.checkpoint.is_none()
             && !tokio::task::block_in_place(|| crate::workspace::has_plan(j, &r.command))?
         {
-            tokio::task::block_in_place(|| refresh_local_base(
-                &repository, Path::new(&setup.repository_source), &spec.base_branch,
-                || startup.show("fetch", ""),
-            ))?;
+            tokio::task::block_in_place(|| {
+                refresh_local_base(
+                    &repository,
+                    Path::new(&setup.repository_source),
+                    &spec.base_branch,
+                    || startup.show("fetch", ""),
+                )
+            })?;
         }
         return Ok(());
     }
@@ -178,14 +238,14 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
     require_no_legacy_binding(&dir)?;
     let mut plan = if let Some(plan) = &r.repository {
         let expected = repository_path(&root, &dir, &spec, r.command.id)?;
-        let previous_checkpoint = crate::paths::group(&root,".checkpoint-repositories")
-            .join(crate::paths::name(&root,r.command.id)?);
+        let previous_checkpoint = crate::paths::group(&root, ".checkpoint-repositories")
+            .join(crate::paths::name(&root, r.command.id)?);
         ensure!(
             plan.source == setup.repository_source
                 && plan.branch == spec.base_branch
                 && (plan.path == expected
                     || plan.path == previous_checkpoint
-                    || plan.path == dir.join(crate::paths::name(&root,r.command.id)?)),
+                    || plan.path == dir.join(crate::paths::name(&root, r.command.id)?)),
             "Repository plan changed"
         );
         plan.clone()
@@ -199,7 +259,9 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
             create_local: Path::new(&setup.repository_source).is_absolute()
                 && match fs::symlink_metadata(&setup.repository_source) {
                     Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-                    Ok(meta) => meta.is_dir() && is_empty_directory(Path::new(&setup.repository_source))?,
+                    Ok(meta) => {
+                        meta.is_dir() && is_empty_directory(Path::new(&setup.repository_source))?
+                    }
                 },
         };
         save(j, r, &plan)?;
@@ -213,7 +275,10 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
             })?;
         }
         ensure!(!plan.attempted,"Repository creation outcome unconfirmed; retry preparation as a new command (previous attempt retained)");
-        let repository_parent = plan.path.parent().context("Managed repository parent missing")?;
+        let repository_parent = plan
+            .path
+            .parent()
+            .context("Managed repository parent missing")?;
         fs::create_dir_all(repository_parent)?;
         ensure!(
             fs::canonicalize(repository_parent)? == repository_parent,
@@ -224,7 +289,10 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
         plan.attempted = true;
         save(j, r, &plan)?;
         if plan.source == CHECKPOINT_REPOSITORY {
-            let import = spec.checkpoint.as_ref().context("Checkpoint import missing")?;
+            let import = spec
+                .checkpoint
+                .as_ref()
+                .context("Checkpoint import missing")?;
             let hash = match import.commit.len() {
                 40 => "--object-format=sha1",
                 64 => "--object-format=sha256",
@@ -276,7 +344,8 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
                 std::borrow::Cow::Borrowed(plan.source.as_str())
             };
             startup.show("clone", "");
-            let mut command = tokio::process::Command::from(factory_platform::background_command("git"));
+            let mut command =
+                tokio::process::Command::from(factory_platform::background_command("git"));
             for (key, _) in std::env::vars_os() {
                 if key.to_string_lossy().starts_with("GIT_") {
                     command.env_remove(key);
@@ -284,7 +353,8 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
             }
             #[cfg(windows)]
             command.args(["-c", "core.longpaths=true"]);
-            let mut diagnostic = tempfile::tempfile().context("Cannot capture Git import diagnostics")?;
+            let mut diagnostic =
+                tempfile::tempfile().context("Cannot capture Git import diagnostics")?;
             command
                 .args([
                     "-c",
@@ -313,7 +383,9 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
                     )?
                     .map_err(|error| {
                         if error.kind() == std::io::ErrorKind::NotFound {
-                            anyhow::anyhow!("Git not found on the runner; install Git and restart the runner")
+                            anyhow::anyhow!(
+                                "Git not found on the runner; install Git and restart the runner"
+                            )
                         } else {
                             anyhow::anyhow!("Git could not be started on the runner: {error}")
                         }
@@ -358,11 +430,14 @@ fn git_import_cause(stderr: &str) -> &'static str {
         "Git encountered a path that is too long; use a shorter repository or runner workspace path"
     } else if stderr.contains("remote branch") && stderr.contains("not found") {
         "the configured base branch is missing from the source repository"
-    } else if stderr.contains("authentication failed") || stderr.contains("permission denied (publickey")
-        || stderr.contains("could not read username") || stderr.contains("terminal prompts disabled")
+    } else if stderr.contains("authentication failed")
+        || stderr.contains("permission denied (publickey")
+        || stderr.contains("could not read username")
+        || stderr.contains("terminal prompts disabled")
     {
         "Git authentication failed; check credentials available to the runner"
-    } else if stderr.contains("could not resolve host") || stderr.contains("could not resolve hostname")
+    } else if stderr.contains("could not resolve host")
+        || stderr.contains("could not resolve hostname")
         || stderr.contains("failed to connect")
     {
         "the runner could not reach the Git host"
@@ -377,8 +452,15 @@ fn git_import_cause(stderr: &str) -> &'static str {
 
 /// Refresh only the managed base ref from committed source history. An
 /// existing worktree remains pinned to its original command and commit.
-fn refresh_local_base(repository: &Path, source: &Path, branch: &str, fetching: impl FnOnce()) -> Result<()> {
-    let source = source.canonicalize().context("The local project checkout is unavailable")?;
+fn refresh_local_base(
+    repository: &Path,
+    source: &Path,
+    branch: &str,
+    fetching: impl FnOnce(),
+) -> Result<()> {
+    let source = source
+        .canonicalize()
+        .context("The local project checkout is unavailable")?;
     let reference = format!("refs/heads/{branch}");
     let revision = format!("{reference}^{{commit}}");
     let previous = git(repository, &["rev-parse", "--verify", &revision])?;
@@ -388,12 +470,23 @@ fn refresh_local_base(repository: &Path, source: &Path, branch: &str, fetching: 
         return Ok(());
     }
     fetching();
-    crate::workspace::git_network(repository, &[
-        "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
-        "--", git_path(&source)?.as_ref(), &reference,
-    ])?;
-    git(repository, &["merge-base", "--is-ancestor", &previous, &current])
-        .context("The local base branch diverged from the managed history; nothing was overwritten")?;
+    crate::workspace::git_network(
+        repository,
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-auto-maintenance",
+            "--",
+            git_path(&source)?.as_ref(),
+            &reference,
+        ],
+    )?;
+    git(
+        repository,
+        &["merge-base", "--is-ancestor", &previous, &current],
+    )
+    .context("The local base branch diverged from the managed history; nothing was overwritten")?;
     git(repository, &["update-ref", &reference, &current, &previous])?;
     Ok(())
 }
@@ -417,11 +510,20 @@ fn initialize_local(source: &str, branch: &str, project: ProjectId) -> Result<()
             let project_id = project.to_string();
             ensure!(
                 target.join(".git").is_dir()
-                    && git(target, &["config", "--local", "--get", "factory.projectId"]).ok().as_deref()
+                    && git(target, &["config", "--local", "--get", "factory.projectId"])
+                        .ok()
+                        .as_deref()
                         == Some(project_id.as_str()),
                 "Project folder was occupied during creation; existing files preserved"
             );
-            git(target, &["rev-parse", "--verify", &format!("refs/heads/{branch}^{{commit}}")])?;
+            git(
+                target,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    &format!("refs/heads/{branch}^{{commit}}"),
+                ],
+            )?;
             return Ok(());
         }
     }
@@ -434,24 +536,35 @@ fn initialize_local(source: &str, branch: &str, project: ProjectId) -> Result<()
         fs::create_dir_all(parent).map_err(|error| {
             // The workspace result only includes the outer error. Keep the OS
             // reason before the path so it survives the result's length limit.
-            anyhow::anyhow!("Cannot create project parent folder on the runner: {error}; path: {}", parent.display())
+            anyhow::anyhow!(
+                "Cannot create project parent folder on the runner: {error}; path: {}",
+                parent.display()
+            )
         })?;
         parent
     };
     let attempt = tempfile::Builder::new()
         .prefix(".yoloforge-create-")
         .tempdir_in(staging_parent)
-        .map_err(|error| anyhow::anyhow!(
+        .map_err(|error| {
+            anyhow::anyhow!(
             "Cannot stage repository on the runner; check folder permissions: {error}; path: {}",
             staging_parent.display()
-        ))?
+        )
+        })?
         .keep();
     let publish = || -> Result<()> {
         prepare_local_repository(&attempt, branch, project)?;
         if existing_empty {
-            ensure!(fs::symlink_metadata(target)?.is_dir(), "Project folder was replaced");
+            ensure!(
+                fs::symlink_metadata(target)?.is_dir(),
+                "Project folder was replaced"
+            );
             for entry in fs::read_dir(target)? {
-                ensure!(entry?.path() == attempt, "Project folder is no longer empty");
+                ensure!(
+                    entry?.path() == attempt,
+                    "Project folder is no longer empty"
+                );
             }
             factory_platform::rename_noreplace(&attempt.join(".git"), &target.join(".git"))?;
             // Only remove the empty staging directory, never any files that may

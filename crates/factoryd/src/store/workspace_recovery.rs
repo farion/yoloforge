@@ -22,7 +22,7 @@ enum Decision {
 }
 
 fn command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
-    super::command_storage::load(tx,id)
+    super::command_storage::load(tx, id)
 }
 
 fn save(tx: &Transaction<'_>, c: CommandId, t: TicketId, e: &Evaluation) -> Result<()> {
@@ -36,11 +36,17 @@ fn save(tx: &Transaction<'_>, c: CommandId, t: TicketId, e: &Evaluation) -> Resu
 }
 
 pub(super) fn resume_after_clarification(
-    tx: &Transaction<'_>, ticket: &mut Ticket, source: CommandId, controller: CommandId,
+    tx: &Transaction<'_>,
+    ticket: &mut Ticket,
+    source: CommandId,
+    controller: CommandId,
 ) -> Result<()> {
     let mut e = super::workflow_storage::load_workspace_recovery(tx, source, ticket.id)?
         .ok_or(StoreError::WorkConflict)?;
-    if e.controller != controller || e.outcome != "awaiting clarification" || e.revision != ticket.revision {
+    if e.controller != controller
+        || e.outcome != "awaiting clarification"
+        || e.revision != ticket.revision
+    {
         return Err(StoreError::WorkConflict);
     }
     ticket.status = TicketState::RecoveryQueued;
@@ -73,16 +79,28 @@ fn escalate_agent(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str) -> Resul
     report_blocker(tx, ticket, why, None)
 }
 
-fn report_blocker(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str, solution: Option<IntentSolution>) -> Result<()> {
+fn report_blocker(
+    tx: &Transaction<'_>,
+    ticket: &mut Ticket,
+    why: &str,
+    solution: Option<IntentSolution>,
+) -> Result<()> {
     ticket.status = TicketState::HandoffBlocked;
-    super::routing::note(tx, ticket,
-        &format!("Automatische Reparatur beendet: {why}"))?;
-    super::desktop::report_intent_problem(tx,ticket,why,solution)?;
+    super::routing::note(
+        tx,
+        ticket,
+        &format!("Automatische Reparatur beendet: {why}"),
+    )?;
+    super::desktop::report_intent_problem(tx, ticket, why, solution)?;
     Ok(())
 }
 
 impl Store {
-    pub fn accept_intent_solution(&self, id: TicketId, body: AcceptIntentSolution) -> Result<Ticket> {
+    pub fn accept_intent_solution(
+        &self,
+        id: TicketId,
+        body: AcceptIntentSolution,
+    ) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("task.accept_solution/{id}"), &body, |tx| {
             let mut ticket=super::relational::select_tickets(tx,
                 "SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
@@ -146,7 +164,9 @@ impl Store {
             event(tx, "intent.solution_accepted", id.to_string(), &problem)?;
             Ok(ticket)
         });
-        if result.is_ok() { self.wake_scheduler(); }
+        if result.is_ok() {
+            self.wake_scheduler();
+        }
         result
     }
 }
@@ -169,9 +189,15 @@ fn retry(tx: &Transaction<'_>, t: &mut Ticket, failed: &RunnerCommand) -> Result
                 tx.execute_batch("RELEASE git_recovery_retry")?;
                 return Ok(true);
             }
-            Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_)) => {
+            Err(
+                StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_),
+            ) => {
                 tx.execute_batch("ROLLBACK TO git_recovery_retry; RELEASE git_recovery_retry")?;
-                super::routing::note(tx, t, "Orchestrator: Git-Wiederholung blockiert; Zuordnung und offene Fragen prüfen")?;
+                super::routing::note(
+                    tx,
+                    t,
+                    "Orchestrator: Git-Wiederholung blockiert; Zuordnung und offene Fragen prüfen",
+                )?;
                 return Ok(false);
             }
             Err(error) => return Err(error),
@@ -204,9 +230,14 @@ fn retry(tx: &Transaction<'_>, t: &mut Ticket, failed: &RunnerCommand) -> Result
 }
 
 fn diagnosable_agent_failure(command: &RunnerCommand) -> bool {
-    command.kind==CommandKind::RunAgent && command.state==CommandState::Failed
-        && is_implementer(command) && !command.requires_target_git()
-        && command.agent_spec.as_ref().is_some_and(|spec|!spec.read_only)
+    command.kind == CommandKind::RunAgent
+        && command.state == CommandState::Failed
+        && is_implementer(command)
+        && !command.requires_target_git()
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|spec| !spec.read_only)
         && matches!(&command.result,Some(CommandOutput::Agent {agent}) if agent.phase==AgentPhase::Failed)
 }
 
@@ -214,65 +245,72 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     if p.runner_ids.is_empty() {
         return Ok(());
     }
-    let mut stmt = tx.prepare(
-        "SELECT t.id,c.id,e.revision::text,e.controller_id,e.repair_ticket_id,e.outcome FROM tickets t
-         JOIN commands c ON c.id=t.execution_command
-         LEFT JOIN command_agents ca ON ca.command_id=c.id
-         LEFT JOIN command_results cr ON cr.command_id=c.id
-         LEFT JOIN scheduler_runs r ON r.ticket_id=t.id
-         LEFT JOIN workspace_recoveries e ON e.command_id=c.id
-         WHERE t.project_id=$1 AND c.state='failed'
-         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-         AND ((c.id=COALESCE(r.agent_id,r.prepare_id) AND (
-                c.kind='target_git' OR
-                (r.agent_id IS NULL AND c.kind='prepare_workspace')))
-           OR (c.kind='run_agent'
-               AND COALESCE(ca.role,'') IN ('','implementer')
-               AND cr.agent_phase='failed')) ORDER BY c.rowid NULLS FIRST",
-    )?;
+    let mut stmt = tx.prepare(RECOVERY_CANDIDATES)?;
     let rows = stmt
         .query_map([p.project_id.to_string()], |r| {
             let previous = match r.get::<_, Option<String>>(2)? {
                 Some(rev) => Some(Evaluation {
                     revision: Revision(rev.parse().map_err(|_| pg::Error::Conversion)?),
-                    controller: r.get::<_, String>(3)?.parse().map_err(|_| pg::Error::Conversion)?,
-                    repair: r.get::<_, Option<String>>(4)?.map(|s| s.parse().map_err(|_| pg::Error::Conversion)).transpose()?,
+                    controller: r
+                        .get::<_, String>(3)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    repair: r
+                        .get::<_, Option<String>>(4)?
+                        .map(|s| s.parse().map_err(|_| pg::Error::Conversion))
+                        .transpose()?,
                     outcome: r.get(5)?,
                 }),
                 None => None,
             };
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                previous,
-            ))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, previous))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     drop(stmt);
-    let ids=rows.iter().map(|(id,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-    let cmd_ids=rows.iter().map(|(_,id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
-    let commands=super::command_storage::for_ids(tx,&cmd_ids)?;
-    for (((_,_,previous),failed),mut t) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
+    let ids = rows
+        .iter()
+        .map(|(id, _, _)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<TicketId>>>()?;
+    let cmd_ids = rows
+        .iter()
+        .map(|(_, id, _)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<CommandId>>>()?;
+    let commands = super::command_storage::for_ids(tx, &cmd_ids)?;
+    for (((_, _, previous), failed), mut t) in rows
+        .into_iter()
+        .zip(commands)
+        .zip(super::relational::tickets_for_ids(tx, &ids)?)
+    {
         let agent = failed.kind == CommandKind::RunAgent;
         // Stopped/unsent turns have one automatic recovery owner. Evaluating
         // them here as well alternated failure and reply states every tick.
         if agent && session_stopped_without_result(&failed.result) {
             continue;
         }
-        if t.draft || t.status==TicketState::StateUnresolved
-            || !(t.status==TicketState::RecoveryQueued
-                || matches!(t.status.lifecycle(),TicketState::InProgress | TicketState::RecoveryQueued))
+        if t.draft
+            || t.status == TicketState::StateUnresolved
+            || !(t.status == TicketState::RecoveryQueued
+                || matches!(
+                    t.status.lifecycle(),
+                    TicketState::InProgress | TicketState::RecoveryQueued
+                ))
             || t.execution_command != Some(failed.id)
-            || (agent && (!diagnosable_agent_failure(&failed)
-                || super::question_orchestrator::requests_interview(t.prompt.as_deref().unwrap_or(&t.description))))
+            || (agent
+                && (!diagnosable_agent_failure(&failed)
+                    || super::question_orchestrator::requests_interview(
+                        t.prompt.as_deref().unwrap_or(&t.description),
+                    )))
         {
             continue;
         }
         let owner = super::work::stream(tx, failed.stream_id)?;
-        if is_implementer(&failed) && matches!(&failed.result,
+        if is_implementer(&failed)
+            && matches!(&failed.result,
             Some(CommandOutput::Agent { agent }) if workspace_identity_failure(&agent.summary))
         {
-            if !super::manual_sessions::held(tx, owner.id)? && !super::draft_resets::retired(tx, owner.id)? {
+            if !super::manual_sessions::held(tx, owner.id)?
+                && !super::draft_resets::retired(tx, owner.id)?
+            {
                 super::tasks::recover_missing_worktree(tx, &owner, &failed)?;
             }
             // The old session is never a valid recovery target for this error.
@@ -316,9 +354,17 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             }
             continue;
         }
-        let clarified = previous.as_ref().is_some_and(|e| e.outcome == "clarified" && e.revision == t.revision);
-        let reevaluate = previous.as_ref().is_some_and(|e|
-            reevaluate_recovery(t.status, &e.outcome, super::super::unix_ms(), t.updated_unix_ms));
+        let clarified = previous
+            .as_ref()
+            .is_some_and(|e| e.outcome == "clarified" && e.revision == t.revision);
+        let reevaluate = previous.as_ref().is_some_and(|e| {
+            reevaluate_recovery(
+                t.status,
+                &e.outcome,
+                super::super::unix_ms(),
+                t.updated_unix_ms,
+            )
+        });
         let clarification = super::questions::clarification_answer(tx, &t, "Recovery")?;
         if let Some(mut e) = previous.filter(|_| !clarified && !reevaluate) {
             if e.outcome != "pending" && e.outcome != "repair" {
@@ -330,7 +376,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 continue;
             }
             if let Some(id) = e.repair {
-                let repair=super::relational::load_ticket(tx,id)?;
+                let repair = super::relational::load_ticket(tx, id)?;
                 let execution = repair
                     .execution_command
                     .map(|id| command(tx, id))
@@ -346,7 +392,11 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 {
                     e.outcome = "escalated: repair failed or cancelled".into();
                     super::routing::note(tx, &mut t, "Orchestrator: Reparaturauftrag blockiert oder abgebrochen; Eingriff erforderlich")?;
-                    super::desktop::require_intent_attention(tx, &t, "Der Reparaturauftrag ist blockiert oder wurde abgebrochen.")?;
+                    super::desktop::require_intent_attention(
+                        tx,
+                        &t,
+                        "Der Reparaturauftrag ist blockiert oder wurde abgebrochen.",
+                    )?;
                     save(tx, failed.id, t.id, &e)?;
                     continue;
                 }
@@ -374,28 +424,50 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                     _ => None,
                 };
                 match decision {
-                    Some(Decision::Propose { reason: why }) if reason(&why)
-                        && matches!(failed.kind, CommandKind::RunAgent | CommandKind::PrepareWorkspace) =>
+                    Some(Decision::Propose { reason: why })
+                        if reason(&why)
+                            && matches!(
+                                failed.kind,
+                                CommandKind::RunAgent | CommandKind::PrepareWorkspace
+                            ) =>
                     {
-                        let solution = if agent { IntentSolution::ContinueSession } else { IntentSolution::RetryWorkspace };
+                        let solution = if agent {
+                            IntentSolution::ContinueSession
+                        } else {
+                            IntentSolution::RetryWorkspace
+                        };
                         report_blocker(tx, &mut t, &why, Some(solution))?;
                         e.outcome = "proposed: awaiting operator approval".into();
                     }
-                    Some(Decision::Clarify { question }) if clarification.is_none()
-                        && super::questions::valid_clarification(&question) =>
+                    Some(Decision::Clarify { question })
+                        if clarification.is_none()
+                            && super::questions::valid_clarification(&question) =>
                     {
                         t.status = TicketState::RecoveryNeedsReply;
                         t.routing_note = "Recovery wartet auf Antwort".into();
                         super::scheduler::save_ticket(tx, &mut t)?;
-                        super::questions::request_clarification(tx, &t, &c, "Recovery", question.trim())?;
+                        super::questions::request_clarification(
+                            tx,
+                            &t,
+                            &c,
+                            "Recovery",
+                            question.trim(),
+                        )?;
                         e.revision = t.revision;
                         e.outcome = "awaiting clarification".into();
                     }
-                    Some(Decision::Continue { reason: why }) if clarification.is_none() && agent && reason(&why) => {
+                    Some(Decision::Continue { reason: why })
+                        if clarification.is_none() && agent && reason(&why) =>
+                    {
                         tx.execute_batch("SAVEPOINT recovery_continue")?;
-                        let applied = match super::tasks::continue_failed_agent(tx, &mut t, &failed) {
+                        let applied = match super::tasks::continue_failed_agent(tx, &mut t, &failed)
+                        {
                             Ok(()) => true,
-                            Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_)) => {
+                            Err(
+                                StoreError::Invalid(_)
+                                | StoreError::WorkConflict
+                                | StoreError::RevisionConflict(_),
+                            ) => {
                                 tx.execute_batch("ROLLBACK TO recovery_continue")?;
                                 false
                             }
@@ -405,12 +477,18 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         e.outcome = if applied {
                             format!("continued: {why}")
                         } else {
-                            t=super::relational::load_ticket(tx,t.id)?;
-                            escalate_agent(tx, &mut t, "Die bisherige Session kann nicht sicher fortgesetzt werden.")?;
+                            t = super::relational::load_ticket(tx, t.id)?;
+                            escalate_agent(
+                                tx,
+                                &mut t,
+                                "Die bisherige Session kann nicht sicher fortgesetzt werden.",
+                            )?;
                             "escalated: session continuation was not safe".into()
                         };
                     }
-                    Some(Decision::Retry { reason: why }) if clarification.is_none() && !agent && reason(&why) => {
+                    Some(Decision::Retry { reason: why })
+                        if clarification.is_none() && !agent && reason(&why) =>
+                    {
                         e.outcome = if retry(tx, &mut t, &failed)? {
                             format!("retry: {why}")
                         } else {
@@ -421,13 +499,22 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                     Some(Decision::Repair {
                         reason: why,
                         prompt,
-                    }) if clarification.is_none() && !agent && reason(&why) && !prompt.trim().is_empty() && prompt.len() <= 12000 => {
+                    }) if clarification.is_none()
+                        && !agent
+                        && reason(&why)
+                        && !prompt.trim().is_empty()
+                        && prompt.len() <= 12000 =>
+                    {
                         // Target-Git retries retain the original commit/tag and
                         // journal. The runner owns reconciliation, not a second intent.
                         super::routing::note(tx, &mut t,
                             &format!("Orchestrator: Reparatur im selben Intent: {why}. Diagnoseplan: {prompt}"))?;
-                        e.outcome = if retry(tx, &mut t, &failed)? { "retry in original intent" }
-                            else { "waiting for original Git prerequisites" }.into();
+                        e.outcome = if retry(tx, &mut t, &failed)? {
+                            "retry in original intent"
+                        } else {
+                            "waiting for original Git prerequisites"
+                        }
+                        .into();
                         e.revision = t.revision;
                     }
                     Some(Decision::Escalate { reason: why }) if reason(&why) => {
@@ -435,7 +522,11 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         if agent {
                             escalate_agent(tx, &mut t, &why)?;
                         } else {
-                            super::routing::note(tx, &mut t, &format!("Orchestrator: Eingriff erforderlich. {why}"))?;
+                            super::routing::note(
+                                tx,
+                                &mut t,
+                                &format!("Orchestrator: Eingriff erforderlich. {why}"),
+                            )?;
                             super::desktop::require_intent_attention(tx, &t, &why)?;
                         }
                     }
@@ -457,8 +548,8 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             save(tx, failed.id, t.id, &e)?;
             continue;
         }
-        let cause=super::agent_policy::Repair::Intent(t.id);
-        if !super::agent_policy::available(tx,cause)? {
+        let cause = super::agent_policy::Repair::Intent(t.id);
+        if !super::agent_policy::available(tx, cause)? {
             report_blocker(tx,&mut t,"Der automatische Reparaturversuch ist verbraucht. Fehler im Verlauf prüfen und eine weitere Reparatur bewusst starten.",None)?;
             continue;
         }
@@ -468,8 +559,10 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             "stream":owner,"prior_attempts":tx.query_row("SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=$1",
              [t.id.to_string()], |r| r.get::<_,u32>(0))?});
         let prompt = if agent {
-            let recent=super::excerpts::recovery_texts(tx,failed.id)?.iter()
-                .map(|text|text.chars().take(750).collect::<String>()).collect::<Vec<_>>();
+            let recent = super::excerpts::recovery_texts(tx, failed.id)?
+                .iter()
+                .map(|text| text.chars().take(750).collect::<String>())
+                .collect::<Vec<_>>();
             let evidence = serde_json::json!({
                 "intent": t.prompt.as_deref().unwrap_or(&t.description).chars().take(3000).collect::<String>(),
                 "summary": match &failed.result {
@@ -483,26 +576,49 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         } else {
             embedded_prompt!("orchestrator/recover-workspace.md", evidence = evidence)
         };
-        let prompt = if matches!(failed.kind, CommandKind::RunAgent | CommandKind::PrepareWorkspace) {
+        let prompt = if matches!(
+            failed.kind,
+            CommandKind::RunAgent | CommandKind::PrepareWorkspace
+        ) {
             let action = if agent {
                 embedded_prompt!("orchestrator/recovery-continuation-action.md")
             } else {
                 embedded_prompt!("orchestrator/recovery-workspace-action.md")
             };
-            embedded_prompt!("orchestrator/recovery-approval.md", action = action, prompt = prompt)
+            embedded_prompt!(
+                "orchestrator/recovery-approval.md",
+                action = action,
+                prompt = prompt
+            )
         } else {
             prompt
         };
         let prompt = if let Some(answer) = clarification {
-            embedded_prompt!("orchestrator/recovery-clarification-answer.md", prompt = prompt, answer = answer)
+            embedded_prompt!(
+                "orchestrator/recovery-clarification-answer.md",
+                prompt = prompt,
+                answer = answer
+            )
         } else {
-            embedded_prompt!("orchestrator/recovery-clarification-request.md", prompt = prompt)
+            embedded_prompt!(
+                "orchestrator/recovery-clarification-request.md",
+                prompt = prompt
+            )
         };
-        let c = Store::enqueue_with_model(tx, controller.id, &EnqueueCommand {
-            request_id: RequestId::new(), expected_revision: controller.revision, kind: CommandKind::RunAgent,
-            prompt: Some(prompt),
-        }, None, "orchestrator", pins.as_ref().and_then(|m| m.orchestrator.as_ref()))?;
-        super::agent_policy::claim(tx,cause,c.id)?;
+        let c = Store::enqueue_with_model(
+            tx,
+            controller.id,
+            &EnqueueCommand {
+                request_id: RequestId::new(),
+                expected_revision: controller.revision,
+                kind: CommandKind::RunAgent,
+                prompt: Some(prompt),
+            },
+            None,
+            "orchestrator",
+            pins.as_ref().and_then(|m| m.orchestrator.as_ref()),
+        )?;
+        super::agent_policy::claim(tx, cause, c.id)?;
         super::routing::note(
             tx,
             &mut t,
@@ -537,3 +653,19 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/workspace_recove
 #[cfg(test)]
 #[path = "../../tests/unit/store/workspace_recovery/tests.rs"]
 mod tests;
+
+const RECOVERY_CANDIDATES: &str =
+    "SELECT t.id,c.id,e.revision::text,e.controller_id,e.repair_ticket_id,e.outcome FROM tickets t
+         JOIN commands c ON c.id=t.execution_command
+         LEFT JOIN command_agents ca ON ca.command_id=c.id
+         LEFT JOIN command_results cr ON cr.command_id=c.id
+         LEFT JOIN scheduler_runs r ON r.ticket_id=t.id
+         LEFT JOIN workspace_recoveries e ON e.command_id=c.id
+         WHERE t.project_id=$1 AND c.state='failed'
+         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+         AND ((c.id=COALESCE(r.agent_id,r.prepare_id) AND (
+                c.kind='target_git' OR
+                (r.agent_id IS NULL AND c.kind='prepare_workspace')))
+           OR (c.kind='run_agent'
+               AND COALESCE(ca.role,'') IN ('','implementer')
+               AND cr.agent_phase='failed')) ORDER BY c.rowid NULLS FIRST";

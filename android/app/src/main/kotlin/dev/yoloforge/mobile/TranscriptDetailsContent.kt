@@ -21,18 +21,35 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun TranscriptDetailText(text: String, color: Int) {
     SelectionContainer {
-        Text(text, Modifier.padding(horizontal = 14.dp), color = Color(color), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+        Text(
+            text,
+            Modifier.padding(horizontal = 14.dp),
+            color = Color(color),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 14.sp,
+        )
     }
 }
 
 @Composable
 internal fun TranscriptDetailToggle(name: String, enabled: Boolean) {
-    Row(Modifier.padding(horizontal = 14.dp).semantics {
-        contentDescription = "$name: " + if (enabled) "Aktiviert" else "Deaktiviert"
-    }) {
-        Text("$name: ", color = Color(FactoryStyle.MUTED), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
-        Icon(painterResource(if (enabled) R.drawable.ic_check_circle else R.drawable.ic_x), null,
-            Modifier.size(18.dp), tint = Color(if (enabled) FactoryStyle.GREEN else FactoryStyle.MUTED))
+    Row(
+        Modifier.padding(horizontal = 14.dp).semantics {
+            contentDescription = "$name: " + if (enabled) "Aktiviert" else "Deaktiviert"
+        }
+    ) {
+        Text(
+            "$name: ",
+            color = Color(FactoryStyle.MUTED),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 14.sp,
+        )
+        Icon(
+            painterResource(if (enabled) R.drawable.ic_check_circle else R.drawable.ic_x),
+            null,
+            Modifier.size(18.dp),
+            tint = Color(if (enabled) FactoryStyle.GREEN else FactoryStyle.MUTED),
+        )
     }
 }
 

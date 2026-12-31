@@ -12,8 +12,11 @@ fn stateless_release_source_ignores_retired_repository_modes_and_personal_paths(
     assert_eq!(observed.branch, "main");
     project.repository = "/legacy/source".into();
     project.setup = Some(ProjectSetup {
-        repository_source: "/legacy/source".into(), runner_id: runner,
-        repository_path: String::new(), service_registration: String::new(), harness: None,
+        repository_source: "/legacy/source".into(),
+        runner_id: runner,
+        repository_path: String::new(),
+        service_registration: String::new(),
+        harness: None,
     });
     assert_eq!(release_checkout(&project), observed);
     project.repository = "https://example.invalid/repository.git".into();
@@ -25,14 +28,15 @@ fn stateless_release_source_ignores_retired_repository_modes_and_personal_paths(
 
 #[test]
 fn stateless_release_start_is_independent_of_intent_publication_recovery() {
-    let source=include_str!("../../../../../src/store/releases.rs");
-    let admission=source.split("pub(crate) fn start_release(").nth(1).unwrap()
-        .split("pub(crate) fn claim_release_github(").next().unwrap();
-    assert!(!admission.contains("require_no_publication_recovery"));
-    assert!(!admission.contains("publication_recovery_holds"));
-    assert!(admission.contains("p.paused || busy(tx, id)?"));
-    assert!(admission.contains("pinned_commit("));
-    let busy=source.split("fn busy(").nth(1).unwrap().split("fn pinned_commit(").next().unwrap();
-    assert!(busy.contains("locked(db, id)"));
-    assert!(!busy.contains("publication_recovery"));
+    assert!(busy(true, || panic!(
+        "paused project must not request release locks"
+    ))
+    .unwrap());
+    assert!(busy(false, || Ok(true)).unwrap());
+    assert!(!busy(false, || Ok(false)).unwrap());
+    assert!(busy(false, || Err(StoreError::WorkConflict)).is_err());
+    let head = "a".repeat(40);
+    assert_eq!(pinned_commit(&head, Some(&head)), Some(head.clone()));
+    assert_eq!(pinned_commit(&head, Some(&"b".repeat(40))), None);
+    assert_eq!(pinned_commit(&head, None), None);
 }

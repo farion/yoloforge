@@ -12,8 +12,14 @@ pub enum Stage {
 
 pub fn run<E: std::fmt::Debug>(mut step: impl FnMut(Stage) -> Result<(), E>) -> Vec<String> {
     let mut failures = Vec::new();
-    for stage in [Stage::Releases, Stage::Integrations, Stage::MainDelivery,
-        Stage::Merger, Stage::Supervisor, Stage::Scheduler] {
+    for stage in [
+        Stage::Releases,
+        Stage::Integrations,
+        Stage::MainDelivery,
+        Stage::Merger,
+        Stage::Supervisor,
+        Stage::Scheduler,
+    ] {
         if let Err(error) = step(stage) {
             failures.push(format!("{stage:?}: {error:?}"));
         }

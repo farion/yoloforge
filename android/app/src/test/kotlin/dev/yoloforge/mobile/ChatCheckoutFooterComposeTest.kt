@@ -21,21 +21,32 @@ import org.robolectric.annotation.GraphicsMode
 class ChatCheckoutFooterComposeTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun liveSyncStatusDoesNotReplaceAgentStatusOrClaimAgentActivity() {
+    @Test
+    fun liveSyncStatusDoesNotReplaceAgentStatusOrClaimAgentActivity() {
         val sync = mutableStateOf(ChatCheckoutBadge("Synchronisierung läuft", FactoryStyle.BLUE))
-        compose.setContent { YoloTheme {
-            Column(Modifier.width(360.dp)) {
-                ConversationActivityScreen(ConversationActivityState(
-                    label = "Fertig", statusVisible = true, details = "Model / Provider",
-                    checkoutSync = sync.value
-                ))
+        compose.setContent {
+            YoloTheme {
+                Column(Modifier.width(360.dp)) {
+                    ConversationActivityScreen(
+                        ConversationActivityState(
+                            label = "Fertig",
+                            statusVisible = true,
+                            details = "Model / Provider",
+                            checkoutSync = sync.value,
+                        )
+                    )
+                }
             }
-        } }
-        for (next in listOf(
-            ChatCheckoutBadge("Synchronisierung läuft", FactoryStyle.BLUE),
-            ChatCheckoutBadge("Lokal verfügbar", FactoryStyle.GREEN),
-            ChatCheckoutBadge("Synchronisierung fehlgeschlagen – Git: Zugriff verweigert", FactoryStyle.RED)
-        )) {
+        }
+        for (next in
+            listOf(
+                ChatCheckoutBadge("Synchronisierung läuft", FactoryStyle.BLUE),
+                ChatCheckoutBadge("Lokal verfügbar", FactoryStyle.GREEN),
+                ChatCheckoutBadge(
+                    "Synchronisierung fehlgeschlagen – Git: Zugriff verweigert",
+                    FactoryStyle.RED,
+                ),
+            )) {
             compose.runOnIdle { sync.value = next }
             compose.onNodeWithText(next.label).assertExists()
             compose.onNodeWithText("Fertig").assertExists()

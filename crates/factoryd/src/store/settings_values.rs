@@ -1,11 +1,11 @@
 use super::*;
-use std::collections::BTreeSet;
 use factory_protocol::settings_values::*;
 use ring::{
     aead,
     rand::{SecureRandom, SystemRandom},
 };
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 pub(crate) struct Vault(aead::LessSafeKey);
 
@@ -404,14 +404,30 @@ fn context_hash(root: CommandId, project: ProjectId, role: &str) -> Vec<u8> {
     Sha256::digest(format!("{root}:{project}:{role}")).to_vec()
 }
 
-pub(super) fn authenticated_context(db: &Connection, runner: RunnerId, registration: Option<RegistrationId>,
-    command: CommandId, token: &str) -> Result<(ProjectId, String)> {
-    let pinned = db.query_row("SELECT context_hash FROM settings_value_run_grants WHERE command_id=$1
+pub(super) fn authenticated_context(
+    db: &Connection,
+    runner: RunnerId,
+    registration: Option<RegistrationId>,
+    command: CommandId,
+    token: &str,
+) -> Result<(ProjectId, String)> {
+    let pinned = db
+        .query_row(
+            "SELECT context_hash FROM settings_value_run_grants WHERE command_id=$1
         AND registration_id IS NOT DISTINCT FROM $2 AND token_hash=$3",
-        params![command.to_string(), registration.map(|r| r.to_string()), Sha256::digest(token.as_bytes()).to_vec()],
-        |r| r.get::<_, Vec<u8>>(0)).optional()?.ok_or(StoreError::NotFound)?;
+            params![
+                command.to_string(),
+                registration.map(|r| r.to_string()),
+                Sha256::digest(token.as_bytes()).to_vec()
+            ],
+            |r| r.get::<_, Vec<u8>>(0),
+        )
+        .optional()?
+        .ok_or(StoreError::NotFound)?;
     let (root, project, role) = agent_context(db, runner, command)?.ok_or(StoreError::NotFound)?;
-    if pinned != context_hash(root, project, &role) { return Err(StoreError::NotFound); }
+    if pinned != context_hash(root, project, &role) {
+        return Err(StoreError::NotFound);
+    }
     Ok((project, role))
 }
 
@@ -546,13 +562,19 @@ fn workflow_script_inputs(
             let value = match input.kind {
                 Kind::Value => resolved_value(entry)?,
                 Kind::Secret => {
-                    let unavailable = || StoreError::ValueInput(format!(
-                        "{} cannot be opened. Replace the secret in Values and Secrets.", input.key
-                    ));
-                    vault.ok_or_else(unavailable)?.decrypt(
-                        &aad(entry.project, &input.key),
-                        entry.ciphertext.clone().ok_or_else(unavailable)?,
-                    ).map_err(|_| unavailable())?
+                    let unavailable = || {
+                        StoreError::ValueInput(format!(
+                            "{} cannot be opened. Replace the secret in Values and Secrets.",
+                            input.key
+                        ))
+                    };
+                    vault
+                        .ok_or_else(unavailable)?
+                        .decrypt(
+                            &aad(entry.project, &input.key),
+                            entry.ciphertext.clone().ok_or_else(unavailable)?,
+                        )
+                        .map_err(|_| unavailable())?
                 }
             };
             Ok((input.key.clone(), value))
@@ -647,22 +669,37 @@ impl Store {
         }
     }
 
-    pub(crate) fn diagnostic_runners(&self, runner: RunnerId, registration: Option<RegistrationId>,
-        command: CommandId, token: &str) -> Result<BTreeSet<RunnerId>> {
+    pub(crate) fn diagnostic_runners(
+        &self,
+        runner: RunnerId,
+        registration: Option<RegistrationId>,
+        command: CommandId,
+        token: &str,
+    ) -> Result<BTreeSet<RunnerId>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let (project, role) = authenticated_context(&tx, runner, registration, command, token)?;
         let project = super::relational::load_project(&tx, project)?;
-        let mut runners: BTreeSet<_> = project.runner_bindings.keys().chain(project.mirrors.keys()).copied().collect();
-        let mut statement = tx.prepare("SELECT DISTINCT runner_id FROM streams WHERE project_id=$1")?;
+        let mut runners: BTreeSet<_> = project
+            .runner_bindings
+            .keys()
+            .chain(project.mirrors.keys())
+            .copied()
+            .collect();
+        let mut statement =
+            tx.prepare("SELECT DISTINCT runner_id FROM streams WHERE project_id=$1")?;
         for id in statement.query_map([project.id.to_string()], |r| r.get::<_, String>(0))? {
             runners.insert(id?.parse().map_err(|_| StoreError::Internal)?);
         }
         if super::factory_orchestrator::is_role(&role) {
-            let mut statement = tx.prepare("SELECT runner_id FROM live_automatic_runners WHERE seen_ms>=$1")?;
-            for id in statement.query_map([crate::unix_ms().saturating_sub(RUNNER_LEASE_MS)],
-                |r|r.get::<_,String>(0))? {
-                runners.insert(id?.parse().map_err(|_|StoreError::Internal)?);
+            let mut statement =
+                tx.prepare("SELECT runner_id FROM live_automatic_runners WHERE seen_ms>=$1")?;
+            for id in statement
+                .query_map([crate::unix_ms().saturating_sub(RUNNER_LEASE_MS)], |r| {
+                    r.get::<_, String>(0)
+                })?
+            {
+                runners.insert(id?.parse().map_err(|_| StoreError::Internal)?);
             }
         }
         runners.remove(&super::factory_merger::actor());
@@ -681,10 +718,19 @@ impl Store {
         // Avoid pulling unrelated values into the runner-facing path.
         let mut rows = Vec::new();
         for input in inputs {
-            rows.extend(load(db, Some(project), true, Some(&input.key), input.kind == Kind::Secret)?);
+            rows.extend(load(
+                db,
+                Some(project),
+                true,
+                Some(&input.key),
+                input.kind == Kind::Secret,
+            )?);
         }
-        let vault = inputs.iter().any(|input| input.kind == Kind::Secret)
-            .then(|| self.value_vault()).transpose()?;
+        let vault = inputs
+            .iter()
+            .any(|input| input.kind == Kind::Secret)
+            .then(|| self.value_vault())
+            .transpose()?;
         workflow_script_inputs(&rows, project, inputs, vault)
     }
 

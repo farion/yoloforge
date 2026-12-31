@@ -9,10 +9,14 @@ class NavigationSnapshotTest {
     @Test
     fun activeIntentPaneAndIntegratorSelectionSurviveProcessRoundtrip() {
         for (pane in IntentPane.entries) {
-            val saved = NavigationSnapshot(
-                project = "project", destination = NavigationDestination.Execution("run", "intent"),
-                restoreConversation = true, sessionPane = pane, sessionIntegrator = true,
-            )
+            val saved =
+                NavigationSnapshot(
+                    project = "project",
+                    destination = NavigationDestination.Execution("run", "intent"),
+                    restoreConversation = true,
+                    sessionPane = pane,
+                    sessionIntegrator = true,
+                )
             assertEquals(saved, NavigationSnapshot.fromLegacyJson(saved.toLegacyJson()))
         }
         assertEquals(IntentPane.SESSION, IntentPane.restore("removed-by-update"))
@@ -20,22 +24,39 @@ class NavigationSnapshotTest {
 
     @Test
     fun processRoundtripPreservesEveryDestinationAndItsContext() {
-        val destinations = listOf(
-            NavigationDestination.Home, NavigationDestination.Connection,
-            NavigationDestination.AppSettings, NavigationDestination.NotificationSettings,
-            NavigationDestination.Editor(null), NavigationDestination.Editor("draft"),
-            NavigationDestination.Archive("command", 42, 3), NavigationDestination.Chat("chat"),
-            NavigationDestination.Release("release"), NavigationDestination.Execution("command", "intent"),
-            NavigationDestination.Intent("intent"),
-        )
-        for (destination in destinations) {
-            val state = NavigationSnapshot(
-                section = Section.SESSIONS, endpoint = "https://factory.example", project = "project",
-                destination = destination, sessionArchive = true, overviewPreview = false,
-                overviewSession = true, overviewStage = 3, overviewScroll = listOf(10, 20, 30, 40),
-                overviewExpanded = listOf(true, false, true, false), queryJson = """{"view":"sessions","closed":true}""",
+        val destinations =
+            listOf(
+                NavigationDestination.Home,
+                NavigationDestination.Connection,
+                NavigationDestination.AppSettings,
+                NavigationDestination.NotificationSettings,
+                NavigationDestination.Editor(null),
+                NavigationDestination.Editor("draft"),
+                NavigationDestination.Archive("command", 42, 3),
+                NavigationDestination.Chat("chat"),
+                NavigationDestination.Release("release"),
+                NavigationDestination.Execution("command", "intent"),
+                NavigationDestination.Intent("intent"),
             )
-            assertEquals(state, NavigationSnapshot.fromLegacyJson(JSONObject(state.toLegacyJson().toString())))
+        for (destination in destinations) {
+            val state =
+                NavigationSnapshot(
+                    section = Section.SESSIONS,
+                    endpoint = "https://factory.example",
+                    project = "project",
+                    destination = destination,
+                    sessionArchive = true,
+                    overviewPreview = false,
+                    overviewSession = true,
+                    overviewStage = 3,
+                    overviewScroll = listOf(10, 20, 30, 40),
+                    overviewExpanded = listOf(true, false, true, false),
+                    queryJson = """{"view":"sessions","closed":true}""",
+                )
+            assertEquals(
+                state,
+                NavigationSnapshot.fromLegacyJson(JSONObject(state.toLegacyJson().toString())),
+            )
         }
     }
 
@@ -49,10 +70,14 @@ class NavigationSnapshotTest {
 
     @Test
     fun malformedOrOldStateCannotCrashRestorationOrAddressAnInvalidOverviewLane() {
-        val state = NavigationSnapshot.fromLegacyJson(
-            JSONObject().put("overviewStage", 10).put("viewQuery", "{")
-                .put("overviewScrollY", JSONArray().put(-20)).put("overviewExpanded", JSONArray().put(true)),
-        )
+        val state =
+            NavigationSnapshot.fromLegacyJson(
+                JSONObject()
+                    .put("overviewStage", 10)
+                    .put("viewQuery", "{")
+                    .put("overviewScrollY", JSONArray().put(-20))
+                    .put("overviewExpanded", JSONArray().put(true))
+            )
         assertEquals(3, state.overviewStage)
         assertEquals("{}", state.queryJson)
         assertEquals(listOf(0, 0, 0, 0), state.overviewScroll)
@@ -62,12 +87,19 @@ class NavigationSnapshotTest {
 
     @Test
     fun oldOverlappingFlagsNormalizeToOneDestinationWithExistingRestorePriority() {
-        val old = JSONObject().put("connectionDetails", true).put("compose", true)
-            .put("openRun", "execution").put("openTicket", "intent").put("openDirect", "chat")
+        val old =
+            JSONObject()
+                .put("connectionDetails", true)
+                .put("compose", true)
+                .put("openRun", "execution")
+                .put("openTicket", "intent")
+                .put("openDirect", "chat")
         val state = NavigationSnapshot.fromLegacyJson(old)
         assertEquals(NavigationDestination.Connection, state.destination)
         val normalized = state.toLegacyJson()
         assertTrue(normalized.optBoolean("connectionDetails"))
-        for (key in listOf("compose", "openRun", "openTicket", "openDirect")) assertFalse(normalized.has(key))
+        for (key in listOf("compose", "openRun", "openTicket", "openDirect")) assertFalse(
+            normalized.has(key)
+        )
     }
 }

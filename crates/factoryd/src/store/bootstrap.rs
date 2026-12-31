@@ -14,23 +14,35 @@ fn validate_existing(version: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn existing_version(rows: u64, version: Option<i64>) -> anyhow::Result<u32> {
+    anyhow::ensure!(rows==1,
+                "Factory PostgreSQL factory_schema must contain exactly one version row, found {rows}; refusing to modify this installation");
+    let version=version.ok_or_else(||anyhow::anyhow!(
+                "Factory PostgreSQL factory_schema contains a NULL version; refusing to modify this installation"))?;
+    validate_existing(version)?;
+    Ok(version as u32)
+}
+
 impl Store {
     pub(super) fn initialize(path: &Path, mut db: Connection) -> anyhow::Result<Self> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Only competing schema installers need serialization, including first install.
-        tx.execute_batch("SELECT pg_advisory_xact_lock(hashtextextended(current_schema(),74320196))")?;
+        tx.execute_batch(
+            "SELECT pg_advisory_xact_lock(hashtextextended(current_schema(),74320196))",
+        )?;
         let initialized: bool = tx.query_row(
-            "SELECT to_regclass(format('%I.factory_schema',current_schema())) IS NOT NULL", [], |row| row.get(0))?;
+            "SELECT to_regclass(format('%I.factory_schema',current_schema())) IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )?;
         if initialized {
             // No schema, history, file or state writes before the version fence.
-            let (rows, version): (u64,Option<i64>) = tx.query_row(
-                "SELECT COUNT(*),MIN(version) FROM factory_schema", [], |row| Ok((row.get(0)?,row.get(1)?)))?;
-            anyhow::ensure!(rows==1,
-                "Factory PostgreSQL factory_schema must contain exactly one version row, found {rows}; refusing to modify this installation");
-            let version=version.ok_or_else(||anyhow::anyhow!(
-                "Factory PostgreSQL factory_schema contains a NULL version; refusing to modify this installation"))?;
-            validate_existing(version)?;
-            bridge::upgrade(&tx, version as u32)?;
+            let (rows, version): (u64, Option<i64>) = tx.query_row(
+                "SELECT COUNT(*),MIN(version) FROM factory_schema",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            bridge::upgrade(&tx, existing_version(rows, version)?)?;
         } else {
             // A missing marker is only a fresh installation in an empty schema.
             let existing: Option<String> = tx.query_row(
@@ -38,19 +50,27 @@ impl Store {
                  FROM pg_depend d WHERE d.refclassid='pg_namespace'::regclass
                      AND d.refobjid=current_schema()::regnamespace
                  ORDER BY d.classid,d.objid,d.objsubid LIMIT 1)",
-                [], |row| row.get(0))?;
+                [],
+                |row| row.get(0),
+            )?;
             anyhow::ensure!(existing.is_none(),
                 "Factory PostgreSQL schema has existing object {} but no factory_schema version; refusing to modify an unversioned installation",
                 existing.as_deref().unwrap_or_default());
             current::install(&tx)?;
         }
-        intent_state::ensure_contract(&tx)
-            .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;
+        intent_state::ensure_contract(&tx).map_err(|error| {
+            anyhow::anyhow!("Current Intent state contract installation failed: {error:?}")
+        })?;
         verify_current(&tx)?;
-        releases::fail_active(&tx, None)
-            .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
-        let has_secrets = tx.query_row("SELECT EXISTS(SELECT 1 FROM settings_values WHERE ciphertext IS NOT NULL)
-            OR EXISTS(SELECT 1 FROM google_usage_settings)", [], |row| row.get::<_, bool>(0))?;
+        releases::fail_active(&tx, None).map_err(|error| {
+            anyhow::anyhow!("Could not recover interrupted releases: {error:?}")
+        })?;
+        let has_secrets = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM settings_values WHERE ciphertext IS NOT NULL)
+            OR EXISTS(SELECT 1 FROM google_usage_settings)",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?;
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
@@ -62,24 +82,43 @@ impl Store {
         let mut retired_push_path = path.as_os_str().to_os_string();
         retired_push_path.push(".android-push.json");
         match std::fs::remove_file(retired_push_path) {
-            Ok(()) => {},
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-            Err(error) => return Err(anyhow::anyhow!("Could not remove retired Android Inbox push settings: {error}")),
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(anyhow::anyhow!(
+                    "Could not remove retired Android Inbox push settings: {error}"
+                ))
+            }
         }
         let mut sync_path = path.as_os_str().to_os_string();
         sync_path.push(".project-sync");
-        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into()), Some(Arc::new(vault)),
-            Default::default(), Default::default()))
+        Ok(Self(
+            Arc::new(pool),
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(sync_path.into()),
+            Some(Arc::new(vault)),
+            Default::default(),
+            Default::default(),
+        ))
     }
 }
 
 fn verify_current(tx: &Transaction<'_>) -> anyhow::Result<()> {
     let version: u32 = tx.query_row("SELECT version FROM factory_schema", [], |row| row.get(0))?;
-    anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL initialization produced schema {version}, expected {CURRENT_SCHEMA}");
+    anyhow::ensure!(
+        version == CURRENT_SCHEMA,
+        "Factory PostgreSQL initialization produced schema {version}, expected {CURRENT_SCHEMA}"
+    );
     let json_columns: u64 = tx.query_row(
         "SELECT COUNT(*) FROM information_schema.columns
-         WHERE table_schema=current_schema() AND data_type IN ('json','jsonb')", [], |row| row.get(0))?;
-    anyhow::ensure!(json_columns == 0, "Database schema contains {json_columns} JSON/JSONB column(s); zero JSON is permitted.");
+         WHERE table_schema=current_schema() AND data_type IN ('json','jsonb')",
+        [],
+        |row| row.get(0),
+    )?;
+    anyhow::ensure!(
+        json_columns == 0,
+        "Database schema contains {json_columns} JSON/JSONB column(s); zero JSON is permitted."
+    );
     let is_json_checks: u64 = tx.query_row(
         "SELECT COUNT(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace
          WHERE n.nspname=current_schema() AND c.contype='c' AND pg_get_constraintdef(c.oid) ILIKE '%IS JSON%'",

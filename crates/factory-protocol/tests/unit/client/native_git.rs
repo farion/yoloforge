@@ -2,7 +2,11 @@ use super::*;
 
 #[test]
 fn graph_damage_survives_sanitization_for_checkout_repair() {
-    let err = transfer_failure("fetch", 128, b"unable to find all commit-graph files: private");
+    let err = transfer_failure(
+        "fetch",
+        128,
+        b"unable to find all commit-graph files: private",
+    );
     assert!(recovery::object_failure(&err));
     assert!(err.is::<GraphFailure>());
     assert!(!format!("{err:#}").contains("private"));
@@ -10,7 +14,11 @@ fn graph_damage_survives_sanitization_for_checkout_repair() {
 
 #[test]
 fn git_identifiers_are_not_http_status_codes() {
-    let err = transfer_failure("fetch", 128, b"fatal: couldn't find remote ref refs/factory/commits/401403404");
+    let err = transfer_failure(
+        "fetch",
+        128,
+        b"fatal: couldn't find remote ref refs/factory/commits/401403404",
+    );
     assert!(recovery::object_failure(&err));
     assert!(!err.is::<GraphFailure>());
     assert!(err.to_string().contains("Git-Referenz"));

@@ -15,18 +15,19 @@ internal object TranscriptPreviewCollector {
 
     private fun collect(view: View, result: ArrayDeque<OpenCodeTranscript.PreviewLine>) {
         if (view.visibility != View.VISIBLE) return
-        val projected = when (view) {
-            is TranscriptPanelView -> view.previewLines()
-            is TranscriptActionView -> view.previewLines()
-            is TranscriptPromptView -> view.previewLines()
-            is TranscriptHandoffView -> view.previewLines()
-            is TranscriptDisclosureView -> view.previewLines()
-            is TranscriptFooterView -> view.previewLines()
-            is TranscriptNoticeView -> view.previewLines()
-            is ToolCardView -> view.previewLines()
-            is TranscriptRichTextView -> view.previewLines()
-            else -> null
-        }
+        val projected =
+            when (view) {
+                is TranscriptPanelView -> view.previewLines()
+                is TranscriptActionView -> view.previewLines()
+                is TranscriptPromptView -> view.previewLines()
+                is TranscriptHandoffView -> view.previewLines()
+                is TranscriptDisclosureView -> view.previewLines()
+                is TranscriptFooterView -> view.previewLines()
+                is TranscriptNoticeView -> view.previewLines()
+                is ToolCardView -> view.previewLines()
+                is TranscriptRichTextView -> view.previewLines()
+                else -> null
+            }
         if (projected != null) {
             for (index in projected.indices.reversed()) {
                 if (result.size >= 3) break
@@ -47,8 +48,13 @@ internal object TranscriptPreviewCollector {
                 while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
                 val line = text.subSequence(start, end)
                 if (!TextPolicy.blank(line.toString())) {
-                    result.addFirst(OpenCodeTranscript.PreviewLine(line, view.currentTextColor,
-                        start == 0 && OpenCodeRowActivity.active(view)))
+                    result.addFirst(
+                        OpenCodeTranscript.PreviewLine(
+                            line,
+                            view.currentTextColor,
+                            start == 0 && OpenCodeRowActivity.active(view),
+                        )
+                    )
                 }
                 end = start - 1
             }

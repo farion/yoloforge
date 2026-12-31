@@ -6,7 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LoginFormStateTest {
-    @Test fun validationPreservesJavaTrimAndExactEndpointInputWithoutReadingOrSavingAnything() {
+    @Test
+    fun validationPreservesJavaTrimAndExactEndpointInputWithoutReadingOrSavingAnything() {
         val form = LoginFormState()
         assertNull(form.request())
         assertEquals("Factory-Adresse eingeben", form.endpointError)
@@ -22,7 +23,8 @@ class LoginFormStateTest {
         assertNull(form.secretError)
     }
 
-    @Test fun synchronousLastEditAndSelectionAreCanonicalAndRecreatedFormsContainNoSecret() {
+    @Test
+    fun synchronousLastEditAndSelectionAreCanonicalAndRecreatedFormsContainNoSecret() {
         val form = LoginFormState("https://factory.example")
         val edit = TextFieldValue("updated-key", selection = TextRange(4))
         form.editSecret(edit)
@@ -34,7 +36,8 @@ class LoginFormStateTest {
         assertEquals(LoginNoticeKind.NONE, replacement.notice.kind)
     }
 
-    @Test fun activeAttemptCannotBeResubmittedOrOverwrittenAndErrorsClearOnExplicitEdit() {
+    @Test
+    fun activeAttemptCannotBeResubmittedOrOverwrittenAndErrorsClearOnExplicitEdit() {
         val form = LoginFormState("https://factory.example")
         form.editSecret(TextFieldValue("original-key"))
         form.invalidEndpoint()

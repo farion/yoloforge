@@ -21,11 +21,13 @@ use super::*;
 fn sync_card_metadata_is_optional_for_older_factories() {
     let view: StatusView = serde_json::from_value(serde_json::json!({
         "boot_id": factory_core::BootId::new(), "state": null, "runners": []
-    })).unwrap();
+    }))
+    .unwrap();
     let page: TargetPage = serde_json::from_value(serde_json::json!({
         "entries": [{"desktop": RequestId::new(), "name": "Client", "path": "/checkout",
             "phase": "waiting", "seen_ms": 1}]
-    })).unwrap();
+    }))
+    .unwrap();
     assert!(view.comparison.is_none());
     assert!(view.copies.is_none());
     assert!(page.comparison.is_none());
@@ -36,36 +38,61 @@ fn sync_card_metadata_is_optional_for_older_factories() {
 
 #[test]
 fn sync_transport_presence_round_trips_independently_of_git_report_time() {
-    let view:StatusView=serde_json::from_value(serde_json::json!({
+    let view: StatusView = serde_json::from_value(serde_json::json!({
         "boot_id":factory_core::BootId::new(),"state":null,"runners":[],
         "copies":{"entries":[{"desktop":RequestId::new(),"name":"Desktop","path":"/checkout",
             "phase":"current","seen_ms":1,"connected":true}],"next":null}
-    })).unwrap();
-    let encoded=serde_json::to_value(&view).unwrap();
-    let copy=&encoded["copies"]["entries"][0];
-    assert_eq!(copy["seen_ms"],1);
-    assert_eq!(copy["connected"],true);
+    }))
+    .unwrap();
+    let encoded = serde_json::to_value(&view).unwrap();
+    let copy = &encoded["copies"]["entries"][0];
+    assert_eq!(copy["seen_ms"], 1);
+    assert_eq!(copy["connected"], true);
 }
 
 #[test]
 fn maximum_target_page_stays_below_uncompressed_desktop_limit() {
-    let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {error:None,connected:None,auto_submit_at_ms:None,
-        desktop:RequestId::new(),name:"\\".repeat(240),path:"\\".repeat(4096),
-        commit:Some("a".repeat(64)),phase:TargetPhase::LocalChanges,seen_ms:u64::MAX,operating_system:None,
-    }).collect(),next:Some(RequestId::new().to_string()),comparison:None};
-    assert!(serde_json::to_vec(&page).unwrap().len()<crate::desktop_reads::RESPONSE_LIMIT);
+    let page = TargetPage {
+        entries: (0..TARGET_PAGE_SIZE)
+            .map(|_| LocalTarget {
+                error: None,
+                connected: None,
+                auto_submit_at_ms: None,
+                desktop: RequestId::new(),
+                name: "\\".repeat(240),
+                path: "\\".repeat(4096),
+                commit: Some("a".repeat(64)),
+                phase: TargetPhase::LocalChanges,
+                seen_ms: u64::MAX,
+                operating_system: None,
+            })
+            .collect(),
+        next: Some(RequestId::new().to_string()),
+        comparison: None,
+    };
+    assert!(serde_json::to_vec(&page).unwrap().len() < crate::desktop_reads::RESPONSE_LIMIT);
 }
 
 #[test]
 fn sync_activity_is_optional_bounded_metadata_not_a_history() {
-    let empty=serde_json::to_value(State::default()).unwrap();
+    let empty = serde_json::to_value(State::default()).unwrap();
     assert!(empty.get("integration").is_none());
     assert!(empty.get("local_targets").is_none());
-    let state=State {integration:IntegrationActivity {waiting:100_000,working:true,blocked:true,..Default::default()},..Default::default()};
-    let bytes=serde_json::to_vec(&state).unwrap();
-    assert!(bytes.len()<1000);
-    assert_eq!(serde_json::from_slice::<State>(&bytes).unwrap(),state);
-    let legacy:PersonalSubmission=serde_json::from_value(serde_json::json!({"oid":"a".repeat(40),"runner":RunnerId::new()})).unwrap();
+    let state = State {
+        integration: IntegrationActivity {
+            waiting: 100_000,
+            working: true,
+            blocked: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let bytes = serde_json::to_vec(&state).unwrap();
+    assert!(bytes.len() < 1000);
+    assert_eq!(serde_json::from_slice::<State>(&bytes).unwrap(), state);
+    let legacy: PersonalSubmission =
+        serde_json::from_value(serde_json::json!({"oid":"a".repeat(40),"runner":RunnerId::new()}))
+            .unwrap();
     assert!(legacy.runner.is_some() && legacy.desktop.is_none());
 }
 
@@ -73,11 +100,15 @@ fn sync_activity_is_optional_bounded_metadata_not_a_history() {
 fn local_target_activity_separates_local_changes_from_failures() {
     let legacy: LocalTargetActivity = serde_json::from_value(serde_json::json!({
         "waiting": 1, "working": false, "blocked": true,
-    })).unwrap();
+    }))
+    .unwrap();
     assert!(legacy.blocked && !legacy.local_changes);
     // Even a dirty copy at the same commit needs attention.
     let state = State {
-        local_targets: LocalTargetActivity {local_changes: true, ..Default::default()},
+        local_targets: LocalTargetActivity {
+            local_changes: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let encoded = serde_json::to_value(&state).unwrap();
@@ -90,22 +121,35 @@ fn existing_sync_payloads_remain_readable_without_error_fields() {
     let state: State = serde_json::from_value(serde_json::json!({
         "head": null, "conflict": [], "revision": 0, "bootstrap_ms": 0,
         "observed": {}, "replace": {},
-    })).unwrap();
+    }))
+    .unwrap();
     assert!(state.blocked.is_empty());
     let input: Input = serde_json::from_value(serde_json::json!({
         "registration": RegistrationId::new(), "source": "cache", "oid": "a".repeat(40),
-    })).unwrap();
+    }))
+    .unwrap();
     assert!(input.error.is_none());
-    assert!(serde_json::to_value(state).unwrap().get("blocked").is_none());
+    assert!(serde_json::to_value(state)
+        .unwrap()
+        .get("blocked")
+        .is_none());
     assert!(serde_json::to_value(input).unwrap().get("error").is_none());
 }
 
 #[test]
 fn checkout_blockers_round_trip_with_the_project_revision() {
     let state = State {
-        head: Some("a".repeat(40)), revision: 12,
-        blocked: [("runner".into(), "Commit local changes; retry is automatic".into())].into(),
+        head: Some("a".repeat(40)),
+        revision: 12,
+        blocked: [(
+            "runner".into(),
+            "Commit local changes; retry is automatic".into(),
+        )]
+        .into(),
         ..Default::default()
     };
-    assert_eq!(serde_json::from_value::<State>(serde_json::to_value(&state).unwrap()).unwrap(), state);
+    assert_eq!(
+        serde_json::from_value::<State>(serde_json::to_value(&state).unwrap()).unwrap(),
+        state
+    );
 }

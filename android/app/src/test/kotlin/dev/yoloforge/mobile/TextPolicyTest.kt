@@ -11,7 +11,12 @@ class TextPolicyTest {
         assertFalse(TextPolicy.blank("\u00a0"))
         assertEquals("\u00a0value\u00a0", TextPolicy.strip("\u00a0value\u00a0"))
         assertEquals("\u2003value\u2003", TextPolicy.trim(" \u2003value\u2003 "))
-        val choice = OpenCodeQuestion.Choice(JSONObject().put("type", "string").put("minLength", 1), null, null)
+        val choice =
+            OpenCodeQuestion.Choice(
+                JSONObject().put("type", "string").put("minLength", 1),
+                null,
+                null,
+            )
         choice.text = "\u00a0"
         assertTrue(choice.valid())
         choice.text = "\u2003"

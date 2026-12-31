@@ -35,25 +35,26 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 @Composable
 internal fun OnboardingArtwork(asset: String, modifier: Modifier) {
     val assets = LocalContext.current.assets
-    val bitmap by produceState<Bitmap?>(null, asset, assets) {
-        value = withContext(Dispatchers.IO) {
-            try { assets.open("onboarding/$asset").use { BitmapFactory.decodeStream(it) } }
-            catch (failure: IOException) {
-                Log.w("YoloForge", "Factory artwork could not be loaded", failure)
-                null
-            }
+    val bitmap by
+        produceState<Bitmap?>(null, asset, assets) {
+            value =
+                withContext(Dispatchers.IO) {
+                    try {
+                        assets.open("onboarding/$asset").use { BitmapFactory.decodeStream(it) }
+                    } catch (failure: IOException) {
+                        Log.w("YoloForge", "Factory artwork could not be loaded", failure)
+                        null
+                    }
+                }
         }
-    }
-    Box(modifier) {
-        bitmap?.let { Image(it.asImageBitmap(), null, Modifier.matchParentSize()) }
-    }
+    Box(modifier) { bitmap?.let { Image(it.asImageBitmap(), null, Modifier.matchParentSize()) } }
 }
 
 @Composable
@@ -61,40 +62,77 @@ internal fun LoginScreen(form: LoginFormState, submit: () -> Unit, cancel: () ->
     Column(Modifier.fillMaxWidth()) {
         OnboardingArtwork("connect-factory.png", Modifier.fillMaxWidth().height(96.dp))
         OutlinedTextField(
-            value = form.endpoint, onValueChange = form::editEndpoint,
-            label = { Text("Factory-Adresse (HTTPS)") }, enabled = !form.active, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+            value = form.endpoint,
+            onValueChange = form::editEndpoint,
+            label = { Text("Factory-Adresse (HTTPS)") },
+            enabled = !form.active,
+            singleLine = true,
+            keyboardOptions =
+                KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             isError = form.endpointError != null,
             supportingText = form.endpointError?.let { message -> { Text(message) } },
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Factory-Adresse (HTTPS)" },
+            modifier =
+                Modifier.fillMaxWidth().semantics { contentDescription = "Factory-Adresse (HTTPS)" },
         )
         OutlinedTextField(
-            value = form.secret, onValueChange = form::editSecret,
-            label = { Text("Zugangsschlüssel") }, enabled = !form.active, singleLine = true,
+            value = form.secret,
+            onValueChange = form::editSecret,
+            label = { Text("Zugangsschlüssel") },
+            enabled = !form.active,
+            singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardOptions =
+                KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             isError = form.secretError != null,
             supportingText = form.secretError?.let { message -> { Text(message) } },
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Zugangsschlüssel" },
         )
         ActionHelp("Anmelden", if (form.active) "Die Anmeldung läuft bereits." else null) {
-            Button(onClick = submit, shape = FactoryControlShape, enabled = !form.active, modifier = Modifier.fillMaxWidth().semantics {
-                contentDescription = "Anmelden"
-                stateDescription = if (form.active) "Die Anmeldung läuft bereits." else ""
-            }) { Text("Anmelden") }
+            Button(
+                onClick = submit,
+                shape = FactoryControlShape,
+                enabled = !form.active,
+                modifier =
+                    Modifier.fillMaxWidth().semantics {
+                        contentDescription = "Anmelden"
+                        stateDescription = if (form.active) "Die Anmeldung läuft bereits." else ""
+                    },
+            ) {
+                Text("Anmelden")
+            }
         }
         if (form.notice.text.isNotEmpty()) {
-            val color = when (form.notice.kind) {
-                LoginNoticeKind.WORKING -> FactoryStyle.BLUE
-                LoginNoticeKind.WAITING -> FactoryStyle.AMBER
-                LoginNoticeKind.ERROR -> FactoryStyle.RED
-                LoginNoticeKind.NONE -> FactoryStyle.MUTED
-            }
-            Row(Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-                Icon(painterResource(FactoryStyle.statusIcon(color)), null, Modifier.size(18.dp), tint = Color(color))
-                Text(form.notice.text, Modifier.padding(start = 8.dp), color = Color(color), fontSize = 14.sp)
+            val color =
+                when (form.notice.kind) {
+                    LoginNoticeKind.WORKING -> FactoryStyle.BLUE
+                    LoginNoticeKind.WAITING -> FactoryStyle.AMBER
+                    LoginNoticeKind.ERROR -> FactoryStyle.RED
+                    LoginNoticeKind.NONE -> FactoryStyle.MUTED
+                }
+            Row(
+                Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }
+            ) {
+                Icon(
+                    painterResource(FactoryStyle.statusIcon(color)),
+                    null,
+                    Modifier.size(18.dp),
+                    tint = Color(color),
+                )
+                Text(
+                    form.notice.text,
+                    Modifier.padding(start = 8.dp),
+                    color = Color(color),
+                    fontSize = 14.sp,
+                )
             }
         }
-        if (form.active) OutlinedButton(onClick = cancel, shape = FactoryControlShape, modifier = Modifier.fillMaxWidth()) { Text("Abbrechen") }
+        if (form.active)
+            OutlinedButton(
+                onClick = cancel,
+                shape = FactoryControlShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Abbrechen")
+            }
     }
 }

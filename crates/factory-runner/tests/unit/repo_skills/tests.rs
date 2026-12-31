@@ -3,8 +3,11 @@ use super::*;
 #[test]
 fn chat_skills_use_live_files_without_a_commit_or_any_git_probe() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace { path: dir.path().to_str().unwrap().into(),
-        branch: factory_protocol::directs::CHECKOUT_WORKSPACE.into(), base_commit: String::new() };
+    let workspace = Workspace {
+        path: dir.path().to_str().unwrap().into(),
+        branch: factory_protocol::directs::CHECKOUT_WORKSPACE.into(),
+        base_commit: String::new(),
+    };
     verify(&workspace, &[]).unwrap();
     fs::write(dir.path().join(".git"), "No Git access allowed").unwrap();
     let skill = dir.path().join(".opencode/skills/review");
@@ -19,7 +22,10 @@ fn chat_skills_use_live_files_without_a_commit_or_any_git_probe() {
     assert!(verify(&workspace, &["missing".into()]).is_err());
     fs::remove_file(skill.join("SKILL.md")).unwrap();
     assert!(verify(&workspace, &ids).is_err());
-    assert_eq!(fs::read_to_string(dir.path().join(".git")).unwrap(), "No Git access allowed");
+    assert_eq!(
+        fs::read_to_string(dir.path().join(".git")).unwrap(),
+        "No Git access allowed"
+    );
 }
 
 #[test]

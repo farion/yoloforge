@@ -9,10 +9,14 @@ fn stateless_runner_registration_accepts_full_feature_set_without_downgrade() {
         opencode: OpenCodeStatus::NotConfigured,
         capabilities: (0..38).map(|i| format!("feature-{i}")).collect(),
     };
-    body.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
-    assert!(valid_runner_registration(&body),
-        "Current runners must not fall back and lose reviewed publication");
-    body.capabilities.resize(MAX_RUNNER_CAPABILITIES, "feature".into());
+    body.capabilities
+        .push(REVIEWED_PUBLICATION_CAPABILITY.into());
+    assert!(
+        valid_runner_registration(&body),
+        "Current runners must not fall back and lose reviewed publication"
+    );
+    body.capabilities
+        .resize(MAX_RUNNER_CAPABILITIES, "feature".into());
     assert!(valid_runner_registration(&body));
     body.capabilities.push("overflow".into());
     assert!(!valid_runner_registration(&body));
@@ -30,6 +34,9 @@ fn stateless_control_authentication_requires_the_current_protocol_before_admissi
         headers.insert(VERSION_HEADER, version.to_string().parse().unwrap());
         assert!(!current_factory_protocol(&headers));
     }
-    headers.insert(VERSION_HEADER, PROTOCOL_VERSION.to_string().parse().unwrap());
+    headers.insert(
+        VERSION_HEADER,
+        PROTOCOL_VERSION.to_string().parse().unwrap(),
+    );
     assert!(current_factory_protocol(&headers));
 }

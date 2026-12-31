@@ -11,9 +11,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.assertTrue
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -21,22 +21,44 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
 class IntentPhaseMenuWindowTest {
-    @Test fun agentMenuOpensWithTheProductionWindowRecomposer() {
+    @Test
+    fun agentMenuOpensWithTheProductionWindowRecomposer() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var selector: PhaseSelectorView
             var selected = false
             scenario.onActivity { activity ->
-                selector = PhaseSelectorView(activity, PhaseStatusState()).apply {
-                    render(listOf(
-                        PhaseSelectorView.Entry("Intent", R.drawable.ic_lightbulb, FactoryStyle.BLUE,
-                            true, Runnable {}, emptyList()),
-                        PhaseSelectorView.Entry("Orchestrator", 0, FactoryStyle.MUTED,
-                            false, null, emptyList()),
-                        PhaseSelectorView.Entry("Implementer", R.drawable.ic_gear_six, FactoryStyle.BLUE,
-                            false, Runnable { selected = true }, emptyList()),
-                    ))
-                }
+                selector =
+                    PhaseSelectorView(activity, PhaseStatusState()).apply {
+                        render(
+                            listOf(
+                                PhaseSelectorView.Entry(
+                                    "Intent",
+                                    R.drawable.ic_lightbulb,
+                                    FactoryStyle.BLUE,
+                                    true,
+                                    {},
+                                    emptyList(),
+                                ),
+                                PhaseSelectorView.Entry(
+                                    "Orchestrator",
+                                    0,
+                                    FactoryStyle.MUTED,
+                                    false,
+                                    null,
+                                    emptyList(),
+                                ),
+                                PhaseSelectorView.Entry(
+                                    "Implementer",
+                                    R.drawable.ic_gear_six,
+                                    FactoryStyle.BLUE,
+                                    false,
+                                    { selected = true },
+                                    emptyList(),
+                                ),
+                            )
+                        )
+                    }
                 activity.setContentView(selector)
             }
             instrumentation.waitForIdleSync()
@@ -51,10 +73,13 @@ class IntentPhaseMenuWindowTest {
             }
             tap(x, y)
             instrumentation.waitForIdleSync()
-            assertTrue("The agent menu must create and compose its popup window",
-                WindowInspector.getGlobalWindowViews().any { it !in before && it.isShown })
+            assertTrue(
+                "The agent menu must create and compose its popup window",
+                WindowInspector.getGlobalWindowViews().any { it !in before && it.isShown },
+            )
             scenario.onActivity { activity ->
-                val popup = WindowInspector.getGlobalWindowViews().first { it !in before && it.isShown }
+                val popup =
+                    WindowInspector.getGlobalWindowViews().first { it !in before && it.isShown }
                 val content = popup.findViewById<ViewGroup>(android.R.id.content)
                 assertSame(activity, content.findViewTreeLifecycleOwner())
                 assertSame(activity, content.findViewTreeSavedStateRegistryOwner())
@@ -68,8 +93,10 @@ class IntentPhaseMenuWindowTest {
             instrumentation.waitForIdleSync()
             scenario.onActivity {
                 assertTrue("Selecting an agent must invoke its action", selected)
-                assertFalse("Selection must dismiss the popup",
-                    WindowInspector.getGlobalWindowViews().any { it !in before && it.isShown })
+                assertFalse(
+                    "Selection must dismiss the popup",
+                    WindowInspector.getGlobalWindowViews().any { it !in before && it.isShown },
+                )
             }
         }
     }
@@ -79,7 +106,11 @@ class IntentPhaseMenuWindowTest {
         val downTime = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
             val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
-            try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+            try {
+                instrumentation.sendPointerSync(event)
+            } finally {
+                event.recycle()
+            }
         }
     }
 }

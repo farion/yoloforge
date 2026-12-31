@@ -4,8 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GlbPreviewPolicyTest {
-    @Test fun selectsOnlyReadableGlbLinks() {
-        for (path in listOf("model.glb", "assets/My Model.GLB", "file:///tmp/model.glb#scene", "model.glb?x=1")) {
+    @Test
+    fun selectsOnlyReadableGlbLinks() {
+        for (path in
+            listOf(
+                "model.glb",
+                "assets/My Model.GLB",
+                "file:///tmp/model.glb#scene",
+                "model.glb?x=1",
+            )) {
             for (status in listOf("file", "image", "text", "not_text", "too_large")) {
                 assertTrue("$path $status", GlbPreviewPolicy.select(path, status))
             }

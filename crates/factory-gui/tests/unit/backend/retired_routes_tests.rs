@@ -11,7 +11,9 @@ async fn missing_current_routes_are_errors_not_legacy_success_values() {
     let server = tokio::spawn(async move {
         for path in expected {
             let (mut stream, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
-                .await.unwrap().unwrap();
+                .await
+                .unwrap()
+                .unwrap();
             let mut request = Vec::new();
             while !request.ends_with(b"\r\n\r\n") {
                 request.push(stream.read_u8().await.unwrap());
@@ -21,14 +23,22 @@ async fn missing_current_routes_are_errors_not_legacy_success_values() {
             let body = serde_json::json!({
                 "code": "not_found", "message": "Route not found",
                 "request_id": RequestId::new(), "current_revision": null,
-            }).to_string();
+            })
+            .to_string();
             let response = format!("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             stream.write_all(response.as_bytes()).await.unwrap();
         }
     });
     let client = FactoryClient::new(&endpoint, &"t".repeat(32)).unwrap();
-    assert!(perform_request(&client, "GET", &settings, &Value::Null).await.is_err());
-    assert!(oauth_completion_status(&client, oauth,
-        &serde_json::json!({"attempt_id":"attempt-1"})).await.is_err());
+    assert!(perform_request(&client, "GET", &settings, &Value::Null)
+        .await
+        .is_err());
+    assert!(oauth_completion_status(
+        &client,
+        oauth,
+        &serde_json::json!({"attempt_id":"attempt-1"})
+    )
+    .await
+    .is_err());
     server.await.unwrap();
 }

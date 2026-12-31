@@ -25,7 +25,10 @@ pub(super) struct KeyCredential {
 }
 
 pub(super) fn native_endpoint(credential: &KeyCredential) -> Option<String> {
-    credential.endpoint.as_ref().map(|endpoint| format!("{}/v1",endpoint.trim_end_matches('/')))
+    credential
+        .endpoint
+        .as_ref()
+        .map(|endpoint| format!("{}/v1", endpoint.trim_end_matches('/')))
 }
 
 pub(super) async fn credential(
@@ -33,8 +36,12 @@ pub(super) async fn credential(
     provider: Provider,
     id: &str,
 ) -> Option<KeyCredential> {
-    let entry = gateway.entries().await?.into_iter().find(|entry| entry.id == id)?;
-    from_entry(provider,&entry)
+    let entry = gateway
+        .entries()
+        .await?
+        .into_iter()
+        .find(|entry| entry.id == id)?;
+    from_entry(provider, &entry)
 }
 
 pub(super) fn from_entry(provider: Provider, entry: &super::Entry) -> Option<KeyCredential> {
@@ -193,15 +200,25 @@ pub(crate) async fn update(
     Json(body): Json<Update>,
 ) -> Response {
     if principal.role != factory_core::DeviceRole::Admin {
-        return error(StatusCode::FORBIDDEN, "Nur Factory-Admins können Modellzugänge ändern.");
+        return error(
+            StatusCode::FORBIDDEN,
+            "Nur Factory-Admins können Modellzugänge ändern.",
+        );
     }
     let name = body.name.trim().to_owned();
     if !crate::valid_text(&name, 120) {
-        return error(StatusCode::BAD_REQUEST, "Ungültiger Name für den Modellzugang.");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Ungültiger Name für den Modellzugang.",
+        );
     }
     // Renaming does not contact OpenCode or the provider and preserves OAuth.
     if body.key.is_none() && body.url.is_none() {
-        return match tokio::task::spawn_blocking(move || app.store.update_model_access(&alias, &name, None)).await {
+        return match tokio::task::spawn_blocking(move || {
+            app.store.update_model_access(&alias, &name, None)
+        })
+        .await
+        {
             Ok(Ok(())) => private_json(json!({"connected":true})),
             Ok(Err(err)) => crate::db_error(err, RequestId::new()),
             Err(_) => crate::db_error(crate::store::StoreError::Internal, RequestId::new()),
@@ -212,7 +229,10 @@ pub(crate) async fn update(
         Err(response) => return response,
     };
     let Some(provider) = Provider::from_access_id(&alias) else {
-        return error(StatusCode::BAD_REQUEST, "Dieser Anbieter verwendet keinen API-Schlüssel.");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Dieser Anbieter verwendet keinen API-Schlüssel.",
+        );
     };
     // Complete replacement independently of a disconnected desktop.
     tokio::spawn(async move {
@@ -256,20 +276,38 @@ pub(crate) async fn update(
     }).await.unwrap_or_else(|_| error(StatusCode::BAD_GATEWAY, "Der Modellzugang konnte nicht gespeichert werden."))
 }
 
-fn updated_credential(provider: Provider, previous: Option<KeyCredential>, key: Option<String>, url: Option<String>)
-    -> Result<KeyCredential, &'static str>
-{
-    let key = key.map(|s| s.trim().to_owned()).or_else(|| previous.as_ref().map(|c| c.key.clone()))
+fn updated_credential(
+    provider: Provider,
+    previous: Option<KeyCredential>,
+    key: Option<String>,
+    url: Option<String>,
+) -> Result<KeyCredential, &'static str> {
+    let key = key
+        .map(|s| s.trim().to_owned())
+        .or_else(|| previous.as_ref().map(|c| c.key.clone()))
         .ok_or("Gib den API-Schlüssel ein.")?;
-    if !valid_key(provider, &key) { return Err("Name oder API-Schlüssel ist ungültig."); }
+    if !valid_key(provider, &key) {
+        return Err("Name oder API-Schlüssel ist ungültig.");
+    }
     let (endpoint, custom) = if let Some(url) = url {
-        if provider.endpoint_env().is_none() { return Err("Dieser Anbieter benötigt keine Server-URL."); }
-        (Some(normalize_endpoint(&url).ok_or("Gib eine gültige Server-URL ein.")?), true)
+        if provider.endpoint_env().is_none() {
+            return Err("Dieser Anbieter benötigt keine Server-URL.");
+        }
+        (
+            Some(normalize_endpoint(&url).ok_or("Gib eine gültige Server-URL ein.")?),
+            true,
+        )
     } else if provider.endpoint_env().is_some() {
         let previous = previous.ok_or("Gib die Server-URL des Anbieters ein.")?;
         (previous.endpoint, previous.custom)
-    } else { (None, false) };
-    Ok(KeyCredential { key, endpoint, custom })
+    } else {
+        (None, false)
+    };
+    Ok(KeyCredential {
+        key,
+        endpoint,
+        custom,
+    })
 }
 
 #[cfg(test)]
@@ -369,7 +407,8 @@ pub(crate) async fn connect(
             .await
             .is_ok_and(|r| r.status().is_success());
         if saved {
-            let access = ModelAccess { details: Default::default(),
+            let access = ModelAccess {
+                details: Default::default(),
                 id: alias,
                 name,
                 models,
@@ -424,8 +463,12 @@ pub(super) async fn chat(
         )
         .await;
     }
-    let Some(provider @ (Provider::OpenRouter | Provider::LiteLlm | Provider::Ollama | Provider::OpenCodeConsole)) =
-        Provider::from_access_id(&alias)
+    let Some(
+        provider @ (Provider::OpenRouter
+        | Provider::LiteLlm
+        | Provider::Ollama
+        | Provider::OpenCodeConsole),
+    ) = Provider::from_access_id(&alias)
     else {
         return error(StatusCode::NOT_FOUND, "Factory model access unavailable");
     };
@@ -493,7 +536,10 @@ async fn relay(
         let native = match provider {
             Provider::Gemini => headers.get("x-goog-api-key"),
             Provider::Anthropic => headers.get("x-api-key"),
-            Provider::OpenRouter | Provider::LiteLlm | Provider::Ollama | Provider::OpenCodeConsole => None,
+            Provider::OpenRouter
+            | Provider::LiteLlm
+            | Provider::Ollama
+            | Provider::OpenCodeConsole => None,
         };
         if let Some(bearer) = native
             .and_then(|key| key.to_str().ok())
@@ -508,7 +554,10 @@ async fn relay(
     if Provider::from_access_id(&alias) != Some(provider) {
         return error(StatusCode::NOT_FOUND, "Factory model access unavailable");
     }
-    if matches!(provider, Provider::OpenRouter | Provider::LiteLlm | Provider::OpenCodeConsole) && data.get("models").is_some()
+    if matches!(
+        provider,
+        Provider::OpenRouter | Provider::LiteLlm | Provider::OpenCodeConsole
+    ) && data.get("models").is_some()
     {
         return error(
             StatusCode::BAD_REQUEST,
@@ -651,7 +700,7 @@ mod tests;
 
 #[path = "key_provider/discovery.rs"]
 mod discovery;
+use discovery::discover;
 #[cfg(test)]
 use discovery::model_ids;
-use discovery::discover;
 pub(super) use discovery::read_json;

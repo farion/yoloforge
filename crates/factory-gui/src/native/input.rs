@@ -15,7 +15,9 @@ impl NativeInput {
             }
         }
         if let Some(text) = text().filter(|text| !text.is_empty()) {
-            self.raw.events.push(egui::Event::Paste(text.replace("\r\n", "\n")));
+            self.raw
+                .events
+                .push(egui::Event::Paste(text.replace("\r\n", "\n")));
         }
         None
     }
@@ -99,7 +101,8 @@ impl NativeInput {
                     // Enter confirms an IME composition, not the form. Drop
                     // native unshifted repeats before egui recomputes `repeat`
                     // (e.g. when the first keydown occurred outside our window).
-                    if key == egui::Key::Enter && pressed
+                    if key == egui::Key::Enter
+                        && pressed
                         && (self.composing || (*repeat && !self.raw.modifiers.shift))
                     {
                         return;
@@ -128,8 +131,12 @@ impl NativeInput {
             Event::TextEditing { text, .. } => {
                 if text.is_empty() {
                     if self.composing {
-                        self.raw.events.push(egui::Event::Ime(egui::ImeEvent::Preedit(String::new())));
-                        self.raw.events.push(egui::Event::Ime(egui::ImeEvent::Disabled));
+                        self.raw
+                            .events
+                            .push(egui::Event::Ime(egui::ImeEvent::Preedit(String::new())));
+                        self.raw
+                            .events
+                            .push(egui::Event::Ime(egui::ImeEvent::Disabled));
                         self.composing = false;
                     }
                     return;
@@ -177,7 +184,9 @@ impl NativeInput {
                 self.raw.focused = false;
                 self.raw.modifiers = egui::Modifiers::NONE;
                 if self.composing {
-                    self.raw.events.push(egui::Event::Ime(egui::ImeEvent::Disabled));
+                    self.raw
+                        .events
+                        .push(egui::Event::Ime(egui::ImeEvent::Disabled));
                     self.composing = false;
                 }
                 self.raw.events.push(egui::Event::WindowFocused(false));

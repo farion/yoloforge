@@ -111,14 +111,20 @@ impl OpenCodeClient {
         } else {
             request.query(&[("order", order)])
         };
-        let mut response = request.send().await
-            .context(ObservationReadFailed("OpenCode archive transport unavailable".into()))?;
+        let mut response = request.send().await.context(ObservationReadFailed(
+            "OpenCode archive transport unavailable".into(),
+        ))?;
         if !response.status().is_success() {
-            return Err(ObservationReadFailed(format!("OpenCode archive HTTP {}", response.status().as_u16())).into());
+            return Err(ObservationReadFailed(format!(
+                "OpenCode archive HTTP {}",
+                response.status().as_u16()
+            ))
+            .into());
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await
-            .context(ObservationReadFailed("OpenCode archive response interrupted".into()))? {
+        while let Some(chunk) = response.chunk().await.context(ObservationReadFailed(
+            "OpenCode archive response interrupted".into(),
+        ))? {
             ensure!(
                 bytes.len() + chunk.len() <= 8 * 1024 * 1024 - 4096,
                 "Archive page exceeds 8 MiB; no truncation applied"
@@ -131,8 +137,12 @@ impl OpenCodeClient {
             .context("Archive messages missing")?
             .clone();
         ensure!(messages.len() <= 16, "Archive page limit exceeded");
-        ensure!(messages.iter().all(|m|m["type"]!=factory_core::conversation_order::BODY_REFERENCE),
-            "Reserved archive transport reference in native message");
+        ensure!(
+            messages
+                .iter()
+                .all(|m| m["type"] != factory_core::conversation_order::BODY_REFERENCE),
+            "Reserved archive transport reference in native message"
+        );
         let cursors = value["cursor"]
             .as_object()
             .context("Archive cursor missing")?;
@@ -145,7 +155,7 @@ impl OpenCodeClient {
             next.as_deref() != cursor || next.is_none(),
             "Archive cursor did not advance"
         );
-        self.attach_positions(&value,&mut messages)?;
+        self.attach_positions(&value, &mut messages)?;
         Ok((messages, next))
     }
 
@@ -164,13 +174,21 @@ impl OpenCodeClient {
             ))
             .basic_auth("opencode", Some(&self.registration.password))
             .send()
-            .await.context(ObservationReadFailed("OpenCode excerpt transport unavailable".into()))?;
+            .await
+            .context(ObservationReadFailed(
+                "OpenCode excerpt transport unavailable".into(),
+            ))?;
         if !response.status().is_success() {
-            return Err(ObservationReadFailed(format!("OpenCode excerpt HTTP {}", response.status().as_u16())).into());
+            return Err(ObservationReadFailed(format!(
+                "OpenCode excerpt HTTP {}",
+                response.status().as_u16()
+            ))
+            .into());
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await
-            .context(ObservationReadFailed("OpenCode excerpt response interrupted".into()))? {
+        while let Some(chunk) = response.chunk().await.context(ObservationReadFailed(
+            "OpenCode excerpt response interrupted".into(),
+        ))? {
             ensure!(
                 bytes.len() + chunk.len() <= 8 * 1024 * 1024,
                 "Session excerpt response too large"
@@ -179,7 +197,11 @@ impl OpenCodeClient {
         }
         let page = serde_json::from_slice(&bytes)?;
         let older_prompt_confirmed = excerpt::prompt_may_be_on_older_page(&page)
-            && self.message(session, prompt_id).await.ok().flatten()
+            && self
+                .message(session, prompt_id)
+                .await
+                .ok()
+                .flatten()
                 .is_some_and(|message| message["id"] == prompt_id && message["type"] == "user");
         let activity = excerpt::activity(&page, prompt_id, older_prompt_confirmed);
         let (messages, older_omitted) = excerpt::project(page)?;
@@ -201,25 +223,44 @@ impl OpenCodeClient {
     /// Explicit interrupt-and-resume delivery uses `interrupt_and_resume` instead.
     pub async fn interrupt_turn(&self, session: &str) -> Result<()> {
         safe_id(session)?;
-        let value = self.request(Method::POST,
-            &format!("/api/session/{session}/interrupt?resume=false"), None).await?
+        let value = self
+            .request(
+                Method::POST,
+                &format!("/api/session/{session}/interrupt?resume=false"),
+                None,
+            )
+            .await?
             .context("Native interruption endpoint is unavailable")?;
-        ensure!(value["interrupted"].as_bool().or_else(|| value["data"]["interrupted"].as_bool()).is_some(),
-            "Invalid native interruption response");
+        ensure!(
+            value["interrupted"]
+                .as_bool()
+                .or_else(|| value["data"]["interrupted"].as_bool())
+                .is_some(),
+            "Invalid native interruption response"
+        );
         Ok(())
     }
 
     /// A retry must stop only the turn pinned before the first delivery attempt.
     /// In particular, a lost response is not permission to stop a newer turn.
     pub async fn interrupt_turn_if_current(&self, session: &str, busy: f64) -> Result<()> {
-        let current = self.session(session).await?.context("OpenCode interrupt session missing")?;
-        ensure!(current["id"] == session, "OpenCode interrupt session identity differs");
+        let current = self
+            .session(session)
+            .await?
+            .context("OpenCode interrupt session missing")?;
+        ensure!(
+            current["id"] == session,
+            "OpenCode interrupt session identity differs"
+        );
         // Only a positively identified newer turn supersedes the pinned stop.
         // A missing projection is not a newer turn: suppressing delivery here
         // would let the caller settle ESC without ever contacting the stop API.
         // The native endpoint itself handles idle as a no-op.
-        if current.pointer("/time/busy").and_then(serde_json::Value::as_f64)
-            .is_none_or(|current| current <= busy) {
+        if current
+            .pointer("/time/busy")
+            .and_then(serde_json::Value::as_f64)
+            .is_none_or(|current| current <= busy)
+        {
             self.interrupt_turn(session).await?;
         }
         Ok(())

@@ -1,9 +1,11 @@
 use super::{project_sync as git, *};
-use factory_protocol::project_sync::{self as wire, IntegrationStatus as Status, MergerIntegrationStep};
+use factory_protocol::project_sync::{
+    self as wire, IntegrationStatus as Status, MergerIntegrationStep,
+};
 use std::path::Path;
 
 const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_oid,result_oid";
-pub(super) const PROCESSING_RETRY_MS:u64=30_000;
+pub(super) const PROCESSING_RETRY_MS: u64 = 30_000;
 
 // A failed immutable candidate remains an integration job, not a Git conflict.
 // Only its latest check can request repair; historical failures cannot restart
@@ -26,20 +28,42 @@ fn validation_repair_prompt(base: &str, source: &str, log: &[u8]) -> String {
         super::project_checks::excerpt(log))
 }
 
-fn integration_repair_prompt(status: &str, base: &str, source: &str, check: Option<(&str,&[u8])>) -> Option<String> {
-    match (status,check) {
-        ("conflict",_)=>Some(embedded_prompt!("merger/project-integration.md",base=base,source=source).to_string()),
-        ("proposed",Some(("failed"|"script_error",log)))=>Some(validation_repair_prompt(base,source,log)),
-        _=>None,
+fn integration_repair_prompt(
+    status: &str,
+    base: &str,
+    source: &str,
+    check: Option<(&str, &[u8])>,
+) -> Option<String> {
+    match (status, check) {
+        ("conflict", _) => Some(
+            embedded_prompt!(
+                "merger/project-integration.md",
+                base = base,
+                source = source
+            )
+            .to_string(),
+        ),
+        ("proposed", Some(("failed" | "script_error", log))) => {
+            Some(validation_repair_prompt(base, source, log))
+        }
+        _ => None,
     }
 }
 
-fn automatic_merger_retry(state: &str, blocker: Option<&str>, waiting_input: bool, stopped: bool) -> bool {
-    matches!(state,"failed"|"succeeded") && !waiting_input && !stopped
-        && blocker.is_none_or(|code|!super::factory_merger::blocker_requires_input(code))
+fn automatic_merger_retry(
+    state: &str,
+    blocker: Option<&str>,
+    waiting_input: bool,
+    stopped: bool,
+) -> bool {
+    matches!(state, "failed" | "succeeded")
+        && !waiting_input
+        && !stopped
+        && blocker.is_none_or(|code| !super::factory_merger::blocker_requires_input(code))
 }
 
-pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
+pub(super) const FACTORY_INTEGRATED_SQL: &str =
+    "i.status='integrated' AND i.result_oid IS NOT NULL";
 
 // Pick one ready batch per project, then rotate by submission sequence.
 // An earlier conflict, validation, upload or expired owner is not a dependency.
@@ -53,24 +77,54 @@ const READY_INTEGRATIONS: &str = "SELECT project_id,sequence FROM (
 
 fn decode(row: &pg::Row) -> pg::Result<wire::Integration> {
     Ok(wire::Integration {
-        target_confirmed:false,delivery_reason:None,
-        sequence: row.get(0)?, source: row.get(1)?, command: row.get::<_, Option<String>>(2)?
-            .map(|s| s.parse().map_err(|_| pg::Error::Conversion)).transpose()?,
-        oid: row.get(3)?, status: match row.get::<_, String>(4)?.as_str() {
-            "queued" => Status::Queued, "conflict" => Status::Conflict,
-            "proposed" => Status::Proposed, "integrated" => Status::Integrated,
+        target_confirmed: false,
+        delivery_reason: None,
+        sequence: row.get(0)?,
+        source: row.get(1)?,
+        command: row
+            .get::<_, Option<String>>(2)?
+            .map(|s| s.parse().map_err(|_| pg::Error::Conversion))
+            .transpose()?,
+        oid: row.get(3)?,
+        status: match row.get::<_, String>(4)?.as_str() {
+            "queued" => Status::Queued,
+            "conflict" => Status::Conflict,
+            "proposed" => Status::Proposed,
+            "integrated" => Status::Integrated,
             _ => return Err(pg::Error::Conversion),
-        }, base: row.get(5)?, resolution: row.get(6)?, result: row.get(7)?, merger_retry_available: false, working: false, blocker:None,
+        },
+        base: row.get(5)?,
+        resolution: row.get(6)?,
+        result: row.get(7)?,
+        merger_retry_available: false,
+        working: false,
+        blocker: None,
     })
 }
 
-pub(super) fn entry(db: &Connection, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
-    db.query_row(&format!("SELECT {FIELDS} FROM project_integrations WHERE project_id=$1 AND sequence=$2"),
-        params![project.to_string(), sequence], decode).optional()?.ok_or(StoreError::NotFound)
+pub(super) fn entry(
+    db: &Connection,
+    project: ProjectId,
+    sequence: u64,
+) -> Result<wire::Integration> {
+    db.query_row(
+        &format!("SELECT {FIELDS} FROM project_integrations WHERE project_id=$1 AND sequence=$2"),
+        params![project.to_string(), sequence],
+        decode,
+    )
+    .optional()?
+    .ok_or(StoreError::NotFound)
 }
 
-pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<wire::Integration>> {
-    let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
+pub(super) fn intent_entry(
+    db: &Connection,
+    source: CommandId,
+) -> Result<Option<wire::Integration>> {
+    let fields = FIELDS
+        .split(',')
+        .map(|field| format!("i.{field}"))
+        .collect::<Vec<_>>()
+        .join(",");
     let mut item=db.query_row(&format!("SELECT {fields},(i.processing_token IS NOT NULL AND i.processing_until_ms>$2
             OR EXISTS(SELECT 1 FROM commands c
             WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')
@@ -112,45 +166,92 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
             }
             Ok(item)
         }).optional()?;
-    if let Some(item)=item.as_mut().filter(|item|item.blocker.as_deref()==Some("git_failed") && item.delivery_reason.is_none()) {
-        let (project,retry):(String,u64)=db.query_row("SELECT project_id,retry_after_ms FROM project_integrations WHERE sequence=$1",
-            [item.sequence],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        item.delivery_reason=super::git_journal::integration_failure(db,project.parse().map_err(|_|StoreError::Internal)?,
-            item.sequence,retry.saturating_sub(PROCESSING_RETRY_MS))?;
+    if let Some(item) = item.as_mut().filter(|item| {
+        item.blocker.as_deref() == Some("git_failed") && item.delivery_reason.is_none()
+    }) {
+        let (project, retry): (String, u64) = db.query_row(
+            "SELECT project_id,retry_after_ms FROM project_integrations WHERE sequence=$1",
+            [item.sequence],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        item.delivery_reason = super::git_journal::integration_failure(
+            db,
+            project.parse().map_err(|_| StoreError::Internal)?,
+            item.sequence,
+            retry.saturating_sub(PROCESSING_RETRY_MS),
+        )?;
         if item.delivery_reason.is_none() {
-            item.blocker=Some("internal_failure".into());
+            item.blocker = Some("internal_failure".into());
             item.delivery_reason=Some("Die Factory konnte die Projektintegration nicht verarbeiten und wiederholt denselben Verarbeitungsschritt automatisch.".into());
         }
     }
     Ok(item)
 }
 
-fn candidate_failure_blocks(validation:Option<&str>,repair_working:bool,execution_blocker:Option<&str>)->bool {
-    execution_blocker.is_none() && !repair_working && matches!(validation,Some("failed"|"script_error"))
+fn candidate_failure_blocks(
+    validation: Option<&str>,
+    repair_working: bool,
+    execution_blocker: Option<&str>,
+) -> bool {
+    execution_blocker.is_none()
+        && !repair_working
+        && matches!(validation, Some("failed" | "script_error"))
 }
 
-pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
-    -> Result<Option<wire::MergerIntegrationProgress>> {
-    integration_progress(db,project,paused,blocker,None)
+pub(super) fn merger_progress(
+    db: &Connection,
+    project: ProjectId,
+    paused: bool,
+    blocker: Option<&str>,
+) -> Result<Option<wire::MergerIntegrationProgress>> {
+    integration_progress(db, project, paused, blocker, None)
 }
 
-pub(super) fn integration_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>, sequence: Option<u64>)
-    -> Result<Option<wire::MergerIntegrationProgress>> {
-    Ok(progress_items(db,project,paused,blocker,sequence,None)?.into_iter().next())
+pub(super) fn integration_progress(
+    db: &Connection,
+    project: ProjectId,
+    paused: bool,
+    blocker: Option<&str>,
+    sequence: Option<u64>,
+) -> Result<Option<wire::MergerIntegrationProgress>> {
+    Ok(
+        progress_items(db, project, paused, blocker, sequence, None)?
+            .into_iter()
+            .next(),
+    )
 }
 
-pub(super) fn progress_for_integrations(db: &Connection, project: ProjectId, paused: bool, ids: &[u64])
-    -> Result<std::collections::BTreeMap<u64,wire::MergerIntegrationProgress>> {
-    if ids.is_empty() {return Ok(Default::default());}
-    Ok(progress_items(db,project,paused,None,None,Some(ids))?.into_iter().map(|item|(item.integration,item)).collect())
+pub(super) fn progress_for_integrations(
+    db: &Connection,
+    project: ProjectId,
+    paused: bool,
+    ids: &[u64],
+) -> Result<std::collections::BTreeMap<u64, wire::MergerIntegrationProgress>> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    Ok(progress_items(db, project, paused, None, None, Some(ids))?
+        .into_iter()
+        .map(|item| (item.integration, item))
+        .collect())
 }
 
-fn progress_items(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>, sequence: Option<u64>, selected: Option<&[u64]>)
-    -> Result<Vec<wire::MergerIntegrationProgress>> {
-    let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
+fn progress_items(
+    db: &Connection,
+    project: ProjectId,
+    paused: bool,
+    blocker: Option<&str>,
+    sequence: Option<u64>,
+    selected: Option<&[u64]>,
+) -> Result<Vec<wire::MergerIntegrationProgress>> {
+    let fields = FIELDS
+        .split(',')
+        .map(|field| format!("i.{field}"))
+        .collect::<Vec<_>>()
+        .join(",");
     // Prefer actual work over queued entries. If nothing runs, show the head
     // of the queue, not the newest submission behind it.
-    let limit=if selected.is_some() {""} else {"LIMIT 1"};
+    let limit = if selected.is_some() { "" } else { "LIMIT 1" };
     let items=db.prepare(&format!("WITH candidates AS (
          SELECT * FROM project_integrations WHERE project_id=$1 AND ($3::bigint IS NULL OR sequence=$3)
             AND ($4::text[] IS NULL OR sequence=ANY($4::text[]::bigint[])) AND status<>'integrated'
@@ -206,37 +307,54 @@ fn progress_items(db: &Connection, project: ProjectId, paused: bool, blocker: Op
                 branch:row.get(12)?,target_confirmed:item.target_confirmed,working,
                 blocker:reason.map(str::to_owned),delivery_reason:item.delivery_reason})
         })?.collect::<pg::Result<Vec<_>>>()?;
-    let mut items=items;
-    if items.iter().any(|item|item.status==Status::Conflict && !item.working && item.blocker.is_none()) {
-        let available=models::role_selection(db,project,MERGER_ROLE).and_then(|selection| {
-            if let Some(model)=&selection {models::require_available(db,model)?;}
+    let mut items = items;
+    if items
+        .iter()
+        .any(|item| item.status == Status::Conflict && !item.working && item.blocker.is_none())
+    {
+        let available = models::role_selection(db, project, MERGER_ROLE).and_then(|selection| {
+            if let Some(model) = &selection {
+                models::require_available(db, model)?;
+            }
             Ok(selection.is_some())
         });
         match available {
-            Ok(true)=>{},
-            Ok(false)|Err(StoreError::Invalid(_))=>for item in items.iter_mut()
-                .filter(|item|item.status==Status::Conflict && !item.working && item.blocker.is_none()) {
-                item.blocker=Some("model_missing".into());
-            },
-            Err(error)=>return Err(error),
+            Ok(true) => {}
+            Ok(false) | Err(StoreError::Invalid(_)) => {
+                for item in items.iter_mut().filter(|item| {
+                    item.status == Status::Conflict && !item.working && item.blocker.is_none()
+                }) {
+                    item.blocker = Some("model_missing".into());
+                }
+            }
+            Err(error) => return Err(error),
         }
     }
     Ok(items)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProposalAction { Validate, Rebase, Advance }
+enum ProposalAction {
+    Validate,
+    Rebase,
+    Advance,
+}
 
 fn proposal_action(base: &str, head: &str, validated: bool) -> ProposalAction {
-    if base!=head {ProposalAction::Rebase}
-    else if !validated {ProposalAction::Validate}
-    else {ProposalAction::Advance}
+    if base != head {
+        ProposalAction::Rebase
+    } else if !validated {
+        ProposalAction::Validate
+    } else {
+        ProposalAction::Advance
+    }
 }
 
 fn advance(db: &Transaction<'_>, project: ProjectId, old: &str, new: &str) -> Result<()> {
-    if old == new { return Ok(()); }
-    let revision: u64 = db.query_row("UPDATE project_sync SET head=$1,revision=revision+1
-        WHERE project_id=$2 AND head=$3 RETURNING revision::text", params![new,project.to_string(),old], super::sync_targets::decode_revision)?;
+    let Some(values) = advance_values(project, old, new) else {
+        return Ok(());
+    };
+    let revision: u64 = db.query_row(ADVANCE_HEAD, values, super::sync_targets::decode_revision)?;
     append_event(db, "project.sync", &project.to_string(), &revision)?;
     db.sync_project_on_commit(project);
     db.wake_sync_on_commit();
@@ -244,8 +362,11 @@ fn advance(db: &Transaction<'_>, project: ProjectId, old: &str, new: &str) -> Re
 }
 
 fn validate_resolution(repo: &Path, base: &str, source: &str, resolution: &str) -> Result<()> {
-    if !valid_git_oid(base) || !valid_git_oid(resolution)
-        || !git::ancestor(repo, base, resolution)? || !git::ancestor(repo, source, resolution)? {
+    if !valid_git_oid(base)
+        || !valid_git_oid(resolution)
+        || !git::ancestor(repo, base, resolution)?
+        || !git::ancestor(repo, source, resolution)?
+    {
         return Err(StoreError::Invalid("Die Konfliktlösung muss sowohl die gepinnte Factory-Basis als auch den eingereichten Commit enthalten"));
     }
     Ok(())
@@ -255,19 +376,20 @@ fn validate_resolution(repo: &Path, base: &str, source: &str, resolution: &str) 
 // tips stay queued for their own pass; they cannot hold up independent tips.
 // Only the final candidate is validated; intermediate trees never become main.
 fn merge_queue(
-    base: &str, tips: impl IntoIterator<Item=String>,
+    base: &str,
+    tips: impl IntoIterator<Item = String>,
     mut merge: impl FnMut(&str, &str) -> Result<Option<String>>,
 ) -> Result<Option<String>> {
-    let mut candidate=None;
+    let mut candidate = None;
     for tip in tips {
-        match merge(candidate.as_deref().unwrap_or(base),&tip) {
-            Ok(Some(next))=>candidate=Some(next),
-            Ok(None) if candidate.is_none()=>return Ok(None),
-            Ok(None)=>{},
+        match merge(candidate.as_deref().unwrap_or(base), &tip) {
+            Ok(Some(next)) => candidate = Some(next),
+            Ok(None) if candidate.is_none() => return Ok(None),
+            Ok(None) => {}
             // Preserve a valid prefix. The failed tip gets its own processing
             // pass and technical retry; it cannot poison the earlier owner.
-            Err(_) if candidate.is_some()=>break,
-            Err(error)=>return Err(error),
+            Err(_) if candidate.is_some() => break,
+            Err(error) => return Err(error),
         };
     }
     Ok(candidate)
@@ -277,14 +399,26 @@ include!("project_integrations/reviewed.rs");
 include!("project_integrations/reads.rs");
 
 impl Store {
-    pub(super) fn import_integration(&self, project: ProjectId, oid: &str) -> Result<std::path::PathBuf> {
-        if !valid_git_oid(oid) { return Err(StoreError::Invalid("Ungültiger Commit")); }
+    pub(super) fn import_integration(
+        &self,
+        project: ProjectId,
+        oid: &str,
+    ) -> Result<std::path::PathBuf> {
+        if !valid_git_oid(oid) {
+            return Err(StoreError::Invalid("Ungültiger Commit"));
+        }
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let head = base(&db, project)?;
         drop(db);
         drop(db_lease);
-        if head.len() != oid.len() { return Err(StoreError::Invalid("Das Git-Objektformat passt nicht zur Factory")); }
+        if head.len() != oid.len() {
+            return Err(StoreError::Invalid(
+                "Das Git-Objektformat passt nicht zur Factory",
+            ));
+        }
         let repo = self.sync_repo(project, &head)?;
         // keep validates the exact object type and pins it. Do not start three
         // identical cat-file probes for the same immutable submission.
@@ -292,31 +426,55 @@ impl Store {
         Ok(repo)
     }
 
-    pub(super) fn queue_integration(db: &Transaction<'_>, project: ProjectId, source: &str, command: Option<CommandId>, oid: &str) -> Result<u64> {
+    pub(super) fn queue_integration(
+        db: &Transaction<'_>,
+        project: ProjectId,
+        source: &str,
+        command: Option<CommandId>,
+        oid: &str,
+    ) -> Result<u64> {
         base(db, project)?;
         let command = command.map(|id| id.to_string());
-        let inserted=db.execute("INSERT INTO project_integrations(project_id,source,command_id,oid) VALUES($1,$2,$3,$4)
-            ON CONFLICT(project_id,source,oid) DO NOTHING", params![project.to_string(),source,command,oid])?;
-        if inserted>0 {super::sync_targets::changed(db,project)?;}
+        let inserted = db.execute(
+            "INSERT INTO project_integrations(project_id,source,command_id,oid) VALUES($1,$2,$3,$4)
+            ON CONFLICT(project_id,source,oid) DO NOTHING",
+            params![project.to_string(), source, command, oid],
+        )?;
+        if inserted > 0 {
+            super::sync_targets::changed(db, project)?;
+        }
         Ok(db.query_row("SELECT sequence FROM project_integrations WHERE project_id=$1 AND source=$2 AND oid=$3",
             params![project.to_string(),source,oid], |r| r.get(0))?)
     }
 
-    pub(crate) fn submit_personal(&self, project: ProjectId, input: wire::PersonalSubmission) -> Result<wire::Integration> {
-        let source=match (input.desktop,input.runner) {
-            (Some(id),_)=>format!("desktop/{id}"),
-            (None,Some(id))=>format!("personal/{id}"),
-            _=>return Err(StoreError::Invalid("Identität der lokalen Kopie fehlt")),
+    pub(crate) fn submit_personal(
+        &self,
+        project: ProjectId,
+        input: wire::PersonalSubmission,
+    ) -> Result<wire::Integration> {
+        let source = match (input.desktop, input.runner) {
+            (Some(id), _) => format!("desktop/{id}"),
+            (None, Some(id)) => format!("personal/{id}"),
+            _ => return Err(StoreError::Invalid("Identität der lokalen Kopie fehlt")),
         };
         // A lost response is a receipt lookup, not another Git import. This
         // remains valid after restart and while the integration is publishing.
         {
-            let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
-            let db=connection.read_transaction().map_err(|_|StoreError::Internal)?;
-            let sequence:Option<u64>=db.query_row("SELECT sequence FROM project_integrations
-                WHERE project_id=$1 AND source=$2 AND oid=$3",params![project.to_string(),source,input.oid],
-                |row|row.get(0)).optional()?;
-            if let Some(sequence)=sequence {return entry(&db,project,sequence);}
+            let mut connection = self.0.read().map_err(|_| StoreError::Internal)?;
+            let db = connection
+                .read_transaction()
+                .map_err(|_| StoreError::Internal)?;
+            let sequence: Option<u64> = db
+                .query_row(
+                    "SELECT sequence FROM project_integrations
+                WHERE project_id=$1 AND source=$2 AND oid=$3",
+                    params![project.to_string(), source, input.oid],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(sequence) = sequence {
+                return entry(&db, project, sequence);
+            }
         }
         self.import_integration(project, &input.oid)?;
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
@@ -325,11 +483,24 @@ impl Store {
         db.commit()?;
         drop(conn);
         // background_integrations enqueues this project transactionally.
-        entry(&*self.0.read().map_err(|_| StoreError::Internal)?
-            .read_transaction().map_err(|_| StoreError::Internal)?, project, id)
+        entry(
+            &*self
+                .0
+                .read()
+                .map_err(|_| StoreError::Internal)?
+                .read_transaction()
+                .map_err(|_| StoreError::Internal)?,
+            project,
+            id,
+        )
     }
 
-    pub(crate) fn submit_intent(&self, project: ProjectId, runner: RunnerId, input: wire::IntentSubmission) -> Result<wire::Integration> {
+    pub(crate) fn submit_intent(
+        &self,
+        project: ProjectId,
+        runner: RunnerId,
+        input: wire::IntentSubmission,
+    ) -> Result<wire::Integration> {
         // Check the command before unpacking a potentially large request and
         // repeat the ownership check under the write lock before committing.
         {
@@ -342,11 +513,14 @@ impl Store {
             let mut connection = self.0.read().map_err(|_| StoreError::Internal)?;
             let db = connection.read_transaction()?;
             let cmd = delivery_command(&db, project, runner, &input)?;
-            let source = if let Some((_, _, source)) = personal_merger(&cmd) { source.to_owned() }
-                else {
-                    let (_, source) = merger::reviewed_source(&db, &cmd)?.ok_or(StoreError::WorkConflict)?;
-                    repair_source(&intent_entry(&db, source.id)?.ok_or(StoreError::WorkConflict)?).to_owned()
-                };
+            let source = if let Some((_, _, source)) = personal_merger(&cmd) {
+                source.to_owned()
+            } else {
+                let (_, source) =
+                    merger::reviewed_source(&db, &cmd)?.ok_or(StoreError::WorkConflict)?;
+                repair_source(&intent_entry(&db, source.id)?.ok_or(StoreError::WorkConflict)?)
+                    .to_owned()
+            };
             drop(db);
             drop(connection);
             validate_resolution(&repo, pinned, &source, &input.oid)?;
@@ -355,23 +529,48 @@ impl Store {
         let db = conn.transaction()?;
         let cmd = delivery_command(&db, project, runner, &input)?;
         if project_merger_base(&cmd).is_some() {
-            let sequence=Self::queue_integration(&db,project,&format!("merger/{}",cmd.id),Some(cmd.id),&input.oid)?;
+            let sequence = Self::queue_integration(
+                &db,
+                project,
+                &format!("merger/{}", cmd.id),
+                Some(cmd.id),
+                &input.oid,
+            )?;
             db.commit()?;
             drop(conn);
             self.wake_scheduler();
-            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?
-                .read_transaction().map_err(|_|StoreError::Internal)?,project,sequence);
+            return entry(
+                &*self
+                    .0
+                    .read()
+                    .map_err(|_| StoreError::Internal)?
+                    .read_transaction()
+                    .map_err(|_| StoreError::Internal)?,
+                project,
+                sequence,
+            );
         }
         if let Some((sequence, pinned, oid)) = personal_merger(&cmd) {
             let row = entry(&db, project, sequence)?;
-            if row.status == Status::Proposed && row.resolution.as_deref() == Some(&input.oid) { return Ok(row); }
-            if row.status != Status::Conflict || row.base.as_deref() != Some(pinned) || repair_source(&row) != oid {
+            if row.status == Status::Proposed && row.resolution.as_deref() == Some(&input.oid) {
+                return Ok(row);
+            }
+            if row.status != Status::Conflict
+                || row.base.as_deref() != Some(pinned)
+                || repair_source(&row) != oid
+            {
                 return Err(StoreError::WorkConflict);
             }
-            let row = db.query_row(&format!("UPDATE project_integrations SET status='proposed',resolution_oid=$1
-                WHERE sequence=$2 RETURNING {FIELDS}"), params![input.oid,sequence], decode)?;
-            super::project_checks::queue(&db,sequence,&input.oid)?;
-            super::sync_targets::changed(&db,project)?;
+            let row = db.query_row(
+                &format!(
+                    "UPDATE project_integrations SET status='proposed',resolution_oid=$1
+                WHERE sequence=$2 RETURNING {FIELDS}"
+                ),
+                params![input.oid, sequence],
+                decode,
+            )?;
+            super::project_checks::queue(&db, sequence, &input.oid)?;
+            super::sync_targets::changed(&db, project)?;
             db.commit()?;
             self.wake_scheduler();
             return Ok(row);
@@ -380,477 +579,52 @@ impl Store {
         let sequence = if direct_merge_source(&cmd).is_some() && input.base.is_none() {
             // A retry can only resubmit the same immutable snapshot.
             if let Some(row) = intent_entry(&db, source.id)? {
-                if row.oid != input.oid { return Err(StoreError::WorkConflict); }
+                if row.oid != input.oid {
+                    return Err(StoreError::WorkConflict);
+                }
                 row.sequence
             } else {
-                Self::queue_integration(&db, project, &format!("intent/{}", source.id), Some(source.id), &input.oid)?
+                Self::queue_integration(
+                    &db,
+                    project,
+                    &format!("intent/{}", source.id),
+                    Some(source.id),
+                    &input.oid,
+                )?
             }
         } else if reviewed_merger(&cmd) {
             let row = intent_entry(&db, source.id)?.ok_or(StoreError::WorkConflict)?;
             let pinned = input.base.as_deref().ok_or(StoreError::WorkConflict)?;
-            if row.status == Status::Integrated || row.status == Status::Proposed && row.resolution.as_deref() == Some(&input.oid) {
+            if row.status == Status::Integrated
+                || row.status == Status::Proposed && row.resolution.as_deref() == Some(&input.oid)
+            {
                 return Ok(row);
             }
-            if row.status != Status::Conflict || (row.base.as_deref() != Some(pinned) && base(&db, project)? != pinned) {
+            if row.status != Status::Conflict
+                || (row.base.as_deref() != Some(pinned) && base(&db, project)? != pinned)
+            {
                 return Err(StoreError::WorkConflict);
             }
             db.execute("UPDATE project_integrations SET status='proposed',resolution_oid=$1,base_oid=$2 WHERE sequence=$3",
                 params![input.oid,pinned,row.sequence])?;
-            super::project_checks::queue(&db,row.sequence,&input.oid)?;
+            super::project_checks::queue(&db, row.sequence, &input.oid)?;
             row.sequence
-        } else { return Err(StoreError::WorkConflict); };
+        } else {
+            return Err(StoreError::WorkConflict);
+        };
         db.commit()?;
         drop(conn);
         self.wake_scheduler();
-        entry(&*self.0.read().map_err(|_| StoreError::Internal)?
-            .read_transaction().map_err(|_| StoreError::Internal)?, project, sequence)
-    }
-
-    /// Git can be expensive. Build the candidate without the database writer
-    /// lock, then compare the exact target and queue row before changing either.
-    fn process_integration(&self, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
-        let token=RequestId::new().to_string();
-        let (row,head,tips,reviewed)={
-            let mut conn=self.0.background("orchestration")?;
-            let db=conn.transaction()?;
-            // A running project Merger owns the next merge. Its completion
-            // wakes orchestration; uploads can still enter the queue.
-            lock_integration_tickets(&db,project,[sequence])?;
-            db.query_row("SELECT sequence FROM project_integrations
-                WHERE project_id=$1 AND sequence=$2 FOR UPDATE",
-                params![project.to_string(),sequence],|r|r.get::<_,u64>(0))?;
-            let row=entry(&db,project,sequence)?;
-            let now=super::super::unix_ms();
-            let busy: bool=db.query_row("SELECT processing_until_ms>$2 OR retry_after_ms>$2
-                FROM project_integrations WHERE sequence=$1",
-                params![sequence,now],|r|r.get(0))?;
-            if row.status!=Status::Queued || busy {return Ok(row);}
-            if db.query_row(super::project_merger::MERGER_WORKTREE_BUSY,
-                [project.to_string()], |r|r.get::<_,bool>(0))? {return Ok(row);}
-            let head=base(&db,project)?;
-            // A reviewed intent must never carry an unrelated submission past validation.
-            let reviewed=reviewed_tip(&row.source,row.command,row.resolution.as_deref());
-            let tips=if reviewed {vec![(sequence,row.oid.clone())]}
-            else { db.prepare("SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations i
-                WHERE project_id=$1 AND sequence>=$2 AND status='queued'
-                AND (sequence=$2 OR source NOT LIKE 'intent/%' OR resolution_oid IS NOT NULL)
-                AND processing_until_ms<=$3 AND retry_after_ms<=$3
-                ORDER BY sequence LIMIT 64")?
-                .query_map(params![project.to_string(),sequence,now],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
-                .collect::<pg::Result<Vec<_>>>()? };
-            db.execute("UPDATE project_integrations SET processing_token=$1,processing_until_ms=$2,processing_failed=false
-                WHERE sequence=$3",params![token,now.saturating_add(600_000),sequence])?;
-            super::intent_state::integration_transition(&db,project,sequence)?;
-            super::sync_targets::changed(&db,project)?;
-            db.commit()?;
-            (row,head,tips,reviewed)
-        };
-        let capture=super::git_journal::Capture::start();
-        let mut included=Vec::new();
-        let candidate=(|| {
-            let repo = self.sync_repo(project, &head)?;
-            let mut owners=tips.iter();
-            let merged = merge_queue(&head,tips.iter().map(|(_,tip)|tip.clone()).collect::<Vec<_>>(),|base,tip| {
-                let (owner,_)=owners.next().expect("one owner per queued tip");
-                let result=super::git_journal::for_integration(*owner,||git::merge_tips(&repo,base,&[tip.to_owned()]));
-                if matches!(&result,Ok(Some(_))) {included.push((*owner,tip.to_owned()));}
-                result
-            })?;
-            if let Some(commit) = &merged {
-                git::keep(&repo, commit)?;
-            }
-            Ok::<_,StoreError>(merged)
-        })();
-        let mut conn = self.0.background("orchestration")?;
-        let db = conn.transaction()?;
-        lock_integration_tickets(&db,project,tips.iter().map(|(id,_)|*id))?;
-        capture.save(&db,project,Some(sequence))?;
-        if candidate.is_err() {
-            db.commit()?;
-            return Err(candidate.err().expect("failed candidate"));
-        }
-        let merged=candidate?;
-        let paused: bool = db.query_row("SELECT paused FROM active_projects WHERE id=$1", [project.to_string()], |r| r.get(0))?;
-        let claimed: bool=db.query_row("SELECT processing_token=$1 FROM project_integrations WHERE sequence=$2 FOR UPDATE",
-            params![token,sequence],|r|r.get::<_,Option<bool>>(0).map(|v|v.unwrap_or(false)))?;
-        if !claimed {return entry(&db,project,sequence);}
-        if paused || entry(&db, project, sequence)?.status != Status::Queued || base(&db, project)? != head {
-            db.execute("UPDATE project_integrations SET processing_token=NULL,processing_until_ms=0 WHERE sequence=$1",[sequence])?;
-            db.commit()?;
-            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?
-                .read_transaction().map_err(|_|StoreError::Internal)?,project,sequence);
-        }
-        if let Some(commit)=merged.as_deref().filter(|_|reviewed) {
-            let result=publish_reviewed(&db,project,sequence,&head,commit)?;
-            db.commit()?;
-            self.wake_scheduler();
-            return Ok(result);
-        }
-        if merged.is_none() {
-            super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::Conflict,repair_source(&row),None,None)?;
-        }
-        let row = db.query_row(&format!("UPDATE project_integrations SET status=$1,base_oid=$2,result_oid=$3,
-            resolution_oid=COALESCE($5,resolution_oid),
-            processing_token=NULL,processing_until_ms=0,processing_failed=false
-            WHERE sequence=$4 RETURNING {FIELDS}"),
-            params![if merged.is_some() { "proposed" } else { "conflict" },head,None::<String>,sequence,merged], decode)?;
-        if let Some(commit)=row.resolution.as_deref().filter(|_|row.status==Status::Proposed) {
-            // Every included submission references the same immutable candidate.
-            // Its one validation is shared, not re-enqueued by each queue row.
-            // A conflicting or technically failed tip was never included.
-            for (id,tip) in included.into_iter().filter(|(id,_)|*id!=sequence) {
-                if db.execute("UPDATE project_integrations SET status='proposed',base_oid=$1,resolution_oid=$2,
-                    processing_token=NULL,processing_until_ms=0,processing_failed=false,retry_after_ms=0
-                    WHERE project_id=$3 AND sequence=$4 AND status='queued' AND COALESCE(resolution_oid,oid)=$5",
-                    params![head,commit,project.to_string(),id,tip])?>0 {
-                    super::intent_state::integration_transition(&db,project,id)?;
-                }
-            }
-            super::project_checks::queue(&db,sequence,commit)?;
-        }
-        super::intent_state::integration_transition(&db,project,sequence)?;
-        super::sync_targets::changed(&db,project)?;
-        db.commit()?;
-        self.wake_scheduler();
-        Ok(row)
-    }
-
-    pub fn integration_tick(&self) -> Result<()> {
-        self.integration_tick_in(None)
-    }
-
-    pub(crate) fn integration_project_tick(&self,project:ProjectId)->Result<()> {
-        self.integration_tick_in(Some(project))
-    }
-
-    fn integration_tick_in(&self,project:Option<ProjectId>)->Result<()> {
-        self.finish_proposals(project)?;
-        let mut db_lease = self.0.background("orchestration")?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let now = super::super::unix_ms();
-        let query=READY_INTEGRATIONS.replace("WHERE i.status='queued'",
-            &format!("WHERE {} AND i.status='queued'",crate::background::project_scope(project,"i.project_id")));
-        let rows = db.prepare(&query)?.query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        drop(db);
-        drop(db_lease);
-        for (project, sequence) in rows {
-            let id = project.parse().map_err(|_| StoreError::Internal)?;
-            if let Err(error) = self.process_integration(id, sequence) {
-                eprintln!("Projektintegration {project}/{sequence}: {error:?}");
-                // Retry only this submission. Later independent commits do
-                // not depend on its technical failure or backoff.
-                let mut connection = self.0.background("orchestration")?;
-                let db = connection.transaction()?;
-                lock_integration_tickets(&db,id,[sequence])?;
-                db.execute(
-                    "UPDATE project_integrations SET retry_after_ms=$1,processing_failed=true,
-                        processing_token=NULL,processing_until_ms=0 WHERE sequence=$2 AND status='queued'",
-                      params![now.saturating_add(PROCESSING_RETRY_MS), sequence])?;
-                super::intent_state::integration_transition(&db,id,sequence)?;
-                super::sync_targets::changed(&db,id)?;
-                db.commit()?;
-            }
-        }
-        self.checkout_repair_tick(project)?;
-        self.integrator_maintenance_tick_in(project)?;
-        self.personal_merger_tick(project)?;
-        Ok(())
-    }
-
-    fn finish_proposals(&self,project:Option<ProjectId>) -> Result<()> {
-        let rows={
-            let mut db_lease=self.0.background("orchestration")?;
-            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-            // Waiting/failed validations own no queue slot. Missing/interrupted
-            // validations do have an executable next step: queue the candidate.
-            let validated=super::project_checks::CANDIDATE_SUCCEEDED
-                .replace("$1","i.sequence").replace("$2","i.resolution_oid");
-            let needs_validation=super::project_checks::CANDIDATE_NEEDS_VALIDATION
-                .replace("$1","i.sequence").replace("$2","i.resolution_oid");
-            let scope=crate::background::project_scope(project,"i.project_id");
-            let rows=db.prepare(&format!("SELECT i.project_id,i.sequence,i.base_oid,i.resolution_oid
-                FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
-                JOIN project_sync s ON s.project_id=i.project_id
-                WHERE {scope} AND i.status='proposed' AND NOT p.paused
-                AND i.retry_after_ms<=$1
-                AND s.head IS NOT NULL AND (i.base_oid IS DISTINCT FROM s.head OR ({validated}) OR ({needs_validation}))
-                AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id)
-                ORDER BY i.sequence LIMIT 16"))?
-                .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?
-                .collect::<pg::Result<Vec<_>>>()?;
-            rows
-        };
-        for (project,sequence,base,resolution) in rows {
-            if let Err(error)=self.approve_resolution(project.parse().map_err(|_|StoreError::Internal)?,sequence,
-                wire::ApproveResolution {base:base.clone(),resolution:resolution.clone()}) {
-                // One broken proposal must not suppress the queue and other
-                // projects' validated results on every scheduler tick.
-                eprintln!("Projektfreigabe {project}/{sequence}: {error:?}");
-                let db=self.0.background("orchestration")?;
-                db.execute("UPDATE project_integrations SET retry_after_ms=$1
-                    WHERE sequence=$2 AND status='proposed' AND base_oid=$3 AND resolution_oid=$4",
-                    params![crate::unix_ms().saturating_add(PROCESSING_RETRY_MS),sequence,base,resolution])?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn approve_resolution(&self, project: ProjectId, sequence: u64, input: wire::ApproveResolution) -> Result<wire::Integration> {
-        // While validation runs, do not repeatedly walk the entire backlog's
-        // Git history on every scheduler tick. Recheck the gate below before
-        // advancing main, including when a result arrives concurrently.
-        {
-            let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-            let db=connection.transaction()?;
-            let row=entry(&db,project,sequence)?;
-            let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1",
-                [project.to_string()],|r|r.get(0))?;
-            if !paused && row.status==Status::Proposed && row.base.as_deref()==Some(&input.base)
-                && row.resolution.as_deref()==Some(&input.resolution)
-                && proposal_action(&input.base,&base(&db,project)?,
-                    super::project_checks::succeeded(&db,sequence,&input.resolution)?)==ProposalAction::Validate {
-                super::project_checks::queue(&db,sequence,&input.resolution)?;
-                db.commit()?;
-                return Ok(row);
-            }
-        }
-        // Git ancestry determines which submissions the validated candidate
-        // contains, including an earlier candidate repaired by this result.
-        // Do expensive Git reads outside the writer; recheck rows when applying.
-        let queued={
-            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-            let rows=db.prepare("SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations
-                WHERE project_id=$1 AND status IN ('queued','proposed') ORDER BY sequence")?
-                .query_map([project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
-                .collect::<pg::Result<Vec<_>>>()?;
-            rows
-        };
-        let mut covered=Vec::new();
-        if !queued.is_empty() {
-            let repo=self.sync_repo(project,&input.resolution)?;
-            for (id,oid) in queued {
-                match git::ancestor(&repo,&oid,&input.resolution) {
-                    Ok(true)=>covered.push((id,oid)),
-                    Ok(false)=>{},
-                    // This other submission retains its own Git error/retry.
-                    // A missing unrelated object cannot block a valid result.
-                    Err(error)=>eprintln!("Integrationsabdeckung {project}/{id}: {error:?}"),
-                }
-            }
-        }
-        // Script repair merges must retain both the original candidate and the
-        // Engineer's commit. Run ancestry checks before acquiring a DB writer.
-        let repair_commits=self.engineer_repair_commits(project,sequence)?;
-        if !repair_commits.is_empty() {
-            let repo=self.sync_repo(project,&input.resolution)?;
-            for commit in repair_commits {
-                if !git::ancestor(&repo,&commit,&input.resolution)? {
-                    return Err(StoreError::Invalid("Merger result must contain the Engineer's script repair commit"));
-                }
-            }
-        }
-        let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = conn.transaction()?;
-        lock_integration_tickets(&db,project,std::iter::once(sequence).chain(covered.iter().map(|(id,_)|*id)))?;
-        let row = entry(&db, project, sequence)?;
-        if row.status == Status::Integrated && row.result.as_deref() == Some(&input.resolution) { return Ok(row); }
-        if row.status != Status::Proposed || row.base.as_deref() != Some(&input.base)
-            || row.resolution.as_deref() != Some(&input.resolution) { return Err(StoreError::WorkConflict); }
-        let paused: bool = db.query_row("SELECT paused FROM active_projects WHERE id=$1",
-            [project.to_string()], |r| r.get(0))?;
-        if paused { return Err(StoreError::Invalid("Projekt ist pausiert; vor der Freigabe fortsetzen")); }
-        let action=proposal_action(&input.base,&base(&db,project)?,
-            super::project_checks::succeeded(&db,sequence,&input.resolution)?);
-        if action==ProposalAction::Validate {
-            super::project_checks::queue(&db,sequence,&input.resolution)?;
-            db.commit()?;
-            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?
-                .read_transaction().map_err(|_|StoreError::Internal)?,project,sequence);
-        }
-        if action==ProposalAction::Advance {
-            advance(&db, project, &input.base, &input.resolution)?;
-            db.execute("UPDATE project_integrations SET status='integrated',result_oid=resolution_oid,resolution_oid=NULL WHERE sequence=$1", [sequence])?;
-            super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
-            for (id,oid) in covered {
-                if db.execute("UPDATE project_integrations SET status='integrated',base_oid=$1,result_oid=$2,resolution_oid=NULL,
-                    processing_token=NULL,processing_until_ms=0,processing_failed=false,retry_after_ms=0
-                    WHERE project_id=$3 AND sequence=$4 AND COALESCE(resolution_oid,oid)=$5 AND status IN ('queued','proposed')",
-                    params![input.base,input.resolution,project.to_string(),id,oid])?>0 {
-                    super::git_journal::milestone(&db,project,id,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
-                    super::intent_state::integration_transition(&db,project,id)?;
-                }
-            }
-        } else {
-            // The original candidate is still pinned. Do not silently use a
-            // different tree than the one the operator has just approved.
-            db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,merger_command=NULL,retry_after_ms=0
-                WHERE sequence=$1", [sequence])?;
-        }
-        let row = entry(&db, project, sequence)?;
-        super::intent_state::integration_transition(&db,project,sequence)?;
-        db.commit()?;
-        Ok(row)
-    }
-
-    pub(crate) fn retry_personal_merger(&self, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
-        let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = conn.transaction()?;
-        lock_integration_tickets(&db,project,[sequence])?;
-        if db.execute(&format!("UPDATE project_integrations i SET
-            status=CASE WHEN status='proposed' THEN status ELSE 'queued' END,
-            base_oid=CASE WHEN status='proposed' THEN base_oid END,
-            merger_prepare=NULL,merger_command=NULL,retry_after_ms=0 WHERE project_id=$1 AND sequence=$2 AND ({PERSONAL_RETRYABLE})"),
-            params![project.to_string(), sequence])? != 1 { return Err(StoreError::WorkConflict); }
-        super::agent_policy::authorize(&db,super::agent_policy::Repair::Integration(sequence))?;
-        super::intent_state::integration_transition(&db,project,sequence)?;
-        let row = entry(&db, project, sequence)?;
-        db.commit()?;
-        self.wake_scheduler();
-        Ok(row)
-    }
-
-    fn personal_merger_tick(&self,project:Option<ProjectId>) -> Result<()> {
-        let mut connection = self.0.background("orchestration")?;
-        let db = connection.transaction()?;
-        super::project_checks::expire_leases(&db,project)?;
-        super::project_checks::recover_lease_interruptions(&db,project)?;
-        let now = super::super::unix_ms();
-        let scope=crate::background::project_scope(project,"i.project_id");
-        // A failed check is not a Git conflict. Keep its exact candidate,
-        // failure and log; repair it below while retaining status='proposed'.
-        // Restore legacy validation-derived conflicts only if no agent owns
-        // them and no later Git conflict/script-merge superseded the failure.
-        let restored=db.prepare(&format!("UPDATE project_integrations i SET status='proposed'
-            WHERE {scope} AND i.status='conflict' AND i.merger_command IS NULL AND i.resolution_oid IS NOT NULL
-            AND EXISTS(SELECT 1 FROM active_projects p WHERE p.id=i.project_id AND NOT p.paused)
-            AND EXISTS(SELECT 1 FROM project_validation_runs v
-                WHERE v.id=(SELECT id FROM project_validation_runs
-                    WHERE integration=i.sequence AND commit_oid=i.resolution_oid ORDER BY sequence DESC LIMIT 1)
-                AND v.state IN ('failed','script_error')
-                AND v.engineer_command IS NULL
-                AND NOT EXISTS(SELECT 1 FROM project_merger_git_operations g
-                    WHERE g.integration_sequence=i.sequence AND g.integration_step='conflict'
-                      AND g.started_ms>=v.finished_ms))
-            RETURNING i.project_id,i.sequence"))?
-            .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        for (project,sequence) in restored {
-            let project=project.parse().map_err(|_|StoreError::Internal)?;
-            super::intent_state::integration_transition(&db,project,sequence)?;
-            super::sync_targets::changed(&db,project)?;
-        }
-        // A terminal command is history, not an owner of unfinished work.
-        // Recover legacy parked conflicts as well as newly failed turns, while
-        // retaining their worktree, journal and command history. Never override
-        // a native question, explicit interruption or concrete technical fault.
-        let finished=db.prepare(&format!("SELECT i.project_id,i.sequence,c.state,e.blocker,
-                EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')),
-                EXISTS(SELECT 1 FROM session_interrupts s WHERE s.command_id=c.id)
-                    OR EXISTS(SELECT 1 FROM agent_policy_stops s WHERE s.command_id=c.id)
-            FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
-            JOIN commands c ON c.id=i.merger_command
-            LEFT JOIN factory_merger_executions e ON e.command_id=c.id
-            WHERE {scope} AND (i.status='conflict' OR ({FAILED_CANDIDATE})) AND NOT p.paused AND i.retry_after_ms<=$1
-                AND c.state IN ('succeeded','failed')
-            ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i"))?
-            .query_map([now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,
-                r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,
-                r.get::<_,bool>(4)?,r.get::<_,bool>(5)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        for (project,sequence,state,blocker,waiting_input,stopped) in finished {
-            // Blocked older conflicts must not monopolize this bounded batch.
-            db.execute("UPDATE project_integrations SET retry_after_ms=$1 WHERE sequence=$2",
-                params![now.saturating_add(PROCESSING_RETRY_MS),sequence])?;
-            if !automatic_merger_retry(&state,blocker.as_deref(),waiting_input,stopped) {continue;}
-            db.execute("UPDATE project_integrations SET merger_command=NULL,merger_prepare=NULL WHERE sequence=$1",
-                [sequence])?;
-            let project=project.parse().map_err(|_|StoreError::Internal)?;
-            super::intent_state::integration_transition(&db,project,sequence)?;
-            super::sync_targets::changed(&db,project)?;
-        }
-        let rows = db.prepare(&format!("SELECT i.project_id,i.sequence,COALESCE(i.resolution_oid,i.oid),i.base_oid,i.status
-            FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
-            WHERE {scope} AND (i.status='conflict' OR ({FAILED_CANDIDATE})) AND i.merger_command IS NULL AND NOT p.paused
-            AND i.retry_after_ms<=$1
-            ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED"))?
-            .query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?,r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,r.get::<_,String>(4)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        for (project, sequence, oid, pinned, status) in rows {
-            // Model/runner availability and preparation are asynchronous. Give
-            // later conflicts a turn even when the oldest batch cannot start.
-            db.execute("UPDATE project_integrations SET retry_after_ms=$1 WHERE sequence=$2",
-                params![now.saturating_add(10_000), sequence])?;
-            let id: ProjectId = project.parse().map_err(|_| StoreError::Internal)?;
-            if base(&db, id).ok().as_deref() != Some(&pinned) {
-                db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1", [sequence])?;
-                super::intent_state::integration_transition(&db,id,sequence)?;
-                continue;
-            }
-            let cause=super::agent_policy::Repair::Integration(sequence);
-            if !super::agent_policy::available(&db,cause)? {continue;}
-            let failure=db.query_row("SELECT v.state,v.log_utf8 FROM project_validation_runs v
-                JOIN project_integrations checked ON checked.sequence=v.integration
-                JOIN project_integrations i ON i.project_id=checked.project_id
-                WHERE i.sequence=$1 AND i.status='proposed' AND v.commit_oid=i.resolution_oid
-                ORDER BY v.sequence DESC LIMIT 1",
-                [sequence],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?;
-            let Some(instruction)=integration_repair_prompt(&status,&pinned,&oid,
-                failure.as_ref().map(|(state,log)|(state.as_str(),log.as_slice()))) else {continue;};
-            let repairs=db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
-                JOIN project_engineer_publications p ON p.command_id=v.engineer_command
-                WHERE v.integration=$1")?.query_map([sequence],|r|r.get::<_,String>(0))?
-                .collect::<pg::Result<Vec<_>>>()?;
-            let script_repairs=if repairs.is_empty(){String::new()}else{format!(
-                "\nAlso merge these Project Engineer script-repair commits and preserve them as ancestors of \
-                your result: {}. Resolve the script integration conflict without weakening validation or tests.",
-                repairs.join(", "))};
-            let previous=db.query_row("SELECT c.id FROM integration_merger_commands h
-                JOIN commands c ON c.id=h.command_id WHERE h.integration=$1
-                AND c.state IN ('succeeded','failed') ORDER BY c.rowid DESC LIMIT 1",
-                [sequence],|r|r.get::<_,String>(0)).optional()?;
-            let recovery=if let Some(previous)=previous {
-                let command=super::command_storage::load(&db,previous.parse().map_err(|_|StoreError::Internal)?)?;
-                let summary=match &command.result {
-                    Some(CommandOutput::Agent {agent})=>agent.summary.as_str(),
-                    _=>command.agent_progress.as_ref().map_or("",|agent|agent.summary.as_str()),
-                };
-                format!("\n\nA previous integration-repair attempt ended without an integrated result. \
-                    Inspect the existing worktree and diagnose the previous failure before continuing. \
-                    Preserve useful existing changes; do not blindly repeat failed steps. \
-                    If a concrete technical problem prevents progress, report its exact cause. \
-                    Previous command: {previous}\nPrevious result:\n{summary}")
-            } else {String::new()};
-            db.execute_batch("SAVEPOINT start_project_merger")?;
-            match super::project_merger::enqueue_integration(&db,id,sequence,
-                format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{instruction}{script_repairs}{recovery}")) {
-                Ok(command)=>{
-                    if let Some(command)=&command {
-                        super::agent_policy::claim(&db,cause,command.id)?;
-                        if failure.is_some() {
-                            db.execute("UPDATE project_validation_runs SET repair_command=$1
-                                WHERE id=(SELECT v.id FROM project_validation_runs v
-                                    JOIN project_integrations checked ON checked.sequence=v.integration
-                                    WHERE checked.project_id=$2 AND v.commit_oid=$3
-                                    ORDER BY v.sequence DESC LIMIT 1)",
-                                params![command.id.to_string(),project,oid])?;
-                        }
-                    }
-                    db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
-                        merger_command=$2 WHERE sequence=$3",
-                        params![project,command.as_ref().map(|c|c.id.to_string()),sequence])?;
-                    super::intent_state::integration_transition(&db,id,sequence)?;
-                },
-                Err(StoreError::Invalid(_)|StoreError::WorkConflict|StoreError::RevisionConflict(_))=>{
-                    db.execute_batch("ROLLBACK TO start_project_merger")?;
-                },
-                Err(error)=>return Err(error),
-            }
-            db.execute_batch("RELEASE start_project_merger")?;
-        }
-        db.commit()?;
-        Ok(())
+        entry(
+            &*self
+                .0
+                .read()
+                .map_err(|_| StoreError::Internal)?
+                .read_transaction()
+                .map_err(|_| StoreError::Internal)?,
+            project,
+            sequence,
+        )
     }
 }
 
@@ -861,27 +635,50 @@ const PERSONAL_RETRYABLE: &str = "(i.status='proposed' AND EXISTS(
     EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_command AND c.state IN ('succeeded','failed')) OR
     (i.merger_command IS NULL AND EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_prepare AND c.state='failed')))";
 
-fn delivery_command(db: &Transaction<'_>, project: ProjectId, runner: RunnerId, input: &wire::IntentSubmission) -> Result<RunnerCommand> {
+fn delivery_command(
+    db: &Transaction<'_>,
+    project: ProjectId,
+    runner: RunnerId,
+    input: &wire::IntentSubmission,
+) -> Result<RunnerCommand> {
     let cmd = work::command(db, input.command, runner, input.epoch)?;
     if cmd.state != CommandState::Accepted {
-        return Err(StoreError::WorkState("Publication command is not accepted; reconcile its current result through ACK"));
+        return Err(StoreError::WorkState(
+            "Publication command is not accepted; reconcile its current result through ACK",
+        ));
     }
     if work::stream(db, cmd.stream_id)?.project_id != project {
-        return Err(StoreError::WorkOwnership("Publication command belongs to a different project assignment"));
+        return Err(StoreError::WorkOwnership(
+            "Publication command belongs to a different project assignment",
+        ));
     }
-    if super::controls::holds_execution(super::controls::load(db,cmd.stream_id)?.map(|control|control.state)) {
+    if super::controls::holds_execution(
+        super::controls::load(db, cmd.stream_id)?.map(|control| control.state),
+    ) {
         return Err(StoreError::WorkBusy("Git publication is held by a stream control; reconcile the pause before resubmitting the retained snapshot"));
     }
     if let Some((sequence, base, _)) = personal_merger(&cmd) {
         let linked: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations WHERE sequence=$1 AND project_id=$2 AND merger_command=$3)",
             params![sequence,project.to_string(),input.command.to_string()], |r| r.get(0))?;
-        if !linked || input.base.as_deref() != Some(base) { return Err(StoreError::WorkState("Personal Merger submission does not match its saved integration and pinned base")); }
+        if !linked || input.base.as_deref() != Some(base) {
+            return Err(StoreError::WorkState(
+                "Personal Merger submission does not match its saved integration and pinned base",
+            ));
+        }
     } else if project_merger_base(&cmd).is_some() {
-        let linked:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_mergers WHERE project_id=$1 AND command_id=$2)",
-            params![project.to_string(),cmd.id.to_string()],|r|r.get(0))?;
-        if !linked || input.base.is_some() {return Err(StoreError::WorkState("Project Merger submission does not match its current command binding"));}
+        let linked: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_mergers WHERE project_id=$1 AND command_id=$2)",
+            params![project.to_string(), cmd.id.to_string()],
+            |r| r.get(0),
+        )?;
+        if !linked || input.base.is_some() {
+            return Err(StoreError::WorkState(
+                "Project Merger submission does not match its current command binding",
+            ));
+        }
     } else if merger::reviewed_source(db, &cmd)?.is_none()
-                || input.base.as_deref() != reviewed_integration_base(&cmd) {
+        || input.base.as_deref() != reviewed_integration_base(&cmd)
+    {
         return Err(StoreError::WorkState("Publication source approval or pinned integration base is no longer current; retain the snapshot for Factory reconciliation"));
     }
     Ok(cmd)
@@ -890,3 +687,27 @@ fn delivery_command(db: &Transaction<'_>, project: ProjectId, runner: RunnerId, 
 #[cfg(test)]
 #[path = "../../tests/unit/store/project_integrations/tests.rs"]
 mod tests;
+
+mod processing;
+
+const ADVANCE_HEAD: &str = "UPDATE project_sync SET head=$1,revision=revision+1
+        WHERE project_id=$2 AND head=$3 RETURNING revision::text";
+
+fn advance_values(project: ProjectId, old: &str, new: &str) -> Option<Vec<pg::Value>> {
+    (old != new).then(|| params![new, project.to_string(), old])
+}
+
+const ASSIGN_REPAIR:&str="UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
+                        merger_command=$2 WHERE sequence=$3";
+
+fn repair_assignment(
+    project: ProjectId,
+    command: Option<CommandId>,
+    sequence: u64,
+) -> Vec<pg::Value> {
+    params![
+        project.to_string(),
+        command.map(|id| id.to_string()),
+        sequence
+    ]
+}

@@ -11,52 +11,62 @@ pub(super) enum Repair {
 impl Repair {
     fn aggregate(self) -> String {
         match self {
-            Self::Intent(id)=>format!("agent.repair.intent/{id}"),
-            Self::Release(id)=>format!("agent.repair.release/{id}"),
-            Self::Integration(id)=>format!("agent.repair.integration/{id}"),
+            Self::Intent(id) => format!("agent.repair.intent/{id}"),
+            Self::Release(id) => format!("agent.repair.release/{id}"),
+            Self::Integration(id) => format!("agent.repair.integration/{id}"),
         }
     }
-    fn columns(self) -> (Option<String>,Option<String>,Option<u64>) {
+    fn columns(self) -> (Option<String>, Option<String>, Option<u64>) {
         match self {
-            Self::Intent(id)=>(Some(id.to_string()),None,None),
-            Self::Release(id)=>(None,Some(id.to_string()),None),
-            Self::Integration(id)=>(None,None,Some(id)),
+            Self::Intent(id) => (Some(id.to_string()), None, None),
+            Self::Release(id) => (None, Some(id.to_string()), None),
+            Self::Integration(id) => (None, None, Some(id)),
         }
     }
 }
 
-fn authorization(db: &Connection,cause: Repair) -> Result<Option<u64>> {
-    Ok(db.query_row("SELECT MAX(sequence) FROM events
+fn authorization(db: &Connection, cause: Repair) -> Result<Option<u64>> {
+    Ok(db.query_row(
+        "SELECT MAX(sequence) FROM events
         WHERE kind='agent.repair_authorized' AND aggregate_id=$1",
-        [cause.aggregate()],|r|r.get(0))?)
+        [cause.aggregate()],
+        |r| r.get(0),
+    )?)
 }
 
-pub(super) fn authorize(tx: &Transaction<'_>,cause: Repair) -> Result<()> {
+pub(super) fn authorize(tx: &Transaction<'_>, cause: Repair) -> Result<()> {
     // Called only by deliberate user-action endpoints, never by a scheduler.
-    event(tx,"agent.repair_authorized",cause.aggregate(),&())
+    event(tx, "agent.repair_authorized", cause.aggregate(), &())
 }
 
 pub(super) fn available(db: &Connection, cause: Repair) -> Result<bool> {
     // An unresolved integration is itself a durable work order. Its subsequent
     // conflict-resolution turns do not need another user authorization.
-    if continuing_repair(cause) {return Ok(true);}
-    let (ticket,release,integration)=cause.columns();
-    let recorded=db.query_row("SELECT authorization_sequence FROM agent_repair_attempts
+    if continuing_repair(cause) {
+        return Ok(true);
+    }
+    let (ticket, release, integration) = cause.columns();
+    let recorded = db
+        .query_row(
+            "SELECT authorization_sequence FROM agent_repair_attempts
         WHERE ticket_id=$1 OR release_id=$2 OR integration=$3 ORDER BY id DESC LIMIT 1",
-        params![ticket,release,integration],|r|r.get::<_,Option<u64>>(0)).optional()?;
-    Ok(repair_available(authorization(db,cause)?,recorded))
+            params![ticket, release, integration],
+            |r| r.get::<_, Option<u64>>(0),
+        )
+        .optional()?;
+    Ok(repair_available(authorization(db, cause)?, recorded))
 }
 
 fn repair_available(authorization: Option<u64>, recorded: Option<Option<u64>>) -> bool {
-    recorded.is_none_or(|used|used!=authorization)
+    recorded.is_none_or(|used| used != authorization)
 }
 
 fn continuing_repair(cause: Repair) -> bool {
-    matches!(cause,Repair::Integration(_))
+    matches!(cause, Repair::Integration(_))
 }
 
 pub(super) fn claim(tx: &Transaction<'_>, cause: Repair, command: CommandId) -> Result<()> {
-    let (ticket,release,integration)=cause.columns();
+    let (ticket, release, integration) = cause.columns();
     if tx.execute("INSERT INTO agent_repair_attempts(command_id,ticket_id,release_id,integration,authorization_sequence)
         VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
         params![command.to_string(),ticket,release,integration,authorization(tx,cause)?])? != 1 {
@@ -66,11 +76,11 @@ pub(super) fn claim(tx: &Transaction<'_>, cause: Repair, command: CommandId) -> 
 }
 
 pub(super) fn primary_role(role: &str, read_only: bool) -> bool {
-    !read_only && matches!(role,""|"implementer"|"direct"|"release-agent")
+    !read_only && matches!(role, "" | "implementer" | "direct" | "release-agent")
 }
 
 pub(super) fn question_source(role: &str) -> bool {
-    primary_role(role,false) || matches!(role,"reviewer"|MERGER_ROLE)
+    primary_role(role, false) || matches!(role, "reviewer" | MERGER_ROLE)
 }
 
 pub(super) fn postprocessing_sql(source: &str) -> String {
@@ -88,34 +98,59 @@ pub(super) fn postprocessing_sql(source: &str) -> String {
 }
 
 pub(super) fn postprocessing_source(db: &Connection, command: CommandId) -> Result<bool> {
-    Ok(db.query_row(&postprocessing_sql("$1"),[command.to_string()],|r|r.get(0))?)
+    Ok(
+        db.query_row(&postprocessing_sql("$1"), [command.to_string()], |r| {
+            r.get(0)
+        })?,
+    )
 }
 
 pub(super) fn memory_source(db: &Connection, command: CommandId) -> Result<bool> {
     // Delivery may wrap the original Implementer. Never memorize the output of
     // a Memorizer, Supervisor or automatic project maintenance as a new task.
-    let source=db.query_row("SELECT COALESCE(a.merge_source,c.id) FROM commands c
+    let source = db
+        .query_row(
+            "SELECT COALESCE(a.merge_source,c.id) FROM commands c
         JOIN command_agents a ON a.command_id=c.id WHERE c.id=$1",
-        [command.to_string()],|r|r.get::<_,String>(0)).optional()?;
+            [command.to_string()],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
     match source {
-        Some(source)=>postprocessing_source(db,source.parse().map_err(|_|StoreError::Internal)?),
-        None=>Ok(false),
+        Some(source) => {
+            postprocessing_source(db, source.parse().map_err(|_| StoreError::Internal)?)
+        }
+        None => Ok(false),
     }
 }
 
 pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<bool> {
-    if command.kind!=CommandKind::RunAgent {return Ok(true);}
-    let Some(spec)=&command.agent_spec else {return Ok(false);};
-    let id=command.id.to_string();
-    if tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)",
-        [&id],|r|r.get::<_,bool>(0))? {return Ok(false);}
-    permitted_role(tx,command.id,&spec.role,Some(command))
+    if command.kind != CommandKind::RunAgent {
+        return Ok(true);
+    }
+    let Some(spec) = &command.agent_spec else {
+        return Ok(false);
+    };
+    let id = command.id.to_string();
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)",
+        [&id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(false);
+    }
+    permitted_role(tx, command.id, &spec.role, Some(command))
 }
 
 // Both callers have excluded policy stops in this transaction. Only Merger
 // authorization depends on the prompt, workspace and publication lineage.
-fn permitted_role(tx:&Transaction<'_>,command_id:CommandId,role:&str,loaded:Option<&RunnerCommand>)->Result<bool> {
-    let id=command_id.to_string();
+fn permitted_role(
+    tx: &Transaction<'_>,
+    command_id: CommandId,
+    role: &str,
+    loaded: Option<&RunnerCommand>,
+) -> Result<bool> {
+    let id = command_id.to_string();
     let sql=match role {
         ""|"implementer"|"direct" => "SELECT
             NOT EXISTS(SELECT 1 FROM supervisor_evaluations WHERE followup_command_id=$1)
@@ -203,66 +238,104 @@ fn permitted_role(tx:&Transaction<'_>,command_id:CommandId,role:&str,loaded:Opti
         }
         _=>return Ok(false),
     };
-    Ok(tx.query_row(sql,[id],|r|r.get(0))?)
+    Ok(tx.query_row(sql, [id], |r| r.get(0))?)
 }
 
 pub(super) fn stop(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     let reason="Automatischer Agentenlauf beendet: kein freigegebener auftragsbezogener Auslöser. Arbeitsstand und Verlauf bleiben erhalten.";
-    stop_with_reason(tx,command,reason)
+    stop_with_reason(tx, command, reason)
 }
 
-pub(super) fn stop_with_reason(tx: &Transaction<'_>, command: &RunnerCommand, reason: &str) -> Result<()> {
-    if tx.execute("INSERT INTO agent_policy_stops(command_id,reason) VALUES($1,$2) ON CONFLICT DO NOTHING",
-        params![command.id.to_string(),reason])?==0 {return Ok(());}
-    event(tx,"agent.policy_stopped",command.id.to_string(),&reason)?;
-    super::questions::close(tx,command.id)?;
-    if command.state==CommandState::Pending {
-        let mut command=command.clone();
-        command.state=CommandState::Failed;
-        let progress=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
-            phase:AgentPhase::Interrupted,summary:reason.into()};
-        command.agent_progress=Some(progress.clone());
-        command.result=Some(CommandOutput::Agent {agent:progress});
-        super::work::save_command(tx,&command,"failed")?;
-        if !tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND id<>$2
-            AND state IN ('pending','accepted'))",params![command.stream_id.to_string(),command.id.to_string()],|r|r.get::<_,bool>(0))? {
-            let mut owner=super::work::stream(tx,command.stream_id)?;
-            super::work::save_stream(tx,&mut owner,StreamState::Blocked)?;
-        }
-    } else if command.runner_id==super::factory_merger::actor() {
-        tx.execute("INSERT INTO session_interrupts(request_id,command_id) VALUES($1,$2)",
-            params![RequestId::new().to_string(),command.id.to_string()])?;
-        super::session_prompt_queue::notify_interrupt(tx,command.runner_id)?;
-    } else {
-        super::tasks::stop_closed_command(tx,command.clone())?;
+pub(super) fn stop_with_reason(
+    tx: &Transaction<'_>,
+    command: &RunnerCommand,
+    reason: &str,
+) -> Result<()> {
+    if tx.execute(
+        "INSERT INTO agent_policy_stops(command_id,reason) VALUES($1,$2) ON CONFLICT DO NOTHING",
+        params![command.id.to_string(), reason],
+    )? == 0
+    {
+        return Ok(());
     }
-    tx.wake_command_on_commit(command.runner_id,command.id);
+    event(tx, "agent.policy_stopped", command.id.to_string(), &reason)?;
+    super::questions::close(tx, command.id)?;
+    if command.state == CommandState::Pending {
+        let mut command = command.clone();
+        command.state = CommandState::Failed;
+        let progress = AgentProgress {
+            session_id: command.session_id(),
+            message_id: agent_message_id(command.id),
+            phase: AgentPhase::Interrupted,
+            summary: reason.into(),
+        };
+        command.agent_progress = Some(progress.clone());
+        command.result = Some(CommandOutput::Agent { agent: progress });
+        super::work::save_command(tx, &command, "failed")?;
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND id<>$2
+            AND state IN ('pending','accepted'))",
+            params![command.stream_id.to_string(), command.id.to_string()],
+            |r| r.get::<_, bool>(0),
+        )? {
+            let mut owner = super::work::stream(tx, command.stream_id)?;
+            super::work::save_stream(tx, &mut owner, StreamState::Blocked)?;
+        }
+    } else if command.runner_id == super::factory_merger::actor() {
+        tx.execute(
+            "INSERT INTO session_interrupts(request_id,command_id) VALUES($1,$2)",
+            params![RequestId::new().to_string(), command.id.to_string()],
+        )?;
+        super::session_prompt_queue::notify_interrupt(tx, command.runner_id)?;
+    } else {
+        super::tasks::stop_closed_command(tx, command.clone())?;
+    }
+    tx.wake_command_on_commit(command.runner_id, command.id);
     Ok(())
 }
 
-pub(super) fn retire_untriggered(db: &mut Connection<'_>,project:Option<ProjectId>) -> Result<()> {
+pub(super) fn retire_untriggered(
+    db: &mut Connection<'_>,
+    project: Option<ProjectId>,
+) -> Result<()> {
     // A question evaluator reads its parent while completion can visit the
     // same pair in reverse. Never lock the project's active graph for a scan.
-    let tx=db.read_transaction()?;
-    let scope=crate::background::project_scope(project,"s.project_id");
-    let commands=tx.prepare(&format!("SELECT c.id,a.role FROM commands c JOIN command_agents a ON a.command_id=c.id
+    let tx = db.read_transaction()?;
+    let scope = crate::background::project_scope(project, "s.project_id");
+    let commands = tx
+        .prepare(&format!(
+            "SELECT c.id,a.role FROM commands c JOIN command_agents a ON a.command_id=c.id
         JOIN streams s ON s.id=c.stream_id
         WHERE {scope} AND c.state IN ('pending','accepted') AND c.kind='run_agent'
         AND NOT EXISTS(SELECT 1 FROM agent_policy_stops stopped WHERE stopped.command_id=c.id)
-        ORDER BY c.rowid"))?.query_map([],|row|Ok((
-            row.get::<_,String>(0)?.parse::<CommandId>().map_err(|_|pg::Error::Conversion)?,
-            row.get::<_,String>(1)?
-        )))?.collect::<pg::Result<Vec<_>>>()?;
-    let mut candidates=Vec::new();
-    for (id,role) in commands {
-        if !permitted_role(&tx,id,&role,None)? {candidates.push(id);}
+        ORDER BY c.rowid"
+        ))?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?
+                    .parse::<CommandId>()
+                    .map_err(|_| pg::Error::Conversion)?,
+                row.get::<_, String>(1)?,
+            ))
+        })?
+        .collect::<pg::Result<Vec<_>>>()?;
+    let mut candidates = Vec::new();
+    for (id, role) in commands {
+        if !permitted_role(&tx, id, &role, None)? {
+            candidates.push(id);
+        }
     }
     drop(tx);
     for id in candidates {
-        let tx=db.transaction()?;
-        let command=super::command_storage::load(&tx,id)?;
-        if matches!(command.state,CommandState::Pending|CommandState::Accepted)
-            && !permitted(&tx,&command)? {stop(&tx,&command)?;}
+        let tx = db.transaction()?;
+        let command = super::command_storage::load(&tx, id)?;
+        if matches!(
+            command.state,
+            CommandState::Pending | CommandState::Accepted
+        ) && !permitted(&tx, &command)?
+        {
+            stop(&tx, &command)?;
+        }
         tx.commit()?;
     }
     Ok(())
@@ -270,17 +343,26 @@ pub(super) fn retire_untriggered(db: &mut Connection<'_>,project:Option<ProjectI
 
 impl Store {
     pub fn factory_agent_policy_stop(&self, id: CommandId) -> Result<Option<String>> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        Ok(db.query_row("SELECT reason FROM agent_policy_stops WHERE command_id=$1",
-            [id.to_string()],|r|r.get(0)).optional()?)
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        Ok(db
+            .query_row(
+                "SELECT reason FROM agent_policy_stops WHERE command_id=$1",
+                [id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
     pub fn factory_agent_start_permitted(&self, id: CommandId) -> Result<bool> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let tx=connection.transaction()?;
-        let command=super::command_storage::load(&tx,id)?;
-        let allowed=permitted(&tx,&command)?;
-        if !allowed {stop(&tx,&command)?;}
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = connection.transaction()?;
+        let command = super::command_storage::load(&tx, id)?;
+        let allowed = permitted(&tx, &command)?;
+        if !allowed {
+            stop(&tx, &command)?;
+        }
         tx.commit()?;
         Ok(allowed)
     }

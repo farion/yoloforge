@@ -51,7 +51,8 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
     store
         .set_factory_models(SetFactoryModels {
             request_id: RequestId::new(),
-            settings: FactoryModelSettings { reasoning: Default::default(),
+            settings: FactoryModelSettings {
+                reasoning: Default::default(),
                 revision: Revision(0),
                 default_model: Some(selection("worker")),
                 roles: RoleModels {
@@ -60,7 +61,8 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
                 },
                 accesses: ["worker", "merge"]
                     .into_iter()
-                    .map(|name| ModelAccess { details: Default::default(),
+                    .map(|name| ModelAccess {
+                        details: Default::default(),
                         id: format!("factory-{name}"),
                         name: name.into(),
                         models: vec![name.into()],
@@ -181,10 +183,7 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
             .unwrap()
             .execute(
                 "UPDATE tickets SET execution_command=$1 WHERE id=$2",
-                params![
-                    work.id.to_string(),
-                    ticket.id.to_string()
-                ],
+                params![work.id.to_string(), ticket.id.to_string()],
             )
             .unwrap();
         finish(
@@ -210,11 +209,23 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
         let tx = db.transaction().unwrap();
         let other = super::super::work::stream(&tx, sources[0].1.stream_id).unwrap();
         assert_ne!(other.id, merge.stream_id);
-        let second = Store::enqueue_with_pins(&tx, other.id, &EnqueueCommand {
-            request_id: RequestId::new(), expected_revision: other.revision,
-            kind: CommandKind::RunAgent,
-            prompt: Some(format!("{DIRECT_MERGE_PREFIX}{}", sources[0].1.id)),
-        }, None, MERGER_ROLE, None, Some((&Default::default(), &McpProfile::default())), None, true, None);
+        let second = Store::enqueue_with_pins(
+            &tx,
+            other.id,
+            &EnqueueCommand {
+                request_id: RequestId::new(),
+                expected_revision: other.revision,
+                kind: CommandKind::RunAgent,
+                prompt: Some(format!("{DIRECT_MERGE_PREFIX}{}", sources[0].1.id)),
+            },
+            None,
+            MERGER_ROLE,
+            None,
+            Some((&Default::default(), &McpProfile::default())),
+            None,
+            true,
+            None,
+        );
         assert!(matches!(second, Err(StoreError::WorkConflict)));
     }
     let spec = merge.agent_spec.as_ref().unwrap();
@@ -225,8 +236,12 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
         .prompt
         .starts_with(&format!("{MERGE_PARENT_PREFIX}{}", sources[1].1.id)));
     assert!(spec.prompt.lines().any(|line| line == MERGER_POLICY_MARKER));
-    assert!(spec.prompt.contains("Treat the pinned target as the current authoritative baseline"));
-    assert!(spec.prompt.contains("use the question tool and wait for the answer"));
+    assert!(spec
+        .prompt
+        .contains("Treat the pinned target as the current authoritative baseline"));
+    assert!(spec
+        .prompt
+        .contains("use the question tool and wait for the answer"));
     assert_eq!(
         store.task_payload(sources[0].0).unwrap().status,
         TicketState::RecoveryQueued
@@ -243,21 +258,40 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
         integrated_snapshot: "b".repeat(40),
         target_commit: "c".repeat(40),
     };
-    assert!(store.reconcile_publication(blocked.id, confirmation.clone()).is_err());
+    assert!(store
+        .reconcile_publication(blocked.id, confirmation.clone())
+        .is_err());
     confirmation.request_id = RequestId::new();
     confirmation.base_branch = "main".into();
-    assert!(store.reconcile_publication(blocked.id, confirmation).is_err(),
-        "A caller-supplied commit is not a registered target-main receipt");
+    assert!(
+        store
+            .reconcile_publication(blocked.id, confirmation)
+            .is_err(),
+        "A caller-supplied commit is not a registered target-main receipt"
+    );
     let snapshot = store.snapshot().unwrap();
     assert_eq!(snapshot.intent_problems[0].ticket_id, blocked.id);
-    let reconciled = snapshot.commands.iter().find(|c| c.id == sources[0].1.id).unwrap();
+    let reconciled = snapshot
+        .commands
+        .iter()
+        .find(|c| c.id == sources[0].1.id)
+        .unwrap();
     assert!(command_publication_blocked(reconciled));
     assert!(command_publication_unconfirmed(reconciled));
-    store.update_ticket(blocked.id,UpdateTicket {
-        request_id:RequestId::new(),expected_revision:blocked.revision,
-        title:None,description:None,acceptance_criteria:None,priority:None,
-        status:Some(TicketState::Cancelled),
-    }).unwrap();
+    store
+        .update_ticket(
+            blocked.id,
+            UpdateTicket {
+                request_id: RequestId::new(),
+                expected_revision: blocked.revision,
+                title: None,
+                description: None,
+                acceptance_criteria: None,
+                priority: None,
+                status: Some(TicketState::Cancelled),
+            },
+        )
+        .unwrap();
     assert_eq!(
         store.task_payload(sources[1].0).unwrap().execution_command,
         Some(merge.id)
@@ -270,8 +304,11 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
         let mut db = store.0.get().unwrap();
         let tx = db.transaction().unwrap();
         super::command_storage::insert(&tx, &occupant).unwrap();
-        tx.execute("UPDATE projects SET max_sessions=1 WHERE id=$1",
-            [project.id.to_string()]).unwrap();
+        tx.execute(
+            "UPDATE projects SET max_sessions=1 WHERE id=$1",
+            [project.id.to_string()],
+        )
+        .unwrap();
         tx.commit().unwrap();
     }
     store
@@ -284,19 +321,32 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
             },
         )
         .unwrap();
-    store.0.get().unwrap().execute("DELETE FROM commands WHERE id=$1",
-        [occupant.id.to_string()]).unwrap();
+    store
+        .0
+        .get()
+        .unwrap()
+        .execute(
+            "DELETE FROM commands WHERE id=$1",
+            [occupant.id.to_string()],
+        )
+        .unwrap();
     if block != MergerBlock::OldPreflight {
-        store.report_archive(runner, merge.id, ReportArchive {
-            ownership_epoch: merge.ownership_epoch,
-            batch: ArchiveBatch {
-                session_id: merge.session_id(),
-                revision: 1,
-                captured_unix_ms: 1,
-                final_scan_complete: true,
-                messages: vec![],
-            },
-        }).unwrap();
+        store
+            .report_archive(
+                runner,
+                merge.id,
+                ReportArchive {
+                    ownership_epoch: merge.ownership_epoch,
+                    batch: ArchiveBatch {
+                        session_id: merge.session_id(),
+                        revision: 1,
+                        captured_unix_ms: 1,
+                        final_scan_complete: true,
+                        messages: vec![],
+                    },
+                },
+            )
+            .unwrap();
     }
     store
         .complete(
@@ -320,13 +370,19 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
             },
         )
         .unwrap();
-    assert_eq!(store.task_payload(sources[1].0).unwrap().status, TicketState::RecoveryQueued);
+    assert_eq!(
+        store.task_payload(sources[1].0).unwrap().status,
+        TicketState::RecoveryQueued
+    );
     store.merger_tick().unwrap();
     store.merger_tick().unwrap();
     let pending = store.pending(runner).unwrap();
     if block == MergerBlock::TargetOverlap {
         assert!(pending.is_empty());
-        assert_eq!(store.task_payload(sources[1].0).unwrap().execution_command, Some(merge.id));
+        assert_eq!(
+            store.task_payload(sources[1].0).unwrap().execution_command,
+            Some(merge.id)
+        );
         return;
     }
     assert_eq!(pending.len(), 1);
@@ -334,12 +390,29 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
     assert_ne!(retry.id, merge.id);
     assert_eq!(retry.workspace_spec, merge.workspace_spec);
     assert!(is_merger_recovery(retry));
-    assert!(retry.agent_spec.as_ref().unwrap().prompt.starts_with(&format!("{MERGE_PARENT_PREFIX}{}", sources[1].1.id)));
-    assert_eq!(store.task_payload(sources[1].0).unwrap().execution_command, Some(retry.id));
-    assert!(store.require_merger_support(runner, retry.id, retry.ownership_epoch, true, false, true).is_err());
-    store.acknowledge(runner, retry.id, AckCommand {
-        request_id: RequestId::new(), ownership_epoch: retry.ownership_epoch,
-    }).unwrap();
+    assert!(retry
+        .agent_spec
+        .as_ref()
+        .unwrap()
+        .prompt
+        .starts_with(&format!("{MERGE_PARENT_PREFIX}{}", sources[1].1.id)));
+    assert_eq!(
+        store.task_payload(sources[1].0).unwrap().execution_command,
+        Some(retry.id)
+    );
+    assert!(store
+        .require_merger_support(runner, retry.id, retry.ownership_epoch, true, false, true)
+        .is_err());
+    store
+        .acknowledge(
+            runner,
+            retry.id,
+            AckCommand {
+                request_id: RequestId::new(),
+                ownership_epoch: retry.ownership_epoch,
+            },
+        )
+        .unwrap();
     store.complete(runner, retry.id, CommandResult {
         request_id: RequestId::new(), ownership_epoch: retry.ownership_epoch,
         result: CommandOutput::Agent { agent: AgentProgress {
@@ -351,42 +424,85 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
     }).unwrap();
     assert_eq!(
         store.task_payload(sources[1].0).unwrap().status,
-        if success { TicketState::TargetMainPending } else { TicketState::RecoveryQueued }
+        if success {
+            TicketState::TargetMainPending
+        } else {
+            TicketState::RecoveryQueued
+        }
     );
     store.merger_tick().unwrap();
     assert!(store.pending(runner).unwrap().is_empty());
     if !success {
         let blocked = store.task_payload(sources[1].0).unwrap();
-        assert!(store.update_ticket(blocked.id, UpdateTicket {
-            request_id: RequestId::new(), expected_revision: blocked.revision,
-            title: None, description: None, acceptance_criteria: None, priority: None,
-            status: Some(TicketState::Done),
-        }).is_err(),"Public updates cannot manufacture completion");
-        let done = store.update_ticket(blocked.id, UpdateTicket {
-            request_id:RequestId::new(),expected_revision:blocked.revision,
-            title:None,description:None,acceptance_criteria:None,priority:None,
-            status:Some(TicketState::Cancelled),
-        }).unwrap();
+        assert!(
+            store
+                .update_ticket(
+                    blocked.id,
+                    UpdateTicket {
+                        request_id: RequestId::new(),
+                        expected_revision: blocked.revision,
+                        title: None,
+                        description: None,
+                        acceptance_criteria: None,
+                        priority: None,
+                        status: Some(TicketState::Done),
+                    }
+                )
+                .is_err(),
+            "Public updates cannot manufacture completion"
+        );
+        let done = store
+            .update_ticket(
+                blocked.id,
+                UpdateTicket {
+                    request_id: RequestId::new(),
+                    expected_revision: blocked.revision,
+                    title: None,
+                    description: None,
+                    acceptance_criteria: None,
+                    priority: None,
+                    status: Some(TicketState::Cancelled),
+                },
+            )
+            .unwrap();
         assert_eq!(done.status, TicketState::Cancelled);
         assert_eq!(done.execution_command, Some(retry.id));
-        assert_eq!(store.snapshot().unwrap().commands.iter().find(|c| c.id == retry.id).unwrap().state,
-            CommandState::Failed);
+        assert_eq!(
+            store
+                .snapshot()
+                .unwrap()
+                .commands
+                .iter()
+                .find(|c| c.id == retry.id)
+                .unwrap()
+                .state,
+            CommandState::Failed
+        );
         store.merger_tick().unwrap();
         assert!(store.pending(runner).unwrap().is_empty());
 
         let source = &sources[1].1;
-        let mut earlier = store.create_ticket(CreateTicket {
-            request_id: RequestId::new(), project_id: project.id, title: "Earlier conflict".into(),
-            description: "Keep this prompt".into(), acceptance_criteria: String::new(), priority: 1,
-        }).unwrap();
+        let mut earlier = store
+            .create_ticket(CreateTicket {
+                request_id: RequestId::new(),
+                project_id: project.id,
+                title: "Earlier conflict".into(),
+                description: "Keep this prompt".into(),
+                acceptance_criteria: String::new(),
+                priority: 1,
+            })
+            .unwrap();
         let relink = |ticket: &mut Ticket, status| {
             let mut db = store.0.get().unwrap();
             let tx = db.transaction().unwrap();
             let mut stream = super::super::work::stream(&tx, source.stream_id).unwrap();
             if !stream.ticket_ids.contains(&ticket.id) {
                 stream.ticket_ids.push(ticket.id);
-                tx.execute("INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
-                    params![stream.id.to_string(), ticket.id.to_string()]).unwrap();
+                tx.execute(
+                    "INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
+                    params![stream.id.to_string(), ticket.id.to_string()],
+                )
+                .unwrap();
                 super::super::work::save_stream(&tx, &mut stream, StreamState::Blocked).unwrap();
             }
             ticket.status = status;
@@ -396,13 +512,21 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
         };
         relink(&mut earlier, TicketState::IntegrationCheckoutBlocked);
         let request = ReturnIntentToDraft {
-            request_id: RequestId::new(), expected_revision: earlier.revision, previous_command: source.id,
+            request_id: RequestId::new(),
+            expected_revision: earlier.revision,
+            previous_command: source.id,
         };
-        assert!(store.return_intent_to_draft(earlier.id, request.clone()).is_err());
+        assert!(store
+            .return_intent_to_draft(earlier.id, request.clone())
+            .is_err());
         let mut other = done.clone();
         relink(&mut other, TicketState::InProgress);
-        assert!(store.return_intent_to_draft_with_mergers(earlier.id, request.clone(), &[runner]).is_err(),
-            "Never retire a workspace with another open executed intent");
+        assert!(
+            store
+                .return_intent_to_draft_with_mergers(earlier.id, request.clone(), &[runner])
+                .is_err(),
+            "Never retire a workspace with another open executed intent"
+        );
         other.execution_command = Some(retry.id);
         other.status = TicketState::Cancelled;
         {
@@ -412,20 +536,44 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
             tx.commit().unwrap();
         }
         store.merger_tick().unwrap();
-        assert_eq!(store.task_payload(earlier.id).unwrap().status,TicketState::IntegrationCheckoutBlocked);
-        assert!(store.intent_context(earlier.id,None).unwrap().problem.is_none(),
-            "Automatic Merger recovery must not request a generic user decision");
-        let request=ReturnIntentToDraft {
-            expected_revision:store.task_payload(earlier.id).unwrap().revision,..request
+        assert_eq!(
+            store.task_payload(earlier.id).unwrap().status,
+            TicketState::IntegrationCheckoutBlocked
+        );
+        assert!(
+            store
+                .intent_context(earlier.id, None)
+                .unwrap()
+                .problem
+                .is_none(),
+            "Automatic Merger recovery must not request a generic user decision"
+        );
+        let request = ReturnIntentToDraft {
+            expected_revision: store.task_payload(earlier.id).unwrap().revision,
+            ..request
         };
-        let reset = store.return_intent_to_draft_with_mergers(earlier.id, request, &[runner]).unwrap();
+        let reset = store
+            .return_intent_to_draft_with_mergers(earlier.id, request, &[runner])
+            .unwrap();
         assert_eq!(reset.merger_commands, vec![merge.id, retry.id]);
         assert!(!store.task_payload(earlier.id).unwrap().draft);
         assert!(store.confirm_draft_reset(runner, reset.request_id).is_err());
-        let draft = store.confirm_draft_reset_with_mergers(runner, reset.request_id, true).unwrap();
-        assert!(draft.draft && draft.execution_command.is_none() && draft.requested_session.is_none());
+        let draft = store
+            .confirm_draft_reset_with_mergers(runner, reset.request_id, true)
+            .unwrap();
+        assert!(
+            draft.draft && draft.execution_command.is_none() && draft.requested_session.is_none()
+        );
         assert_eq!(draft.description, earlier.description);
-        assert_eq!(store.task_payload(done.id).unwrap().execution_command, Some(retry.id));
-        assert!(store.task_history(earlier.id, None).unwrap().entries.iter().all(|entry| entry.command_id.is_none()));
+        assert_eq!(
+            store.task_payload(done.id).unwrap().execution_command,
+            Some(retry.id)
+        );
+        assert!(store
+            .task_history(earlier.id, None)
+            .unwrap()
+            .entries
+            .iter()
+            .all(|entry| entry.command_id.is_none()));
     }
 }

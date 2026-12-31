@@ -31,24 +31,39 @@ fn pool() -> Arc<Pool> {
 
 #[test]
 fn independent_writer_leases_share_the_same_durable_schema() {
-    let first=pool();
-    let connection={
-        let reader=first.read().unwrap();
-        let durable:String=reader.query_row(
-            "SELECT (current_schemas(false))[array_length(current_schemas(false),1)]",
-            [],|r|r.get(0)).unwrap();
-        let connection=Connection::connect(reader.url.clone()).unwrap();
-        connection.execute_batch(&format!("SET search_path TO \"{}\"",durable.replace('"',"\"\""))).unwrap();
+    let first = pool();
+    let connection = {
+        let reader = first.read().unwrap();
+        let durable: String = reader
+            .query_row(
+                "SELECT (current_schemas(false))[array_length(current_schemas(false),1)]",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let connection = Connection::connect(reader.url.clone()).unwrap();
+        connection
+            .execute_batch(&format!(
+                "SET search_path TO \"{}\"",
+                durable.replace('"', "\"\"")
+            ))
+            .unwrap();
         connection
     };
-    let reopened=Pool::new(connection).unwrap();
-    let independent=pool();
-    let held=first.get().unwrap();
+    let reopened = Pool::new(connection).unwrap();
+    let independent = pool();
+    let held = first.get().unwrap();
     assert!(reopened.try_write().unwrap().is_some());
-    let other=independent.try_write().unwrap().expect("Unrelated schemas must not block each other");
+    let other = independent
+        .try_write()
+        .unwrap()
+        .expect("Unrelated schemas must not block each other");
     drop(other);
     drop(held);
-    assert!(reopened.try_write().unwrap().is_some(),"Returning a lease must release its scoped lock");
+    assert!(
+        reopened.try_write().unwrap().is_some(),
+        "Returning a lease must release its scoped lock"
+    );
 }
 
 #[test]
@@ -59,9 +74,11 @@ fn independent_writers_do_not_wait_for_each_other() {
     assert!(pool.try_write().unwrap().is_some());
     assert!(started.elapsed() < Duration::from_secs(1));
     drop(foreground);
-    let maintenance = pool.try_write().unwrap().expect("Returned writer is reusable");
+    let maintenance = pool
+        .try_write()
+        .unwrap()
+        .expect("Returned writer is reusable");
     drop(maintenance);
-
 }
 
 #[test]
@@ -138,7 +155,9 @@ fn live_state_is_shared_across_connections_and_isolated_between_instances() {
         .unwrap();
     assert_ne!(writer_pid, reader_pid);
     let count: i64 = reader
-        .query_row("SELECT count(*) FROM automatic_runner_contacts", [], |r| r.get(0))
+        .query_row("SELECT count(*) FROM automatic_runner_contacts", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(count, 1);
     let durable: String = reader
@@ -161,7 +180,9 @@ fn live_state_is_shared_across_connections_and_isolated_between_instances() {
     let other = Pool::new(connection).unwrap();
     let reader = other.read().unwrap();
     let count: i64 = reader
-        .query_row("SELECT count(*) FROM automatic_runner_contacts", [], |r| r.get(0))
+        .query_row("SELECT count(*) FROM automatic_runner_contacts", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(count, 0);
     let value: i64 = reader

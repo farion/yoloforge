@@ -5,7 +5,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TranscriptDisclosureTest {
-    @Test fun newGroupsAreClosedAndGrowthRetainsTheReadersChoice() {
+    @Test
+    fun newGroupsAreClosedAndGrowthRetainsTheReadersChoice() {
         val saved = mutableSetOf<String>()
         val first = TranscriptDisclosureExpansion(saved, listOf("a"))
         assertFalse(first.open)
@@ -18,8 +19,18 @@ class TranscriptDisclosureTest {
         assertFalse(TranscriptDisclosureExpansion(saved, listOf("older", "a", "new", "next")).open)
     }
 
-    @Test fun toolGroupHeaderNeverUsesAResultIcon() {
-        val state = TranscriptDisclosureState(AnnotatedString("1 Tool"), false, false, false, null, "", activityGroup = true)
+    @Test
+    fun toolGroupHeaderNeverUsesAResultIcon() {
+        val state =
+            TranscriptDisclosureState(
+                AnnotatedString("1 Tool"),
+                false,
+                false,
+                false,
+                null,
+                "",
+                activityGroup = true,
+            )
         assertEquals(R.drawable.ic_plus, state.icon)
         assertEquals(state.icon, state.copy(active = true).icon)
         assertEquals(R.drawable.ic_minus, state.copy(open = true).icon)
@@ -32,13 +43,16 @@ class TranscriptDisclosureTest {
     @Test
     fun anySavedActivityRestoresTheWholeGroupAndToggleUpdatesOnlyItsStableKeys() {
         val saved = mutableSetOf("activity/second", "unrelated")
-        val expansion = TranscriptDisclosureExpansion(saved, listOf("activity/first", "activity/second"))
+        val expansion =
+            TranscriptDisclosureExpansion(saved, listOf("activity/first", "activity/second"))
         assertTrue(expansion.open)
         assertFalse(expansion.toggle())
         assertEquals(setOf("unrelated"), saved)
         assertTrue(expansion.toggle())
         assertEquals(setOf("unrelated", "activity/first", "activity/second"), saved)
-        assertTrue(TranscriptDisclosureExpansion(saved, listOf("activity/first", "activity/second")).open)
+        assertTrue(
+            TranscriptDisclosureExpansion(saved, listOf("activity/first", "activity/second")).open
+        )
     }
 
     @Test
@@ -75,7 +89,15 @@ class TranscriptDisclosureTest {
 
     @Test
     fun factoryPromptRemainsPetrolAndExpansionHasAnAccessibleTextLabel() {
-        val prompt = TranscriptDisclosureState(AnnotatedString("Factory Prompt"), false, true, false, null, "")
+        val prompt =
+            TranscriptDisclosureState(
+                AnnotatedString("Factory Prompt"),
+                false,
+                true,
+                false,
+                null,
+                "",
+            )
         assertEquals(FactoryStyle.PETROL, prompt.color)
         assertEquals(FactoryStyle.PETROL, prompt.iconColor)
         assertEquals(R.drawable.ic_plus, prompt.icon)
@@ -83,7 +105,13 @@ class TranscriptDisclosureTest {
         val open = prompt.copy(open = true)
         assertEquals(R.drawable.ic_minus, open.icon)
         assertEquals("Factory Prompt · einklappen", open.description())
-        assertEquals(FactoryStyle.PETROL, prompt.copy(caption = AnnotatedString("Vollständiger Factory-Auftrag")).color)
-        assertEquals(FactoryStyle.MUTED, prompt.copy(factory = false, caption = AnnotatedString("Native commands")).color)
+        assertEquals(
+            FactoryStyle.PETROL,
+            prompt.copy(caption = AnnotatedString("Vollständiger Factory-Auftrag")).color,
+        )
+        assertEquals(
+            FactoryStyle.MUTED,
+            prompt.copy(factory = false, caption = AnnotatedString("Native commands")).color,
+        )
     }
 }

@@ -7,10 +7,14 @@ fn replacement_waits_for_control_lock_even_after_journal_release() {
     control.lock().unwrap();
     assert!(!runner_locks_released(root.path()).unwrap());
     drop(journal);
-    assert!(!runner_locks_released(root.path()).unwrap(),
-        "Journal release precedes control release during Runner departure");
+    assert!(
+        !runner_locks_released(root.path()).unwrap(),
+        "Journal release precedes control release during Runner departure"
+    );
     drop(control);
     assert!(runner_locks_released(root.path()).unwrap());
-    assert!(runner_locks_released(root.path()).unwrap(),
-        "Probing must release its own locks");
+    assert!(
+        runner_locks_released(root.path()).unwrap(),
+        "Probing must release its own locks"
+    );
 }

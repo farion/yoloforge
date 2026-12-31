@@ -23,12 +23,8 @@ internal class ConversationReadScope(
     private val scope = CoroutineScope(SupervisorJob(parent.coroutineContext[Job]) + dispatcher)
     private val serial = Mutex()
 
-    fun submit(read: Runnable) {
-        scope.launch {
-            serial.withLock {
-                runInterruptible { read.run() }
-            }
-        }
+    fun submit(read: () -> Unit) {
+        scope.launch { serial.withLock { runInterruptible { read() } } }
     }
 
     override fun close() {

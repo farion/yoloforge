@@ -56,12 +56,18 @@ pub enum TargetTag {
 impl TargetGitPlan {
     pub fn valid(&self) -> bool {
         let name = |s: &str| {
-            !s.is_empty() && s.len() <= 128 && !s.starts_with('-') && !s.starts_with('.')
-                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+            !s.is_empty()
+                && s.len() <= 128
+                && !s.starts_with('-')
+                && !s.starts_with('.')
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
         };
         (self.commit || self.tag.is_some() || self.push)
             && self.commit_message.as_ref().is_none_or(|s| {
-                self.commit && !s.trim().is_empty() && s.len() <= 1024
+                self.commit
+                    && !s.trim().is_empty()
+                    && s.len() <= 1024
                     && !s.chars().any(|c| c.is_control() && c != '\n')
             })
             && self.remote.as_ref().is_none_or(|s| self.push && name(s))
@@ -86,7 +92,10 @@ pub const REVIEWED_PUBLICATION_CAPABILITY: &str = "reviewed-publication-v1";
 
 pub fn requires_reviewed_publication(command: &RunnerCommand) -> bool {
     direct_merge_source(command).is_some()
-        || command.agent_spec.as_ref().is_some_and(|s| s.defer_publication || s.role == APPROVED_PUBLICATION_ROLE)
+        || command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|s| s.defer_publication || s.role == APPROVED_PUBLICATION_ROLE)
 }
 pub const NO_GIT_CHANGES_MARKER: &str = "[yoloforge:no-git-changes]";
 pub const SESSION_STOPPED_PREFIX: &str = "[yoloforge:session-stopped]";
@@ -101,14 +110,21 @@ pub fn worker_session_lost(result: &Option<CommandOutput>) -> bool {
 }
 
 pub fn worker_session_recovery_scope(command: &RunnerCommand) -> bool {
-    command.kind == CommandKind::RunAgent && is_implementer(command)
-        && !command.requires_target_git() && command.workspace_spec.is_some()
-        && command.agent_spec.as_ref().is_some_and(|spec|
-            !spec.read_only && !spec.manual_turn && !spec.discussion)
+    command.kind == CommandKind::RunAgent
+        && is_implementer(command)
+        && !command.requires_target_git()
+        && command.workspace_spec.is_some()
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|spec| !spec.read_only && !spec.manual_turn && !spec.discussion)
 }
 
 pub fn is_intent_recovery(command: &RunnerCommand) -> bool {
-    command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some() && spec.prompt == INTENT_RECOVERY_PROMPT)
+    command
+        .agent_spec
+        .as_ref()
+        .is_some_and(|spec| spec.continuation.is_some() && spec.prompt == INTENT_RECOVERY_PROMPT)
 }
 
 pub fn session_stopped_without_result(result: &Option<CommandOutput>) -> bool {
@@ -146,9 +162,13 @@ pub fn agent_execution_succeeded(agent: &AgentProgress) -> bool {
 }
 
 pub fn resumable_interrupted_implementation(command: &RunnerCommand) -> bool {
-    command.state == CommandState::Failed && is_implementer(command)
+    command.state == CommandState::Failed
+        && is_implementer(command)
         && !command.requires_target_git()
-        && command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only)
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|spec| !spec.read_only)
         && session_stopped_without_result(&command.result)
 }
 
@@ -160,9 +180,13 @@ mod implementation_completion_tests;
 /// full original report and every native history entry.
 pub fn normalize_implementation_result(result: &mut CommandOutput) {
     if let CommandOutput::Agent { agent } = result {
-        if matches!(agent.phase, AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted)
-            && (interrupted_review_snapshot(&agent.summary)
-                || agent.phase == AgentPhase::Succeeded && agent.summary.starts_with(SESSION_STOPPED_PREFIX)) {
+        if matches!(
+            agent.phase,
+            AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted
+        ) && (interrupted_review_snapshot(&agent.summary)
+            || agent.phase == AgentPhase::Succeeded
+                && agent.summary.starts_with(SESSION_STOPPED_PREFIX))
+        {
             agent.phase = AgentPhase::Failed;
         }
     }
@@ -172,9 +196,15 @@ pub fn normalize_implementation_result(result: &mut CommandOutput) {
 /// A terminal observation ends native tool activity even while its snapshot or
 /// result delivery is still being finalized.
 pub fn agent_execution_finished(command: &RunnerCommand) -> bool {
-    matches!(command.state, CommandState::Succeeded | CommandState::Failed)
-        || command.agent_progress.as_ref().is_some_and(|agent|
-            matches!(agent.phase, AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted))
+    matches!(
+        command.state,
+        CommandState::Succeeded | CommandState::Failed
+    ) || command.agent_progress.as_ref().is_some_and(|agent| {
+        matches!(
+            agent.phase,
+            AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted
+        )
+    })
 }
 pub const MERGER_ROLE: &str = "merger";
 /// A Factory-owned role is not a user prompt target. Wire role names are stable.
@@ -190,136 +220,10 @@ pub fn factory_agent_name(role: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/factory_roles_are_not_user_prompt_targets.rs"));
-pub const MERGER_CAPABILITY: &str = "merger-v1";
-pub const MERGE_PARENT_PREFIX: &str = "factory_merge_parent=";
-pub const MERGER_RECOVERY_CAPABILITY: &str = "merger-recovery-v1";
-pub const REVIEWED_MERGER_CAPABILITY: &str = "reviewed-merger-v4";
-pub const REVIEWED_MERGER_POLICY: &str = "factory_merge_policy=reviewed-delivery-v3";
-pub const DIRECT_MERGE_PREFIX: &str = "factory_direct_merge=";
-pub const PERSONAL_MERGER_PREFIX: &str = "factory_personal_merge=";
-pub const PROJECT_MERGER_PREFIX: &str = "factory_project_merge=";
-pub fn project_merger_base(command: &RunnerCommand) -> Option<&str> {
-    command.agent_spec.as_ref().filter(|s|s.role==MERGER_ROLE)?.prompt.lines().next()?
-        .strip_prefix(PROJECT_MERGER_PREFIX).filter(|oid|valid_git_oid(oid))
-}
-pub const INTEGRATION_BASE_PREFIX: &str = "factory_integration_base=";
-pub fn reviewed_integration_base(command: &RunnerCommand) -> Option<&str> {
-    if !reviewed_merger(command) { return None; }
-    command.agent_spec.as_ref()?.prompt.lines().nth(1)?.strip_prefix(INTEGRATION_BASE_PREFIX)
-        .filter(|oid| valid_git_oid(oid))
-}
-pub fn personal_merger(command: &RunnerCommand) -> Option<(u64, &str, &str)> {
-    let agent = command.agent_spec.as_ref().filter(|a| a.role == MERGER_ROLE)?;
-    let mut fields = agent.prompt.lines().next()?.strip_prefix(PERSONAL_MERGER_PREFIX)?.split(' ');
-    let sequence = fields.next()?.parse().ok()?;
-    let base = fields.next().filter(|oid| valid_git_oid(oid))?;
-    let source = fields.next().filter(|oid| valid_git_oid(oid))?;
-    (fields.next().is_none()).then_some((sequence, base, source))
-}
-pub fn direct_merge_source(command: &RunnerCommand) -> Option<CommandId> {
-    command.agent_spec.as_ref().filter(|spec| spec.role == MERGER_ROLE)?
-        .prompt.strip_prefix(DIRECT_MERGE_PREFIX)?.parse().ok()
-}
-pub const SNAPSHOT_RETRY_NOTE: &str = "Review-Snapshot wird automatisch erneut gesichert.";
-// One bounded technical attempt, with room for reporting before its claim expires.
-pub const SNAPSHOT_GIT_BUDGET_SECS: u64 = 180;
-pub const SNAPSHOT_RECOVERY_BUDGET_SECS: u64 = 210;
-pub const SNAPSHOT_RECOVERY_CLAIM_MS: u64 = 240_000;
-pub const SNAPSHOT_RETRY_INTERVAL_MS: u64 = 30_000;
-pub const INTEGRATION_RETRY_NOTE: &str = "Geprüftes Ergebnis wird automatisch erneut integriert.";
-pub const INTEGRATION_WAITING_NOTE: &str = "Wartet auf Integration";
-pub const MERGER_HANDOFF_SUMMARY: &str = "Merger-Auftrag abgeschlossen – Ergebnis an Factory übergeben.";
-pub const INTEGRATION_CONFIRMED_NOTE: &str = "Ergebnis im Factory-Stand bestätigt.";
-/// Compatibility owner for Factory-local commands, never a registered Runner.
-pub const FACTORY_EXECUTOR_ID: &str = "00000000-0000-4000-8000-000000000001";
-pub const MERGER_ATTEMPTS_EXHAUSTED_NOTE: &str =
-    "Der automatische Merger-Reparaturversuch ist beendet. Der Arbeitsstand bleibt erhalten; weitere Reparatur bewusst starten.";
-pub fn delivery_retry_pending(ticket: &Ticket) -> bool {
-    matches!(ticket.status, TicketState::SnapshotRetry | TicketState::IntegrationRetry | TicketState::IntegrationAgentMerge
-        | TicketState::IntegrationQueued | TicketState::TargetMainPending)
-}
-
-pub fn reviewed_merger(command: &RunnerCommand) -> bool {
-    command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE
-        && spec.prompt.lines().nth(2) == Some(REVIEWED_MERGER_POLICY))
-}
-
-pub fn is_implementer(command: &RunnerCommand) -> bool {
-    command.kind == CommandKind::RunAgent
-        && command.agent_spec.as_ref().is_some_and(|spec| matches!(spec.role.as_str(), "" | "implementer"))
-}
-
-pub fn implementer_needs_review_snapshot(command: &RunnerCommand) -> bool {
-    is_implementer(command) && !command.requires_target_git()
-        && command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && (spec.defer_publication
-            || command.workspace_spec.as_ref().and_then(|w| w.setup.as_ref()).is_some_and(|setup|
-                setup.repository_path.is_empty() && (managed_repository(&setup.repository_source)
-                    || setup.repository_source.starts_with('/') || setup.repository_source.starts_with("\\\\")
-                    || (setup.repository_source.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                        && matches!(setup.repository_source.as_bytes().get(1..3), Some(b":\\" | b":/")))))))
-}
-/// A successful implementation with a failed snapshot belongs to technical
-/// recovery, never to orchestration or another native implementation turn.
-pub fn review_snapshot_retry_pending(command: &RunnerCommand) -> bool {
-    command.state == CommandState::Succeeded
-        && implementer_needs_review_snapshot(command)
-        && matches!(&command.result, Some(CommandOutput::Agent { agent })
-            if agent.phase == AgentPhase::Succeeded && publication_was_blocked(&agent.summary))
-}
-pub const MERGER_RECOVERY_PROMPT_MARKER: &str = "factory_merge_recovery=workspace-preflight";
-pub const WORKSPACE_IDENTITY_FAILURE: &str = "Prepared workspace identity could not be verified";
-pub const EXECUTION_JOURNAL_MISSING: &str = "Execution journal missing;";
-pub const WORKSPACE_SCRATCH_WRITE_FAILURE: &str =
-    "Prepared workspace identity could not be verified\nrunner-scratch-write-failed";
-pub fn workspace_identity_failure(summary: &str) -> bool {
-    matches!(summary, WORKSPACE_IDENTITY_FAILURE | WORKSPACE_SCRATCH_WRITE_FAILURE)
-}
-pub const DISCUSSION_ARCHIVE_PENDING: &str = "Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.";
-pub const LOCAL_PUBLICATION_OVERLAP: &str = "Lokale Änderungen überschneiden sich mit dem Ergebnis";
-pub const LOCAL_PUBLICATION_CLEAN_PREVIEW: &str = "[yoloforge:local-layers-clean]";
-pub const MERGER_GIT_RECHECK: &str = "Git rechecking merger resolution";
-pub const INTEGRATION_CHECKOUT_BLOCKED_NOTE: &str = "Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
-pub const INTEGRATION_CHECKOUT_RESUME_NOTE: &str = "Merge erneut angefordert.";
-
-pub fn retired_worktree_after_publication(command: &RunnerCommand) -> bool {
-    command.state == CommandState::Succeeded
-        && command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE)
-        && matches!(&command.result, Some(CommandOutput::Agent { agent }) if publication_was_confirmed(&agent.summary))
-}
-
-pub fn is_merger_recovery(command: &RunnerCommand) -> bool {
-    command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE
-        && spec.prompt.lines().nth(1) == Some(MERGER_RECOVERY_PROMPT_MARKER))
-}
-
-/// Legacy runners appended the publication error to an otherwise successful
-/// agent result. It still means the Intent did not land on its target branch.
-pub fn publication_was_blocked(summary: &str) -> bool {
-    summary.starts_with(PUBLICATION_CONFLICT_PREFIX)
-        || summary.starts_with(PUBLICATION_BLOCKED_PREFIX)
-        || summary.lines().any(|line| line.starts_with(
-            "Ergebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert:",
-        ))
-}
-
-pub fn publication_was_confirmed(summary: &str) -> bool {
-    summary.starts_with(PUBLICATION_CONFIRMED_PREFIX)
-        || summary.rsplit_once("\n\n").is_some_and(|(_, tail)|
-            tail.starts_with("Ergebnis automatisch im Projektordner bereitgestellt: "))
-}
-
-pub fn command_publication_blocked(command: &RunnerCommand) -> bool {
-    matches!(&command.result, Some(CommandOutput::Agent { agent }) if publication_was_blocked(&agent.summary))
-}
-
-pub fn command_publication_unconfirmed(command: &RunnerCommand) -> bool {
-    command.state == CommandState::Succeeded
-        && command.workspace_spec.as_ref().is_some_and(|spec| spec.setup.is_some())
-        && !command.requires_target_git()
-        && command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.role != "direct")
-        && matches!(&command.result, Some(CommandOutput::Agent { agent }) if !publication_was_confirmed(&agent.summary))
-}
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/lib/support/factory_roles_are_not_user_prompt_targets.rs"
+));
 
 /// Structured reply from the text Reviewer, before any scheduler policy is applied.
 #[derive(Deserialize)]
@@ -406,7 +310,10 @@ impl NativeRunnerBoot {
     pub fn from_header(value: &str) -> Option<Self> {
         let (machine, boot) = value.split_once(':')?;
         let digest = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-        (digest(machine) && digest(boot)).then(|| Self { machine: machine.into(), boot: boot.into() })
+        (digest(machine) && digest(boot)).then(|| Self {
+            machine: machine.into(),
+            boot: boot.into(),
+        })
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -553,14 +460,22 @@ pub struct AgentSpec {
 /// `None` means no explicit origin was stored. For an Implementer that's
 /// also the legacy shape of an unmodified user prompt, so only an explicit
 /// absence of user input (`Some(false)`) identifies a Factory prompt.
-pub fn is_factory_generated_prompt(role: &str, manual_turn: bool, user_input: Option<bool>) -> bool {
+pub fn is_factory_generated_prompt(
+    role: &str,
+    manual_turn: bool,
+    user_input: Option<bool>,
+) -> bool {
     if manual_turn || user_input == Some(true) {
         return false;
     }
     match role {
         "" | "implementer" | MERGER_ROLE => user_input == Some(false),
-        "orchestrator" | "orchestrator-question" | "orchestrator-memory"
-        | "reviewer" | "supervisor" | "memorizer" => true,
+        "orchestrator"
+        | "orchestrator-question"
+        | "orchestrator-memory"
+        | "reviewer"
+        | "supervisor"
+        | "memorizer" => true,
         _ => false,
     }
 }
@@ -569,7 +484,10 @@ pub const FACTORY_HANDOFF_ACTION: &str = "factory_handoff";
 
 pub fn agent_can_handoff(command: &RunnerCommand) -> bool {
     implementer_needs_review_snapshot(command)
-        && command.agent_spec.as_ref().is_some_and(|s| s.factory_handoff && !s.discussion)
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|s| s.factory_handoff && !s.discussion)
 }
 
 pub const DISCUSSION_INSTRUCTIONS: &str = embedded_prompt!("discussion/opening.md");
@@ -612,8 +530,11 @@ pub struct LocalMcp {
 
 impl LocalMcp {
     pub fn enabled_on(&self, runner: RunnerId) -> bool {
-        if self.all_runners { !self.excluded_runners.contains(&runner) }
-        else { self.runners.contains(&runner) }
+        if self.all_runners {
+            !self.excluded_runners.contains(&runner)
+        } else {
+            self.runners.contains(&runner)
+        }
     }
 }
 
@@ -642,7 +563,10 @@ impl McpProfile {
     }
 
     pub fn from_agent(agent: &AgentSpec) -> Self {
-        Self { local: agent.local_mcps.clone(), remote: agent.remote_mcps.clone() }
+        Self {
+            local: agent.local_mcps.clone(),
+            remote: agent.remote_mcps.clone(),
+        }
     }
 }
 
@@ -650,7 +574,10 @@ pub fn valid_repo_skill_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id.split('-').all(|part| {
-            !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         })
 }
 fn is_false(value: &bool) -> bool {
@@ -723,7 +650,10 @@ pub struct SupervisorEvaluation {
 impl RunnerCommand {
     pub fn requires_target_git(&self) -> bool {
         self.kind == CommandKind::TargetGit
-            || self.workspace_spec.as_ref().is_some_and(|s| s.target_git.is_some())
+            || self
+                .workspace_spec
+                .as_ref()
+                .is_some_and(|s| s.target_git.is_some())
     }
     pub fn requires_checkpoint(&self) -> bool {
         self.kind == CommandKind::Checkpoint
@@ -819,16 +749,35 @@ pub struct Workspace {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CommandOutput {
-    TargetGit { git_summary: String, git_succeeded: bool },
-    Review { review: ReviewResult },
-    Integration { integration: IntegrationResult },
-    ReviewError { review_error: String },
-    Checkpoint { checkpoint: GitCheckpoint },
-    CheckpointError { checkpoint_error: String },
+    TargetGit {
+        git_summary: String,
+        git_succeeded: bool,
+    },
+    Review {
+        review: ReviewResult,
+    },
+    Integration {
+        integration: IntegrationResult,
+    },
+    ReviewError {
+        review_error: String,
+    },
+    Checkpoint {
+        checkpoint: GitCheckpoint,
+    },
+    CheckpointError {
+        checkpoint_error: String,
+    },
     OpenCode(OpenCodeStatus),
-    Workspace { workspace: Workspace },
-    WorkspaceError { workspace_error: String },
-    Agent { agent: AgentProgress },
+    Workspace {
+        workspace: Workspace,
+    },
+    WorkspaceError {
+        workspace_error: String,
+    },
+    Agent {
+        agent: AgentProgress,
+    },
 }
 impl From<OpenCodeStatus> for CommandOutput {
     fn from(value: OpenCodeStatus) -> Self {
@@ -865,4 +814,3 @@ pub struct RunnerCommand {
     pub agent_progress: Option<AgentProgress>,
     pub created_unix_ms: u64,
 }
-

@@ -35,8 +35,16 @@ async fn main() -> Result<()> {
     if let Some(command) = args.command {
         Box::pin(commands::execute(&client, command, args.before.as_deref())).await?;
     } else {
-        println!("{}", client.management_request("POST", "/v1/desktop/view",
-            &serde_json::json!({"view":"metadata"})).await?);
+        println!(
+            "{}",
+            client
+                .management_request(
+                    "POST",
+                    "/v1/desktop/view",
+                    &serde_json::json!({"view":"metadata"})
+                )
+                .await?
+        );
     }
     Ok(())
 }

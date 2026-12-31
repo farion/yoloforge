@@ -236,13 +236,16 @@ test("requested Git and PR merges stay in Chats on every Runner with required ch
   assert.match(buildGuidance, /Git request authorizes these necessary checks without a separate build\/test request/u)
 })
 
-test("the removed Engineer cannot register a prompt or switch native Chat agents", async () => {
-  const protocol = await readFile(new URL("../../factory-protocol/src/releases.rs", import.meta.url), "utf8")
-  const native = await readFile(new URL("../../factory-opencode/src/lib.rs", import.meta.url), "utf8")
-  const runner = await readFile(new URL("../src/agent.rs", import.meta.url), "utf8")
-  assert.doesNotMatch(protocol, /ENGINEER_SYSTEM_PROMPT|configure_engineer_agent|factory-project-engineer|release\/system\.md/u)
-  assert.doesNotMatch(native, /create_engineer_session|require_engineer_agent|set_engineer_agent/u)
-  assert.doesNotMatch(runner, /set_engineer_agent/u)
+test("Chat context preserves the native agent and appends only the configured prompts", async () => {
+  for (const agent of ["build", "plan"]) {
+    const session = { id: sessionID, agent, metadata: { factory_command: root, factory_direct: true } }
+    const f = await fixture(session)
+    const event = { sessionID, agent, system: [{ type: "text", text: "native policy" }], tools: {} }
+    await f.hook(event)
+    assert.equal(session.agent, agent)
+    assert.equal(event.agent, agent)
+    assert.deepEqual(event.system.map(block => block.text), ["native policy", factoryContext, directSystem])
+  }
 })
 
 test("the tool sends only its own call identity, without credentials or arbitrary targets", async () => {

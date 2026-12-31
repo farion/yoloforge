@@ -1,34 +1,59 @@
 //! Store snapshot_reads.
 use super::*;
 
-pub(super) fn acceptance_lines(tx: &Transaction<'_>, tickets: &[Ticket])
-    -> Result<std::collections::BTreeMap<TicketId, IntentLineCounts>> {
-    let ids = tickets.iter().filter(|t| t.status.permits("accept"))
-        .map(|t| t.id.to_string()).collect::<Vec<_>>();
-    if ids.is_empty() { return Ok(Default::default()); }
+pub(super) fn acceptance_lines(
+    tx: &Transaction<'_>,
+    tickets: &[Ticket],
+) -> Result<std::collections::BTreeMap<TicketId, IntentLineCounts>> {
+    let ids = tickets
+        .iter()
+        .filter(|t| t.status.permits("accept"))
+        .map(|t| t.id.to_string())
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
     let mut statement = tx.prepare("SELECT a.scope_id,a.amount::text,r.amount::text
         FROM statistics_totals a JOIN statistics_totals r
         USING (scope_kind,scope_id,section,dimension)
         WHERE a.scope_kind='intent' AND a.scope_id=ANY($1::text[])
         AND a.section='files' AND a.dimension='' AND a.metric='net_added' AND r.metric='net_removed'")?;
-    let rows = statement.query_map([ids], |row| Ok((row.get::<_,String>(0)?,
-        IntentLineCounts { added: row.get(1)?, removed: row.get(2)? })))?;
+    let rows = statement.query_map([ids], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            IntentLineCounts {
+                added: row.get(1)?,
+                removed: row.get(2)?,
+            },
+        ))
+    })?;
     rows.map(|row| {
         let (id, counts) = row?;
         Ok((id.parse().map_err(|_| StoreError::Internal)?, counts))
-    }).collect()
+    })
+    .collect()
 }
 
 impl Store {
-    pub(super) fn snapshot_with_usage(&self, include_usage: bool, paged_intents: bool) -> Result<DurableSnapshot> {
-        let mut timing = DbTiming::new(if include_usage { "desktop_snapshot" } else { "snapshot" });
+    pub(super) fn snapshot_with_usage(
+        &self,
+        include_usage: bool,
+        paged_intents: bool,
+    ) -> Result<DurableSnapshot> {
+        let mut timing = DbTiming::new(if include_usage {
+            "desktop_snapshot"
+        } else {
+            "snapshot"
+        });
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         timing.acquired();
         let tx = db.read_transaction()?;
-        let cursor = tx.query_row("SELECT value FROM factory_event_cursor WHERE singleton", [], |r| {
-            r.get(0)
-        })?;
-        let projects=relational::query_projects(&tx,"WHERE NOT p.deleted ORDER BY p.rowid",[])?;
+        let cursor = tx.query_row(
+            "SELECT value FROM factory_event_cursor WHERE singleton",
+            [],
+            |r| r.get(0),
+        )?;
+        let projects = relational::query_projects(&tx, "WHERE NOT p.deleted ORDER BY p.rowid", [])?;
         let (tickets, intent_archive_context, intent_archive) = if paged_intents {
             let (tickets, context, summary) = snapshots::paged_intent_tickets(&tx)?;
             (tickets, context, Some(summary))
@@ -58,27 +83,43 @@ impl Store {
                 editable_tasks.insert(ticket.id, ticket.revision);
             }
         }
-        let streams=relational::query_streams(&tx,"ORDER BY s.rowid,s.id",[])?;
+        let streams = relational::query_streams(&tx, "ORDER BY s.rowid,s.id", [])?;
         let commands: Vec<RunnerCommand> = if include_usage {
-            command_storage::list_select(&tx, "SELECT id FROM commands ORDER BY rowid NULLS FIRST", [])?
+            command_storage::list_select(
+                &tx,
+                "SELECT id FROM commands ORDER BY rowid NULLS FIRST",
+                [],
+            )?
         } else {
-            command_storage::select(&tx, "SELECT id FROM commands ORDER BY rowid NULLS FIRST", [])?
+            command_storage::select(
+                &tx,
+                "SELECT id FROM commands ORDER BY rowid NULLS FIRST",
+                [],
+            )?
         };
         let questions = structured_storage::query_questions(
             &tx,
-            &format!("SELECT {} FROM questions q ORDER BY q.rowid NULLS FIRST", structured_storage::QUESTION_HEADER_COLS),
+            &format!(
+                "SELECT {} FROM questions q ORDER BY q.rowid NULLS FIRST",
+                structured_storage::QUESTION_HEADER_COLS
+            ),
             [],
         )?;
-        let controls = controls::query(&tx,"ORDER BY rowid NULLS FIRST",[])?;
-        let scheduler_policies = scheduler_policy::query(&tx,"ORDER BY p.rowid NULLS FIRST",[])?;
-        let token_budgets = token_budgets::query(&tx,"ORDER BY rowid NULLS FIRST",[])?;
-        let session_closures = tx.prepare(&format!("SELECT {} FROM session_closures ORDER BY rowid NULLS FIRST",
-            sessions::CLOSURE_COLUMNS))?.query_map([], sessions::closure_row)?
+        let controls = controls::query(&tx, "ORDER BY rowid NULLS FIRST", [])?;
+        let scheduler_policies = scheduler_policy::query(&tx, "ORDER BY p.rowid NULLS FIRST", [])?;
+        let token_budgets = token_budgets::query(&tx, "ORDER BY rowid NULLS FIRST", [])?;
+        let session_closures = tx
+            .prepare(&format!(
+                "SELECT {} FROM session_closures ORDER BY rowid NULLS FIRST",
+                sessions::CLOSURE_COLUMNS
+            ))?
+            .query_map([], sessions::closure_row)?
             .collect::<pg::Result<Vec<_>>>()?;
         let session_models = session_options::models(&tx, None)?;
         let session_reasoning = session_options::reasonings(&tx, None)?;
-        let compactions = compaction::query(&tx,"ORDER BY rowid NULLS FIRST",[])?;
-        let runtime_terminations = termination_storage::query(&tx,"ORDER BY t.rowid NULLS FIRST",[])?;
+        let compactions = compaction::query(&tx, "ORDER BY rowid NULLS FIRST", [])?;
+        let runtime_terminations =
+            termination_storage::query(&tx, "ORDER BY t.rowid NULLS FIRST", [])?;
         let session_titles = {
             let mut stmt=tx.prepare("SELECT e.session_id,e.session_title FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE e.session_title IS NOT NULL ORDER BY c.created_ms NULLS FIRST,e.captured_ms NULLS FIRST")?;
             let rows = stmt.query_map([], |row| {
@@ -91,7 +132,7 @@ impl Store {
                     titles.insert(id, title);
                 }
             }
-            titles.extend(directs::session_titles(&tx,None)?);
+            titles.extend(directs::session_titles(&tx, None)?);
             titles
         };
         let session_activity_unix_ms = {
@@ -139,7 +180,11 @@ impl Store {
             }
             failed
         };
-        let intent_line_counts = if include_usage { acceptance_lines(&tx, &tickets)? } else { Default::default() };
+        let intent_line_counts = if include_usage {
+            acceptance_lines(&tx, &tickets)?
+        } else {
+            Default::default()
+        };
         let token_totals = if include_usage {
             self.cached_token_totals()?
         } else {
@@ -153,18 +198,24 @@ impl Store {
         };
         let directs = directs::list(&tx, None)?;
         let intent_routing_commands = {
-            let mut stmt = tx.prepare("SELECT r.ticket_id,r.command_id
+            let mut stmt = tx.prepare(
+                "SELECT r.ticket_id,r.command_id
                 FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
                 WHERE NOT r.resolved
                 AND r.input NOT LIKE 'title-only:%'
                 AND t.status IN ('backlog','ready')
-                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+            )?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             rows.map(|row| {
                 let (ticket, command) = row?;
-                Ok((ticket.parse().map_err(|_| StoreError::Internal)?,
-                    command.parse().map_err(|_| StoreError::Internal)?))
-            }).collect::<Result<_>>()?
+                Ok((
+                    ticket.parse().map_err(|_| StoreError::Internal)?,
+                    command.parse().map_err(|_| StoreError::Internal)?,
+                ))
+            })
+            .collect::<Result<_>>()?
         };
         let manual_sessions = manual_sessions::list(&tx)?;
         let prompt_deliveries = session_prompt_queue::delivery_states(&tx, None)?;

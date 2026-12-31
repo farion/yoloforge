@@ -11,9 +11,18 @@ fn stateless_snapshot_bundles_reference_the_shared_command_owner() {
 
 #[test]
 fn stateless_only_a_new_boot_on_the_same_machine_fences_the_original_execution() {
-    let original = NativeRunnerBoot { machine: "a".repeat(64), boot: "1".repeat(64) };
-    let rebooted = NativeRunnerBoot { machine: original.machine.clone(), boot: "2".repeat(64) };
-    let other_host = NativeRunnerBoot { machine: "b".repeat(64), boot: rebooted.boot.clone() };
+    let original = NativeRunnerBoot {
+        machine: "a".repeat(64),
+        boot: "1".repeat(64),
+    };
+    let rebooted = NativeRunnerBoot {
+        machine: original.machine.clone(),
+        boot: "2".repeat(64),
+    };
+    let other_host = NativeRunnerBoot {
+        machine: "b".repeat(64),
+        boot: rebooted.boot.clone(),
+    };
     for (before, after, expected) in [
         (None, None, false),
         (Some(&original), None, false),

@@ -3,7 +3,9 @@ use super::*;
 fn inline_presence_matches_capture_including_invalid_payloads_and_depth_limit() {
     let file = serde_json::json!({"mime":"image/png","uri":"data:image/png;base64,eA=="});
     let mut deep = file.clone();
-    for _ in 0..33 { deep = serde_json::json!([deep]); }
+    for _ in 0..33 {
+        deep = serde_json::json!([deep]);
+    }
     for value in [
         file,
         serde_json::json!({"mime":"image/png","data":""}),
@@ -16,7 +18,10 @@ fn inline_presence_matches_capture_including_invalid_payloads_and_depth_limit() 
         serde_json::json!({"output":"![image](https://example.test/image.png)"}),
         deep,
     ] {
-        assert_eq!(has_archive_inline_files(&value), !archive_inline_files(&value).is_empty());
+        assert_eq!(
+            has_archive_inline_files(&value),
+            !archive_inline_files(&value).is_empty()
+        );
     }
 }
 

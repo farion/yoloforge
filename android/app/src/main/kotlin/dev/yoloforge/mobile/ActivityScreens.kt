@@ -7,10 +7,8 @@ import android.widget.LinearLayout
 import dev.yoloforge.mobile.ActivityHeader.Actions
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.HeaderNavigation.addAction
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.PromptDelivery.target
-import java.util.function.Consumer
 import org.json.JSONObject
 
 internal fun MainActivity.screen(title: String, scrollContent: Boolean = true) {
@@ -24,38 +22,38 @@ internal fun MainActivity.sectionScreen(title: String, scrollContent: Boolean = 
 internal fun MainActivity.sectionScreen(
     title: String,
     scrollContent: Boolean,
-    project: JSONObject?
+    project: JSONObject?,
 ): LinearLayout {
     val header = screen(title, scrollContent, null, project)
-    pageBody!!.setBackground(sectionBackground.drawable(getAssets(), section.artwork))
+    pageBody.setBackground(sectionBackground.drawable(getAssets(), section.artwork))
     return header
 }
 
-internal fun MainActivity.screen(title: String, back: Runnable?) {
+internal fun MainActivity.screen(title: String, back: (() -> Unit)?) {
     screen(title, back, find("projects", projectId))
 }
 
 internal fun MainActivity.screen(
     title: String,
-    back: Runnable?,
-    project: JSONObject?
+    back: (() -> Unit)?,
+    project: JSONObject?,
 ): LinearLayout {
     return screen(title, true, back, project)
 }
 
 internal fun MainActivity.intentScreen(
     title: String,
-    back: Runnable?,
-    project: JSONObject?
+    back: (() -> Unit)?,
+    project: JSONObject?,
 ): LinearLayout {
     return screen(title, true, back, project, false)
 }
 
 internal fun MainActivity.conversationScreen(
     title: String,
-    back: Runnable?,
+    back: (() -> Unit)?,
     project: JSONObject?,
-    nextDirect: String? = null
+    nextDirect: String? = null,
 ): LinearLayout {
     return screen(title, true, back, project, true, nextDirect = nextDirect)
 }
@@ -63,18 +61,18 @@ internal fun MainActivity.conversationScreen(
 /** Full-screen dialog route: header X and system Back share the exact close action. */
 internal fun MainActivity.dialogScreen(
     title: String,
-    close: Runnable,
-    project: JSONObject? = find("projects", projectId)
+    close: () -> Unit,
+    project: JSONObject? = find("projects", projectId),
 ): LinearLayout = screen(title, true, close, project, dialog = true)
 
 internal fun MainActivity.screen(
     title: String,
     scrollContent: Boolean,
-    back: Runnable?,
+    back: (() -> Unit)?,
     project: JSONObject?,
     conversation: Boolean = false,
     dialog: Boolean = false,
-    nextDirect: String? = null
+    nextDirect: String? = null,
 ): LinearLayout {
     cancelNavigationLoad()
     projectValuesModel.close()
@@ -113,12 +111,8 @@ internal fun MainActivity.screen(
     rememberOverviewScroll()
     overviewScrolls = null
     overviewMotion = null
-    if (!mutableListOf<String>(
-            "OpenCode",
-            "Archiv",
-            "Verbinden"
-        ).contains(title)
-    ) overviewSession = false
+    if (!mutableListOf<String>("OpenCode", "Archiv", "Verbinden").contains(title))
+        overviewSession = false
     backNavigation.detail(back)
     if ("Verbinden" != title) {
         openTicket = null
@@ -136,7 +130,7 @@ internal fun MainActivity.screen(
     settingsPage = null
     logView = null
     logLoading = false
-    inlineDrafts.forEach(Consumer { obj -> obj!!.run() })
+    inlineDrafts.forEach { obj -> obj() }
     inlineDrafts.clear()
     documents.clearScreenTargets()
     try {
@@ -164,11 +158,11 @@ internal fun MainActivity.screen(
     header.bind(
         title,
         conversation,
-        ActivityHeaderActions.Companion.forScreen(
+        ActivityHeaderActions.forScreen(
             title,
             snapshot != null,
             project != null,
-            separateSyncStatus()
+            separateSyncStatus(),
         ),
         back,
         object : Actions {
@@ -187,9 +181,11 @@ internal fun MainActivity.screen(
             override fun refresh() {
                 this@screen.refresh()
             }
-        }, dialog)
+        },
+        dialog,
+    )
     headerBack = header.back
-    if (back != null && Build.VERSION.SDK_INT >= 28) surface!!.setAccessibilityPaneTitle(title)
+    if (back != null && Build.VERSION.SDK_INT >= 28) surface.setAccessibilityPaneTitle(title)
     updateHeaderProject(if ("Anmeldung" == title) null else project)
     screenHeading = header.heading
     loading = null
@@ -198,8 +194,10 @@ internal fun MainActivity.screen(
 
 internal fun MainActivity.updateHeaderProject(project: JSONObject?) {
     screenHeader.identity(
-        projectLogo(project), IntentFlow.field(project, "name"),
-        IntentFlow.field(project, "key"), if (project == null) null else projectLabel(project)
+        projectLogo(project),
+        IntentFlow.field(project, "name"),
+        IntentFlow.field(project, "key"),
+        if (project == null) null else projectLabel(project),
     )
 }
 
@@ -224,13 +222,17 @@ internal fun MainActivity.iconButton(
     target: LinearLayout,
     resource: Int,
     label: String,
-    action: Runnable?
+    action: (() -> Unit)?,
 ): NavigationActionView {
     val button = iconButton(resource, label, action)
     addAction(target, button, resource == R.drawable.ic_dots_three)
     return button
 }
 
-internal fun MainActivity.iconButton(resource: Int, label: String, action: Runnable?): NavigationActionView {
-    return ActivityHeader.Companion.actionButton(this, resource, label, action)
+internal fun MainActivity.iconButton(
+    resource: Int,
+    label: String,
+    action: (() -> Unit)?,
+): NavigationActionView {
+    return ActivityHeader.actionButton(this, resource, label, action)
 }

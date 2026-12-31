@@ -18,13 +18,23 @@ fn per_attempt_merger(record: &Record) -> bool {
 }
 
 fn merger_target_ref(record: &Record, source: CommandId) -> String {
-    format!("refs/yoloforge/merger-targets/{}", if per_attempt_merger(record) { record.command.id } else { source })
+    format!(
+        "refs/yoloforge/merger-targets/{}",
+        if per_attempt_merger(record) {
+            record.command.id
+        } else {
+            source
+        }
+    )
 }
 
 fn merger_pin(j: &Journal, record: &Record, source: CommandId) -> Result<String> {
     let plan = source_plan(j, record, source)?;
     if per_attempt_merger(record) {
-        return git(&plan.repository, &["rev-parse", "--verify", &merger_target_ref(record, source)]);
+        return git(
+            &plan.repository,
+            &["rev-parse", "--verify", &merger_target_ref(record, source)],
+        );
     }
     plan.merger_target.context("Merger target commit missing")
 }
@@ -70,11 +80,29 @@ fn load(j: &Journal, id: CommandId) -> Result<Option<Plan>> {
 }
 
 fn merger_parent(record: &Record) -> Result<Option<CommandId>> {
-    if direct_merge_source(&record.command).is_some() || personal_merger(&record.command).is_some()
-        || project_merger_base(&record.command).is_some() { return Ok(None); }
-    let Some(spec) = record.command.agent_spec.as_ref().filter(|s| s.role == MERGER_ROLE) else { return Ok(None); };
-    Ok(Some(spec.prompt.lines().next().and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
-        .context("Merger source command missing")?.parse().map_err(|_| anyhow::anyhow!("Invalid Merger source command"))?))
+    if direct_merge_source(&record.command).is_some()
+        || personal_merger(&record.command).is_some()
+        || project_merger_base(&record.command).is_some()
+    {
+        return Ok(None);
+    }
+    let Some(spec) = record
+        .command
+        .agent_spec
+        .as_ref()
+        .filter(|s| s.role == MERGER_ROLE)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        spec.prompt
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
+            .context("Merger source command missing")?
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid Merger source command"))?,
+    ))
 }
 
 // Conflict resolution now lives in the original worktree. A continuation
@@ -104,25 +132,35 @@ enum CheckoutBoundary {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/publication/support/impl_LocalLayers.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/publication/support/impl_LocalLayers.rs"
+));
 
 fn initialize_mirror(root: &Path, selected: &Path, spec: &WorkspaceSpec) -> Result<Workspace> {
-    let import = spec.checkpoint.as_ref().context("Return checkpoint was not pinned")?;
+    let import = spec
+        .checkpoint
+        .as_ref()
+        .context("Return checkpoint was not pinned")?;
     let parent = selected.parent().context("Mirror parent missing")?;
-    let parent = fs::canonicalize(parent).context("Der Elternordner der lokalen Spiegelkopie fehlt.")?;
+    let parent =
+        fs::canonicalize(parent).context("Der Elternordner der lokalen Spiegelkopie fehlt.")?;
     let name = selected.file_name().context("Mirror folder name missing")?;
     let target = parent.join(name);
     ensure!(
         (target == selected || git_path(&target)? == git_path(selected)?)
             && fs::symlink_metadata(&target).is_err(),
-        "Der Pfad der lokalen Spiegelkopie ist nicht neu oder nicht kanonisch.");
+        "Der Pfad der lokalen Spiegelkopie ist nicht neu oder nicht kanonisch."
+    );
     let temp = tempfile::tempdir_in(&parent)?;
     git(temp.path(), &["init", "-b", &spec.base_branch])?;
     safe_checkout_filters(temp.path())?;
     let commit = crate::checkpoint::import_objects(temp.path(), root, import)?;
     git(temp.path(), &["reset", "--hard", &commit])?;
-    ensure!(git(temp.path(), &["symbolic-ref", "HEAD"])?
-        == format!("refs/heads/{}", spec.base_branch), "Mirror branch differs");
+    ensure!(
+        git(temp.path(), &["symbolic-ref", "HEAD"])? == format!("refs/heads/{}", spec.base_branch),
+        "Mirror branch differs"
+    );
     let staged = temp.keep();
     fs::rename(&staged, &target)?;
     factory_platform::sync_dir(&parent)?;
@@ -134,33 +172,55 @@ fn initialize_mirror(root: &Path, selected: &Path, spec: &WorkspaceSpec) -> Resu
 }
 
 pub(crate) fn return_checkpoint(root: &Path, spec: &WorkspaceSpec) -> Result<Workspace> {
-    let setup = spec.setup.as_ref().context("Return checkout was not pinned")?;
-    let import = spec.checkpoint.as_ref().context("Return checkpoint was not pinned")?;
-    ensure!(setup.repository_source == CHECKPOINT_RETURN, "Not a checkpoint return");
+    let setup = spec
+        .setup
+        .as_ref()
+        .context("Return checkout was not pinned")?;
+    let import = spec
+        .checkpoint
+        .as_ref()
+        .context("Return checkpoint was not pinned")?;
+    ensure!(
+        setup.repository_source == CHECKPOINT_RETURN,
+        "Not a checkpoint return"
+    );
     let selected = Path::new(&setup.repository_path);
-    ensure!(selected.is_absolute(), "Der lokale Projektordner ist nicht absolut.");
-    if matches!(fs::symlink_metadata(selected), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+    ensure!(
+        selected.is_absolute(),
+        "Der lokale Projektordner ist nicht absolut."
+    );
+    if matches!(fs::symlink_metadata(selected), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    {
         return initialize_mirror(&fs::canonicalize(root)?, selected, spec);
     }
-    ensure!(fs::symlink_metadata(selected)?.is_dir(),
-        "Der lokale Projektordner wurde durch einen Link ersetzt.");
+    ensure!(
+        fs::symlink_metadata(selected)?.is_dir(),
+        "Der lokale Projektordner wurde durch einen Link ersetzt."
+    );
     let target = fs::canonicalize(selected)?;
-    ensure!(fs::canonicalize(git(&target, &["rev-parse", "--show-toplevel"])?)? == target,
-        "Der lokale Projektpfad ist nicht der Git-Checkout.");
+    ensure!(
+        fs::canonicalize(git(&target, &["rev-parse", "--show-toplevel"])?)? == target,
+        "Der lokale Projektpfad ist nicht der Git-Checkout."
+    );
     // Checkout filters can run arbitrary commands on data added to a remote tree.
     safe_checkout_filters(&target)?;
     let head = git(&target, &["rev-parse", "HEAD"])?;
     unchanged_target(&target, &spec.base_branch, &head)?;
     let commit = crate::checkpoint::import_objects(&target, &fs::canonicalize(root)?, import)?;
     if git(&target, &["merge-base", "--is-ancestor", &commit, &head]).is_err() {
-        git(&target, &["merge-base", "--is-ancestor", &head, &commit])
-            .context("Lokaler und übertragener Stand sind auseinanderentwickelt; nichts überschrieben.")?;
+        git(&target, &["merge-base", "--is-ancestor", &head, &commit]).context(
+            "Lokaler und übertragener Stand sind auseinanderentwickelt; nichts überschrieben.",
+        )?;
         unchanged_target(&target, &spec.base_branch, &head)?;
         git(&target, &["-c", "merge.autoStash=false", "-c", "submodule.recurse=false",
             "merge", "--ff-only", "--no-overwrite-ignore", &commit])
             .context("Fast-forward des lokalen Checkouts fehlgeschlagen; lokale Dateien wurden nicht erzwungen überschrieben.")?;
     }
-    Ok(Workspace { path: target.display().to_string(), branch: spec.base_branch.clone(), base_commit: commit })
+    Ok(Workspace {
+        path: target.display().to_string(),
+        branch: spec.base_branch.clone(),
+        base_commit: commit,
+    })
 }
 pub fn publish(j: &Journal, r: &Record, args: &Args) -> Result<Option<PathBuf>> {
     let summary = match &r.result {
@@ -170,8 +230,16 @@ pub fn publish(j: &Journal, r: &Record, args: &Args) -> Result<Option<PathBuf>> 
     publish_with_summary(j, r, args, summary)
 }
 
-pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str) -> Result<Option<PathBuf>> {
-    ensure!(!is_implementer(&r.command), "Implementer cannot publish to the target branch");
+pub fn publish_with_summary(
+    j: &Journal,
+    r: &Record,
+    args: &Args,
+    summary: &str,
+) -> Result<Option<PathBuf>> {
+    ensure!(
+        !is_implementer(&r.command),
+        "Implementer cannot publish to the target branch"
+    );
     publish_or_prepare(j, r, args, summary, false)
 }
 
@@ -183,7 +251,8 @@ pub(crate) fn is_approved_publication(command: &RunnerCommand) -> bool {
 /// The runner retries it from its journal; no successful agent result, new
 /// approval command or model turn is manufactured for a failed upload.
 pub(crate) fn complete_approved_submission(
-    record: &mut Record, result: Result<Option<factory_protocol::project_sync::Integration>>,
+    record: &mut Record,
+    result: Result<Option<factory_protocol::project_sync::Integration>>,
 ) -> Result<()> {
     let summary = match result {
         Ok(Some(_)) => INTEGRATION_WAITING_NOTE.into(),
@@ -191,14 +260,23 @@ pub(crate) fn complete_approved_submission(
         Err(error) if error.is::<PublicationConflict>() => format!("{PUBLICATION_CONFLICT_PREFIX}\n{error}"),
         Err(error) => return Err(error.context("Snapshot-Übertragung wartet; derselbe Auftrag und freigegebene Snapshot bleiben erhalten")),
     };
-    record.result = Some(CommandOutput::Agent { agent: AgentProgress {
-        session_id: record.command.session_id(), message_id: agent_message_id(record.command.id),
-        phase: AgentPhase::Succeeded, summary,
-    } });
+    record.result = Some(CommandOutput::Agent {
+        agent: AgentProgress {
+            session_id: record.command.session_id(),
+            message_id: agent_message_id(record.command.id),
+            phase: AgentPhase::Succeeded,
+            summary,
+        },
+    });
     Ok(())
 }
 
-pub(crate) fn prepare_for_review(j: &Journal, r: &Record, args: &Args, summary: &str) -> Result<Option<PathBuf>> {
+pub(crate) fn prepare_for_review(
+    j: &Journal,
+    r: &Record,
+    args: &Args,
+    summary: &str,
+) -> Result<Option<PathBuf>> {
     workspace::with_snapshot_git_budget(|| publish_or_prepare(j, r, args, summary, true))
 }
 
@@ -217,64 +295,70 @@ struct CheckoutIndexLock {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/publication/support/checkout_lock_recovery_never_removes_live_or_foreign_locks.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/publication/support/checkout_lock_recovery_never_removes_live_or_foreign_locks.rs"
+));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/publication/support/direct_discard_rejects_worktree_edits_after_confirmation.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/publication/support/direct_discard_rejects_worktree_edits_after_confirmation.rs"
+));
 
 #[cfg(test)]
 #[path = "../tests/unit/publication/tests.rs"]
 mod tests;
 
-#[path = "publication/merger.rs"]
-mod merger;
 #[path = "publication/checkout_layers.rs"]
 mod checkout_layers;
 #[path = "publication/managed.rs"]
 mod managed;
-#[path = "publication/publish.rs"]
-mod publish;
+#[path = "publication/merger.rs"]
+mod merger;
 #[path = "publication/promotion.rs"]
 mod promotion;
+#[path = "publication/publish.rs"]
+mod publish;
 #[path = "publication/recovery.rs"]
 mod recovery;
-use merger::previous_implementation;
-use merger::source_plan;
-pub(crate) use merger::reviewed_repository;
-pub(crate) use merger::execution_workspace;
-use merger::verify_merger;
-use merger::check_merger_target;
-use merger::target_at;
-pub(crate) use merger::unchanged_target;
-use merger::protect_local_edits;
-use checkout_layers::tracked_checkout_layers;
 use checkout_layers::preview_local_layers;
+use checkout_layers::tracked_checkout_layers;
 pub(crate) use checkout_layers::{configured_filters, safe_checkout_filters};
+pub(crate) use managed::commit_tree;
 pub(crate) use managed::intent_commit_message;
-use managed::summary_commit_message;
 use managed::managed_commit;
 use managed::publish_managed;
-pub(crate) use managed::commit_tree;
-pub(crate) use publish::integration_candidate;
-pub(crate) use publish::publish_approved;
-use publish::publish_or_prepare;
+use managed::summary_commit_message;
+use merger::check_merger_target;
+pub(crate) use merger::execution_workspace;
+use merger::previous_implementation;
+use merger::protect_local_edits;
+pub(crate) use merger::reviewed_repository;
+use merger::source_plan;
+use merger::target_at;
+pub(crate) use merger::unchanged_target;
+use merger::verify_merger;
+use promotion::lock_checkout_index;
 use promotion::promote_reviewed_checkout;
 #[cfg(unix)]
 #[cfg(unix)]
 #[cfg(unix)]
 #[cfg(test)]
 use promotion::recover_checkout_lock;
-use promotion::lock_checkout_index;
-pub(crate) use recovery::published_unchanged_tree;
-pub(crate) use recovery::review_diff;
-pub(crate) use recovery::statistics_snapshot;
-pub(crate) use recovery::verify_direct_discard_tree;
-pub(crate) use recovery::recovery_candidate;
-pub(crate) use recovery::review_snapshot_candidate;
-pub(crate) use recovery::recover_review_snapshot;
+pub(crate) use publish::integration_candidate;
+pub(crate) use publish::publish_approved;
+use publish::publish_or_prepare;
 pub(crate) use recovery::acknowledge_recovery;
-pub(crate) use recovery::recover_prepared;
+pub(crate) use recovery::managed_export_commit;
 pub(crate) use recovery::publication_sync_source;
 pub(crate) use recovery::published_commit;
-pub(crate) use recovery::managed_export_commit;
+pub(crate) use recovery::published_unchanged_tree;
+pub(crate) use recovery::recover_prepared;
+pub(crate) use recovery::recover_review_snapshot;
+pub(crate) use recovery::recovery_candidate;
+pub(crate) use recovery::review_diff;
+pub(crate) use recovery::review_snapshot_candidate;
+pub(crate) use recovery::statistics_snapshot;
+pub(crate) use recovery::verify_direct_discard_tree;
 pub(crate) use recovery::verify_integrated_snapshot;

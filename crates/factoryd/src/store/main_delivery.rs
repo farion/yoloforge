@@ -15,22 +15,50 @@ const WORK: &str = "SELECT d.request_id,d.project_id,d.integration_sequence,d.ru
     WHERE d.runner_id=$1 AND NOT p.paused AND s.head IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=d.project_id)";
 
-fn delivery_state(success:bool,waiting:bool)->&'static str {
-    if success {"confirmed"} else if waiting {"pending"} else {"blocked"}
+fn delivery_state(success: bool, waiting: bool) -> &'static str {
+    if success {
+        "confirmed"
+    } else if waiting {
+        "pending"
+    } else {
+        "blocked"
+    }
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/main_delivery/support/CONFIRMED_SQL.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/main_delivery/support/CONFIRMED_SQL.rs"
+));
 
 fn decode(row: &pg::Row) -> pg::Result<wire::MainDelivery> {
-    let id=|index|row.get::<_,String>(index)?.parse().map_err(|_|pg::Error::Conversion);
+    let id = |index| {
+        row.get::<_, String>(index)?
+            .parse()
+            .map_err(|_| pg::Error::Conversion)
+    };
     Ok(wire::MainDelivery {
-        request:id(0)?,project:row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
-        integration:row.get(2)?,target:wire::MainTarget {
-            runner:row.get::<_,String>(3)?.parse().map_err(|_|pg::Error::Conversion)?,
-            path:row.get(4)?,branch:row.get(5)?,revision:row.get(6)?,
-        },required:row.get(7)?,factory_head:row.get(8)?,
-        lease:row.get::<_,Option<String>>(9)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+        request: id(0)?,
+        project: row
+            .get::<_, String>(1)?
+            .parse()
+            .map_err(|_| pg::Error::Conversion)?,
+        integration: row.get(2)?,
+        target: wire::MainTarget {
+            runner: row
+                .get::<_, String>(3)?
+                .parse()
+                .map_err(|_| pg::Error::Conversion)?,
+            path: row.get(4)?,
+            branch: row.get(5)?,
+            revision: row.get(6)?,
+        },
+        required: row.get(7)?,
+        factory_head: row.get(8)?,
+        lease: row
+            .get::<_, Option<String>>(9)?
+            .map(|s| s.parse().map_err(|_| pg::Error::Conversion))
+            .transpose()?,
     })
 }
 
@@ -38,29 +66,60 @@ fn decode(row: &pg::Row) -> pg::Result<wire::MainDelivery> {
 #[path = "../../tests/unit/store/main_delivery/tests.rs"]
 mod tests;
 
-fn work(db: &Connection,runner: RunnerId,request: RequestId) -> Result<wire::MainDelivery> {
-    db.query_row(&format!("{WORK} AND d.request_id=$2"),
-        params![runner.to_string(),request.to_string()],decode).optional()?.ok_or(StoreError::WorkConflict)
+fn work(db: &Connection, runner: RunnerId, request: RequestId) -> Result<wire::MainDelivery> {
+    db.query_row(
+        &format!("{WORK} AND d.request_id=$2"),
+        params![runner.to_string(), request.to_string()],
+        decode,
+    )
+    .optional()?
+    .ok_or(StoreError::WorkConflict)
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/main_delivery/support/blocker.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/main_delivery/support/blocker.rs"
+));
 
 impl Store {
-    pub(crate) fn main_target(&self,project: ProjectId) -> Result<Option<wire::MainTarget>> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        db.query_row("SELECT runner_id,path,branch,revision FROM project_main_targets WHERE project_id=$1",
-            [project.to_string()],|r|Ok(wire::MainTarget {
-                runner:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
-                path:r.get(1)?,branch:r.get(2)?,revision:r.get(3)?,
-            })).optional().map_err(Into::into)
+    pub(crate) fn main_target(&self, project: ProjectId) -> Result<Option<wire::MainTarget>> {
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        db.query_row(
+            "SELECT runner_id,path,branch,revision FROM project_main_targets WHERE project_id=$1",
+            [project.to_string()],
+            |r| {
+                Ok(wire::MainTarget {
+                    runner: r
+                        .get::<_, String>(0)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    path: r.get(1)?,
+                    branch: r.get(2)?,
+                    revision: r.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
     }
 
-    pub(crate) fn set_main_target(&self,project: ProjectId,input: wire::SetMainTarget) -> Result<()> {
-        if input.runner==super::factory_merger::actor() || !super::work::absolute_runner_path(&input.path)
-            || input.path.len()>4096 || input.path.chars().any(char::is_control) {
-            return Err(StoreError::Invalid("Absoluten Checkout-Pfad und normalen, registrierten Ziel-Runner wählen"));
+    pub(crate) fn set_main_target(
+        &self,
+        project: ProjectId,
+        input: wire::SetMainTarget,
+    ) -> Result<()> {
+        if input.runner == super::factory_merger::actor()
+            || !super::work::absolute_runner_path(&input.path)
+            || input.path.len() > 4096
+            || input.path.chars().any(char::is_control)
+        {
+            return Err(StoreError::Invalid(
+                "Absoluten Checkout-Pfad und normalen, registrierten Ziel-Runner wählen",
+            ));
         }
         self.mutate(input.request_id,&format!("project.main-target/{project}"),&input,|db| {
             let project_branch:String=db.query_row("SELECT base_branch FROM active_projects WHERE id=$1",
@@ -108,71 +167,120 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn next_main_delivery(&self,_runner: RunnerId) -> Result<Option<wire::MainDelivery>> {
+    pub(crate) fn next_main_delivery(_runner: RunnerId) -> Result<Option<wire::MainDelivery>> {
         // Return no work even to an old Runner: local copies are synchronized
         // through their own protocol, never as an Intent completion condition.
         Ok(None)
     }
 
-    pub(crate) fn finish_main_delivery(&self,runner: RunnerId,request: RequestId,input: wire::MainDeliveryReceipt) -> Result<()> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let job=work(&db,runner,request)?;
-        if input.lease.is_none() || input.lease!=job.lease
-            || input.path!=job.target.path || input.branch!=job.target.branch || input.required!=job.required
-            || input.target_revision!=job.target.revision
-            || input.head.as_deref().is_some_and(|oid|!valid_git_oid(oid))
-             || input.error.as_ref().is_some_and(|e|e.len()>2048 || e.trim().is_empty()) {
+    pub(crate) fn finish_main_delivery(
+        &self,
+        runner: RunnerId,
+        request: RequestId,
+        input: wire::MainDeliveryReceipt,
+    ) -> Result<()> {
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
+        let job = work(&db, runner, request)?;
+        if input.lease.is_none()
+            || input.lease != job.lease
+            || input.path != job.target.path
+            || input.branch != job.target.branch
+            || input.required != job.required
+            || input.target_revision != job.target.revision
+            || input.head.as_deref().is_some_and(|oid| !valid_git_oid(oid))
+            || input
+                .error
+                .as_ref()
+                .is_some_and(|e| e.len() > 2048 || e.trim().is_empty())
+        {
             return Err(StoreError::WorkConflict);
         }
         if input.wait.is_some() && (input.clean || input.checked_out || input.error.is_none()) {
-            return Err(StoreError::Invalid("Eine automatische Wartephase ist keine Abschlussbestätigung"));
+            return Err(StoreError::Invalid(
+                "Eine automatische Wartephase ist keine Abschlussbestätigung",
+            ));
         }
         let (state,blocker,head,factory):(String,Option<String>,Option<String>,Option<String>)=db.query_row(
             "SELECT state,blocker,main_oid,factory_oid FROM integration_main_deliveries WHERE request_id=$1",
             [request.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-        if state=="confirmed" {
-            if input.head!=head || Some(&input.factory_head)!=factory.as_ref()
-                || !input.clean || !input.checked_out || input.error.is_some() {
+        if state == "confirmed" {
+            if input.head != head
+                || Some(&input.factory_head) != factory.as_ref()
+                || !input.clean
+                || !input.checked_out
+                || input.error.is_some()
+            {
                 return Err(StoreError::WorkConflict);
             }
             return Ok(());
         }
-        if input.factory_head!=job.factory_head {
-            db.execute("UPDATE integration_main_deliveries SET lease_until_ms=0,retry_after_ms=0
-                WHERE request_id=$1",[request.to_string()])?;
+        if input.factory_head != job.factory_head {
+            db.execute(
+                "UPDATE integration_main_deliveries SET lease_until_ms=0,retry_after_ms=0
+                WHERE request_id=$1",
+                [request.to_string()],
+            )?;
             db.commit()?;
             self.wake_scheduler();
             return Err(StoreError::WorkConflict);
         }
-        let success=job.accepts(runner,&input);
+        let success = job.accepts(runner, &input);
         if !success && input.error.is_none() {
             return Err(StoreError::Invalid("Bestätigung erfordert sauberen, ausgecheckten Zielbranch mit dem aktuellen Factory-Commit"));
         }
-        let next=delivery_state(success,input.wait.is_some());
-        db.execute("UPDATE integration_main_deliveries SET state=$1,blocker=$2,main_oid=$3,factory_oid=$4,
+        let next = delivery_state(success, input.wait.is_some());
+        db.execute(
+            "UPDATE integration_main_deliveries SET state=$1,blocker=$2,main_oid=$3,factory_oid=$4,
             observed_ms=$5,retry_after_ms=$6,lease_until_ms=0 WHERE request_id=$7",
-            params![next,input.error,input.head,input.factory_head,crate::unix_ms(),
-                crate::unix_ms().saturating_add(10_000),request.to_string()])?;
-        super::intent_state::integration_transition(&db,job.project,job.integration)?;
-        if state!=next || blocker!=input.error {
+            params![
+                next,
+                input.error,
+                input.head,
+                input.factory_head,
+                crate::unix_ms(),
+                crate::unix_ms().saturating_add(10_000),
+                request.to_string()
+            ],
+        )?;
+        super::intent_state::integration_transition(&db, job.project, job.integration)?;
+        if state != next || blocker != input.error {
             if input.wait.is_none() {
-            super::git_journal::milestone(&db,job.project,job.integration,
-                if success {wire::MergerIntegrationStep::TargetConfirmed} else {wire::MergerIntegrationStep::TargetBlocked},
-                if success {input.head.as_deref().ok_or(StoreError::Internal)?} else {&job.required},
-                Some((&job.target.branch,&job.target.path)),input.error.as_deref())?;
+                super::git_journal::milestone(
+                    &db,
+                    job.project,
+                    job.integration,
+                    if success {
+                        wire::MergerIntegrationStep::TargetConfirmed
+                    } else {
+                        wire::MergerIntegrationStep::TargetBlocked
+                    },
+                    if success {
+                        input.head.as_deref().ok_or(StoreError::Internal)?
+                    } else {
+                        &job.required
+                    },
+                    Some((&job.target.branch, &job.target.path)),
+                    input.error.as_deref(),
+                )?;
             }
-            super::sync_targets::changed(&db,job.project)?;
+            super::sync_targets::changed(&db, job.project)?;
         }
         db.commit()?;
         self.wake_scheduler();
         Ok(())
     }
 
-    pub(crate) fn offer_main_delivery(&self,_runner: RunnerId,_request: RequestId,_lease: RequestId,_oid: &str)
-        -> Result<wire::Integration> {
+    pub(crate) fn offer_main_delivery(
+        _runner: RunnerId,
+        _request: RequestId,
+        _lease: RequestId,
+        _oid: &str,
+    ) -> Result<wire::Integration> {
         // An old in-flight job must not implicitly submit personal commits.
-        Err(StoreError::Invalid("Lokale Änderungen nur über Einreichen zur Factory übertragen"))
+        Err(StoreError::Invalid(
+            "Lokale Änderungen nur über Einreichen zur Factory übertragen",
+        ))
     }
 }
 

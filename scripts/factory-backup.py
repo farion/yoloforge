@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Consistent online SQLite backup; restore only to a NEW database path."""
+
 import argparse
 import hashlib
 import json
@@ -15,15 +16,26 @@ def validate(db):
     if db.execute("PRAGMA foreign_key_check").fetchone():
         raise RuntimeError("SQLite foreign key check failed")
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version < 1 or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'").fetchone():
+    if (
+        version < 1
+        or not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'"
+        ).fetchone()
+    ):
         raise RuntimeError("Not a versioned Factory database")
     return version
 
 
 def copy_database(source, target):
     source, target = Path(source).resolve(strict=True), Path(target).absolute()
-    if target.exists() or target.is_symlink() or any(Path(str(target) + suffix).exists() for suffix in ("-wal", "-shm")):
-        raise RuntimeError("Destination and sidecars must not exist; stop the service and use a new path")
+    if (
+        target.exists()
+        or target.is_symlink()
+        or any(Path(str(target) + suffix).exists() for suffix in ("-wal", "-shm"))
+    ):
+        raise RuntimeError(
+            "Destination and sidecars must not exist; stop the service and use a new path"
+        )
     # Read-only source avoids accidental creation or migrations. SQLite's backup API includes WAL data.
     original = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
     temporary = None
@@ -47,7 +59,12 @@ def copy_database(source, target):
             os.fsync(directory)
         finally:
             os.close(directory)
-        return {"path": str(target), "schema_version": version, "sha256": digest, "bytes": target.stat().st_size}
+        return {
+            "path": str(target),
+            "schema_version": version,
+            "sha256": digest,
+            "bytes": target.stat().st_size,
+        }
     finally:
         original.close()
         if temporary:

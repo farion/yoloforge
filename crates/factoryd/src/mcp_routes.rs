@@ -13,17 +13,16 @@ pub(super) async fn catalog(
 
 pub(super) async fn choices(State(app): State<App>) -> Response {
     db_call(RequestId::new(), move || {
-        let local = app
-            .store
-            .local_mcp_catalog()?
-            .entries
-            .into_iter()
-            .map(|entry| serde_json::json!({"id": entry.id, "name": entry.name, "remote": false}));
-        let remote = app.store.remote_mcps()?.into_iter().map(|entry|
+        let local =
+            app.store.local_mcp_catalog()?.entries.into_iter().map(
+                |entry| serde_json::json!({"id": entry.id, "name": entry.name, "remote": false}),
+            );
+        let remote = app.store.remote_mcps()?.into_iter().map(|entry| {
             serde_json::json!({
                 "id": entry.reference.id, "name": entry.reference.name,
                 "remote": true, "revision": entry.reference.revision,
-            }));
+            })
+        });
         Ok(local.chain(remote).collect::<Vec<_>>())
     })
     .await

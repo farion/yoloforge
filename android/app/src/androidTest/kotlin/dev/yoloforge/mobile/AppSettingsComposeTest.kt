@@ -19,20 +19,29 @@ class AppSettingsComposeTest {
         compose.onNodeWithText("Android-Benachrichtigungen").performClick()
         compose.onNodeWithText("App-Updates").performClick()
         compose.onNodeWithText("Anmeldung wechseln").performClick()
-        assertEquals(listOf(SettingsAction.NOTIFICATIONS, SettingsAction.UPDATES, SettingsAction.LOGIN), actions)
+        assertEquals(
+            listOf(SettingsAction.NOTIFICATIONS, SettingsAction.UPDATES, SettingsAction.LOGIN),
+            actions,
+        )
     }
 
     @Test
     fun optionalNotificationsAndPushRemainExplicitUserActions() {
         val actions = mutableListOf<SettingsAction>()
-        compose.setContent { YoloTheme { NotificationSettingsScreen("factory.example", actions::add) } }
+        compose.setContent {
+            YoloTheme { NotificationSettingsScreen("factory.example", actions::add) }
+        }
         assertTrue(actions.isEmpty())
         compose.onNodeWithText("Factory: factory.example").assertIsDisplayed()
         compose.onNodeWithText("Agentenstatus anzeigen").performClick()
         compose.onNodeWithText("Agentenstatus ausblenden").performClick()
         compose.onNodeWithText("Hintergrund-Push (ntfy)").performClick()
         assertEquals(
-            listOf(SettingsAction.ENABLE_NOTIFICATIONS, SettingsAction.DISABLE_NOTIFICATIONS, SettingsAction.PUSH),
+            listOf(
+                SettingsAction.ENABLE_NOTIFICATIONS,
+                SettingsAction.DISABLE_NOTIFICATIONS,
+                SettingsAction.PUSH,
+            ),
             actions,
         )
     }

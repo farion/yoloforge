@@ -1,5 +1,8 @@
 use super::*;
-use axum::{routing::{get, post, put}, Json, Router};
+use axum::{
+    routing::{get, post, put},
+    Json, Router,
+};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
@@ -19,13 +22,17 @@ async fn chat_reports_native_completion_without_git_bundle_or_full_history_captu
     })).unwrap());
     let summary = "Brief.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)";
     let progress = AgentProgress {
-        session_id:record.command.session_id(), message_id:agent_message_id(record.command.id),
-        phase:AgentPhase::Succeeded, summary:summary.into(),
+        session_id: record.command.session_id(),
+        message_id: agent_message_id(record.command.id),
+        phase: AgentPhase::Succeeded,
+        summary: summary.into(),
     };
     let id = record.command.id;
     let mut receipt = record.command.clone();
     receipt.state = CommandState::Succeeded;
-    receipt.result = Some(CommandOutput::Agent { agent: progress.clone() });
+    receipt.result = Some(CommandOutput::Agent {
+        agent: progress.clone(),
+    });
     let received = Arc::new(Mutex::new(Vec::new()));
     let seen = received.clone();
     let archives = Arc::new(Mutex::new(Vec::<ReportArchive>::new()));
@@ -84,25 +91,70 @@ async fn chat_reports_native_completion_without_git_bundle_or_full_history_captu
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let client = FactoryClient::new(&endpoint, "test-chat-token-0123456789abcdef01").unwrap();
     let service = dir.path().join("service.json");
-    std::fs::write(&service, json!({"url":endpoint,"password":"test"}).to_string()).unwrap();
-    let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
-        "--opencode-registration",service.to_str().unwrap()]).unwrap();
+    std::fs::write(
+        &service,
+        json!({"url":endpoint,"password":"test"}).to_string(),
+    )
+    .unwrap();
+    let args = Args::try_parse_from([
+        "factory-runner",
+        "--id",
+        &runner.to_string(),
+        "--name",
+        "test",
+        "--opencode-registration",
+        service.to_str().unwrap(),
+    ])
+    .unwrap();
     record.agent.as_mut().unwrap().endpoint = endpoint;
     record.archive.pending = Some(ArchiveBatch {
-        session_id:record.command.session_id(), revision:1, captured_unix_ms:1,
-        final_scan_complete:false, messages:vec![json!({"id":"reply","type":"assistant",
+        session_id: record.command.session_id(),
+        revision: 1,
+        captured_unix_ms: 1,
+        final_scan_complete: false,
+        messages: vec![json!({"id":"reply","type":"assistant",
             "content":[{"type":"text","text":"Br"}]})],
     });
     journal.save(&record).unwrap();
-    assert!(finish_chat(&client, &journal, RegistrationId::new(), record, &args, progress.clone()).await.is_err());
-    assert!(received.lock().unwrap().is_empty(), "A failed tail delivery must not close the turn");
+    assert!(finish_chat(
+        &client,
+        &journal,
+        RegistrationId::new(),
+        record,
+        &args,
+        progress.clone()
+    )
+    .await
+    .is_err());
+    assert!(
+        received.lock().unwrap().is_empty(),
+        "A failed tail delivery must not close the turn"
+    );
     let record = journal.record(id).unwrap().unwrap();
-    assert!(record.result.is_none(), "Retry must still deliver the native tail");
-    finish_chat(&client, &journal, RegistrationId::new(), record, &args, progress).await.unwrap();
+    assert!(
+        record.result.is_none(),
+        "Retry must still deliver the native tail"
+    );
+    finish_chat(
+        &client,
+        &journal,
+        RegistrationId::new(),
+        record,
+        &args,
+        progress,
+    )
+    .await
+    .unwrap();
     let stored = journal.record(id).unwrap().unwrap();
     assert!(stored.reported);
-    assert!(!stored.archive.finished, "History mirroring is not a completion prerequisite");
-    assert!(!journal.has_conversation_archive(id), "No frozen full-history export at Chat completion");
+    assert!(
+        !stored.archive.finished,
+        "History mirroring is not a completion prerequisite"
+    );
+    assert!(
+        !journal.has_conversation_archive(id),
+        "No frozen full-history export at Chat completion"
+    );
     assert!(stored.checkpoint.is_none());
     assert!(stored.publication_notice.is_none());
     let received = received.lock().unwrap();
@@ -111,13 +163,32 @@ async fn chat_reports_native_completion_without_git_bundle_or_full_history_captu
         if agent.summary == summary && agent.phase == AgentPhase::Succeeded));
     let archives = archives.lock().unwrap();
     assert_eq!(archives.len(), 3);
-    assert_eq!(archives[0].batch, archives[1].batch, "Replay the durable partial batch");
+    assert_eq!(
+        archives[0].batch, archives[1].batch,
+        "Replay the durable partial batch"
+    );
     let mut delivered = archives[2].batch.messages.clone();
-    assert_eq!(factory_core::conversation_order::unwrap(&mut delivered[0]), Ok(Some(49)),
-        "Preserve native order when delivering the completed answer");
-    assert_eq!(delivered, vec![answer], "Deliver the complete reply with its Intent link");
-    assert!(!archives[2].batch.final_scan_complete, "Full history remains background work");
-    assert_eq!(*order.lock().unwrap(), vec!["archive","archive","archive","result"]);
-    assert!(unexpected.lock().unwrap().is_empty(), "No full history, snapshot, excerpt or bundle endpoint");
+    assert_eq!(
+        factory_core::conversation_order::unwrap(&mut delivered[0]),
+        Ok(Some(49)),
+        "Preserve native order when delivering the completed answer"
+    );
+    assert_eq!(
+        delivered,
+        vec![answer],
+        "Deliver the complete reply with its Intent link"
+    );
+    assert!(
+        !archives[2].batch.final_scan_complete,
+        "Full history remains background work"
+    );
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["archive", "archive", "archive", "result"]
+    );
+    assert!(
+        unexpected.lock().unwrap().is_empty(),
+        "No full history, snapshot, excerpt or bundle endpoint"
+    );
     server.abort();
 }

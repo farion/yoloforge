@@ -20,13 +20,21 @@ async fn live_archive_shows_new_prompt_without_traversing_older_pages() {
     let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
     let client = OpenCodeClient::from_credentials(url, "test".into()).unwrap();
     let live = client.live_archive_page("ses_test").await.unwrap();
-    let mut expected=vec![json!({"id":"current-prompt"}), json!({"id":"reply"})];
-    for (message,position) in expected.iter_mut().zip([47,49]) {factory_core::conversation_order::wrap(message,position);}
+    let mut expected = vec![json!({"id":"current-prompt"}), json!({"id":"reply"})];
+    for (message, position) in expected.iter_mut().zip([47, 49]) {
+        factory_core::conversation_order::wrap(message, position);
+    }
     assert_eq!(live, expected);
     let (old, next) = client.archive_page("ses_test", None).await.unwrap();
-    let mut expected=json!({"id":"old-prompt"});
-    factory_core::conversation_order::wrap(&mut expected,0);
+    let mut expected = json!({"id":"old-prompt"});
+    factory_core::conversation_order::wrap(&mut expected, 0);
     assert_eq!(old, vec![expected]);
-    assert_eq!(client.archive_page("ses_test", next.as_deref()).await.unwrap(), (live, None));
+    assert_eq!(
+        client
+            .archive_page("ses_test", next.as_deref())
+            .await
+            .unwrap(),
+        (live, None)
+    );
     server.abort();
 }

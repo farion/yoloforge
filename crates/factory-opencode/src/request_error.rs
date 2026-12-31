@@ -24,48 +24,94 @@ impl RequestFailure {
                 Some("rpc.internal") => Some("rpc.internal"),
                 _ => None,
             };
-            let issues = value.get("issues").or_else(|| value.pointer("/data/issues"));
-            for issue in issues.and_then(|v| v.as_array()).into_iter().flatten().take(12) {
-                let path = issue["path"].as_array().into_iter().flatten()
-                    .filter_map(|v| v.as_str()).filter(|v| safe_token(v))
-                    .take(8).collect::<Vec<_>>().join(".");
-                let code = issue["code"].as_str().filter(|v| safe_token(v)).unwrap_or("invalid");
-                validation.push(format!("{}: {code}", if path.is_empty() {"request"} else {&path}));
+            let issues = value
+                .get("issues")
+                .or_else(|| value.pointer("/data/issues"));
+            for issue in issues
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .take(12)
+            {
+                let path = issue["path"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str())
+                    .filter(|v| safe_token(v))
+                    .take(8)
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let code = issue["code"]
+                    .as_str()
+                    .filter(|v| safe_token(v))
+                    .unwrap_or("invalid");
+                validation.push(format!(
+                    "{}: {code}",
+                    if path.is_empty() { "request" } else { &path }
+                ));
             }
         }
-        Self { status, method, operation: path.split('?').next().unwrap_or("/api").into(), validation, rpc_code }
+        Self {
+            status,
+            method,
+            operation: path.split('?').next().unwrap_or("/api").into(),
+            validation,
+            rpc_code,
+        }
     }
 
     pub fn permanent(&self) -> bool {
         self.rpc_code != Some("rpc.unavailable")
-            && self.status.is_client_error() && !matches!(self.status.as_u16(), 408 | 409 | 425 | 429)
+            && self.status.is_client_error()
+            && !matches!(self.status.as_u16(), 408 | 409 | 425 | 429)
     }
 
     /// Share bounded, credential-free diagnostics across native adapters.
-    pub async fn check_response(mut response: reqwest::Response, method: Method, path: &str)
-        -> Result<reqwest::Response, Self> {
-        if response.status().is_success() {return Ok(response);}
-        let status=response.status();
-        let mut body=Vec::new();
-        while let Ok(Some(chunk))=response.chunk().await {
-            let remaining=8192_usize.saturating_sub(body.len());
-            body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
-            if body.len()==8192 {break;}
+    pub async fn check_response(
+        mut response: reqwest::Response,
+        method: Method,
+        path: &str,
+    ) -> Result<reqwest::Response, Self> {
+        if response.status().is_success() {
+            return Ok(response);
         }
-        Err(Self::new(status,method,path,&body))
+        let status = response.status();
+        let mut body = Vec::new();
+        while let Ok(Some(chunk)) = response.chunk().await {
+            let remaining = 8192_usize.saturating_sub(body.len());
+            body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            if body.len() == 8192 {
+                break;
+            }
+        }
+        Err(Self::new(status, method, path, &body))
     }
 }
 
 fn safe_token(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 64
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 impl std::fmt::Display for RequestFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "OpenCode HTTP {} {} {}", self.status.as_u16(), self.method, self.operation)?;
-        if let Some(code)=self.rpc_code {write!(f," [{code}]")?;}
-        if !self.validation.is_empty() { write!(f, " ({})", self.validation.join(", "))?; }
+        write!(
+            f,
+            "OpenCode HTTP {} {} {}",
+            self.status.as_u16(),
+            self.method,
+            self.operation
+        )?;
+        if let Some(code) = self.rpc_code {
+            write!(f, " [{code}]")?;
+        }
+        if !self.validation.is_empty() {
+            write!(f, " ({})", self.validation.join(", "))?;
+        }
         Ok(())
     }
 }

@@ -27,7 +27,9 @@ pub struct CleanupStatus {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DeleteSessions { pub request_id: RequestId }
+pub struct DeleteSessions {
+    pub request_id: RequestId,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionDeletion {
@@ -42,7 +44,9 @@ pub struct SessionDeletion {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DeletionReport { pub error: Option<String> }
+pub struct DeletionReport {
+    pub error: Option<String>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Assignment {
@@ -55,7 +59,9 @@ pub struct Assignment {
 }
 
 // Older servers report accepted assignments without their work phase.
-fn default_assignment_working() -> bool { true }
+fn default_assignment_working() -> bool {
+    true
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentSession {

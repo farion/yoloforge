@@ -1,7 +1,7 @@
 #[path = "../support/task_submission.rs"]
 mod task_submission_support;
-use task_submission_support::task_submission;
 use super::*;
+use task_submission_support::task_submission;
 
 #[test]
 pub(super) fn pending_followup_fences_an_already_running_supervisor_close_decision() {
@@ -94,8 +94,11 @@ pub(super) fn autonomous_supervisor_applies_once_with_memory_and_durable_budget(
             let blob_digest = format!("{:x}", Sha256::digest(&decoded));
             let enc_hash = format!("{:x}", Sha256::digest(image.data.as_bytes()));
             let conn = factoryd::database::Connection::open_test(&path).unwrap();
-            conn.execute("INSERT INTO input_blobs(digest,content) VALUES($1,$2) ON CONFLICT DO NOTHING",
-                factoryd::database::params![blob_digest, decoded]).unwrap();
+            conn.execute(
+                "INSERT INTO input_blobs(digest,content) VALUES($1,$2) ON CONFLICT DO NOTHING",
+                factoryd::database::params![blob_digest, decoded],
+            )
+            .unwrap();
             conn.execute("INSERT INTO command_attachments(command_id,kind,position,name,mime,blob_digest,encoded_sha256)
                 VALUES($1,'image',0,$2,$3,$4,$5)",
                 factoryd::database::params![target.id.to_string(), image.name, image.mime, blob_digest, enc_hash]).unwrap();

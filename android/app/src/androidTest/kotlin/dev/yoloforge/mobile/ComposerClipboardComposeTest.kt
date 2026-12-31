@@ -26,12 +26,22 @@ class ComposerClipboardComposeTest {
         val field = TextFieldState(text, TextRange(text.length))
         val received = mutableListOf<Uri>()
         val uri = Uri.parse("content://test/answer.png")
-        val clipboard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ClipboardManager::class.java)
+        val clipboard =
+            InstrumentationRegistry.getInstrumentation()
+                .targetContext
+                .getSystemService(ClipboardManager::class.java)
         compose.setContent {
             YoloTheme {
                 ComposerBody(
-                    field, ComposerUiState(answering = true), remember { FocusRequester() }, 0,
-                    {}, { fail("Paste submitted an answer") }, received::add, {}, {},
+                    field,
+                    ComposerUiState(answering = true),
+                    remember { FocusRequester() },
+                    0,
+                    {},
+                    { fail("Paste submitted an answer") },
+                    received::add,
+                    {},
+                    {},
                 )
             }
         }

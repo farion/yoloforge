@@ -20,16 +20,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.stringResource
 
 internal interface QuestionReplyEvents {
     fun togglePrompt(version: String)
+
     fun selectTab(version: String, index: Int)
+
     fun selectOption(version: String, value: String, custom: Boolean)
 }
 
@@ -54,16 +56,20 @@ internal fun QuestionReplyScreen(state: QuestionReplyUiState?, events: QuestionR
             )
             for (option in state.options) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .toggleable(
                             value = option.selected,
                             enabled = !state.locked,
                             role = if (state.multiple) Role.Checkbox else Role.RadioButton,
-                            onValueChange = { events.selectOption(state.version, option.value, option.custom) },
+                            onValueChange = {
+                                events.selectOption(state.version, option.value, option.custom)
+                            },
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (state.multiple) Checkbox(option.selected, onCheckedChange = null, enabled = !state.locked)
+                    if (state.multiple)
+                        Checkbox(option.selected, onCheckedChange = null, enabled = !state.locked)
                     else RadioButton(option.selected, onClick = null, enabled = !state.locked)
                     Text(
                         titleAndBody(option.label),
@@ -79,18 +85,29 @@ internal fun QuestionReplyScreen(state: QuestionReplyUiState?, events: QuestionR
 @Composable
 private fun ReplyTabs(state: QuestionReplyUiState, events: QuestionReplyEvents) {
     val scroll = rememberLazyListState()
-    LaunchedEffect(state.version, state.index) { scroll.animateScrollToItem(state.index.coerceAtMost(state.tabs.size)) }
+    LaunchedEffect(state.version, state.index) {
+        scroll.animateScrollToItem(state.index.coerceAtMost(state.tabs.size))
+    }
     LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         itemsIndexed(state.tabs) { index, tab ->
-            val readiness = when (tab.state) {
-                QuestionReplyUiState.Readiness.READY -> R.string.question_reply_ready
-                QuestionReplyUiState.Readiness.OPEN -> R.string.question_reply_open
-                QuestionReplyUiState.Readiness.OPTIONAL -> R.string.question_reply_optional
-            }
+            val readiness =
+                when (tab.state) {
+                    QuestionReplyUiState.Readiness.READY -> R.string.question_reply_ready
+                    QuestionReplyUiState.Readiness.OPEN -> R.string.question_reply_open
+                    QuestionReplyUiState.Readiness.OPTIONAL -> R.string.question_reply_optional
+                }
             FilterChip(
                 selected = state.index == index,
                 onClick = { events.selectTab(state.version, index) },
-                label = { Text(stringResource(R.string.question_reply_title, stringResource(readiness), tab.title)) },
+                label = {
+                    Text(
+                        stringResource(
+                            R.string.question_reply_title,
+                            stringResource(readiness),
+                            tab.title,
+                        )
+                    )
+                },
             )
         }
         item {
@@ -105,7 +122,7 @@ private fun ReplyTabs(state: QuestionReplyUiState, events: QuestionReplyEvents) 
 
 private fun titleAndBody(text: String): AnnotatedString {
     val titleEnd = text.indexOf('\n').let { if (it < 0) text.length else it }
-    return AnnotatedString.Builder(text).apply {
-        if (titleEnd > 0) addStyle(SpanStyle(fontWeight = FontWeight.Bold), 0, titleEnd)
-    }.toAnnotatedString()
+    return AnnotatedString.Builder(text)
+        .apply { if (titleEnd > 0) addStyle(SpanStyle(fontWeight = FontWeight.Bold), 0, titleEnd) }
+        .toAnnotatedString()
 }

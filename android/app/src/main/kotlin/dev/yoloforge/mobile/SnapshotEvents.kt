@@ -2,7 +2,6 @@ package dev.yoloforge.mobile
 
 import java.io.IOException
 import java.net.HttpURLConnection
-import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -15,27 +14,46 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import org.json.JSONObject
 
 /** Foreground snapshot invalidation; close cancels reconnects and releases only this stream. */
 internal class SnapshotEvents(
     initialCursor: Long,
-    private val changed: Runnable,
+    private val changed: () -> Unit,
     private val open: () -> HttpURLConnection,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val statisticsChanged: java.util.function.Consumer<String> = java.util.function.Consumer {},
+    private val statisticsChanged: (String) -> Unit = {},
     private val modelSettingsChanged: () -> Unit = {},
     private val archiveChanged: (String, JSONObject) -> Unit = { _, _ -> },
     private val releaseChanged: (JSONObject) -> Unit = {},
 ) : AutoCloseable {
-    constructor(api: Api, cursor: Long, changed: Runnable) :
-        this(cursor, changed, { api.open("/v1/desktop/events/stream") }, modelSettingsChanged = { api.invalidateModelCatalog() })
+    constructor(
+        api: Api,
+        cursor: Long,
+        changed: () -> Unit,
+    ) : this(
+        cursor,
+        changed,
+        { api.open("/v1/desktop/events/stream") },
+        modelSettingsChanged = { api.invalidateModelCatalog() },
+    )
 
-    constructor(api: Api, cursor: Long, changed: Runnable, statisticsChanged: java.util.function.Consumer<String>,
+    constructor(
+        api: Api,
+        cursor: Long,
+        changed: () -> Unit,
+        statisticsChanged: (String) -> Unit,
         archiveChanged: (String, JSONObject) -> Unit = { _, _ -> },
-        releaseChanged: (JSONObject) -> Unit = {}) :
-        this(cursor, changed, { api.open("/v1/desktop/events/stream") }, statisticsChanged = statisticsChanged,
-            modelSettingsChanged = { api.invalidateModelCatalog() }, archiveChanged = archiveChanged,
-            releaseChanged = releaseChanged)
+        releaseChanged: (JSONObject) -> Unit = {},
+    ) : this(
+        cursor,
+        changed,
+        { api.open("/v1/desktop/events/stream") },
+        statisticsChanged = statisticsChanged,
+        modelSettingsChanged = { api.invalidateModelCatalog() },
+        archiveChanged = archiveChanged,
+        releaseChanged = releaseChanged,
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val closed = AtomicBoolean()
@@ -62,6 +80,7 @@ internal class SnapshotEvents(
     }
 
     fun cursor(): Long = sequence
+
     fun connected(): Boolean = streaming
 
     private fun listenOnce(): Boolean {
@@ -78,8 +97,8 @@ internal class SnapshotEvents(
             retryDelay = 1_000L
             if (reconnect && !closed.get()) {
                 modelSettingsChanged()
-                changed.run()
-                statisticsChanged.accept("")
+                changed()
+                statisticsChanged("")
             }
             reconnect = true
             val decoder = SnapshotEventDecoder()
@@ -90,15 +109,21 @@ internal class SnapshotEvents(
                     if (next != null && next > sequence && !closed.get()) {
                         sequence = next
                         if (decoder.kind.startsWith("models.")) modelSettingsChanged()
-                        if (decoder.kind == "release.started" || decoder.kind == "release.finished") {
-                            decoder.payload?.optJSONObject("release")?.takeIf {
-                                it.optString("id") == decoder.aggregateId
-                            }?.let(releaseChanged)
+                        if (
+                            decoder.kind == "release.started" || decoder.kind == "release.finished"
+                        ) {
+                            decoder.payload
+                                ?.optJSONObject("release")
+                                ?.takeIf { it.optString("id") == decoder.aggregateId }
+                                ?.let(releaseChanged)
                         }
                         if (decoder.kind == "archive.updated") {
-                            decoder.payload?.optJSONObject("archive")?.let { archiveChanged(decoder.aggregateId, it) }
-                        } else if (decoder.kind == "statistics.updated") statisticsChanged.accept(decoder.aggregateId)
-                        else changed.run()
+                            decoder.payload?.optJSONObject("archive")?.let {
+                                archiveChanged(decoder.aggregateId, it)
+                            }
+                        } else if (decoder.kind == "statistics.updated")
+                            statisticsChanged(decoder.aggregateId)
+                        else changed()
                     }
                 }
             }

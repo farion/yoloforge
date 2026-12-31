@@ -7,7 +7,6 @@ fn draw_transcript(
     let mut geometry = None;
     let _ = ctx.run(
         egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 420.0))),
             events: vec![
                 egui::Event::PointerMoved(egui::pos2(150.0, 150.0)),
                 egui::Event::MouseWheel {
@@ -16,7 +15,7 @@ fn draw_transcript(
                     modifiers: egui::Modifiers::NONE,
                 },
             ],
-            ..Default::default()
+            ..crate::tests::frame_input(egui::vec2(width, 420.0), vec![])
         },
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -78,9 +77,15 @@ fn transcript_horizontal_overflow_is_reachable_and_survives_resize() {
             draw(width, egui::Vec2::ZERO);
         }
         let (after, start, _, _) = draw(width, egui::Vec2::ZERO);
-        assert!(after.x > before.x + 100.0, "Horizontal wheel must move the document");
+        assert!(
+            after.x > before.x + 100.0,
+            "Horizontal wheel must move the document"
+        );
         assert!(start.left() < pane.left() - 100.0);
-        assert_eq!(after.y, before.y, "Horizontal scrolling must not move vertically");
+        assert_eq!(
+            after.y, before.y,
+            "Horizontal scrolling must not move vertically"
+        );
         draw(width, egui::vec2(-10000.0, 0.0));
         for _ in 0..20 {
             draw(width, egui::Vec2::ZERO);
@@ -100,8 +105,16 @@ fn transcript_horizontal_overflow_is_reachable_and_survives_resize() {
         draw(480.0, egui::Vec2::ZERO);
     }
     let (offset, _, _, _) = draw(480.0, egui::Vec2::ZERO);
-    assert!(offset.x > 100.0 && offset.y > 100.0, "Both axes must remain usable");
-    let exact_fit = 1800.0 + SURFACE_INSET.sum().x + egui::Frame::central_panel(&ctx.style()).inner_margin.sum().x;
+    assert!(
+        offset.x > 100.0 && offset.y > 100.0,
+        "Both axes must remain usable"
+    );
+    let exact_fit = 1800.0
+        + SURFACE_INSET.sum().x
+        + egui::Frame::central_panel(&ctx.style())
+            .inner_margin
+            .sum()
+            .x;
     let (offset, _, pane, content) = draw(exact_fit - 1.0, egui::Vec2::ZERO);
     assert_eq!(content.x - pane.width(), 1.0);
     assert_eq!(offset.x, 1.0);

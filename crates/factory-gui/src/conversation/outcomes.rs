@@ -12,16 +12,28 @@ pub(super) fn activity_trail_age(head: usize, index: usize) -> usize {
     (head + ACTIVITY_RING.len() - index) % ACTIVITY_RING.len()
 }
 
-pub(crate) fn paint_activity_spinner(ui: &egui::Ui, painter: &egui::Painter, top: egui::Pos2, width: f32, height: f32) {
+pub(crate) fn paint_activity_spinner(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    top: egui::Pos2,
+    width: f32,
+    height: f32,
+) {
     let cell = egui::Rect::from_min_size(top, egui::vec2(width, height));
-    if !ui.is_rect_visible(cell) { return; }
+    if !ui.is_rect_visible(cell) {
+        return;
+    }
     // The Overview projects logical text lines offscreen and animates them only when painted.
     if ui.data_mut(|data| {
-        let Some(mut rows) = data.get_temp::<Vec<f32>>(preview_activity_id()) else { return false; };
+        let Some(mut rows) = data.get_temp::<Vec<f32>>(preview_activity_id()) else {
+            return false;
+        };
         rows.push(top.y);
         data.insert_temp(preview_activity_id(), rows);
         true
-    }) { return; }
+    }) {
+        return;
+    }
     let tick = ACTIVITY_TICK_MS as f64 / 1000.0;
     let frame = ui.input(|input| input.time) / tick;
     let head = frame.floor() as usize % ACTIVITY_RING.len();
@@ -31,25 +43,45 @@ pub(crate) fn paint_activity_spinner(ui: &egui::Ui, painter: &egui::Painter, top
     let step = (width.min(glyph_width) / 2.0).min(height / 3.0);
     for (index, (x, y)) in ACTIVITY_RING.into_iter().enumerate() {
         let center = cell.center() + egui::vec2((x - 0.5) * step, (y - 1.0) * step);
-        painter.rect_filled(egui::Rect::from_center_size(center, egui::Vec2::splat(step * 0.72)), 0,
-            design::WORK_INDICATOR_COLORS[activity_trail_age(head, index)]);
+        painter.rect_filled(
+            egui::Rect::from_center_size(center, egui::Vec2::splat(step * 0.72)),
+            0,
+            design::WORK_INDICATOR_COLORS[activity_trail_age(head, index)],
+        );
     }
     if design::animations_enabled(ui.ctx()) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((1.0 - frame.fract()) * tick));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(
+                (1.0 - frame.fract()) * tick,
+            ));
     }
 }
 
-pub(crate) fn activity_prefix<T>(ui: &mut egui::Ui, active: bool, content: impl FnOnce(&mut egui::Ui) -> T) -> T {
-    if !active { return content(ui); }
+pub(crate) fn activity_prefix<T>(
+    ui: &mut egui::Ui,
+    active: bool,
+    content: impl FnOnce(&mut egui::Ui) -> T,
+) -> T {
+    if !active {
+        return content(ui);
+    }
     ui.horizontal_top(|ui| {
         let width = activity_glyph_width(ui, &FontId::monospace(CLI_FONT_SIZE));
         let height = line_height(ui);
         ui.spacing_mut().item_spacing.x = width;
-        let (cell, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, crate::tr!("OpenCode arbeitet")));
+        let (cell, response) =
+            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Label,
+                true,
+                crate::tr!("OpenCode arbeitet"),
+            )
+        });
         paint_activity_spinner(ui, ui.painter(), cell.min, width, height);
         content(ui)
-    }).inner
+    })
+    .inner
 }
 
 impl WorkingIndicator {
@@ -58,7 +90,8 @@ impl WorkingIndicator {
     pub(crate) fn reserve(ui: &mut egui::Ui) -> Self {
         let height = line_height(ui);
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(Self::COUNT as f32 * 10.0, height), egui::Sense::hover(),
+            egui::vec2(Self::COUNT as f32 * 10.0, height),
+            egui::Sense::hover(),
         );
         Self(ui.painter().with_clip_rect(rect), response, false)
     }
@@ -75,8 +108,12 @@ impl WorkingIndicator {
         let now = ctx.input(|input| input.time);
         let id = response.id.with("working-since");
         let time = ctx.data_mut(|data| {
-            if active { now - *data.get_temp_mut_or_insert_with(id, || now) }
-            else { data.remove::<f64>(id); 0.0 }
+            if active {
+                now - *data.get_temp_mut_or_insert_with(id, || now)
+            } else {
+                data.remove::<f64>(id);
+                0.0
+            }
         });
         let count = Self::COUNT;
         // The whole wave leaves the row before the next pass starts
@@ -89,47 +126,85 @@ impl WorkingIndicator {
         let turn = pass + right_pause;
         let phase = time.rem_euclid(turn + pass + left_pause);
         let moving_right = phase < turn;
-        let (elapsed, pause) = if moving_right { (phase, right_pause) } else { (phase - turn, left_pause) };
+        let (elapsed, pause) = if moving_right {
+            (phase, right_pause)
+        } else {
+            (phase - turn, left_pause)
+        };
         let head = (elapsed / 0.05).floor() as usize;
         let idle = ((elapsed - pass) / pause).clamp(0.0, 1.0) as f32;
         let dot = crate::design::WORK_INDICATOR_DOT.gamma_multiply(1.0 - idle * 0.35);
         for index in 0..count {
-            let position = if moving_right { index } else { count - 1 - index };
-            let color = active.then(|| head.checked_sub(position).and_then(|age| trail.get(age)).copied()).flatten();
+            let position = if moving_right {
+                index
+            } else {
+                count - 1 - index
+            };
+            let color = active
+                .then(|| {
+                    head.checked_sub(position)
+                        .and_then(|age| trail.get(age))
+                        .copied()
+                })
+                .flatten();
             painter.rect_filled(
                 egui::Rect::from_center_size(
                     egui::pos2(rect.left() + 5.0 + index as f32 * 10.0, rect.center().y),
                     egui::Vec2::splat(if color.is_some() { 8.0 } else { 3.0 }),
                 ),
                 0,
-                if offline && color.is_some() { crate::app::MUTED } else { color.unwrap_or(dot) },
+                if offline && color.is_some() {
+                    crate::app::MUTED
+                } else {
+                    color.unwrap_or(dot)
+                },
             );
         }
-        if active && painter.is_visible() && painter.clip_rect().is_positive() && design::animations_enabled(ctx) {
+        if active
+            && painter.is_visible()
+            && painter.clip_rect().is_positive()
+            && design::animations_enabled(ctx)
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         if active {
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, crate::tr!("OpenCode arbeitet"))
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Label,
+                    true,
+                    crate::tr!("OpenCode arbeitet"),
+                )
             });
         }
         #[cfg(test)]
-        ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-working"), (rect, active)));
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::new("test-opencode-working"), (rect, active))
+        });
     }
 }
 
-pub fn current_turn_ended(entries: &[std::sync::Arc<ArchivedMessage>],positions:Option<&BTreeMap<String,u64>>) -> bool {
-    current_turn_outcome(entries,positions).is_some()
+pub fn current_turn_ended(
+    entries: &[std::sync::Arc<ArchivedMessage>],
+    positions: Option<&BTreeMap<String, u64>>,
+) -> bool {
+    current_turn_outcome(entries, positions).is_some()
 }
 
-pub(crate) fn current_turn_outcome<'a>(entries: &'a [std::sync::Arc<ArchivedMessage>],positions:Option<&BTreeMap<String,u64>>) -> Option<&'a str> {
+pub(crate) fn current_turn_outcome<'a>(
+    entries: &'a [std::sync::Arc<ArchivedMessage>],
+    positions: Option<&BTreeMap<String, u64>>,
+) -> Option<&'a str> {
     // An archive can include older turns from the same OpenCode session.
     // Only a terminal event after the latest user prompt ends this turn.
     entries
         .iter()
         .filter_map(|entry| {
             let message = &entry.message;
-            let position=message["id"].as_str().and_then(|id|positions.and_then(|p|p.get(id))).copied().unwrap_or(entry.sequence);
+            let position = message["id"]
+                .as_str()
+                .and_then(|id| positions.and_then(|p| p.get(id)))
+                .copied()
+                .unwrap_or(entry.sequence);
             match message["type"].as_str().or(message["role"].as_str()) {
                 Some("user") => Some((position, None)),
                 Some("idle")
@@ -151,13 +226,23 @@ impl ExecutionOutcome {
     pub(crate) fn show(self, ui: &mut egui::Ui, app: &mut App) {
         if self.factory_failure {
             transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(egui_phosphor::regular::WARNING_CIRCLE).color(self.color));
-                        ui.label(RichText::new(format!("Factory · {}", self.label)).monospace().color(self.color));
-                    });
-                    if let Some(reason) = self.fallback {
-                        ui.add(egui::Label::new(RichText::new(reason).monospace()).wrap().selectable(true));
-                    }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(egui_phosphor::regular::WARNING_CIRCLE).color(self.color),
+                    );
+                    ui.label(
+                        RichText::new(format!("Factory · {}", self.label))
+                            .monospace()
+                            .color(self.color),
+                    );
+                });
+                if let Some(reason) = self.fallback {
+                    ui.add(
+                        egui::Label::new(RichText::new(reason).monospace())
+                            .wrap()
+                            .selectable(true),
+                    );
+                }
             });
             return;
         }
@@ -176,7 +261,11 @@ impl ExecutionOutcome {
 
 pub(crate) fn factory_error(ui: &mut egui::Ui, detail: &str) {
     transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
-        ui.add(egui::Label::new(RichText::new(detail).monospace().color(RED)).wrap().selectable(true));
+        ui.add(
+            egui::Label::new(RichText::new(detail).monospace().color(RED))
+                .wrap()
+                .selectable(true),
+        );
     });
 }
 
@@ -192,11 +281,17 @@ pub(crate) fn execution_outcome(
     let (label, color) = match command.state {
         CommandState::Pending | CommandState::Accepted => return None,
         CommandState::Succeeded if published => (crate::tr!("Abgeschlossen"), GREEN),
-        CommandState::Succeeded if review_snapshot_retry_pending(command) =>
-            (crate::tr!("Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen"), AMBER),
+        CommandState::Succeeded if review_snapshot_retry_pending(command) => (
+            crate::tr!("Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen"),
+            AMBER,
+        ),
         _ if command_publication_blocked(command) => (crate::tr!("Übernahme blockiert"), RED),
-        _ if progress.is_some_and(|p| p.phase == AgentPhase::Interrupted) => (crate::tr!("Unterbrochen"), AMBER),
-        _ if progress.is_some_and(|p| p.phase == AgentPhase::Failed) => (crate::tr!("Fehlgeschlagen"), RED),
+        _ if progress.is_some_and(|p| p.phase == AgentPhase::Interrupted) => {
+            (crate::tr!("Unterbrochen"), AMBER)
+        }
+        _ if progress.is_some_and(|p| p.phase == AgentPhase::Failed) => {
+            (crate::tr!("Fehlgeschlagen"), RED)
+        }
         CommandState::Failed => (crate::tr!("Fehlgeschlagen"), RED),
         CommandState::Succeeded => (crate::tr!("Abgeschlossen"), GREEN),
     };
@@ -204,8 +299,10 @@ pub(crate) fn execution_outcome(
     // until the same assistant text is available in the archive. The command
     // result already confirms success; a delayed native finish projection must
     // not cause the exact same answer to be painted a second time.
-    let failure = command_publication_blocked(command) || command.state == CommandState::Failed || progress.is_some_and(|p|
-        matches!(p.phase, AgentPhase::Failed | AgentPhase::Interrupted));
+    let failure = command_publication_blocked(command)
+        || command.state == CommandState::Failed
+        || progress
+            .is_some_and(|p| matches!(p.phase, AgentPhase::Failed | AgentPhase::Interrupted));
     let fallback = progress.filter(|p| failure || (command.state == CommandState::Succeeded && p.phase == AgentPhase::Succeeded))
         .map(|p| {
             let summary = p.summary.trim();
@@ -255,18 +352,31 @@ pub(crate) fn execution_outcome(
             _ => summary.into_owned(),
         });
     // The assistant footer already reports whether the worktree was integrated.
-    let hide_label = label == crate::tr!("Abgeschlossen") || command_publication_unconfirmed(command);
-    if hide_label && fallback.is_none() { return None; }
-    Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback, hide_label })
+    let hide_label =
+        label == crate::tr!("Abgeschlossen") || command_publication_unconfirmed(command);
+    if hide_label && fallback.is_none() {
+        return None;
+    }
+    Some(ExecutionOutcome {
+        label,
+        color,
+        factory_failure: failure && fallback.is_some(),
+        fallback,
+        hide_label,
+    })
 }
 
 pub(super) fn empty_user(message: &Value) -> bool {
     message["type"].as_str().or(message["role"].as_str()) == Some("user")
         && message["error"].is_null()
-        && message[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty)
+        && message[ARCHIVE_FILES_KEY]
+            .as_array()
+            .is_none_or(Vec::is_empty)
         && !has_archive_inline_files(message)
-        && parts(message).iter().all(|part| matches!(part,
-            Part::Text(text) | Part::Reasoning(text) if text.trim().is_empty()))
+        && parts(message).iter().all(|part| {
+            matches!(part,
+            Part::Text(text) | Part::Reasoning(text) if text.trim().is_empty())
+        })
 }
 
 pub(super) fn error_message(error: &Value) -> &str {

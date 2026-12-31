@@ -19,9 +19,17 @@ class ConversationActivityComposeTest {
 
     @Test
     fun activityDetailsAndConcreteStatusAreShownWithoutAnyUserOrNetworkActions() {
-        val state = mutableStateOf(ConversationActivityState(
-            "Warte auf Runner-Rückmeldung", FactoryStyle.AMBER, "Model · Runner", true, true, true,
-        ))
+        val state =
+            mutableStateOf(
+                ConversationActivityState(
+                    "Warte auf Runner-Rückmeldung",
+                    FactoryStyle.AMBER,
+                    "Model · Runner",
+                    true,
+                    true,
+                    true,
+                )
+            )
         compose.setContent { YoloTheme { ConversationActivityScreen(state.value) } }
         compose.onNodeWithContentDescription("OpenCode arbeitet").assertIsDisplayed()
         val status = layout("Warte auf Runner-Rückmeldung")
@@ -30,23 +38,47 @@ class ConversationActivityComposeTest {
         assertEquals(10.sp, details.layoutInput.style.fontSize)
         assertEquals(Color(FactoryStyle.AMBER), status.layoutInput.style.color)
         compose.runOnIdle {
-            state.value = state.value.copy(label = "Antwort erforderlich", color = FactoryStyle.PURPLE, working = false)
+            state.value =
+                state.value.copy(
+                    label = "Antwort erforderlich",
+                    color = FactoryStyle.PURPLE,
+                    working = false,
+                )
         }
         compose.onNodeWithContentDescription("OpenCode arbeitet").assertDoesNotExist()
         compose.onNodeWithText("Antwort erforderlich").assertIsDisplayed()
-        assertEquals(Color(FactoryStyle.PURPLE), layout("Antwort erforderlich").layoutInput.style.color)
+        assertEquals(
+            Color(FactoryStyle.PURPLE),
+            layout("Antwort erforderlich").layoutInput.style.color,
+        )
     }
 
     @Test
     fun hiddenStatusAndInterruptConfirmationDoNotLeaveAWorkingAccessibilityIndicator() {
-        val state = mutableStateOf(ConversationActivityState(
-            "internal label", FactoryStyle.BLUE, "", false, false, false,
-        ))
+        val state =
+            mutableStateOf(
+                ConversationActivityState(
+                    "internal label",
+                    FactoryStyle.BLUE,
+                    "",
+                    false,
+                    false,
+                    false,
+                )
+            )
         compose.setContent { YoloTheme { ConversationActivityScreen(state.value) } }
         compose.onNodeWithText("internal label").assertDoesNotExist()
         compose.onNodeWithContentDescription("OpenCode arbeitet").assertDoesNotExist()
         compose.runOnIdle {
-            state.value = ConversationActivityState("Zum Unterbrechen erneut Escape drücken", FactoryStyle.PURPLE, "", true, false, true)
+            state.value =
+                ConversationActivityState(
+                    "Zum Unterbrechen erneut Escape drücken",
+                    FactoryStyle.PURPLE,
+                    "",
+                    true,
+                    false,
+                    true,
+                )
         }
         compose.onNodeWithText("Zum Unterbrechen erneut Escape drücken").assertIsDisplayed()
         compose.onNodeWithContentDescription("OpenCode arbeitet").assertDoesNotExist()
@@ -54,7 +86,9 @@ class ConversationActivityComposeTest {
 
     private fun layout(text: String): TextLayoutResult {
         val result = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(result)
+        }
         return result.single()
     }
 }

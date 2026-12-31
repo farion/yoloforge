@@ -9,7 +9,9 @@ pub(super) fn copy_text(text: &str, video: &sdl3::VideoSubsystem) -> Result<(), 
         return Ok(());
     }
     if text.contains('\0') {
-        return Err(crate::tr!("Der markierte Text enthält ein nicht unterstütztes Nullzeichen.").into());
+        return Err(
+            crate::tr!("Der markierte Text enthält ein nicht unterstütztes Nullzeichen.").into(),
+        );
     }
     #[cfg(target_os = "linux")]
     if video.current_video_driver() == "wayland" {
@@ -28,11 +30,16 @@ pub(super) fn copy_text(text: &str, video: &sdl3::VideoSubsystem) -> Result<(), 
 }
 
 pub(super) fn clipboard_file_paths(text: &str) -> Vec<PathBuf> {
-    text.lines().filter_map(|line| {
-        let line = line.trim();
-        if line.starts_with('#') { return None; }
-        url::Url::parse(line).ok()?.to_file_path().ok()
-    }).take(20).collect()
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.starts_with('#') {
+                return None;
+            }
+            url::Url::parse(line).ok()?.to_file_path().ok()
+        })
+        .take(20)
+        .collect()
 }
 
 pub(super) fn clipboard_files() -> Option<Vec<PathBuf>> {
@@ -41,16 +48,25 @@ pub(super) fn clipboard_files() -> Option<Vec<PathBuf>> {
     for mime in [c"text/uri-list", c"x-special/gnome-copied-files"] {
         let mut len = 0;
         unsafe {
-            if !SDL_HasClipboardData(mime.as_ptr()) { continue; }
+            if !SDL_HasClipboardData(mime.as_ptr()) {
+                continue;
+            }
             let data = SDL_GetClipboardData(mime.as_ptr(), &mut len);
-            if data.is_null() { continue; }
+            if data.is_null() {
+                continue;
+            }
             let paths = if len <= 64 * 1024 {
                 std::str::from_utf8(std::slice::from_raw_parts(data.cast::<u8>(), len))
-                    .ok().map(|text| clipboard_file_paths(text.trim_end_matches('\0')))
+                    .ok()
+                    .map(|text| clipboard_file_paths(text.trim_end_matches('\0')))
                     .filter(|paths| !paths.is_empty())
-            } else { None };
+            } else {
+                None
+            };
             SDL_free(data);
-            if paths.is_some() { return paths; }
+            if paths.is_some() {
+                return paths;
+            }
         }
     }
     None
@@ -75,7 +91,9 @@ pub(super) fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
             }
             let data = SDL_GetClipboardData(mime.as_ptr(), &mut len);
             if data.is_null() {
-                error = Some(crate::tr!("Das Bild konnte nicht aus der Zwischenablage gelesen werden."));
+                error = Some(crate::tr!(
+                    "Das Bild konnte nicht aus der Zwischenablage gelesen werden."
+                ));
                 continue;
             }
             let bytes = match len {
@@ -87,7 +105,9 @@ pub(super) fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
                     Some(std::slice::from_raw_parts(data.cast::<u8>(), len).to_vec())
                 }
                 _ => {
-                    error = Some(crate::tr!("Das Bild in der Zwischenablage überschreitet die zulässige Größe."));
+                    error = Some(crate::tr!(
+                        "Das Bild in der Zwischenablage überschreitet die zulässige Größe."
+                    ));
                     None
                 }
             };
@@ -103,7 +123,11 @@ pub(super) fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
 fn clipboard_image_limit(mime: &std::ffi::CStr) -> usize {
     // SDL maps Windows CF_DIB/CF_DIBV5 to BMP. Its raw pixels are not the
     // compressed attachment: enforce the normal attachment limit after encoding.
-    if mime == c"image/bmp" { 8192 * 8192 * 4 + 65536 } else { factory_core::IMAGE_BYTES }
+    if mime == c"image/bmp" {
+        8192 * 8192 * 4 + 65536
+    } else {
+        factory_core::IMAGE_BYTES
+    }
 }
 
 pub(super) fn deliver_clipboard_image(
@@ -112,7 +136,10 @@ pub(super) fn deliver_clipboard_image(
     image: Result<ClipboardImage, String>,
 ) {
     match image {
-        Ok(image) => app.backend.attach_clipboard_image(app.server.clone(), target, image.name, image.bytes),
+        Ok(image) => {
+            app.backend
+                .attach_clipboard_image(app.server.clone(), target, image.name, image.bytes)
+        }
         Err(error) => app.notice_error(error),
     }
 }
@@ -121,7 +148,11 @@ pub(super) fn deliver_clipboard_image(
 pub(super) fn paste_shortcut(event: &Event, window: u32) -> Option<bool> {
     match event {
         Event::KeyDown {
-            window_id, keycode: Some(Keycode::V), keymod, repeat: false, ..
+            window_id,
+            keycode: Some(Keycode::V),
+            keymod,
+            repeat: false,
+            ..
         } if *window_id == window => {
             let mods = modifiers(*keymod);
             (mods.command && !mods.alt).then_some(mods.shift)

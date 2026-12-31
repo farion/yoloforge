@@ -1,7 +1,7 @@
 //! Device-local navigation metadata. No transcript cache or executable requests.
+use crate::model::Page;
 use factory_core::{CommandId, ProjectId, Revision, TicketId};
 use serde::{Deserialize, Serialize};
-use crate::model::Page;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {

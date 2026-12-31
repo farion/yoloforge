@@ -18,21 +18,25 @@ import org.robolectric.annotation.Config
 class ReleaseOverviewRenderTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun identicalRefreshKeepsMountedCardsAndRealChangesAreRendered() {
+    @Test
+    fun identicalRefreshKeepsMountedCardsAndRealChangesAreRendered() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
-        val data = JSONObject("""{"runners":[],"history":[{"id":"run","status":"running","tag":"v1"}]}""")
+        val data =
+            JSONObject("""{"runners":[],"history":[{"id":"run","status":"running","tag":"v1"}]}""")
         lateinit var list: LinearLayout
         compose.setContent {
-            AndroidView(factory = {
-                activity.online = true
-                activity.projectId = "project"
-                LinearLayout(activity).also {
-                    list = it
-                    it.orientation = LinearLayout.VERTICAL
-                    activity.releaseList = it
-                    activity.renderReleases(data, false)
+            AndroidView(
+                factory = {
+                    activity.online = true
+                    activity.projectId = "project"
+                    LinearLayout(activity).also {
+                        list = it
+                        it.orientation = LinearLayout.VERTICAL
+                        activity.releaseList = it
+                        activity.renderReleases(data, false)
+                    }
                 }
-            })
+            )
         }
         compose.onNodeWithContentDescription("v1").assertIsDisplayed()
         compose.runOnUiThread {
@@ -46,14 +50,17 @@ class ReleaseOverviewRenderTest {
         compose.onNodeWithContentDescription("v2").assertIsDisplayed()
         compose.onNodeWithContentDescription("v1").assertDoesNotExist()
         compose.runOnUiThread { activity.renderReleases(data, true) }
-        compose.onNodeWithText("Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.")
+        compose
+            .onNodeWithText("Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.")
             .assertIsDisplayed()
         compose.runOnUiThread { activity.renderReleases(data, false) }
-        compose.onNodeWithText("Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.")
+        compose
+            .onNodeWithText("Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.")
             .assertDoesNotExist()
     }
 
-    @Test fun sectionRefreshRetainsThePageAndHistoryCursorEvenWhenTheReadFails() {
+    @Test
+    fun sectionRefreshRetainsThePageAndHistoryCursorEvenWhenTheReadFails() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         activity.projectId = "project"
         activity.releaseListProject = "project"
@@ -70,27 +77,34 @@ class ReleaseOverviewRenderTest {
         assertTrue(activity.releaseOverviewFailed)
     }
 
-    @Test fun runningReleaseDoesNotPublishAnUnsolicitedReservationBannerButReadErrorsRemainVisible() {
+    @Test
+    fun runningReleaseDoesNotPublishAnUnsolicitedReservationBannerButReadErrorsRemainVisible() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
-        val data = JSONObject("""{"busy":true,"runners":[{"configuration":{"state":"ready",
-            "definition":{"script":"release"}}}],"history":[{"id":"run","status":"running","tag":"v1"}]}""")
+        val data =
+            JSONObject(
+                """{"busy":true,"runners":[{"configuration":{"state":"ready",
+            "definition":{"script":"release"}}}],"history":[{"id":"run","status":"running","tag":"v1"}]}"""
+            )
         compose.setContent {
-            AndroidView(factory = {
-                activity.online = true
-                activity.projectId = "project"
-                LinearLayout(activity).also {
-                    it.orientation = LinearLayout.VERTICAL
-                    activity.releaseList = it
-                    activity.renderReleases(data, false)
+            AndroidView(
+                factory = {
+                    activity.online = true
+                    activity.projectId = "project"
+                    LinearLayout(activity).also {
+                        it.orientation = LinearLayout.VERTICAL
+                        activity.releaseList = it
+                        activity.renderReleases(data, false)
+                    }
                 }
-            })
+            )
         }
         compose.onNodeWithText("Release-Verlauf").assertIsDisplayed()
         compose.onNodeWithContentDescription("v1").assertIsDisplayed()
         compose.onNodeWithText(ProjectRelease.busyReason(data)).assertDoesNotExist()
         assertTrue(ProjectRelease.busyReason(data).contains("reserviert"))
         compose.runOnUiThread { activity.renderReleases(data, true) }
-        compose.onNodeWithText("Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.")
+        compose
+            .onNodeWithText("Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.")
             .assertIsDisplayed()
     }
 }

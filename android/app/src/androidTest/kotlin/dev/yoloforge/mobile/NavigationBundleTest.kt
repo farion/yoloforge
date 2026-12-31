@@ -7,15 +7,16 @@ import org.junit.Test
 class NavigationBundleTest {
     @Test
     fun recreationKeepsFrameworkStateAndNormalizesOnlyAppNavigation() {
-        val saved = Bundle().apply {
-            putString("framework-owned-key", "keep")
-            putString("section", "SESSIONS")
-            putString("factory", "https://factory.example")
-            putString("project", "project")
-            putString("openDirect", "chat")
-            putBoolean("sessionArchive", true)
-            putIntArray("overviewScrollY", intArrayOf(1, 2, 3, 4))
-        }
+        val saved =
+            Bundle().apply {
+                putString("framework-owned-key", "keep")
+                putString("section", "SESSIONS")
+                putString("factory", "https://factory.example")
+                putString("project", "project")
+                putString("openDirect", "chat")
+                putBoolean("sessionArchive", true)
+                putIntArray("overviewScrollY", intArrayOf(1, 2, 3, 4))
+            }
         val restored = AndroidNavigationState.normalize(saved)
         assertEquals("keep", restored.getString("framework-owned-key"))
         assertEquals("SESSIONS", restored.getString("section"))
@@ -29,11 +30,12 @@ class NavigationBundleTest {
 
     @Test
     fun competingLegacyRoutesAreRemovedWithoutWritingCredentialsOrDrafts() {
-        val old = Bundle().apply {
-            putBoolean("connectionDetails", true)
-            putString("openDirect", "old-chat")
-            putString("openRun", "old-execution")
-        }
+        val old =
+            Bundle().apply {
+                putBoolean("connectionDetails", true)
+                putString("openDirect", "old-chat")
+                putString("openRun", "old-execution")
+            }
         val result = AndroidNavigationState.normalize(old)
         assertTrue(result.getBoolean("connectionDetails"))
         assertFalse(result.containsKey("openDirect"))

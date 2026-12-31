@@ -33,9 +33,18 @@ fn patch_path_summary_reads_metadata_and_headers_without_requiring_diff_bodies()
     let part = json!({"state":{"metadata":{"files":[
         {"file":"src/main.rs"}, {"path":"notes.txt"}, {"filePath":"other.rs"}, {"file":"src/main.rs"}
     ]},"input":{"patchText":"*** Update File: src/main.rs\n*** Add File: new.txt\n"}}});
-    assert_eq!(path_summary(&part).as_deref(), Some("src/main.rs, notes.txt, other.rs, new.txt"));
-    assert_eq!(path_summary(&json!({"state":{"input":{"patchText":"*** Begin Patch\n"}}})), None);
-    assert_eq!(path_summary(&json!({"state":{"metadata":{"files":[{"file":"  "}]},"input":null}})), None);
+    assert_eq!(
+        path_summary(&part).as_deref(),
+        Some("src/main.rs, notes.txt, other.rs, new.txt")
+    );
+    assert_eq!(
+        path_summary(&json!({"state":{"input":{"patchText":"*** Begin Patch\n"}}})),
+        None
+    );
+    assert_eq!(
+        path_summary(&json!({"state":{"metadata":{"files":[{"file":"  "}]},"input":null}})),
+        None
+    );
 }
 
 #[test]

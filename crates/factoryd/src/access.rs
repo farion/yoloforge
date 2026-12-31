@@ -21,9 +21,10 @@ impl Principal {
         }
     }
     pub fn active(&self, store: &Store) -> bool {
-        self.device_id.is_none_or(|id| {
-            store.device_active(id).unwrap_or(false)
-        })
+        self.active_with(|id| store.device_active(id))
+    }
+    fn active_with(&self, lookup: impl FnOnce(DeviceId) -> Result<bool, StoreError>) -> bool {
+        self.device_id.is_none_or(|id| lookup(id).unwrap_or(false))
     }
 }
 
@@ -39,7 +40,9 @@ pub(super) async fn health(State(app): State<App>) -> Response {
             eprintln!("factory_db_timing operation=health blocking_queue_ms={queue_ms}");
         }
         store.health_probe()
-    }).await {
+    })
+    .await
+    {
         Ok(Ok(_)) => (
             StatusCode::OK,
             Json(serde_json::json!({"status":"ready","version":env!("CARGO_PKG_VERSION")})),

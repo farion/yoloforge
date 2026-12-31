@@ -44,8 +44,11 @@ pub fn show_catalog(ui: &mut egui::Ui, app: &mut App, bottom: f32) {
     let blocked = design::offline(app.online).or(design::pending(state.busy()));
     let has_catalog = state.catalog.saved.is_some() || state.remote.entries.saved.is_some();
     design::section_heading(ui, crate::tr!("MCPs hinzufügen"));
-    let add = design::button(ui, egui::Button::new(crate::tr!("MCP hinzufügen")), blocked
-        .or((!has_catalog).then_some(crate::tr!("Lade zuerst den MCP-Katalog."))));
+    let add = design::button(
+        ui,
+        egui::Button::new(crate::tr!("MCP hinzufügen")),
+        blocked.or((!has_catalog).then_some(crate::tr!("Lade zuerst den MCP-Katalog."))),
+    );
     #[cfg(test)]
     ui.ctx()
         .data_mut(|data| data.insert_temp(egui::Id::new("test-mcp-add"), add.rect));
@@ -60,7 +63,10 @@ pub fn show_catalog(ui: &mut egui::Ui, app: &mut App, bottom: f32) {
     let local = state.catalog.saved.clone();
     let remote = state.remote.entries.saved.clone();
     if let Some(entries) = &remote {
-        let references: Vec<_> = entries.iter().map(|entry| entry.reference.clone()).collect();
+        let references: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.reference.clone())
+            .collect();
         state.remote.connections.update(ui, app, &references);
     }
     egui::ScrollArea::vertical()
@@ -74,8 +80,14 @@ pub fn show_catalog(ui: &mut egui::Ui, app: &mut App, bottom: f32) {
             }
             if let Some(catalog) = local {
                 for entry in &catalog.entries {
-                    let (edit, delete) =
-                        mcp_row(ui, &entry.id, &entry.name, crate::tr!("Lokal"), None, blocked);
+                    let (edit, delete) = mcp_row(
+                        ui,
+                        &entry.id,
+                        &entry.name,
+                        crate::tr!("Lokal"),
+                        None,
+                        blocked,
+                    );
                     if edit {
                         if state
                             .edit_local
@@ -290,16 +302,22 @@ impl Settings {
                         .show(ui, |ui| {
                             let mut remote = matches!(mode, CatalogDialog::EditRemote)
                                 || (is_new && self.add_remote);
-                            design::action_scope(ui, blocked.or((!is_new).then_some(crate::tr!("Der Typ eines bestehenden MCPs kann nicht geändert werden."))), |ui| {
-                                design::settings_field(ui, crate::tr!("Typ"), |ui| {
-                                    dropdown(
-                                        ui,
-                                        "mcp-type",
-                                        &mut remote,
-                                        &[(false, crate::tr!("Lokal")), (true, "Remote")],
-                                    );
-                                });
-                            });
+                            design::action_scope(
+                                ui,
+                                blocked.or((!is_new).then_some(crate::tr!(
+                                    "Der Typ eines bestehenden MCPs kann nicht geändert werden."
+                                ))),
+                                |ui| {
+                                    design::settings_field(ui, crate::tr!("Typ"), |ui| {
+                                        dropdown(
+                                            ui,
+                                            "mcp-type",
+                                            &mut remote,
+                                            &[(false, crate::tr!("Lokal")), (true, "Remote")],
+                                        );
+                                    });
+                                },
+                            );
                             if is_new {
                                 self.add_remote = remote;
                             }
@@ -328,7 +346,8 @@ impl Settings {
                                                 .saved
                                                 .as_ref()
                                                 .is_some_and(|s| s.entries.contains(entry));
-                                            self.local_probe.show(ui, app, entry, revision, saved, blocked);
+                                            self.local_probe
+                                                .show(ui, app, entry, revision, saved, blocked);
                                         }
                                     });
                                 }
@@ -340,9 +359,20 @@ impl Settings {
                         if dialog_actions(
                             ui,
                             crate::tr!("Speichern"),
-                            blocked.or(self.remote.entries.saved.is_none().then_some(crate::tr!("Lade zuerst den MCP-Katalog.")))
-                                .or(self.remote.draft.as_ref().map_or(Some(crate::tr!("Öffne zuerst einen MCP-Entwurf.")), RemoteDraft::invalid_reason))
-                                .or((self.remote.status != Some(true)).then_some(crate::tr!("Prüfe zuerst erfolgreich die Authentifizierung."))),
+                            blocked
+                                .or(self
+                                    .remote
+                                    .entries
+                                    .saved
+                                    .is_none()
+                                    .then_some(crate::tr!("Lade zuerst den MCP-Katalog.")))
+                                .or(self.remote.draft.as_ref().map_or(
+                                    Some(crate::tr!("Öffne zuerst einen MCP-Entwurf.")),
+                                    RemoteDraft::invalid_reason,
+                                ))
+                                .or((self.remote.status != Some(true)).then_some(crate::tr!(
+                                    "Prüfe zuerst erfolgreich die Authentifizierung."
+                                ))),
                         ) {
                             self.remote.submit(app);
                         }
@@ -361,8 +391,15 @@ impl Settings {
                         if dialog_actions(
                             ui,
                             crate::tr!("Speichern"),
-                            blocked.or(self.catalog.saved.is_none().then_some(crate::tr!("Lade zuerst den MCP-Katalog.")))
-                                .or((!valid).then_some(crate::tr!("Gib einen Namen und einen absoluten Programmpfad ein."))),
+                            blocked
+                                .or(self
+                                    .catalog
+                                    .saved
+                                    .is_none()
+                                    .then_some(crate::tr!("Lade zuerst den MCP-Katalog.")))
+                                .or((!valid).then_some(crate::tr!(
+                                    "Gib einen Namen und einen absoluten Programmpfad ein."
+                                ))),
                         ) {
                             if let Some(mut catalog) = self.catalog.saved.clone() {
                                 catalog.revision = revision;
@@ -416,9 +453,13 @@ pub(super) fn mcp_row(
         ui.horizontal(|ui| {
             ui.set_min_width(ui.available_width());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let delete =
-                    design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("MCP löschen"), blocked)
-                        .clicked();
+                let delete = design::icon_button(
+                    ui,
+                    egui_phosphor::regular::TRASH,
+                    crate::tr!("MCP löschen"),
+                    blocked,
+                )
+                .clicked();
                 let edit = design::icon_button(
                     ui,
                     egui_phosphor::regular::PENCIL_SIMPLE,

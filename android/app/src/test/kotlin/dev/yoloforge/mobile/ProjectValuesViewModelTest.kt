@@ -1,28 +1,35 @@
 package dev.yoloforge.mobile
 
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectValuesViewModelTest {
-    @Test fun aCompletedMutationRefreshesOnlyItsStillOpenFactoryAndProject() = runTest {
+    @Test
+    fun aCompletedMutationRefreshesOnlyItsStillOpenFactoryAndProject() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val model = ProjectValuesViewModel()
             var reads = 0
-            model.load({ reads++; JSONObject() }, "factory/project")
+            model.load(
+                {
+                    reads++
+                    JSONObject()
+                },
+                "factory/project",
+            )
             runCurrent()
             model.mutationCompleted("other/project")
             runCurrent()
@@ -35,17 +42,23 @@ class ProjectValuesViewModelTest {
             runCurrent()
             assertEquals(2, reads)
             assertEquals(ProjectValuesState.Idle, model.state.value)
-        } finally { Dispatchers.resetMain() }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
-    @Test fun onlyExplicitLoadAndRetryReadDataAndFailureDoesNotLoop() = runTest {
+    @Test
+    fun onlyExplicitLoadAndRetryReadDataAndFailureDoesNotLoop() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val model = ProjectValuesViewModel()
             var reads = 0
             assertEquals(ProjectValuesState.Idle, model.state.value)
             assertEquals(0, reads)
-            model.load { reads++; throw IOException("offline") }
+            model.load {
+                reads++
+                throw IOException("offline")
+            }
             assertEquals(ProjectValuesState.Loading, model.state.value)
             runCurrent()
             assertEquals(1, reads)
@@ -53,16 +66,22 @@ class ProjectValuesViewModelTest {
             runCurrent()
             assertEquals(1, reads)
             val data = JSONObject().put("entries", org.json.JSONArray())
-            model.load { reads++; data }
+            model.load {
+                reads++
+                data
+            }
             runCurrent()
             assertEquals(2, reads)
             assertSame(data, (model.state.value as ProjectValuesState.Ready).data)
             model.close()
             assertEquals(ProjectValuesState.Idle, model.state.value)
-        } finally { Dispatchers.resetMain() }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
-    @Test fun aSupersededReadCannotReplaceTheNextProjectsData() = runTest {
+    @Test
+    fun aSupersededReadCannotReplaceTheNextProjectsData() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val model = ProjectValuesViewModel()
@@ -76,10 +95,13 @@ class ProjectValuesViewModelTest {
             runCurrent()
             assertSame(next, (model.state.value as ProjectValuesState.Ready).data)
             model.close()
-        } finally { Dispatchers.resetMain() }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
-    @Test fun leavingThePageClearsVolatileDataAndRejectsLateCompletion() = runTest {
+    @Test
+    fun leavingThePageClearsVolatileDataAndRejectsLateCompletion() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val model = ProjectValuesViewModel()
@@ -90,10 +112,13 @@ class ProjectValuesViewModelTest {
             pending.complete(JSONObject().put("value", "must-not-reappear"))
             runCurrent()
             assertEquals(ProjectValuesState.Idle, model.state.value)
-        } finally { Dispatchers.resetMain() }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
-    @Test fun repositoryRunsItsBlockingReaderOffTheCallingThread() = runTest {
+    @Test
+    fun repositoryRunsItsBlockingReaderOffTheCallingThread() = runTest {
         val caller = Thread.currentThread()
         val repository = ProjectValuesRepository {
             assertNotSame(caller, Thread.currentThread())

@@ -10,7 +10,7 @@ pub const REMOVE_TARGET_CAPABILITY: &str = "project-sync-remove-target-v1";
 pub const FACTORY_MERGER_CAPABILITY: &str = "factory-owned-merger-v1";
 pub const MERGER_TIMELINE_CAPABILITY: &str = "merger-timeline-v1";
 pub const MAIN_DELIVERY_CAPABILITY: &str = "verified-target-main-v1";
-pub type Tags = BTreeMap<String,String>;
+pub type Tags = BTreeMap<String, String>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TagState {
@@ -55,12 +55,15 @@ pub struct MainDelivery {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all="snake_case")]
-pub enum MainDeliveryWait { CheckoutBusy, FactoryReconciliation }
+#[serde(rename_all = "snake_case")]
+pub enum MainDeliveryWait {
+    CheckoutBusy,
+    FactoryReconciliation,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MainDeliveryReceipt {
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<MainDeliveryWait>,
     #[serde(default)]
     pub lease: Option<RequestId>,
@@ -77,12 +80,19 @@ pub struct MainDeliveryReceipt {
 
 impl MainDelivery {
     pub fn accepts(&self, runner: RunnerId, receipt: &MainDeliveryReceipt) -> bool {
-        self.lease.is_some() && self.lease==receipt.lease
-            && runner==self.target.runner && receipt.target_revision==self.target.revision
-            && receipt.path==self.target.path && receipt.branch==self.target.branch
-            && receipt.required==self.required && receipt.factory_head==self.factory_head
-            && receipt.head.as_deref()==Some(self.factory_head.as_str())
-            && receipt.clean && receipt.checked_out && receipt.error.is_none() && receipt.wait.is_none()
+        self.lease.is_some()
+            && self.lease == receipt.lease
+            && runner == self.target.runner
+            && receipt.target_revision == self.target.revision
+            && receipt.path == self.target.path
+            && receipt.branch == self.target.branch
+            && receipt.required == self.required
+            && receipt.factory_head == self.factory_head
+            && receipt.head.as_deref() == Some(self.factory_head.as_str())
+            && receipt.clean
+            && receipt.checked_out
+            && receipt.error.is_none()
+            && receipt.wait.is_none()
     }
 }
 
@@ -96,12 +106,22 @@ pub const CHECKOUT_REPAIR_CAPABILITY: &str = "runner-checkout-repair-v1";
 pub const CHECKOUT_REPAIR_WORKSPACE: &str = "runner-checkout-repair";
 
 pub fn is_checkout_repair(command: &factory_core::RunnerCommand) -> bool {
-    command.agent_spec.as_ref().is_some_and(|spec|spec.role==factory_core::MERGER_ROLE)
-        && command.workspace_spec.as_ref().is_some_and(|spec|spec.branch==CHECKOUT_REPAIR_WORKSPACE)
+    command
+        .agent_spec
+        .as_ref()
+        .is_some_and(|spec| spec.role == factory_core::MERGER_ROLE)
+        && command
+            .workspace_spec
+            .as_ref()
+            .is_some_and(|spec| spec.branch == CHECKOUT_REPAIR_WORKSPACE)
 }
 
 #[derive(Clone, Copy)]
-pub enum QuietOwner { Desktop(RequestId), UnidentifiedDesktop, Runner(RunnerId, RegistrationId) }
+pub enum QuietOwner {
+    Desktop(RequestId),
+    UnidentifiedDesktop,
+    Runner(RunnerId, RegistrationId),
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunnerCheckout {
@@ -112,7 +132,7 @@ pub struct RunnerCheckout {
     pub seen_ms: u64,
     pub request: Option<RequestId>,
     pub error: Option<String>,
-    #[serde(default, skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repair_command: Option<CommandId>,
 }
 
@@ -127,7 +147,9 @@ pub struct RunnerCheckoutReport {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct CheckoutRequest { pub request_id: RequestId }
+pub struct CheckoutRequest {
+    pub request_id: RequestId,
+}
 
 /// A project-scoped read, independent of the current list or session view.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -154,13 +176,19 @@ pub struct CommitComparison {
     pub distances: BTreeMap<String, CommitDistance>,
     #[serde(default)]
     pub observations: BTreeMap<String, ObservationStatus>,
-    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub errors: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ObservationStatus { #[default] Pending, Running, Ready, Failed }
+pub enum ObservationStatus {
+    #[default]
+    Pending,
+    Running,
+    Ready,
+    Failed,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitDistance {
@@ -176,7 +204,7 @@ pub struct IntegrationActivity {
     pub waiting: u64,
     pub working: bool,
     pub blocked: bool,
-    #[serde(default, skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<IntegrationCheck>,
 }
 
@@ -192,7 +220,9 @@ pub struct IntegrationCheck {
 }
 
 impl IntegrationActivity {
-    pub fn is_empty(&self) -> bool {self.waiting==0 && !self.working && !self.blocked && self.check.is_none()}
+    pub fn is_empty(&self) -> bool {
+        self.waiting == 0 && !self.working && !self.blocked && self.check.is_none()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,7 +243,9 @@ pub struct LocalTargetActivity {
     pub local_changes: bool,
 }
 impl LocalTargetActivity {
-    fn is_empty(&self) -> bool {self.waiting==0 && !self.working && !self.blocked && !self.local_changes}
+    fn is_empty(&self) -> bool {
+        self.waiting == 0 && !self.working && !self.blocked && !self.local_changes
+    }
 }
 
 pub type TargetPhase = factory_core::CheckoutPhase;
@@ -239,7 +271,9 @@ pub struct LocalTarget {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct TargetQuery { pub after: Option<String> }
+pub struct TargetQuery {
+    pub after: Option<String>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TargetPage {
@@ -269,7 +303,12 @@ pub struct LocalTargetReport {
 }
 
 impl From<TargetReport> for LocalTargetReport {
-    fn from(report: TargetReport) -> Self {Self {report,error:None}}
+    fn from(report: TargetReport) -> Self {
+        Self {
+            report,
+            error: None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -291,7 +330,13 @@ pub struct CheckoutView {
 }
 
 impl From<CheckoutState> for CheckoutView {
-    fn from(state: CheckoutState) -> Self {Self {state,local_sources:Vec::new(),deliver_chat:false}}
+    fn from(state: CheckoutState) -> Self {
+        Self {
+            state,
+            local_sources: Vec::new(),
+            deliver_chat: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -359,7 +404,13 @@ pub struct MergerQuery {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum MergerIntegrationStep { Handoff, FactoryMerged, Conflict, TargetConfirmed, TargetBlocked }
+pub enum MergerIntegrationStep {
+    Handoff,
+    FactoryMerged,
+    Conflict,
+    TargetConfirmed,
+    TargetBlocked,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MergerIntegrationEvent {
@@ -377,9 +428,9 @@ pub struct MergerIntegrationEvent {
 pub struct MergerIntegrationProgress {
     pub integration: u64,
     pub status: IntegrationStatus,
-    #[serde(default, skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
-    #[serde(default, skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validation_state: Option<String>,
     pub branch: Option<String>,
     pub target_confirmed: bool,
@@ -430,7 +481,7 @@ pub struct MergerPrompt {
 /// Operator attestation after stopping the retired worker: native session,
 /// inbox and history are empty and the checkout is clean at its prepared base.
 /// Any work or uncertain admission blocks this narrow migration path.
-#[derive(Debug,Serialize,Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AdoptEmptyMerger {
     pub request_id: RequestId,
     pub command: CommandId,
@@ -467,7 +518,11 @@ impl FilesystemScope {
         if std::env::var_os("FACTORY_FILESYSTEM_SCOPE").is_some_and(|scope| scope == "container")
             || std::path::Path::new("/.dockerenv").exists()
             || std::path::Path::new("/run/.containerenv").exists()
-        { Self::Container } else { Self::Host }
+        {
+            Self::Container
+        } else {
+            Self::Host
+        }
     }
 }
 
@@ -479,13 +534,18 @@ pub struct RunnerStorage {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum IntegrationStatus { Queued, Conflict, Proposed, Integrated }
+pub enum IntegrationStatus {
+    Queued,
+    Conflict,
+    Proposed,
+    Integrated,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Integration {
     #[serde(default)]
     pub target_confirmed: bool,
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_reason: Option<String>,
     pub sequence: u64,
     pub source: String,
@@ -506,12 +566,15 @@ impl Integration {
     /// Intent completion belongs to the Factory repository. Personal checkout
     /// state is a separate, optional synchronization concern.
     pub fn factory_integrated(&self) -> bool {
-        self.status==IntegrationStatus::Integrated
-            && self.result.as_deref().is_some_and(factory_core::valid_git_oid)
+        self.status == IntegrationStatus::Integrated
+            && self
+                .result
+                .as_deref()
+                .is_some_and(factory_core::valid_git_oid)
     }
 
     pub fn target_main_confirmed(&self) -> bool {
-        self.status==IntegrationStatus::Integrated && self.target_confirmed
+        self.status == IntegrationStatus::Integrated && self.target_confirmed
     }
 }
 
@@ -545,10 +608,18 @@ pub struct PersonalSubmission {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct IntentSubmission { pub oid: String, pub command: CommandId, pub epoch: u64, pub base: Option<String> }
+pub struct IntentSubmission {
+    pub oid: String,
+    pub command: CommandId,
+    pub epoch: u64,
+    pub base: Option<String>,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ApproveResolution { pub base: String, pub resolution: String }
+pub struct ApproveResolution {
+    pub base: String,
+    pub resolution: String,
+}
 
 /// Per-project evidence. An observed cache tip alone is not a checkout receipt.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -606,13 +677,13 @@ pub struct State {
     pub repairs: BTreeMap<String, RequestId>,
     /// Bounded live metadata, computed from typed integration rows, never stored
     /// as a duplicate state or reconstructed from execution bodies.
-    #[serde(default,skip_serializing_if="IntegrationActivity::is_empty")]
+    #[serde(default, skip_serializing_if = "IntegrationActivity::is_empty")]
     pub integration: IntegrationActivity,
     /// General Integrator jobs/prompts, independent of Git candidate adoption.
     /// Read-time metadata only; never used to determine project synchronization.
-    #[serde(default,skip_serializing_if="IntegrationActivity::is_empty")]
+    #[serde(default, skip_serializing_if = "IntegrationActivity::is_empty")]
     pub integrator: IntegrationActivity,
-    #[serde(default,skip_serializing_if="LocalTargetActivity::is_empty")]
+    #[serde(default, skip_serializing_if = "LocalTargetActivity::is_empty")]
     pub local_targets: LocalTargetActivity,
 }
 

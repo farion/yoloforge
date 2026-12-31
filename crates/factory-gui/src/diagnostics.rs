@@ -22,7 +22,9 @@ impl Severity {
         }
     }
 
-    pub fn includes(self, entry: Self) -> bool { entry >= self }
+    pub fn includes(self, entry: Self) -> bool {
+        entry >= self
+    }
 
     fn parse(value: &str) -> Option<Self> {
         match value.to_ascii_uppercase().as_str() {
@@ -39,23 +41,38 @@ pub(crate) fn event_severity(event: &FactoryEvent) -> Severity {
     // Prefer a producer's explicit level. Never infer severity from localized
     // text, an agent's prose, or user-supplied prompts.
     for key in ["severity", "level"] {
-        if let Some(level) = event.payload.get(key).and_then(|v| v.as_str()).and_then(Severity::parse) {
+        if let Some(level) = event
+            .payload
+            .get(key)
+            .and_then(|v| v.as_str())
+            .and_then(Severity::parse)
+        {
             return level;
         }
     }
     let state = event.payload.get("state").and_then(|v| v.as_str());
-    let phase = event.payload.pointer("/agent_progress/phase").and_then(|v| v.as_str());
-    if matches!(state, Some("failed" | "error")) || phase == Some("failed")
-        || event.kind.ends_with(".failed") || event.kind.ends_with(".error")
+    let phase = event
+        .payload
+        .pointer("/agent_progress/phase")
+        .and_then(|v| v.as_str());
+    if matches!(state, Some("failed" | "error"))
+        || phase == Some("failed")
+        || event.kind.ends_with(".failed")
+        || event.kind.ends_with(".error")
     {
         Severity::Error
-    } else if matches!(state, Some("blocked" | "unreachable" | "unknown" | "interrupted"))
-        || event.kind.ends_with(".blocked") || event.kind.ends_with("_blocked")
+    } else if matches!(
+        state,
+        Some("blocked" | "unreachable" | "unknown" | "interrupted")
+    ) || event.kind.ends_with(".blocked")
+        || event.kind.ends_with("_blocked")
         || event.kind == factory_protocol::INTENT_ATTENTION_EVENT
     {
         Severity::Warn
-    } else if event.kind.ends_with(".debug") || event.kind.ends_with(".trace")
-        || (event.kind == "command.updated" && state == Some("accepted")
+    } else if event.kind.ends_with(".debug")
+        || event.kind.ends_with(".trace")
+        || (event.kind == "command.updated"
+            && state == Some("accepted")
             && matches!(phase, Some("starting" | "running" | "finalizing")))
     {
         Severity::Debug

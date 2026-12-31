@@ -1,87 +1,126 @@
 use crate::{app::App, design};
-use factory_core::statistics::{Statistics, StatisticRow};
+use factory_core::statistics::{StatisticRow, Statistics};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Target { pub kind: &'static str, pub id: String }
+pub(crate) struct Target {
+    pub kind: &'static str,
+    pub id: String,
+}
 impl Target {
     pub fn path(&self) -> String {
-        format!("/v1/{}/{}/statistics",if self.kind=="intent" {"tickets"} else {"directs"},self.id)
+        format!(
+            "/v1/{}/{}/statistics",
+            if self.kind == "intent" {
+                "tickets"
+            } else {
+                "directs"
+            },
+            self.id
+        )
     }
 }
 #[derive(Default)]
 pub(crate) struct State {
     target: Option<Target>,
-    result: Option<Result<Statistics,String>>,
+    result: Option<Result<Statistics, String>>,
     pending: bool,
     dirty: bool,
     request: factory_core::RequestId,
 }
 pub(crate) fn open(app: &mut App, target: Target) {
-    app.statistics = State {target:Some(target.clone()),pending:true,..Default::default()};
-    app.backend.statistics(target,app.statistics.request);
+    app.statistics = State {
+        target: Some(target.clone()),
+        pending: true,
+        ..Default::default()
+    };
+    app.backend.statistics(target, app.statistics.request);
 }
 pub(crate) fn changed(app: &mut App, id: &str) {
-    let Some(target) = app.statistics.target.clone().filter(|t|id.is_empty() || t.id==id) else {return;};
+    let Some(target) = app
+        .statistics
+        .target
+        .clone()
+        .filter(|t| id.is_empty() || t.id == id)
+    else {
+        return;
+    };
     // A reconnected backend may have cancelled the old generation's read.
     // Waiting for that old reply would leave the dialog loading indefinitely.
-    if id.is_empty() {app.statistics.pending=false;app.statistics.dirty=false;}
-    if app.statistics.pending { app.statistics.dirty=true; }
-    else {
-        app.statistics.pending=true;
-        app.statistics.request=factory_core::RequestId::new();
-        app.backend.statistics(target,app.statistics.request);
+    if id.is_empty() {
+        app.statistics.pending = false;
+        app.statistics.dirty = false;
+    }
+    if app.statistics.pending {
+        app.statistics.dirty = true;
+    } else {
+        app.statistics.pending = true;
+        app.statistics.request = factory_core::RequestId::new();
+        app.backend.statistics(target, app.statistics.request);
     }
 }
-pub(crate) fn receive(app: &mut App, target: Target, request:factory_core::RequestId,result: Result<Statistics,String>) {
-    if app.statistics.target.as_ref()!=Some(&target) || request!=app.statistics.request {return;}
-    app.statistics.pending=false;
-    app.statistics.result=Some(result);
-    if std::mem::take(&mut app.statistics.dirty) { changed(app,&target.id); }
+pub(crate) fn receive(
+    app: &mut App,
+    target: Target,
+    request: factory_core::RequestId,
+    result: Result<Statistics, String>,
+) {
+    if app.statistics.target.as_ref() != Some(&target) || request != app.statistics.request {
+        return;
+    }
+    app.statistics.pending = false;
+    app.statistics.result = Some(result);
+    if std::mem::take(&mut app.statistics.dirty) {
+        changed(app, &target.id);
+    }
 }
 
 fn label(metric: &str) -> &str {
     match metric {
-        "total"=>crate::tr!("Gesamt"),
-        "input"=>crate::tr!("Input"),
-        "output"=>crate::tr!("Output"),
-        "reasoning"=>crate::tr!("Reasoning"),
-        "cache_read"=>crate::tr!("Cache gelesen"),
-        "cache_write"=>crate::tr!("Cache geschrieben"),
-        "executions"=>crate::tr!("Ausführungen"),
-        "implementation_rounds"=>crate::tr!("Implementierungsrunden"),
-        "review_steps"=>crate::tr!("Reviewschritte"),
-        "user_prompts"=>crate::tr!("Nutzerprompts"),
-        "factory_prompts"=>crate::tr!("Factory-Prompts"),
-        "calls"=>crate::tr!("Tool-Aufrufe"),
-        "succeeded"=>crate::tr!("Erfolgreich"),
-        "failed"=>crate::tr!("Fehler"),
-        "cancelled"|"aborted"=>crate::tr!("Abgebrochen"),
-        "retries"=>crate::tr!("Wiederholungen"),
-        "active_elapsed_ms"=>crate::tr!("Aktive Agentenzeit (verstrichen, ms)"),
-        "llm_sum_ms"=>crate::tr!("LLM-Anfragedauer (Summe, ms)"),
-        "llm_elapsed_ms"=>crate::tr!("LLM-Anfragedauer (verstrichen, ms)"),
-        "tool_sum_ms"=>crate::tr!("Tool-Ausführungsdauer (Summe, ms)"),
-        "tool_elapsed_ms"=>crate::tr!("Tool-Ausführungsdauer (verstrichen, ms)"),
-        "user_wait_ms"=>crate::tr!("Warten auf Nutzer (ms)"),
-        "infrastructure_wait_ms"=>crate::tr!("Warten auf Infrastruktur (ms)"),
-        "reported_usd"=>crate::tr!("Gemeldete Kosten (USD)"),
-        "accepted"=>crate::tr!("Akzeptiert"),
-        "rework_required"=>crate::tr!("Nacharbeit erforderlich"),
-        "completed"=>crate::tr!("Abgeschlossen"),
-        "net_added"=>crate::tr!("Netto hinzugefügte Zeilen"),
-        "net_removed"=>crate::tr!("Netto entfernte Zeilen"),
-        "net_files"=>crate::tr!("Netto betroffene Dateien"),
-        "volume_added"=>crate::tr!("Bearbeitungsvolumen: hinzugefügte Zeilen"),
-        "volume_removed"=>crate::tr!("Bearbeitungsvolumen: entfernte Zeilen"),
-        "volume_files"=>crate::tr!("Bearbeitungsvolumen: betroffene Dateien"),
-        "messages_missing_tokens"=>crate::tr!("Nachrichten ohne Tokenmessung"),
-        "messages_missing_cost"=>crate::tr!("Nachrichten ohne Kostenmeldung"),
-        "tools_missing_duration"=>crate::tr!("Tools ohne Dauermessung"),
-        "tools_without_file_measurements"=>crate::tr!("Tools ohne vollständige Dateiänderungsdaten"),
-        "files_without_contiguous_baseline"=>crate::tr!("Dateien mit unterbrochener Änderungsfolge"),
-        "retry_required"=>crate::tr!("Erneuter Review erforderlich"),
-        "activity_missing_terminal"=>crate::tr!("Aktivintervalle ohne Abschlussereignis"),
-        _=>metric,
+        "total" => crate::tr!("Gesamt"),
+        "input" => crate::tr!("Input"),
+        "output" => crate::tr!("Output"),
+        "reasoning" => crate::tr!("Reasoning"),
+        "cache_read" => crate::tr!("Cache gelesen"),
+        "cache_write" => crate::tr!("Cache geschrieben"),
+        "executions" => crate::tr!("Ausführungen"),
+        "implementation_rounds" => crate::tr!("Implementierungsrunden"),
+        "review_steps" => crate::tr!("Reviewschritte"),
+        "user_prompts" => crate::tr!("Nutzerprompts"),
+        "factory_prompts" => crate::tr!("Factory-Prompts"),
+        "calls" => crate::tr!("Tool-Aufrufe"),
+        "succeeded" => crate::tr!("Erfolgreich"),
+        "failed" => crate::tr!("Fehler"),
+        "cancelled" | "aborted" => crate::tr!("Abgebrochen"),
+        "retries" => crate::tr!("Wiederholungen"),
+        "active_elapsed_ms" => crate::tr!("Aktive Agentenzeit (verstrichen, ms)"),
+        "llm_sum_ms" => crate::tr!("LLM-Anfragedauer (Summe, ms)"),
+        "llm_elapsed_ms" => crate::tr!("LLM-Anfragedauer (verstrichen, ms)"),
+        "tool_sum_ms" => crate::tr!("Tool-Ausführungsdauer (Summe, ms)"),
+        "tool_elapsed_ms" => crate::tr!("Tool-Ausführungsdauer (verstrichen, ms)"),
+        "user_wait_ms" => crate::tr!("Warten auf Nutzer (ms)"),
+        "infrastructure_wait_ms" => crate::tr!("Warten auf Infrastruktur (ms)"),
+        "reported_usd" => crate::tr!("Gemeldete Kosten (USD)"),
+        "accepted" => crate::tr!("Akzeptiert"),
+        "rework_required" => crate::tr!("Nacharbeit erforderlich"),
+        "completed" => crate::tr!("Abgeschlossen"),
+        "net_added" => crate::tr!("Netto hinzugefügte Zeilen"),
+        "net_removed" => crate::tr!("Netto entfernte Zeilen"),
+        "net_files" => crate::tr!("Netto betroffene Dateien"),
+        "volume_added" => crate::tr!("Bearbeitungsvolumen: hinzugefügte Zeilen"),
+        "volume_removed" => crate::tr!("Bearbeitungsvolumen: entfernte Zeilen"),
+        "volume_files" => crate::tr!("Bearbeitungsvolumen: betroffene Dateien"),
+        "messages_missing_tokens" => crate::tr!("Nachrichten ohne Tokenmessung"),
+        "messages_missing_cost" => crate::tr!("Nachrichten ohne Kostenmeldung"),
+        "tools_missing_duration" => crate::tr!("Tools ohne Dauermessung"),
+        "tools_without_file_measurements" => {
+            crate::tr!("Tools ohne vollständige Dateiänderungsdaten")
+        }
+        "files_without_contiguous_baseline" => {
+            crate::tr!("Dateien mit unterbrochener Änderungsfolge")
+        }
+        "retry_required" => crate::tr!("Erneuter Review erforderlich"),
+        "activity_missing_terminal" => crate::tr!("Aktivintervalle ohne Abschlussereignis"),
+        _ => metric,
     }
 }
 fn row(ui: &mut egui::Ui, metric: &str, value: Option<&str>) {
@@ -90,13 +129,15 @@ fn row(ui: &mut egui::Ui, metric: &str, value: Option<&str>) {
     ui.columns(2, |columns| {
         columns[0].add(egui::Label::new(label(metric)).wrap());
         columns[1].with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-            ui.add(egui::Label::new(value.unwrap_or_else(||crate::tr!("Nicht erfasst"))).wrap());
+            ui.add(egui::Label::new(value.unwrap_or_else(|| crate::tr!("Nicht erfasst"))).wrap());
         });
     });
 }
 pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
-    if app.statistics.target.is_none() {return;}
-    let size=design::dialog_content_size(ctx.content_rect().size());
+    if app.statistics.target.is_none() {
+        return;
+    }
+    let size = design::dialog_content_size(ctx.content_rect().size());
     let modal=egui::Modal::new(egui::Id::new("execution-statistics"))
         .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
         .show(ctx,|ui| {
@@ -155,24 +196,26 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
             close
         });
     #[cfg(test)]
-    ctx.data_mut(|d|d.insert_temp(egui::Id::new("test-statistics-dialog"),modal.response.rect));
-    if modal.inner || modal.should_close() {app.statistics=State::default();}
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-statistics-dialog"), modal.response.rect));
+    if modal.inner || modal.should_close() {
+        app.statistics = State::default();
+    }
 }
 
 #[cfg(test)]
 #[path = "../tests/unit/statistics/tests.rs"]
 mod tests;
-fn dimension(value:&str)->String {
-    if let Ok((role,provider,model))=serde_json::from_str::<(String,String,String)>(value) {
+fn dimension(value: &str) -> String {
+    if let Ok((role, provider, model)) = serde_json::from_str::<(String, String, String)>(value) {
         return format!("{role} · {model} / {provider}");
     }
     match value {
-        "shell"=>crate::tr!("Shell").into(),
-        "read_search"=>crate::tr!("Lesen/Suchen").into(),
-        "write_edit"=>crate::tr!("Schreiben/Editieren").into(),
-        "other"=>crate::tr!("Weitere Tools").into(),
-        "binary"=>crate::tr!("Binärdateien").into(),
-        "extensionless"=>crate::tr!("Endungslose Dateien").into(),
-        _=>value.into(),
+        "shell" => crate::tr!("Shell").into(),
+        "read_search" => crate::tr!("Lesen/Suchen").into(),
+        "write_edit" => crate::tr!("Schreiben/Editieren").into(),
+        "other" => crate::tr!("Weitere Tools").into(),
+        "binary" => crate::tr!("Binärdateien").into(),
+        "extensionless" => crate::tr!("Endungslose Dateien").into(),
+        _ => value.into(),
     }
 }

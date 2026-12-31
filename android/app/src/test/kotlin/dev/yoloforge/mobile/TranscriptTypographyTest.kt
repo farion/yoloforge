@@ -8,12 +8,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TranscriptTypographyTest {
-    @Test fun renderedSpansCarryDesktopColorsBackgroundSizesAndNestedEmphasis() {
-        val runs = TranscriptMarkdown.styled("## Heading\n**bold** *italic* **`code`** [link](https://example.com)")
+    @Test
+    fun renderedSpansCarryDesktopColorsBackgroundSizesAndNestedEmphasis() {
+        val runs =
+            TranscriptMarkdown.styled(
+                "## Heading\n**bold** *italic* **`code`** [link](https://example.com)"
+            )
         val text = transcriptAnnotatedText(runs, false) { fail("Rendering must not open links") }
-        fun span(label: String) = text.spanStyles.single {
-            it.start == text.text.indexOf(label) && it.end == text.text.indexOf(label) + label.length
-        }.item
+        fun span(label: String) =
+            text.spanStyles
+                .single {
+                    it.start == text.text.indexOf(label) &&
+                        it.end == text.text.indexOf(label) + label.length
+                }
+                .item
         assertEquals(Color(TranscriptTypography.EMPHASIS), span("bold").color)
         assertEquals(FontWeight.Bold, span("bold").fontWeight)
         assertEquals(FontStyle.Italic, span("italic").fontStyle)
@@ -24,7 +32,8 @@ class TranscriptTypographyTest {
         assertEquals(1, text.getLinkAnnotations(0, text.length).size)
     }
 
-    @Test fun boldUsesDesktopEmphasisRatherThanStatusAmberAndItalicsStayItalic() {
+    @Test
+    fun boldUsesDesktopEmphasisRatherThanStatusAmberAndItalicsStayItalic() {
         val runs = TranscriptMarkdown.styled("Text **Prüfung** *kursiv* `code`")
         val bold = runs.single { it.text == "Prüfung" }
         assertTrue(TranscriptTypography.strong(bold))
@@ -38,7 +47,8 @@ class TranscriptTypographyTest {
         assertEquals(0xff16191f.toInt(), TranscriptTypography.CODE_BACKGROUND)
     }
 
-    @Test fun allHeadingLevelsMatchDesktopSizeAndStrongRules() {
+    @Test
+    fun allHeadingLevelsMatchDesktopSizeAndStrongRules() {
         val sizes = listOf(16f, 15.67f, 15.336f, 15.002f, 14.668f, 14.334f)
         for (level in 1..6) {
             val run = TranscriptMarkdown.styled("#".repeat(level) + " Heading").single()
@@ -48,7 +58,8 @@ class TranscriptTypographyTest {
         }
     }
 
-    @Test fun nestedCodeAndLinksKeepEmphasisAndOriginalTargets() {
+    @Test
+    fun nestedCodeAndLinksKeepEmphasisAndOriginalTargets() {
         val runs = TranscriptMarkdown.styled("**Text `code` [file](src/main.kt)**")
         assertEquals("Text code file", runs.joinToString("") { it.text })
         assertTrue(runs.all { TranscriptTypography.strong(it) })

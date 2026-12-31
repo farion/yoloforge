@@ -17,27 +17,37 @@ internal data class IntentDraftState(
     val ticket: JSONObject?,
     val editToken: String?,
 ) {
-    fun toJson(): JSONObject = JSONObject()
-        .put("prompt", text)
-        .put("images", JSONArray(images))
-        .put("files", JSONArray(files))
-        .put("include_project_knowledge", projectKnowledge)
-        .also { out ->
-            if (grillMe != null) out.put("grill_me", grillMe)
-            out.put("requested_runner", runner.ifEmpty { null } ?: JSONObject.NULL)
-            if (optionsChanged) out.put("implementer", model ?: JSONObject.NULL).put("local_mcps", mcps ?: JSONObject.NULL)
-            if (ticket != null) out.put("ticket", ticket).put("edit_token", editToken)
-        }
+    fun toJson(): JSONObject =
+        JSONObject()
+            .put("prompt", text)
+            .put("images", JSONArray(images))
+            .put("files", JSONArray(files))
+            .put("include_project_knowledge", projectKnowledge)
+            .also { out ->
+                if (grillMe != null) out.put("grill_me", grillMe)
+                out.put("requested_runner", runner.ifEmpty { null } ?: JSONObject.NULL)
+                if (optionsChanged)
+                    out.put("implementer", model ?: JSONObject.NULL)
+                        .put("local_mcps", mcps ?: JSONObject.NULL)
+                if (ticket != null) out.put("ticket", ticket).put("edit_token", editToken)
+            }
 
     companion object {
-        @JvmStatic
-        fun key(endpoint: String, project: String?, convertingDirect: String?, ticket: JSONObject?,
-                proposal: String? = null): String = when {
-            convertingDirect != null -> "direct-intent-draft:$endpoint:$convertingDirect" + (proposal?.let { ":$it" } ?: "")
-            ticket != null -> editKey(endpoint, ticket.optString("id"))
-            else -> "draft:$endpoint:$project"
-        }
+        fun key(
+            endpoint: String,
+            project: String?,
+            convertingDirect: String?,
+            ticket: JSONObject?,
+            proposal: String? = null,
+        ): String =
+            when {
+                convertingDirect != null ->
+                    "direct-intent-draft:$endpoint:$convertingDirect" +
+                        (proposal?.let { ":$it" } ?: "")
+                ticket != null -> editKey(endpoint, ticket.optString("id"))
+                else -> "draft:$endpoint:$project"
+            }
 
-        @JvmStatic fun editKey(endpoint: String, id: String): String = "intent-edit:$endpoint:$id"
+        fun editKey(endpoint: String, id: String): String = "intent-edit:$endpoint:$id"
     }
 }

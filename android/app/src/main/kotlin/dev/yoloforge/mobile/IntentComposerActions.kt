@@ -39,29 +39,53 @@ internal fun IntentComposerActions(
 ) {
     var advanced by remember { mutableStateOf(false) }
     var modes by remember { mutableStateOf(false) }
-    Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box {
             IconButton(onClick = { advanced = true }) {
                 Icon(painterResource(R.drawable.ic_sliders_horizontal), "Erweiterte Optionen")
             }
             DropdownMenu(advanced, onDismissRequest = { advanced = false }) {
-                DropdownMenuItem(text = { Text("Modell") }, onClick = { advanced = false; events.chooseModel() })
-                DropdownMenuItem(text = { Text("MCPs") }, onClick = { advanced = false; events.chooseMcps() })
+                DropdownMenuItem(
+                    text = { Text("Modell") },
+                    onClick = {
+                        advanced = false
+                        events.chooseModel()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("MCPs") },
+                    onClick = {
+                        advanced = false
+                        events.chooseMcps()
+                    },
+                )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.grill_me)) },
                     trailingIcon = { Checkbox(options.grillMe, onCheckedChange = null) },
-                    onClick = { advanced = false; events.toggleGrillMe() },
+                    onClick = {
+                        advanced = false
+                        events.toggleGrillMe()
+                    },
                 )
                 if (options.runnerSelectable) {
                     DropdownMenuItem(
                         text = { Text("Runner: ${options.runnerLabel}") },
-                        onClick = { advanced = false; events.chooseRunner() },
+                        onClick = {
+                            advanced = false
+                            events.chooseRunner()
+                        },
                     )
                 }
                 DropdownMenuItem(
                     text = { Text("Projektwissen hinzufügen") },
                     trailingIcon = { Checkbox(options.projectKnowledge, onCheckedChange = null) },
-                    onClick = { advanced = false; events.toggleProjectKnowledge() },
+                    onClick = {
+                        advanced = false
+                        events.toggleProjectKnowledge()
+                    },
                 )
             }
         }
@@ -70,9 +94,12 @@ internal fun IntentComposerActions(
         }
         if (deleteVisible) {
             IconButton(
-                onClick = events::deleteDraft, enabled = deleteBlocked == null,
+                onClick = events::deleteDraft,
+                enabled = deleteBlocked == null,
                 modifier = Modifier.semantics { stateDescription = deleteBlocked.orEmpty() },
-            ) { Icon(painterResource(R.drawable.ic_trash), "Intent löschen") }
+            ) {
+                Icon(painterResource(R.drawable.ic_trash), "Intent löschen")
+            }
         }
         Spacer(Modifier.weight(1f))
         if (!queued) {
@@ -88,8 +115,18 @@ internal fun IntentComposerActions(
                     for (choice in IntentSubmitMode.OPTIONS) {
                         DropdownMenuItem(
                             text = { Text(choice.label) },
-                            trailingIcon = { if (choice == mode) Icon(painterResource(R.drawable.ic_check_circle), null, Modifier.size(16.dp)) },
-                            onClick = { modes = false; selectMode(choice) },
+                            trailingIcon = {
+                                if (choice == mode)
+                                    Icon(
+                                        painterResource(R.drawable.ic_check_circle),
+                                        null,
+                                        Modifier.size(16.dp),
+                                    )
+                            },
+                            onClick = {
+                                modes = false
+                                selectMode(choice)
+                            },
                         )
                     }
                 }

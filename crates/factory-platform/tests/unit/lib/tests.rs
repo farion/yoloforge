@@ -10,7 +10,11 @@ fn background_tools_run_without_a_windows_console() {
             'no-console'
         "#])
         .output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "no-console");
 }
 
@@ -89,7 +93,10 @@ fn explicitly_repairing_owned_runtime_permissions_preserves_contents() {
     for mode in [0o755, 0o775] {
         fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
         repair_private_dir(&directory).unwrap();
-        assert_eq!(fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         assert_eq!(fs::read(&data).unwrap(), b"existing journal");
     }
 }
@@ -105,5 +112,8 @@ fn runtime_permission_repair_rejects_symlinks_without_changing_the_target() {
     let link = parent.path().join("local");
     symlink(&target, &link).unwrap();
     assert!(repair_private_dir(&link).is_err());
-    assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o775);
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o775
+    );
 }

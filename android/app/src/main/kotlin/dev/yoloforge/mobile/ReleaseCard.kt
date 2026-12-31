@@ -24,29 +24,65 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun ReleaseCard(
-    title: String, status: String, color: Int, metadata: String,
-    canFix: Boolean, fixBlocked: String?, open: () -> Unit, fix: () -> Unit,
+    title: String,
+    status: String,
+    color: Int,
+    metadata: String,
+    canFix: Boolean,
+    fixBlocked: String?,
+    open: () -> Unit,
+    fix: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().workCardSurface(color).clickable(onClick = open)
-        .semantics { contentDescription = title }.padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (canFix) Box(Modifier.size(48.dp)) {
-            ActionHelp("Release im Chat reparieren", fixBlocked) {
-                IconButton(onClick = fix, enabled = fixBlocked == null, modifier = Modifier.size(48.dp)) {
-                    Icon(painterResource(R.drawable.ic_robot), "Release im Chat reparieren",
-                        tint = Color(FactoryStyle.TEXT))
+    Row(
+        Modifier.fillMaxWidth()
+            .workCardSurface(color)
+            .clickable(onClick = open)
+            .semantics { contentDescription = title }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (canFix)
+            Box(Modifier.size(48.dp)) {
+                ActionHelp("Release im Chat reparieren", fixBlocked) {
+                    IconButton(
+                        onClick = fix,
+                        enabled = fixBlocked == null,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_robot),
+                            "Release im Chat reparieren",
+                            tint = Color(FactoryStyle.TEXT),
+                        )
+                    }
                 }
             }
-        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(title, Modifier.weight(1f), color = Color(FactoryStyle.TEXT), fontSize = 16.sp,
-                    lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    title,
+                    Modifier.weight(1f),
+                    color = Color(FactoryStyle.TEXT),
+                    fontSize = 16.sp,
+                    lineHeight = 19.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 ComposeStatusPill(status, color)
             }
-            if (metadata.isNotEmpty()) Text(metadata, color = Color(FactoryStyle.MUTED),
-                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (metadata.isNotEmpty())
+                Text(
+                    metadata,
+                    color = Color(FactoryStyle.MUTED),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
         }
     }
 }

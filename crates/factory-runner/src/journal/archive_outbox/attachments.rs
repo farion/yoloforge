@@ -71,9 +71,17 @@ pub(super) fn save_attachments(
                 file.mime,
                 file.status,
                 stored.sha256_state as i64,
-                if stored.sha256_state == 2 { file.sha256.as_deref() } else { None },
+                if stored.sha256_state == 2 {
+                    file.sha256.as_deref()
+                } else {
+                    None
+                },
                 stored.data_state as i64,
-                if stored.data_state == 2 { file.data.as_deref() } else { None },
+                if stored.data_state == 2 {
+                    file.data.as_deref()
+                } else {
+                    None
+                },
             ],
         )?;
     }
@@ -82,7 +90,10 @@ pub(super) fn save_attachments(
 
 /// Two queries for every attachment of the command, grouped per message in
 /// the application. Never one lookup per message.
-pub(super) fn load_attachments(db: &Connection, command: CommandId) -> Result<BTreeMap<i64, Value>> {
+pub(super) fn load_attachments(
+    db: &Connection,
+    command: CommandId,
+) -> Result<BTreeMap<i64, Value>> {
     let id = command.to_string();
     let mut header = db.prepare(
         "SELECT message_ordinal,item_count FROM archive_native_attachments

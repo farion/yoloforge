@@ -28,7 +28,10 @@ pub(super) fn field_enabled(schema: &Value, values: &BTreeMap<String, Value>) ->
 pub(super) fn permission_options(ui: &mut egui::Ui, decision: &mut String) {
     for (value, label) in [
         ("once", crate::tr!("Einmal erlauben")),
-        ("always", crate::tr!("Dauerhaft erlauben (erweiterte Freigabe)")),
+        (
+            "always",
+            crate::tr!("Dauerhaft erlauben (erweiterte Freigabe)"),
+        ),
         ("reject", crate::tr!("Ablehnen")),
     ] {
         if question_option(ui, decision.as_str() == value, false, label, None) {
@@ -37,7 +40,13 @@ pub(super) fn permission_options(ui: &mut egui::Ui, decision: &mut String) {
     }
 }
 
-pub(super) fn question_option(ui: &mut egui::Ui, selected: bool, multiple: bool, label: &str, description: Option<&str>) -> bool {
+pub(super) fn question_option(
+    ui: &mut egui::Ui,
+    selected: bool,
+    multiple: bool,
+    label: &str,
+    description: Option<&str>,
+) -> bool {
     ui.add_space(design::QUESTION_OPTION_GAP);
     let width = ui.available_width();
     let row = ui.vertical(|ui| {
@@ -46,70 +55,114 @@ pub(super) fn question_option(ui: &mut egui::Ui, selected: bool, multiple: bool,
         let clicked = if multiple {
             let mut checked = selected;
             design::action_widget(ui, egui::Checkbox::new(&mut checked, label), None)
-                .on_hover_cursor(egui::CursorIcon::PointingHand).changed()
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .changed()
         } else {
             design::action_widget(ui, egui::RadioButton::new(selected, label), None)
-                .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
         };
-        let description_clicked = description.filter(|text| !text.trim().is_empty()).is_some_and(|text| {
-            ui.add_space(design::QUESTION_OPTION_DESCRIPTION_GAP);
-            let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(indent);
-                design::action_widget(ui, egui::Label::new(egui::RichText::new(text).color(MUTED)).wrap().sense(egui::Sense::click()), None)
-                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-            }).inner
-        });
+        let description_clicked = description
+            .filter(|text| !text.trim().is_empty())
+            .is_some_and(|text| {
+                ui.add_space(design::QUESTION_OPTION_DESCRIPTION_GAP);
+                let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(indent);
+                    design::action_widget(
+                        ui,
+                        egui::Label::new(egui::RichText::new(text).color(MUTED))
+                            .wrap()
+                            .sense(egui::Sense::click()),
+                        None,
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                })
+                .inner
+            });
         clicked || description_clicked
     });
     #[cfg(test)]
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-question-option", label)), row.response.rect));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new(("test-question-option", label)),
+            row.response.rect,
+        )
+    });
     row.inner
 }
 
 pub(super) fn single_choice_options(schema: &Value) -> Option<&[Value]> {
-    schema["options"].as_array()
+    schema["options"]
+        .as_array()
         .filter(|options| schema["type"] == "string" && !options.is_empty())
         .map(Vec::as_slice)
 }
 
 pub(super) fn question_option_label(option: &Value) -> &str {
-    option["label"].as_str().or(option["value"].as_str()).unwrap_or(crate::tr!("Option"))
+    option["label"]
+        .as_str()
+        .or(option["value"].as_str())
+        .unwrap_or(crate::tr!("Option"))
 }
 
-pub(super) fn question_text_editor(ui: &mut egui::Ui, text: &mut String, blocked: Option<&'static str>) -> (bool, bool) {
+pub(super) fn question_text_editor(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    blocked: Option<&'static str>,
+) -> (bool, bool) {
     let (input, submit) = design::question_answer_editor(ui, text, blocked);
     #[cfg(test)]
     ui.ctx().data_mut(|d| {
         d.insert_temp(egui::Id::new("test-question-text-editor"), input.rect);
-        d.insert_temp(egui::Id::new("test-question-text-editor-enabled"), input.enabled());
+        d.insert_temp(
+            egui::Id::new("test-question-text-editor-enabled"),
+            input.enabled(),
+        );
     });
     (input.changed(), submit)
 }
 
 pub(super) fn single_choice_selection(
-    options: &[Value], custom: bool, value: &Value,
-    custom_answers: &BTreeMap<String, CustomQuestionAnswer>, key: &str,
+    options: &[Value],
+    custom: bool,
+    value: &Value,
+    custom_answers: &BTreeMap<String, CustomQuestionAnswer>,
+    key: &str,
 ) -> (Option<usize>, bool) {
     let selected = options.iter().position(|option| option["value"] == *value);
-    let own = custom && custom_answers.get(key).map_or_else(
-        || value.is_string() && selected.is_none(),
-        |draft| draft.selected,
-    );
+    let own = custom
+        && custom_answers.get(key).map_or_else(
+            || value.is_string() && selected.is_none(),
+            |draft| draft.selected,
+        );
     (selected, own)
 }
 
 pub(super) fn single_choice_radios(
-    ui: &mut egui::Ui, options: &[Value], custom: bool, value: &mut Value,
-    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str,
+    ui: &mut egui::Ui,
+    options: &[Value],
+    custom: bool,
+    value: &mut Value,
+    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>,
+    key: &str,
 ) -> (Option<usize>, bool) {
-    let (mut selected, mut own) = single_choice_selection(options, custom, value, custom_answers, key);
+    let (mut selected, mut own) =
+        single_choice_selection(options, custom, value, custom_answers, key);
     for (index, option) in options.iter().enumerate() {
-        let clicked = ui.push_id(index, |ui| question_option(
-            ui, !own && selected == Some(index), false, question_option_label(option),
-            option["description"].as_str(),
-        )).inner;
+        let clicked = ui
+            .push_id(index, |ui| {
+                question_option(
+                    ui,
+                    !own && selected == Some(index),
+                    false,
+                    question_option_label(option),
+                    option["description"].as_str(),
+                )
+            })
+            .inner;
         if clicked {
             if own {
                 let draft = custom_answers.entry(key.to_owned()).or_default();
@@ -121,7 +174,14 @@ pub(super) fn single_choice_radios(
             *value = option["value"].clone();
         }
     }
-    if custom && ui.push_id("own", |ui| question_option(ui, own, false, crate::tr!("Eigene Antwort"), None)).inner && !own {
+    if custom
+        && ui
+            .push_id("own", |ui| {
+                question_option(ui, own, false, crate::tr!("Eigene Antwort"), None)
+            })
+            .inner
+        && !own
+    {
         own = true;
         let draft = custom_answers.entry(key.to_owned()).or_default();
         draft.selected = true;
@@ -131,15 +191,27 @@ pub(super) fn single_choice_radios(
     (selected, own)
 }
 
-pub(super) fn single_choice_text(options: &[Value], value: &Value, selected: Option<usize>, own: bool) -> String {
+pub(super) fn single_choice_text(
+    options: &[Value],
+    value: &Value,
+    selected: Option<usize>,
+    own: bool,
+) -> String {
     if own {
         value.as_str().unwrap_or_default().to_owned()
     } else {
-        selected.map(|i| question_option_label(&options[i])).unwrap_or_default().to_owned()
+        selected
+            .map(|i| question_option_label(&options[i]))
+            .unwrap_or_default()
+            .to_owned()
     }
 }
 
-pub(super) fn single_choice_edit_blocker(custom: bool, selected: Option<usize>, own: bool) -> Option<&'static str> {
+pub(super) fn single_choice_edit_blocker(
+    custom: bool,
+    selected: Option<usize>,
+    own: bool,
+) -> Option<&'static str> {
     (!own).then_some(if !custom {
         crate::tr!("Für diese Frage sind nur vorgegebene Antworten möglich.")
     } else if selected.is_some() {
@@ -149,19 +221,38 @@ pub(super) fn single_choice_edit_blocker(custom: bool, selected: Option<usize>, 
     })
 }
 
-pub(super) fn save_custom_choice(value: &mut Value, custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str, text: String) {
+pub(super) fn save_custom_choice(
+    value: &mut Value,
+    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>,
+    key: &str,
+    text: String,
+) {
     *value = json!(text);
-    custom_answers.insert(key.to_owned(), CustomQuestionAnswer { selected: true, text });
+    custom_answers.insert(
+        key.to_owned(),
+        CustomQuestionAnswer {
+            selected: true,
+            text,
+        },
+    );
 }
 
 pub(super) fn single_choice_field(
-    ui: &mut egui::Ui, options: &[Value], custom: bool, value: &mut Value,
-    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str,
+    ui: &mut egui::Ui,
+    options: &[Value],
+    custom: bool,
+    value: &mut Value,
+    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>,
+    key: &str,
 ) -> bool {
     let (selected, own) = single_choice_radios(ui, options, custom, value, custom_answers, key);
     ui.add_space(design::QUESTION_OPTION_GAP);
     let mut text = single_choice_text(options, value, selected, own);
-    let (changed, submit) = question_text_editor(ui, &mut text, single_choice_edit_blocker(custom, selected, own));
+    let (changed, submit) = question_text_editor(
+        ui,
+        &mut text,
+        single_choice_edit_blocker(custom, selected, own),
+    );
     if own && changed {
         save_custom_choice(value, custom_answers, key, text);
     }
@@ -173,10 +264,13 @@ pub(super) fn question_field_heading<'a>(ui: &mut egui::Ui, schema: &'a Value) -
         .as_str()
         .or(schema["key"].as_str())
         .unwrap_or(crate::tr!("Feld"));
-    design::question_heading(ui, &format!(
-        "{title}{}",
-        if schema["required"] == true { " *" } else { "" }
-    ));
+    design::question_heading(
+        ui,
+        &format!(
+            "{title}{}",
+            if schema["required"] == true { " *" } else { "" }
+        ),
+    );
     if let Some(description) = schema["description"].as_str() {
         ui.add_space(design::QUESTION_HEADING_GAP);
         ui.label(description);
@@ -185,8 +279,11 @@ pub(super) fn question_field_heading<'a>(ui: &mut egui::Ui, schema: &'a Value) -
 }
 
 pub(super) fn question_field(
-    ui: &mut egui::Ui, schema: &Value, value: &mut Value,
-    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str,
+    ui: &mut egui::Ui,
+    schema: &Value,
+    value: &mut Value,
+    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>,
+    key: &str,
 ) -> bool {
     let title = question_field_heading(ui, schema);
     if schema["type"] == "external" {
@@ -198,12 +295,21 @@ pub(super) fn question_field(
             let link = ui.hyperlink_to(crate::tr!("Externes Formular öffnen"), url);
             design::action_tooltip(ui, link, None);
         } else {
-            ui.label(crate::tr!("Kein gültiger Link zum externen Formular vorhanden."));
+            ui.label(crate::tr!(
+                "Kein gültiger Link zum externen Formular vorhanden."
+            ));
         }
         return false;
     }
     if let Some(options) = single_choice_options(schema) {
-        return single_choice_field(ui, options, schema["custom"] == true, value, custom_answers, key);
+        return single_choice_field(
+            ui,
+            options,
+            schema["custom"] == true,
+            value,
+            custom_answers,
+            key,
+        );
     }
     let multiple = schema["type"] == "multiselect";
     let options = schema["options"].as_array().filter(|v| !v.is_empty());
@@ -214,7 +320,12 @@ pub(super) fn question_field(
             if multiple {
                 let mut values = value.as_array().cloned().unwrap_or_default();
                 let selected = values.contains(&option["value"]);
-                if ui.push_id(index, |ui| question_option(ui, selected, true, label, description)).inner {
+                if ui
+                    .push_id(index, |ui| {
+                        question_option(ui, selected, true, label, description)
+                    })
+                    .inner
+                {
                     if selected {
                         values.retain(|v| v != &option["value"]);
                     } else {
@@ -222,7 +333,12 @@ pub(super) fn question_field(
                     }
                     *value = Value::Array(values);
                 }
-            } else if ui.push_id(index, |ui| question_option(ui, *value == option["value"], false, label, description)).inner {
+            } else if ui
+                .push_id(index, |ui| {
+                    question_option(ui, *value == option["value"], false, label, description)
+                })
+                .inner
+            {
                 *value = option["value"].clone();
             }
         }
@@ -235,10 +351,22 @@ pub(super) fn question_field(
     match schema["type"].as_str() {
         Some("boolean") => {
             ui.horizontal(|ui| {
-                if design::action_widget(ui, egui::RadioButton::new(*value == true, crate::tr!("Ja")), None).clicked() {
+                if design::action_widget(
+                    ui,
+                    egui::RadioButton::new(*value == true, crate::tr!("Ja")),
+                    None,
+                )
+                .clicked()
+                {
                     *value = json!(true);
                 }
-                if design::action_widget(ui, egui::RadioButton::new(*value == false, crate::tr!("Nein")), None).clicked() {
+                if design::action_widget(
+                    ui,
+                    egui::RadioButton::new(*value == false, crate::tr!("Nein")),
+                    None,
+                )
+                .clicked()
+                {
                     *value = json!(false);
                 }
             });

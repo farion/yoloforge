@@ -13,17 +13,23 @@ import org.junit.Test
 class DocumentExportRepositoryTest {
     private class Stream : ByteArrayOutputStream() {
         var closed = false
-        override fun close() { closed = true; super.close() }
+
+        override fun close() {
+            closed = true
+            super.close()
+        }
     }
 
-    @Test fun exportWritesExactUtf8AndClosesItsStream() {
+    @Test
+    fun exportWritesExactUtf8AndClosesItsStream() {
         val out = Stream()
         DocumentExportRepository { out }.write { it.write("ä\n**literal**\n") }
         assertEquals("ä\n**literal**\n", out.toString("UTF-8"))
         assertTrue(out.closed)
     }
 
-    @Test fun binaryExportPreservesOriginalBytesAndClosesItsStream() = runTest {
+    @Test
+    fun binaryExportPreservesOriginalBytesAndClosesItsStream() = runTest {
         val model = LogExportState(SerialOperations(backgroundScope))
         val out = Stream()
         val bytes = byteArrayOf(0, -1, -128, 13, 10, 42)
@@ -33,7 +39,8 @@ class DocumentExportRepositoryTest {
         assertTrue(out.closed)
     }
 
-    @Test fun failedWritingAlsoClosesTheStreamAndMissingProvidersFailExplicitly() {
+    @Test
+    fun failedWritingAlsoClosesTheStreamAndMissingProvidersFailExplicitly() {
         val out = Stream()
         assertThrows(IOException::class.java) {
             DocumentExportRepository { out }.write { throw IOException("disk full") }
@@ -42,29 +49,38 @@ class DocumentExportRepositoryTest {
         assertThrows(IOException::class.java) { DocumentExportRepository { null }.write {} }
     }
 
-    @Test fun completionSurvivesACollectorReplacementAndIsConsumedOnlyOnceWithoutRepeatingTheWrite() = runTest {
-        val model = LogExportState(SerialOperations(backgroundScope))
-        var writes = 0
-        model.save(DocumentExportRepository { Stream() }) { writes++; it.write("snapshot") }
-        runCurrent()
-        assertEquals(1, writes)
-        val results = ArrayList<DocumentExportCompletion>()
-        val old = backgroundScope.launch { model.results.collect { results.add(it) } }
-        runCurrent()
-        old.cancel()
-        backgroundScope.launch { model.results.collect { results.add(it) } }
-        runCurrent()
-        assertEquals(listOf(DocumentExportCompletion(DocumentExportResult.SAVED)), results)
-        assertEquals(1, writes)
-    }
+    @Test
+    fun completionSurvivesACollectorReplacementAndIsConsumedOnlyOnceWithoutRepeatingTheWrite() =
+        runTest {
+            val model = LogExportState(SerialOperations(backgroundScope))
+            var writes = 0
+            model.save(DocumentExportRepository { Stream() }) {
+                writes++
+                it.write("snapshot")
+            }
+            runCurrent()
+            assertEquals(1, writes)
+            val results = ArrayList<DocumentExportCompletion>()
+            val old = backgroundScope.launch { model.results.collect { results.add(it) } }
+            runCurrent()
+            old.cancel()
+            backgroundScope.launch { model.results.collect { results.add(it) } }
+            runCurrent()
+            assertEquals(listOf(DocumentExportCompletion(DocumentExportResult.SAVED)), results)
+            assertEquals(1, writes)
+        }
 
-    @Test fun providerFailureProducesOneFailureAndDoesNotPoisonTheNextExport() = runTest {
+    @Test
+    fun providerFailureProducesOneFailureAndDoesNotPoisonTheNextExport() = runTest {
         val model = LogExportState(SerialOperations(backgroundScope))
         val results = ArrayList<DocumentExportCompletion>()
         backgroundScope.launch { model.results.collect { results.add(it) } }
         model.save(DocumentExportRepository { throw SecurityException("permission revoked") }) {}
         model.save(DocumentExportRepository { Stream() }) { it.write("next") }
         runCurrent()
-        assertEquals(listOf(DocumentExportResult.FAILED, DocumentExportResult.SAVED), results.map { it.result })
+        assertEquals(
+            listOf(DocumentExportResult.FAILED, DocumentExportResult.SAVED),
+            results.map { it.result },
+        )
     }
 }

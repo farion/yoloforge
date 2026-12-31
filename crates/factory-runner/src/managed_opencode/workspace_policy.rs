@@ -4,7 +4,10 @@ pub(super) fn parse_jsonc(source: &[u8]) -> Result<Value> {
     scan_jsonc(source, |_| {})
 }
 
-pub(crate) fn scan_jsonc(source: &[u8], mut literal: impl FnMut(std::ops::Range<usize>)) -> Result<Value> {
+pub(crate) fn scan_jsonc(
+    source: &[u8],
+    mut literal: impl FnMut(std::ops::Range<usize>),
+) -> Result<Value> {
     // Mask comments and trailing commas, keeping quoted literals intact.
     let mut bytes = source.to_vec();
     let mut i = 0;
@@ -199,7 +202,10 @@ pub(crate) fn validate_workspace(workspace: &Path) -> Result<()> {
     validate_workspace_with_profile(workspace, false)
 }
 
-pub(crate) fn validate_workspace_with_profile(workspace: &Path, managed_integrations: bool) -> Result<()> {
+pub(crate) fn validate_workspace_with_profile(
+    workspace: &Path,
+    managed_integrations: bool,
+) -> Result<()> {
     let workspace = workspace.canonicalize()?;
     let oc = workspace.join(".opencode");
     if exists(&oc)? {
@@ -237,41 +243,65 @@ pub(crate) fn validate_workspace_with_profile(workspace: &Path, managed_integrat
     Ok(())
 }
 
-pub(super) fn build_budget_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>)
-    -> Vec<(std::ffi::OsString,std::ffi::OsString)> {
+pub(super) fn build_budget_env(
+    mut get: impl FnMut(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     // env_clear deliberately isolates native OpenCode. Explicit operator build
     // budgets must nevertheless reach its shell children, not disappear here.
     // Never inherit the whole runner environment (Factory credentials, etc.).
-    ["CARGO_BUILD_JOBS","GRADLE_OPTS"].into_iter()
-        .filter_map(|key|get(key).map(|value|(key.into(),value))).collect()
+    ["CARGO_BUILD_JOBS", "GRADLE_OPTS"]
+        .into_iter()
+        .filter_map(|key| get(key).map(|value| (key.into(), value)))
+        .collect()
 }
 
-pub(super) fn toolchain_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>)
-    -> Vec<(&'static str, std::ffi::OsString)> {
+pub(super) fn toolchain_env(
+    mut get: impl FnMut(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(&'static str, std::ffi::OsString)> {
     // Restrict inheritance to SDK discovery and compiler search paths.
-    ["JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT",
-     "INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir",
-     "SystemDrive", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
-        .into_iter().filter_map(|key| get(key).filter(|v| !v.is_empty()).map(|v| (key, v))).collect()
+    [
+        "JAVA_HOME",
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "INCLUDE",
+        "LIB",
+        "LIBPATH",
+        "WindowsSdkDir",
+        "WindowsSDKVersion",
+        "VCToolsInstallDir",
+        "SystemDrive",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+    ]
+    .into_iter()
+    .filter_map(|key| get(key).filter(|v| !v.is_empty()).map(|v| (key, v)))
+    .collect()
 }
 
 // Python and compiler subprocesses can misinterpret a canonical \\?\ prefix
 // in profile variables. Use the same drive and UNC conversion as native Git.
 #[cfg(windows)]
 pub(super) fn profile_path(path: &Path) -> Result<PathBuf> {
-    Ok(PathBuf::from(factory_platform::git_path(path)?.replace('/', "\\")))
+    Ok(PathBuf::from(
+        factory_platform::git_path(path)?.replace('/', "\\"),
+    ))
 }
 
-pub(super) fn rustup_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>)
-    -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+pub(super) fn rustup_env(
+    mut get: impl FnMut(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     // PATH still points at the runner's rustup proxies. Resolve their toolchain
     // home before replacing HOME/USERPROFILE with OpenCode's private home.
     // Cargo's home stays private: it can contain registry credentials.
-    let home = get("RUSTUP_HOME").filter(|value| !value.is_empty()).or_else(|| {
-        get(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .filter(|value| !value.is_empty())
-            .map(|home| PathBuf::from(home).join(".rustup").into_os_string())
-    });
+    let home = get("RUSTUP_HOME")
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            get(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(".rustup").into_os_string())
+        });
     let mut env = Vec::new();
     if let Some(home) = home {
         env.push(("RUSTUP_HOME".into(), home));
@@ -282,7 +312,9 @@ pub(super) fn rustup_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>
     env
 }
 
-pub(super) fn cargo_build_env(target: Option<std::ffi::OsString>) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+pub(super) fn cargo_build_env(
+    target: Option<std::ffi::OsString>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut env: Vec<_> = CARGO_BUILD_ENV
         .iter()
         .map(|(key, value)| ((*key).into(), (*value).into()))

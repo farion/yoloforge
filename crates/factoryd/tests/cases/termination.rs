@@ -87,7 +87,8 @@ fn checkpoint_requires_stopped_writer_and_atomically_pins_context() {
     db.execute_batch("CREATE FUNCTION fail_handoff_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE TRIGGER fail_handoff BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind='stream.handoff') EXECUTE FUNCTION fail_handoff_fn();").unwrap();
     assert!(store.handoff(cmd.stream_id, body.clone()).is_err());
     assert_eq!(store.snapshot().unwrap().streams[0].runner_id, runner);
-    db.execute_batch("DROP TRIGGER fail_handoff ON events").unwrap();
+    db.execute_batch("DROP TRIGGER fail_handoff ON events")
+        .unwrap();
     let moved = store.handoff(cmd.stream_id, body.clone()).unwrap();
     assert_eq!(moved.ownership_epoch, 2);
     assert_eq!(moved.runner_id, next);
@@ -388,7 +389,8 @@ fn removal_is_atomic_fenced_and_retains_archive_but_never_claims_success() {
             .state,
         CommandState::Accepted
     );
-    db.execute_batch("DROP TRIGGER fail_termination ON events").unwrap();
+    db.execute_batch("DROP TRIGGER fail_termination ON events")
+        .unwrap();
     let confirmed = store
         .report_termination(runner, cmd.id, report.clone())
         .unwrap();

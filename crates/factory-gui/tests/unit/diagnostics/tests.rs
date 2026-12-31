@@ -12,8 +12,13 @@ fn thresholds_include_all_higher_severities() {
 
 #[test]
 fn event_levels_use_structured_evidence_not_message_words() {
-    let mut event = FactoryEvent {sequence: 1, kind: "command.updated".into(),
-        aggregate_id: "command".into(), created_unix_ms: 1, payload: json!({"state":"failed"})};
+    let mut event = FactoryEvent {
+        sequence: 1,
+        kind: "command.updated".into(),
+        aggregate_id: "command".into(),
+        created_unix_ms: 1,
+        payload: json!({"state":"failed"}),
+    };
     assert_eq!(event_severity(&event), Severity::Error);
     event.kind = "scheduler.blocked".into();
     event.payload = json!({});

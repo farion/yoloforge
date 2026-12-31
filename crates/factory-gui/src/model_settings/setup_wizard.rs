@@ -12,15 +12,22 @@ pub(crate) fn cancel_setup(app: &mut App) {
 }
 
 pub(super) fn setup_access_connected(app: &mut App, model: Option<ModelSelection>) -> bool {
-    if !app.models.setup_wizard { return false; }
+    if !app.models.setup_wizard {
+        return false;
+    }
     app.models.setup_access_connected = true;
     if let Some(model) = model {
-        if let Some(settings) = &mut app.models.factory.value { settings.default_model = Some(model); }
+        if let Some(settings) = &mut app.models.factory.value {
+            settings.default_model = Some(model);
+        }
         app.models.setup_wizard = false;
         app.models.setup_access_connected = false;
         app.dialog = None;
-        if app.available_projects().is_empty() { app.project_editor(None); }
-        else { app.notice_success(crate::tr!("Modellprovider eingerichtet.")); }
+        if app.available_projects().is_empty() {
+            app.project_editor(None);
+        } else {
+            app.notice_success(crate::tr!("Modellprovider eingerichtet."));
+        }
     } else {
         app.dialog = Some(crate::dialogs::Dialog::ModelSetupRequired);
     }
@@ -32,17 +39,41 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
     let ready = app.models.ready_catalog();
     let mut pane = std::mem::take(&mut app.models.pane);
     let access_connected = app.models.setup_access_connected;
-    let admin = app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin);
-    let busy = pane.naming || pane.login.is_some() || pane.key_request.is_some()
-        || pane.save.is_some() || pane.defaults_reload.is_some();
-    let blocked = design::offline(app.online).or(design::pending(busy))
-        .or(app.models.configuration_pending().then_some(crate::tr!("Modell-Anbieter werden geladen …")))
-        .or(app.access.is_none().then_some(crate::tr!("Factory-Zugang wird geprüft …")))
+    let admin = app
+        .access
+        .as_ref()
+        .is_some_and(|access| access.role == DeviceRole::Admin);
+    let busy = pane.naming
+        || pane.login.is_some()
+        || pane.key_request.is_some()
+        || pane.save.is_some()
+        || pane.defaults_reload.is_some();
+    let blocked = design::offline(app.online)
+        .or(design::pending(busy))
+        .or(app
+            .models
+            .configuration_pending()
+            .then_some(crate::tr!("Modell-Anbieter werden geladen …")))
+        .or(app
+            .access
+            .is_none()
+            .then_some(crate::tr!("Factory-Zugang wird geprüft …")))
         .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
-    let mut chosen = app.models.factory.value.as_ref().and_then(|settings| settings.default_model.clone());
-    if let Some(draft) = &pane.draft { chosen = draft.default_model.clone(); }
-    let mut chosen_reasoning = pane.draft.as_ref().or(app.models.factory.value.as_ref())
-        .and_then(|settings|settings.reasoning.get("default").cloned()).unwrap_or_default();
+    let mut chosen = app
+        .models
+        .factory
+        .value
+        .as_ref()
+        .and_then(|settings| settings.default_model.clone());
+    if let Some(draft) = &pane.draft {
+        chosen = draft.default_model.clone();
+    }
+    let mut chosen_reasoning = pane
+        .draft
+        .as_ref()
+        .or(app.models.factory.value.as_ref())
+        .and_then(|settings| settings.reasoning.get("default").cloned())
+        .unwrap_or_default();
     if access_connected && admin && ready.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS) {
         pane.refresh_claude_runners(app);
         if pane.claude_options.error.is_some() {
@@ -51,10 +82,23 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
         }
     }
     // factoryd rejects Claude Agent as default model until it runs with the Factory consent.
-    let claude_unavailable = pane.claude_options.value.as_ref().is_some_and(|options| !options.factory_granted)
+    let claude_unavailable = pane
+        .claude_options
+        .value
+        .as_ref()
+        .is_some_and(|options| !options.factory_granted)
         && ready.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS);
-    let ready: Vec<_> = ready.into_iter().filter(|access| !(claude_unavailable && access.id == CLAUDE_AGENT_ACCESS)).collect();
-    if claude_unavailable && chosen.as_ref().is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS) { chosen = None; }
+    let ready: Vec<_> = ready
+        .into_iter()
+        .filter(|access| !(claude_unavailable && access.id == CLAUDE_AGENT_ACCESS))
+        .collect();
+    if claude_unavailable
+        && chosen
+            .as_ref()
+            .is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS)
+    {
+        chosen = None;
+    }
     egui::ScrollArea::vertical().id_salt("model-setup-wizard-body")
         .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
         .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
@@ -111,24 +155,44 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
         });
     ui.separator();
     design::dialog_footer(ui, |ui| {
-        let claude_blocked = chosen.as_ref().is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS)
+        let claude_blocked = chosen
+            .as_ref()
+            .is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS)
             && (pane.claude_options.value.is_none() || pane.claude_options.error.is_some());
-        let next = design::accent_button(ui, egui::Button::new(if access_connected {
-            crate::tr!("Weiter")
-        } else { crate::tr!("Weiter zur Anmeldung") }), blocked
-            .or((access_connected && chosen.is_none()).then_some(crate::tr!("Wähle zuerst ein Modell.")))
-            .or((access_connected && claude_blocked).then(|| pane.claude_options.error.as_deref()
-                .unwrap_or_else(|| crate::tr!("Claude-Freigabe der Factory wird geprüft …")))),
-            crate::app::BLUE.gamma_multiply(0.7));
+        let next = design::accent_button(
+            ui,
+            egui::Button::new(if access_connected {
+                crate::tr!("Weiter")
+            } else {
+                crate::tr!("Weiter zur Anmeldung")
+            }),
+            blocked
+                .or((access_connected && chosen.is_none())
+                    .then_some(crate::tr!("Wähle zuerst ein Modell.")))
+                .or((access_connected && claude_blocked).then(|| {
+                    pane.claude_options
+                        .error
+                        .as_deref()
+                        .unwrap_or_else(|| crate::tr!("Claude-Freigabe der Factory wird geprüft …"))
+                })),
+            crate::app::BLUE.gamma_multiply(0.7),
+        );
         #[cfg(test)]
-        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-next"), (next.rect, next.enabled())));
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                egui::Id::new("test-model-setup-next"),
+                (next.rect, next.enabled()),
+            )
+        });
         if next.clicked() {
             if access_connected {
                 if let Some(mut settings) = app.models.factory.value.clone() {
                     pane.defaults_base = Some(settings.clone());
                     settings.default_model = chosen.clone();
-                    settings.reasoning.insert("default".into(),chosen_reasoning.clone());
-                    settings.reasoning.retain(|_,value| !value.is_inherited());
+                    settings
+                        .reasoning
+                        .insert("default".into(), chosen_reasoning.clone());
+                    settings.reasoning.retain(|_, value| !value.is_inherited());
                     pane.draft = Some(settings.clone());
                     pane.send(app, settings);
                 }
@@ -141,15 +205,21 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
                 pane.claude_refresh = None;
             }
         }
-        if access_connected && ui.button(crate::tr!("Anderen Provider verbinden")).clicked() {
+        if access_connected
+            && ui
+                .button(crate::tr!("Anderen Provider verbinden"))
+                .clicked()
+        {
             app.models.setup_access_connected = false;
         }
     });
     if access_connected {
         if let Some(mut settings) = app.models.factory.value.clone() {
             settings.default_model = chosen;
-            settings.reasoning.insert("default".into(),chosen_reasoning);
-            settings.reasoning.retain(|_,value| !value.is_inherited());
+            settings
+                .reasoning
+                .insert("default".into(), chosen_reasoning);
+            settings.reasoning.retain(|_, value| !value.is_inherited());
             pane.draft = Some(settings);
         }
     }

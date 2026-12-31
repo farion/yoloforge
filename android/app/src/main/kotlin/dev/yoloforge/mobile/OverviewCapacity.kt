@@ -7,8 +7,13 @@ internal data class OverviewCapacity(val occupied: Int, val limit: Int, val wait
     companion object {
         fun from(snapshot: JSONObject?, project: String?): OverviewCapacity? {
             if (project == null) return null
-            val value = snapshot?.optJSONObject("project_capacity")?.optJSONObject(project) ?: return null
-            return OverviewCapacity(value.getInt("occupied"), value.getInt("limit"), value.getInt("waiting"))
+            val value =
+                snapshot?.optJSONObject("project_capacity")?.optJSONObject(project) ?: return null
+            return OverviewCapacity(
+                value.getInt("occupied"),
+                value.getInt("limit"),
+                value.getInt("waiting"),
+            )
         }
     }
 }

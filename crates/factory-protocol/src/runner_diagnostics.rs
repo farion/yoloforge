@@ -39,17 +39,34 @@ pub struct Line {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Page {
-    Ok { lines: Vec<Line>, next_cursor: String, has_more: bool },
-    Error { code: String },
+    Ok {
+        lines: Vec<Line>,
+        next_cursor: String,
+        has_more: bool,
+    },
+    Error {
+        code: String,
+    },
 }
 
 impl Page {
-    pub fn error(code: &str) -> Self { Self::Error { code: code.into() } }
+    pub fn error(code: &str) -> Self {
+        Self::Error { code: code.into() }
+    }
     pub fn bounded(&self) -> bool {
         serde_json::to_vec(self).is_ok_and(|v| v.len() <= MAX_BYTES)
             && match self {
-                Self::Ok { lines, next_cursor, .. } => lines.len() <= MAX_LINES && next_cursor.len() <= 80,
-                Self::Error { code } => ["invalid_query", "invalid_cursor", "runner_restarted", "process_restarted", "cursor_expired"].contains(&code.as_str()),
+                Self::Ok {
+                    lines, next_cursor, ..
+                } => lines.len() <= MAX_LINES && next_cursor.len() <= 80,
+                Self::Error { code } => [
+                    "invalid_query",
+                    "invalid_cursor",
+                    "runner_restarted",
+                    "process_restarted",
+                    "cursor_expired",
+                ]
+                .contains(&code.as_str()),
             }
     }
 }
@@ -57,15 +74,37 @@ impl Page {
 /// Conservative masking: never return a fragment of a credential-bearing message.
 pub fn redact(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
-    let sensitive = ["authorization", "bearer ", "password", "passwd", "secret", "token",
-        "api_key", "apikey", "api-key", "private key", "credential", "cookie", "://"];
+    let sensitive = [
+        "authorization",
+        "bearer ",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "api-key",
+        "private key",
+        "credential",
+        "cookie",
+        "://",
+    ];
     if sensitive.iter().any(|key| lower.contains(key))
-        || text.split(|c: char| !c.is_ascii_alphanumeric() && !"_-/+=.".contains(c))
-            .any(|word| word.len() >= 32
-                && !(word.len() == 36 && word.as_bytes()[8] == b'-'
-                    && word.parse::<RequestId>().is_ok()))
-        || text.contains("-----BEGIN") || text.contains("-----END")
-    { "[REDACTED: credential-bearing diagnostic]".into() } else { text.into() }
+        || text
+            .split(|c: char| !c.is_ascii_alphanumeric() && !"_-/+=.".contains(c))
+            .any(|word| {
+                word.len() >= 32
+                    && !(word.len() == 36
+                        && word.as_bytes()[8] == b'-'
+                        && word.parse::<RequestId>().is_ok())
+            })
+        || text.contains("-----BEGIN")
+        || text.contains("-----END")
+    {
+        "[REDACTED: credential-bearing diagnostic]".into()
+    } else {
+        text.into()
+    }
 }
 
 #[cfg(test)]

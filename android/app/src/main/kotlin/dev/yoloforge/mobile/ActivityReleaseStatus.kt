@@ -7,9 +7,10 @@ internal fun MainActivity.observeReleaseStatus(run: JSONObject) {
     val project = run.optString("project")
     val base = activeApiBase ?: return
     val path = base + releasesPath(project)
-    val paused = records(snapshot?.optJSONArray("projects")).firstOrNull {
-        it.optString("id") == project
-    }?.optBoolean("paused") == true
+    val paused =
+        records(snapshot?.optJSONArray("projects"))
+            .firstOrNull { it.optString("id") == project }
+            ?.optBoolean("paused") == true
     for ((key, data) in releaseCache) {
         if (key == path || key.startsWith("$path?before=")) {
             releaseUpdates.merge(data, key != path, project, paused)

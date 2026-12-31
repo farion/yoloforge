@@ -17,7 +17,10 @@ pub(super) fn resume_checkout(plan: &Plan) -> Result<()> {
         &["rev-parse", "--path-format=absolute", "--git-path", "index"],
     )?);
     if index.try_exists()? {
-        ensure!(fs::symlink_metadata(&index)?.is_file(), "Invalid workspace index");
+        ensure!(
+            fs::symlink_metadata(&index)?.is_file(),
+            "Invalid workspace index"
+        );
         git_bulk(path, &["ls-files", "--unmerged", "-z"])?;
         return Ok(());
     }
@@ -31,17 +34,31 @@ pub(super) fn resume_checkout(plan: &Plan) -> Result<()> {
     git_env(path, &["read-tree", &head], &env)?;
     let timeout = Duration::from_secs(15 * 60);
     let (_, missing) = git_bytes_with_input(
-        path, &["ls-files", "--deleted", "-z"], &env, timeout, false, Stdio::null(), None,
+        path,
+        &["ls-files", "--deleted", "-z"],
+        &env,
+        timeout,
+        false,
+        Stdio::null(),
+        None,
     )?;
     if !missing.is_empty() {
         let mut input = tempfile::tempfile()?;
         input.write_all(&missing)?;
         input.rewind()?;
         git_status_with_input(
-            path, &["checkout-index", "-z", "--stdin"], &env, timeout, false, input.into(),
+            path,
+            &["checkout-index", "-z", "--stdin"],
+            &env,
+            timeout,
+            false,
+            input.into(),
         )?;
     }
-    ensure!(git(path, &["rev-parse", "HEAD"])? == head, "Workspace HEAD changed during checkout");
+    ensure!(
+        git(path, &["rev-parse", "HEAD"])? == head,
+        "Workspace HEAD changed during checkout"
+    );
     tempfile::TempPath::try_from_path(pending)?.persist_noclobber(index)?;
     Ok(())
 }

@@ -1,6 +1,12 @@
 #[tokio::test]
 async fn manual_prompt_recovery_keeps_identity_inputs_and_single_native_admission() {
-    use axum::{extract::State, http::StatusCode, response::IntoResponse, routing::{get, post}, Json, Router};
+    use axum::{
+        extract::State,
+        http::StatusCode,
+        response::IntoResponse,
+        routing::{get, post},
+        Json, Router,
+    };
     use serde_json::{json, Value};
     use std::sync::{Arc, Mutex};
 
@@ -13,15 +19,31 @@ async fn manual_prompt_recovery_keeps_identity_inputs_and_single_native_admissio
         read_failure: bool,
         lose_reply: bool,
     }
-    for staged in [false,true] {
-    for scenario in ["missing", "lost_reply", "projected", "inbox", "active", "read_failure", "mismatch"] {
-        let files=vec![factory_core::PromptFile {name:"note.txt".into(),mime:"text/plain".into(),data:"dGVzdA==".into()}];
-        let images=vec![factory_core::PromptImage::from_bytes("pixel.png".into(),b"\x89PNG\r\n\x1a\n").unwrap()];
-        let payload=json!({"text":"continue", "metadata":{
-            "factory_images":factory_core::image_digest(&images),
-            "factory_files":factory_core::files_digest(&files),
-        }});
-        let native=Arc::new(Mutex::new(Native {
+    for staged in [false, true] {
+        for scenario in [
+            "missing",
+            "lost_reply",
+            "projected",
+            "inbox",
+            "active",
+            "read_failure",
+            "mismatch",
+        ] {
+            let files = vec![factory_core::PromptFile {
+                name: "note.txt".into(),
+                mime: "text/plain".into(),
+                data: "dGVzdA==".into(),
+            }];
+            let images = vec![factory_core::PromptImage::from_bytes(
+                "pixel.png".into(),
+                b"\x89PNG\r\n\x1a\n",
+            )
+            .unwrap()];
+            let payload = json!({"text":"continue", "metadata":{
+                "factory_images":factory_core::image_digest(&images),
+                "factory_files":factory_core::files_digest(&files),
+            }});
+            let native=Arc::new(Mutex::new(Native {
             projected:(scenario=="projected").then(||payload.clone()),
             inbox:matches!(scenario,"inbox"|"mismatch").then(||json!({
                 "id":"msg_retry", "payload":if scenario=="mismatch" {json!({"text":"different"})} else {payload.clone()},
@@ -29,7 +51,7 @@ async fn manual_prompt_recovery_keeps_identity_inputs_and_single_native_admissio
             active:scenario=="active", read_failure:scenario=="read_failure",
             lose_reply:scenario=="lost_reply", ..Native::default()
         }));
-        let server=Router::new()
+            let server=Router::new()
             .route("/api/session/ses_retry/message/msg_retry", get(|State(state):State<Arc<Mutex<Native>>>| async move {
                 let state=state.lock().unwrap();
                 if state.read_failure {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
@@ -61,28 +83,73 @@ async fn manual_prompt_recovery_keeps_identity_inputs_and_single_native_admissio
                 Json(json!({"data":item})).into_response()
             }))
             .with_state(native.clone());
-        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
-        let server=tokio::spawn(async move {axum::serve(listener,server).await.unwrap()});
-        let first=if staged {
-            client.reconcile_staged_prompt("ses_retry","msg_retry","continue",&images,&files,true).await
-        } else {
-            client.reconcile_materialized_prompt("ses_retry","msg_retry","continue",&images,&files).await
-        };
-        if matches!(scenario,"lost_reply"|"read_failure"|"mismatch") {assert!(first.is_err(),"{scenario}");}
-        else {assert_eq!(first.unwrap(),scenario!="active","{scenario}");}
-        if !matches!(scenario,"read_failure"|"mismatch") {
-            for _ in 0..2 {
-                let recovered=if staged {
-                    client.reconcile_staged_prompt("ses_retry","msg_retry","continue",&images,&files,true).await
-                } else {
-                    client.reconcile_materialized_prompt("ses_retry","msg_retry","continue",&images,&files).await
-                };
-                assert_eq!(recovered.unwrap(),scenario!="active");
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = OpenCodeClient::from_credentials(
+                format!("http://{}", listener.local_addr().unwrap()),
+                "test".into(),
+            )
+            .unwrap();
+            let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+            let first = if staged {
+                client
+                    .reconcile_staged_prompt(
+                        "ses_retry",
+                        "msg_retry",
+                        "continue",
+                        &images,
+                        &files,
+                        true,
+                    )
+                    .await
+            } else {
+                client
+                    .reconcile_materialized_prompt(
+                        "ses_retry",
+                        "msg_retry",
+                        "continue",
+                        &images,
+                        &files,
+                    )
+                    .await
+            };
+            if matches!(scenario, "lost_reply" | "read_failure" | "mismatch") {
+                assert!(first.is_err(), "{scenario}");
+            } else {
+                assert_eq!(first.unwrap(), scenario != "active", "{scenario}");
             }
+            if !matches!(scenario, "read_failure" | "mismatch") {
+                for _ in 0..2 {
+                    let recovered = if staged {
+                        client
+                            .reconcile_staged_prompt(
+                                "ses_retry",
+                                "msg_retry",
+                                "continue",
+                                &images,
+                                &files,
+                                true,
+                            )
+                            .await
+                    } else {
+                        client
+                            .reconcile_materialized_prompt(
+                                "ses_retry",
+                                "msg_retry",
+                                "continue",
+                                &images,
+                                &files,
+                            )
+                            .await
+                    };
+                    assert_eq!(recovered.unwrap(), scenario != "active");
+                }
+            }
+            assert_eq!(
+                native.lock().unwrap().posts,
+                usize::from(matches!(scenario, "missing" | "lost_reply")),
+                "{scenario}"
+            );
+            server.abort();
         }
-        assert_eq!(native.lock().unwrap().posts,usize::from(matches!(scenario,"missing"|"lost_reply")),"{scenario}");
-        server.abort();
-    }
     }
 }

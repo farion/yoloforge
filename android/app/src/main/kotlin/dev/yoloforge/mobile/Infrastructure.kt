@@ -1,13 +1,9 @@
 package dev.yoloforge.mobile
 
-import org.json.JSONException
-import org.json.JSONObject
-import java.util.Locale
-import java.util.function.Function
-import java.util.function.Predicate
 import kotlin.math.max
+import org.json.JSONObject
 
-/** Information from the same snapshot and client observations as the desktop topology.  */
+/** Information from the same snapshot and client observations as the desktop topology. */
 internal object Infrastructure {
     const val OPENCODE_READ_NOTICE: String =
         "Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut."
@@ -15,15 +11,18 @@ internal object Infrastructure {
     const val RESULT_DELIVERY_NOTICE: String =
         "Ergebnis lokal gespeichert. Die Übertragung an die Factory wird automatisch erneut versucht. Andere Aufträge können weiterlaufen."
 
-    @Throws(JSONException::class)
-    @JvmStatic
     fun withPresence(snapshot: JSONObject, presence: JSONObject): JSONObject {
         val merged = JSONObject()
         val keys = snapshot.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            if (("runner_activity" != key) && ("runner_work" != key) && ("server_resources" != key)
-                && ("connected_desktops" != key)) merged.put(key, snapshot.get(key))
+            if (
+                ("runner_activity" != key) &&
+                    ("runner_work" != key) &&
+                    ("server_resources" != key) &&
+                    ("connected_desktops" != key)
+            )
+                merged.put(key, snapshot.get(key))
         }
         val activity = presence.optJSONObject("runner_activity")
         if (activity != null) merged.put("runner_activity", activity)
@@ -35,140 +34,145 @@ internal object Infrastructure {
         return merged.put("runners", presence.getJSONArray("runners"))
     }
 
-    @Throws(Exception::class)
-    @JvmStatic
     fun observePresence(
         snapshot: JSONObject?,
         presence: JSONObject?,
-        runnerId: String?
+        runnerId: String?,
     ): JSONObject? {
-        if (presence == null && (runnerId == null || snapshot == null || snapshot.optJSONArray("runners") == null)) return null
-        val merged = Infrastructure.withPresence(
-            snapshot ?: JSONObject(),
-            requireNotNull(presence ?: snapshot)
+        if (
+            presence == null &&
+                (runnerId == null || snapshot == null || snapshot.optJSONArray("runners") == null)
         )
+            return null
+        val merged =
+            Infrastructure.withPresence(
+                snapshot ?: JSONObject(),
+                requireNotNull(presence ?: snapshot),
+            )
         return merged
     }
 
-    @JvmStatic
     fun runnerWork(snapshot: JSONObject?, id: String, online: Boolean, now: Long): RunnerWork {
         if (!online) return RunnerWork(mutableListOf<String>("Keine Verbindung zur Factory."))
         val runner: JSONObject? =
-            if (snapshot == null) null else IntentFlow.Companion.records(snapshot.optJSONArray("runners"))
-                .stream()
-                .filter { r: JSONObject? -> id == IntentFlow.Companion.field(r, "id") }.findFirst()
-                .orElse(null)
-        if (runner == null) return RunnerWork(mutableListOf<String>("Der Runner ist noch nicht verbunden."))
-        if ("online" != IntentFlow.Companion.field(
-                runner,
-                "connection"
-            )
-        ) return RunnerWork(mutableListOf<String>("Runner nicht erreichbar"))
+            if (snapshot == null) null
+            else
+                IntentFlow.records(snapshot.optJSONArray("runners"))
+                    .stream()
+                    .filter { r: JSONObject? -> id == IntentFlow.field(r, "id") }
+                    .findFirst()
+                    .orElse(null)
+        if (runner == null)
+            return RunnerWork(mutableListOf<String>("Der Runner ist noch nicht verbunden."))
+        if ("online" != IntentFlow.field(runner, "connection"))
+            return RunnerWork(mutableListOf<String>("Runner nicht erreichbar"))
         val lines: MutableList<String> = ArrayList<String>()
         val readFailures: MutableList<String> = ArrayList<String>()
         val deliveryFailures: MutableList<String> = ArrayList<String>()
-        for (issue in IntentFlow.Companion.records(runner.optJSONArray("issues"))) {
-            val message: String = IntentFlow.Companion.field(issue, "message")
-            val detail: String = IntentFlow.Companion.field(issue, "operation") + ": " + message
+        for (issue in IntentFlow.records(runner.optJSONArray("issues"))) {
+            val message: String = IntentFlow.field(issue, "message")
+            val detail: String = IntentFlow.field(issue, "operation") + ": " + message
             if (isResultDeliveryIssue(issue)) deliveryFailures.add(detail)
-            else if (automaticallyRetried(issue) && (message == "OpenCode read transport unavailable"
-                        || message.endsWith(": OpenCode read transport unavailable"))
-            ) readFailures.add(detail)
-            else if (automaticallyRetried(issue)) lines.add("Automatischer Wiederholungsversuch folgt. · " + detail)
+            else if (
+                automaticallyRetried(issue) &&
+                    (message == "OpenCode read transport unavailable" ||
+                        message.endsWith(": OpenCode read transport unavailable"))
+            )
+                readFailures.add(detail)
+            else if (automaticallyRetried(issue))
+                lines.add("Automatischer Wiederholungsversuch folgt. · " + detail)
             else lines.add("Fehlerhaft · " + detail)
         }
-        if (!deliveryFailures.isEmpty()) lines.add(
-            0,
-            RESULT_DELIVERY_PENDING + "\n" + RESULT_DELIVERY_NOTICE
-        )
+        if (!deliveryFailures.isEmpty())
+            lines.add(0, RESULT_DELIVERY_PENDING + "\n" + RESULT_DELIVERY_NOTICE)
         if (!readFailures.isEmpty()) lines.add(0, OPENCODE_READ_NOTICE)
         if (runner.optBoolean("release_running")) lines.add("Release läuft")
         if (syncing(runner)) lines.add("Sync läuft")
         val work = snapshot!!.optJSONObject("runner_work")
         if (work != null) {
-            for (row in IntentFlow.Companion.records(work.optJSONArray(id))) lines.add(workLabel(row))
+            for (row in IntentFlow.records(work.optJSONArray(id))) lines.add(workLabel(row))
         }
         return RunnerWork(
             if (lines.isEmpty()) mutableListOf<String>("Keine laufenden Tätigkeiten.") else lines,
             readFailures,
-            deliveryFailures
+            deliveryFailures,
         )
     }
 
     internal fun workLabel(work: JSONObject?): String {
-        val kind: String = IntentFlow.Companion.field(work, "kind")
-        val label = when (kind) {
-            "run_agent" -> when (IntentFlow.Companion.field(work, "role")) {
-                "merger", "approved-publication" -> "Integrator"
-                "orchestrator", "orchestrator-question", "orchestrator-memory" -> "Orchestrator"
-                "memorizer" -> "Memorizer"
-                "supervisor" -> "Supervisor"
-                "reviewer" -> "Reviewer"
-                "implementer" -> "Implementierung"
-                "direct" -> "Chat"
-                "release-agent" -> "Projekt-Engineer"
-                else -> "OpenCode"
-            }
+        val kind: String = IntentFlow.field(work, "kind")
+        val label =
+            when (kind) {
+                "run_agent" ->
+                    when (IntentFlow.field(work, "role")) {
+                        "merger",
+                        "approved-publication" -> "Integrator"
+                        "orchestrator",
+                        "orchestrator-question",
+                        "orchestrator-memory" -> "Orchestrator"
+                        "memorizer" -> "Memorizer"
+                        "supervisor" -> "Supervisor"
+                        "reviewer" -> "Reviewer"
+                        "implementer" -> "Implementierung"
+                        "direct" -> "Chat"
+                        "release-agent" -> "Projekt-Engineer"
+                        else -> "OpenCode"
+                    }
 
-            "prepare_workspace" -> "Workspace wird vorbereitet"
-            "checkpoint", "review_checkpoint" -> "Arbeitsstand wird gespeichert"
-            "integrate_review" -> "Review wird integriert"
-            "target_git" -> "Zielbranch wird abgeglichen"
-            else -> kind
-        }
+                "prepare_workspace" -> "Workspace wird vorbereitet"
+                "checkpoint",
+                "review_checkpoint" -> "Arbeitsstand wird gespeichert"
+                "integrate_review" -> "Review wird integriert"
+                "target_git" -> "Zielbranch wird abgeglichen"
+                else -> kind
+            }
         val parts: MutableList<String> = ArrayList<String>()
         parts.add(label)
         for (key in mutableListOf<String>("project", "intent_key", "title")) {
-            val value: String = IntentFlow.Companion.field(work, key)
+            val value: String = IntentFlow.field(work, key)
             if (!TextPolicy.blank(value)) parts.add(value)
         }
         return java.lang.String.join(" · ", parts)
     }
 
     internal fun trackable(flow: IntentFlow, command: JSONObject): Boolean {
-        val id: String = IntentFlow.Companion.field(command, "id")
-        val root: String = IntentFlow.Companion.root(command)
-        val streamId: String = IntentFlow.Companion.field(command, "stream_id")
+        val id: String = IntentFlow.field(command, "id")
+        val root: String = IntentFlow.root(command)
+        val streamId: String = IntentFlow.field(command, "stream_id")
         val stream = flow.find("streams", streamId)
-        return ("check_open_code" != IntentFlow.Companion.field(command, "kind")) &&
-                flow.list("session_closures").stream().noneMatch { c: JSONObject? ->
-                    root == IntentFlow.Companion.field(
-                        c,
-                        "root_command_id"
-                    )
-                } &&
-                flow.list("runtime_terminations").stream().noneMatch { t: JSONObject? ->
-                    id == IntentFlow.Companion.field(
-                        t,
-                        "command_id"
-                    )
-                } &&
-                flow.list("controls").stream().noneMatch { c: JSONObject? ->
-                    streamId == IntentFlow.Companion.field(
-                        c,
-                        "stream_id"
-                    ) && "released" != IntentFlow.Companion.field(c, "state")
-                } &&
-                (stream == null || (!stream.has("runner_id") || IntentFlow.Companion.field(
-                    stream,
-                    "runner_id"
-                ) == IntentFlow.Companion.field(command, "runner_id")) &&
-                        stream.optLong("ownership_epoch") == command.optLong("ownership_epoch")) &&
-                ("run_agent" != IntentFlow.Companion.field(command, "kind") || flow.list("commands")
-                    .stream().noneMatch { c: JSONObject? ->
-                        "run_agent" == IntentFlow.Companion.field(
-                            c,
-                            "kind"
-                        ) && root == IntentFlow.Companion.root(c) && c!!.optLong("created_unix_ms") > command.optLong(
-                            "created_unix_ms"
-                        )
-                    })
+        return ("check_open_code" != IntentFlow.field(command, "kind")) &&
+            flow.list("session_closures").stream().noneMatch { c: JSONObject? ->
+                root == IntentFlow.field(c, "root_command_id")
+            } &&
+            flow.list("runtime_terminations").stream().noneMatch { t: JSONObject? ->
+                id == IntentFlow.field(t, "command_id")
+            } &&
+            flow.list("controls").stream().noneMatch { c: JSONObject? ->
+                streamId == IntentFlow.field(c, "stream_id") &&
+                    "released" != IntentFlow.field(c, "state")
+            } &&
+            (stream == null ||
+                (!stream.has("runner_id") ||
+                    IntentFlow.field(stream, "runner_id") ==
+                        IntentFlow.field(command, "runner_id")) &&
+                    stream.optLong("ownership_epoch") == command.optLong("ownership_epoch")) &&
+            ("run_agent" != IntentFlow.field(command, "kind") ||
+                flow.list("commands").stream().noneMatch { c: JSONObject? ->
+                    "run_agent" == IntentFlow.field(c, "kind") &&
+                        root == IntentFlow.root(c) &&
+                        c!!.optLong("created_unix_ms") > command.optLong("created_unix_ms")
+                })
     }
 
-    @JvmStatic
     fun nodes(
-        snapshot: JSONObject?, clients: List<JSONObject>, base: String, connection: String?,
-        connectionColor: Int, online: Boolean, internet: Boolean, now: Long
+        snapshot: JSONObject?,
+        clients: List<JSONObject>,
+        base: String,
+        connection: String?,
+        connectionColor: Int,
+        online: Boolean,
+        internet: Boolean,
+        now: Long,
     ): MutableList<Node> {
         var snapshot = snapshot
         if (snapshot == null) snapshot = JSONObject()
@@ -196,36 +200,36 @@ internal object Infrastructure {
             }
         } else {
             val questions: MutableMap<String, Boolean> = HashMap<String, Boolean>()
-            for (question in IntentFlow.Companion.records(snapshot.optJSONArray("questions"))) questions.merge(
-                IntentFlow.Companion.field(question, "command_id"),
-                MainActivity.questionOpen(question)
-            ) { a, b -> a || b }
-            for (command in IntentFlow.Companion.records(snapshot.optJSONArray("commands"))) {
-                val state: String = IntentFlow.Companion.field(command, "state")
+            for (question in IntentFlow.records(snapshot.optJSONArray("questions"))) questions
+                .merge(
+                    IntentFlow.field(question, "command_id"),
+                    OpenCodeQuestion.isOpen(question),
+                ) { a, b ->
+                    a || b
+                }
+            for (command in IntentFlow.records(snapshot.optJSONArray("commands"))) {
+                val state: String = IntentFlow.field(command, "state")
                 if ("pending" != state && "accepted" != state) continue
                 if (!trackable(flow, command)) continue
-                val phase: String = IntentFlow.Companion.phase(command)
-                val waiting = "accepted" == state && mutableListOf<String>(
-                    "",
-                    "starting",
-                    "running",
-                    "waiting_input"
-                ).contains(phase)
-                        && questions.getOrDefault(IntentFlow.Companion.field(command, "id"), false)
-                if ("accepted" == state && !waiting && !mutableListOf<String>(
-                        "",
-                        "starting",
-                        "running",
-                        "finalizing"
-                    ).contains(phase)
-                ) continue
+                val phase: String = IntentFlow.phase(command)
+                val waiting =
+                    "accepted" == state &&
+                        mutableListOf<String>("", "starting", "running", "waiting_input")
+                            .contains(phase) &&
+                        questions.getOrDefault(IntentFlow.field(command, "id"), false)
+                if (
+                    "accepted" == state &&
+                        !waiting &&
+                        !mutableListOf<String>("", "starting", "running", "finalizing")
+                            .contains(phase)
+                )
+                    continue
                 total.add(state, waiting)
-                perRunner.computeIfAbsent(
-                    dev.yoloforge.mobile.IntentFlow.Companion.field(
-                        command,
-                        "runner_id"
-                    )
-                ) { id: String? -> dev.yoloforge.mobile.Infrastructure.Activity() }!!
+                perRunner
+                    .computeIfAbsent(dev.yoloforge.mobile.IntentFlow.field(command, "runner_id")) {
+                        id: String? ->
+                        dev.yoloforge.mobile.Infrastructure.Activity()
+                    }
                     .add(state, waiting)
             }
         }
@@ -242,63 +246,36 @@ internal object Infrastructure {
                 resourceFacts(
                     java.util.List.of<String>(
                         base,
-                        version(IntentFlow.Companion.field(snapshot, "server_version"), protocol),
-                        compatibility(protocol, Api.Companion.PROTOCOL_VERSION, online),
-                        total.text()
+                        version(IntentFlow.field(snapshot, "server_version"), protocol),
+                        compatibility(protocol, Api.PROTOCOL_VERSION, online),
+                        total.text(),
                     ),
-                    snapshot.optJSONObject("server_resources"), online
+                    snapshot.optJSONObject("server_resources"),
+                    online,
                 ),
                 0,
                 false,
                 "",
-                if (online && total.hasCommands()) total.text() else ""
+                if (online && total.hasCommands()) total.text() else "",
             )
         )
         val active = clients.filter { online && age(now, it.optLong("observed_unix_ms")) < 30 }
         val (own, peers) = active.partition { it.optString("id").endsWith(":${Api.CLIENT_ID}") }
         result.add(client(own.firstOrNull(), true, protocol, online, internet))
-        peers.stream()
-            .sorted(
-                Comparator.comparing<JSONObject, String>(Function { client: JSONObject? ->
-                    IntentFlow.Companion.field(
-                        client,
-                        "name"
-                    )
-                })
-                    .thenComparing<String>(Function { client: JSONObject? ->
-                        IntentFlow.Companion.field(
-                            client,
-                            "id"
-                        )
-                    })
+        peers
+            .sortedWith(
+                compareBy<JSONObject> { IntentFlow.field(it, "name") }
+                    .thenBy { IntentFlow.field(it, "id") }
             )
             .forEach { client: JSONObject? ->
-                result.add(
-                    client(
-                        client,
-                        false,
-                        protocol,
-                        online,
-                        false
-                    )
-                )
+                result.add(client(client, false, protocol, online, false))
             }
-        val runners: MutableList<JSONObject> =
-            IntentFlow.Companion.records(snapshot.optJSONArray("runners"))
-        // Mirror the desktop's server-hosted runner priority without disturbing order within a group.
-        runners.sortWith(Comparator.comparing<JSONObject, Boolean>(Function { runner: JSONObject? ->
-            "server" != IntentFlow.Companion.field(
-                runner,
-                "location"
-            )
-        }))
+        val runners: MutableList<JSONObject> = IntentFlow.records(snapshot.optJSONArray("runners"))
+        // Mirror the desktop's server-hosted runner priority without disturbing order within a
+        // group.
+        runners.sortBy { IntentFlow.field(it, "location") != "server" }
         for (runner in runners) result.add(
-            runner(
-                runner,
-                perRunner.get(IntentFlow.Companion.field(runner, "id")),
-                online,
-                now
-            )
+            runner(runner, perRunner.get(IntentFlow.field(runner, "id")), online, now)
         )
         return result
     }
@@ -308,41 +285,44 @@ internal object Infrastructure {
         self: Boolean,
         serverProtocol: Int,
         online: Boolean,
-        internet: Boolean
+        internet: Boolean,
     ): Node {
         val observed = if (client == null) 0 else client.optLong("observed_unix_ms")
-        val protocol =
-            if (self) Api.Companion.PROTOCOL_VERSION else client!!.optInt("protocol_version", -1)
+        val protocol = if (self) Api.PROTOCOL_VERSION else client!!.optInt("protocol_version", -1)
         val name = if (self) "YoloForge Android" else client!!.optString("name", "Client")
-        val os: String = IntentFlow.Companion.field(client, "operating_system")
+        val os: String = IntentFlow.field(client, "operating_system")
         val title = if ("Desktop" == name && !TextPolicy.blank(os)) name + " (" + os + ")" else name
         val color = if (online) FactoryStyle.GREEN else FactoryStyle.BLUE
         val link =
-            if (!online) FactoryStyle.MUTED else (if (serverProtocol >= 0 && protocol >= 0 && serverProtocol != protocol) FactoryStyle.RED else color)
+            if (!online) FactoryStyle.MUTED
+            else
+                (if (serverProtocol >= 0 && protocol >= 0 && serverProtocol != protocol)
+                    FactoryStyle.RED
+                else color)
         return Node(
             if (self) Kind.THIS_DEVICE else Kind.CLIENT,
             title,
-            if (internet) R.drawable.ic_globe else if ("Desktop" == name) R.drawable.ic_desktop else if (self || "Android" == name) R.drawable.ic_device_mobile else R.drawable.ic_terminal_window,
+            if (internet) R.drawable.ic_globe
+            else if ("Desktop" == name) R.drawable.ic_desktop
+            else if (self || "Android" == name) R.drawable.ic_device_mobile
+            else R.drawable.ic_terminal_window,
             if (self) "Dieses Gerät" else "Kürzlich aktiv",
             color,
             link,
             java.util.List.of<String>(
                 address(client, online),
                 version(
-                    if (self) BuildConfig.VERSION_NAME else IntentFlow.Companion.field(
-                        client,
-                        "version"
-                    ), protocol
+                    if (self) BuildConfig.VERSION_NAME else IntentFlow.field(client, "version"),
+                    protocol,
                 ),
                 compatibility(serverProtocol, protocol, online),
-                if (internet) "Über Internet verbunden" else ""
+                if (internet) "Über Internet verbunden" else "",
             ),
             observed,
-            false
+            false,
         )
     }
 
-    @JvmStatic
     fun runner(runner: JSONObject, online: Boolean, now: Long): Node {
         return runner(runner, null, online, now)
     }
@@ -361,44 +341,43 @@ internal object Infrastructure {
         return false
     }
 
-    @JvmStatic
     fun isResultDeliveryIssue(issue: JSONObject): Boolean {
-        if (issue.has("retrying") && !issue.isNull("retrying") && !issue.optBoolean("retrying")) return false
-        val operation: String = IntentFlow.Companion.field(issue, "operation")
-        return operation.startsWith("Result delivery ")
-                || operation.startsWith("Command ") && IntentFlow.Companion.field(issue, "message")
-            .startsWith(
-                "Uploading snapshot bundle for command " + operation.substring("Command ".length) + ": "
-            )
+        if (issue.has("retrying") && !issue.isNull("retrying") && !issue.optBoolean("retrying"))
+            return false
+        val operation: String = IntentFlow.field(issue, "operation")
+        return operation.startsWith("Result delivery ") ||
+            operation.startsWith("Command ") &&
+                IntentFlow.field(issue, "message")
+                    .startsWith(
+                        "Uploading snapshot bundle for command " +
+                            operation.substring("Command ".length) +
+                            ": "
+                    )
     }
 
-    @JvmStatic
     fun automaticallyRetried(issue: JSONObject): Boolean {
         if (issue.has("retrying") && !issue.isNull("retrying")) return issue.optBoolean("retrying")
-        val message: String = IntentFlow.Companion.field(issue, "message")
-        return isResultDeliveryIssue(issue) || IntentFlow.Companion.field(issue, "operation")
-            .startsWith("Command ")
-                || message == "OpenCode read transport unavailable"
-                || message.endsWith(": OpenCode read transport unavailable")
-                || mutableListOf<String>(
-            "Original input cleanup",
-            "Agent session deletion",
-            "Direct cleanup",
-            "Input file cleanup",
-            "Session archive import",
-            "Runner maintenance"
-        ).contains(IntentFlow.Companion.field(issue, "operation"))
+        val message: String = IntentFlow.field(issue, "message")
+        return isResultDeliveryIssue(issue) ||
+            IntentFlow.field(issue, "operation").startsWith("Command ") ||
+            message == "OpenCode read transport unavailable" ||
+            message.endsWith(": OpenCode read transport unavailable") ||
+            mutableListOf<String>(
+                    "Original input cleanup",
+                    "Agent session deletion",
+                    "Direct cleanup",
+                    "Input file cleanup",
+                    "Session archive import",
+                    "Runner maintenance",
+                )
+                .contains(IntentFlow.field(issue, "operation"))
     }
 
     internal fun runner(runner: JSONObject, activity: Activity?, online: Boolean, now: Long): Node =
-        projectRunner(runner,activity,online)
+        projectRunner(runner, activity, online)
 
-    @JvmStatic
-    fun resourceFacts(
-        facts: List<String>,
-        usage: JSONObject?,
-        online: Boolean
-    ): List<String> = projectResourceFacts(facts, usage, online)
+    fun resourceFacts(facts: List<String>, usage: JSONObject?, online: Boolean): List<String> =
+        projectResourceFacts(facts, usage, online)
 
     internal fun cpuText(usage: JSONObject, field: String?): String = projectCpuText(usage, field)
 
@@ -412,38 +391,40 @@ internal object Infrastructure {
     }
 
     internal fun address(node: JSONObject?, fresh: Boolean): String {
-        val ip: String = IntentFlow.Companion.field(node, "ip")
+        val ip: String = IntentFlow.field(node, "ip")
         val ping = if (!fresh || node == null) -1 else node.optLong("ping_ms", -1)
-        return (if (TextPolicy.blank(ip)) "IP unbekannt" else ip) + " · " + (if (ping < 0) "Ping unbekannt" else "Ping " + ping + " ms")
+        return (if (TextPolicy.blank(ip)) "IP unbekannt" else ip) +
+            " · " +
+            (if (ping < 0) "Ping unbekannt" else "Ping " + ping + " ms")
     }
 
     internal fun version(version: String, protocol: Int): String {
-        return ((if (TextPolicy.blank(version)) "Version unbekannt" else if (version.startsWith("v")) version else "v" + version)
-                + (if (protocol < 0) "" else " · Protokoll " + protocol))
+        return ((if (TextPolicy.blank(version)) "Version unbekannt"
+        else if (version.startsWith("v")) version else "v" + version) +
+            (if (protocol < 0) "" else " · Protokoll " + protocol))
     }
 
     internal fun compatibility(server: Int, client: Int, fresh: Boolean): String {
-        return if (!fresh || server < 0 || client < 0) "" else if (server == client) "Protokoll kompatibel" else "Protokoll inkompatibel"
+        return if (!fresh || server < 0 || client < 0) ""
+        else if (server == client) "Protokoll kompatibel" else "Protokoll inkompatibel"
     }
 
     internal data class RunnerWork(
         val lines: List<String>,
         val readFailures: List<String>,
-        val deliveryFailures: List<String>
+        val deliveryFailures: List<String>,
     ) {
-        fun lines() = lines
-        fun readFailures() = readFailures
-        fun deliveryFailures() = deliveryFailures
 
-        constructor(lines: List<String>) : this(
-            lines,
-            mutableListOf<String>(),
-            mutableListOf<String>()
-        )
+        constructor(
+            lines: List<String>
+        ) : this(lines, mutableListOf<String>(), mutableListOf<String>())
     }
 
     internal enum class Kind {
-        SERVER, THIS_DEVICE, CLIENT, RUNNER
+        SERVER,
+        THIS_DEVICE,
+        CLIENT,
+        RUNNER,
     }
 
     internal data class Node(
@@ -458,24 +439,20 @@ internal object Infrastructure {
         val working: Boolean,
         val runnerId: String,
         val activity: String,
-        val card: RunnerCard? = null
+        val card: RunnerCard? = null,
     ) {
-        fun kind() = kind
-        fun title() = title
-        fun icon() = icon
-        fun status() = status
-        fun color() = color
-        fun linkColor() = linkColor
-        fun facts() = facts
-        fun observed() = observed
-        fun working() = working
-        fun runnerId() = runnerId
-        fun activity() = activity
 
-        @JvmOverloads
         constructor(
-            kind: Kind, title: String, icon: Int, status: String, color: Int, linkColor: Int,
-            facts: List<String>, observed: Long, working: Boolean, runnerId: String = ""
+            kind: Kind,
+            title: String,
+            icon: Int,
+            status: String,
+            color: Int,
+            linkColor: Int,
+            facts: List<String>,
+            observed: Long,
+            working: Boolean,
+            runnerId: String = "",
         ) : this(
             kind,
             title,
@@ -487,16 +464,25 @@ internal object Infrastructure {
             observed,
             working,
             runnerId,
-            ""
+            "",
         )
 
         fun sameDisplay(other: Node): Boolean {
-            return kind == other.kind && title == other.title && icon == other.icon && status == other.status
-                    && color == other.color && linkColor == other.linkColor && facts == other.facts && working == other.working && runnerId == other.runnerId && activity == other.activity && card == other.card
+            return kind == other.kind &&
+                title == other.title &&
+                icon == other.icon &&
+                status == other.status &&
+                color == other.color &&
+                linkColor == other.linkColor &&
+                facts == other.facts &&
+                working == other.working &&
+                runnerId == other.runnerId &&
+                activity == other.activity &&
+                card == other.card
         }
     }
 
-    /** Keep topology observations out of the snapshot used by navigation and OpenCode.  */
+    /** Keep topology observations out of the snapshot used by navigation and OpenCode. */
     internal class Observations {
         internal var endpoint = ""
         internal var navigationSnapshot: JSONObject? = null
@@ -539,7 +525,7 @@ internal object Infrastructure {
             color: Int,
             online: Boolean,
             internet: Boolean,
-            now: Long
+            now: Long,
         ): MutableList<Node> {
             return Infrastructure.nodes(
                 latest,
@@ -549,7 +535,7 @@ internal object Infrastructure {
                 color,
                 online,
                 internet,
-                now
+                now,
             )
         }
 
@@ -558,24 +544,19 @@ internal object Infrastructure {
         }
 
         fun runnerNode(id: String, online: Boolean, now: Long): Node? {
-            return if (latest == null) null else IntentFlow.Companion.records(
-                latest!!.optJSONArray(
-                    "runners"
-                )
-            ).stream()
-                .filter { r: JSONObject? -> id == IntentFlow.Companion.field(r, "id") }.findFirst()
-                .map<Node>(Function { r: JSONObject? -> Infrastructure.runner(r!!, online, now) })
-                .orElse(null)
+            return if (latest == null) null
+            else
+                IntentFlow.records(latest!!.optJSONArray("runners"))
+                    .firstOrNull { id == IntentFlow.field(it, "id") }
+                    ?.let { Infrastructure.runner(it, online, now) }
         }
     }
 
     internal class Activity {
-        @JvmField
         var active = 0
-        @JvmField
         var waiting = 0
-        @JvmField
         var queued = 0
+
         fun hasCommands(): Boolean {
             return active > 0 || waiting > 0 || queued > 0
         }
@@ -587,7 +568,11 @@ internal object Infrastructure {
         fun text(): String {
             val parts: MutableList<String> = ArrayList<String>()
             if (active > 0) parts.add(active.toString() + " aktiv")
-            if (waiting > 0) parts.add(waiting.toString() + (if (waiting == 1) " wartet auf Antwort" else " warten auf Antwort"))
+            if (waiting > 0)
+                parts.add(
+                    waiting.toString() +
+                        (if (waiting == 1) " wartet auf Antwort" else " warten auf Antwort")
+                )
             if (queued > 0) parts.add(queued.toString() + " eingereiht")
             return if (parts.isEmpty()) "Leerlauf" else java.lang.String.join(" · ", parts)
         }

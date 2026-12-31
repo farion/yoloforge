@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Database-free checks of canonical branding assets."""
+
 import hashlib
 import importlib.util
 import json
@@ -17,16 +18,17 @@ ROOT = Path(__file__).resolve().parents[1]
 class Icons(unittest.TestCase):
     def test_windows_package_check_rejects_missing_icon_resources(self):
         spec = importlib.util.spec_from_file_location(
-            "native_icons", ROOT / "scripts/test-native-packages.py")
+            "native_icons", ROOT / "scripts/test-native-packages.py"
+        )
         native = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(native)
         data = bytearray(512)
         data[:2] = b"MZ"
-        struct.pack_into("<I", data, 0x3c, 64)
+        struct.pack_into("<I", data, 0x3C, 64)
         data[64:68] = b"PE\0\0"
         struct.pack_into("<H", data, 70, 1)  # section count
         struct.pack_into("<H", data, 84, 160)  # optional header size
-        struct.pack_into("<H", data, 88, 0x20b)  # PE32+
+        struct.pack_into("<H", data, 88, 0x20B)  # PE32+
         struct.pack_into("<II", data, 216, 4096, 64)  # resource RVA/size
         struct.pack_into("<IIII", data, 256, 64, 4096, 64, 320)
         struct.pack_into("<HH", data, 332, 0, 2)
@@ -50,8 +52,7 @@ class Icons(unittest.TestCase):
 
     def test_checksummed_svg_bytes_survive_windows_checkout(self):
         svg = b'<svg xmlns="http://www.w3.org/2000/svg"/>\n'
-        env = {key: value for key, value in os.environ.items()
-               if not key.startswith("GIT_")}
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         with tempfile.TemporaryDirectory() as directory:
             checkout = Path(directory)
@@ -63,7 +64,11 @@ class Icons(unittest.TestCase):
             def git(*args):
                 subprocess.run(
                     ["git", "-c", "core.autocrlf=true", *args],
-                    cwd=checkout, env=env, check=True, capture_output=True)
+                    cwd=checkout,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                )
 
             git("init")
             git("add", ".gitattributes", "deploy/yoloforge.svg")

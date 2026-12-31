@@ -23,8 +23,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.function.Consumer
-import java.util.function.IntConsumer
 
 /** One tagged scroll-anchor boundary. The whole prompt, including attachments, is Compose. */
 internal class TranscriptPromptView(
@@ -32,19 +30,35 @@ internal class TranscriptPromptView(
     private val prompt: TranscriptPromptUi,
     key: String,
     saved: MutableSet<String>,
-    private val fileDialog: Consumer<String>?,
-    private val preview: IntConsumer?,
-    private val delivery: Consumer<String>?,
+    private val fileDialog: ((String) -> Unit)?,
+    private val preview: ((Int) -> Unit)?,
+    private val delivery: ((String) -> Unit)?,
 ) : AbstractComposeView(context) {
-    constructor(context: Context) : this(context,
-        TranscriptPromptUi.create("", "", false, FactoryStyle.BLUE, null), "", mutableSetOf(), null, null, null)
+    constructor(
+        context: Context
+    ) : this(
+        context,
+        TranscriptPromptUi.create("", "", false, FactoryStyle.BLUE, null),
+        "",
+        mutableSetOf(),
+        null,
+        null,
+        null,
+    )
 
     private val expansion = TranscriptDisclosureExpansion(saved, listOf(key))
     private var open by mutableStateOf(expansion.open)
 
-    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
+    init {
+        setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
+    }
+
     fun state(): TranscriptPromptUi = prompt
+
     fun factoryOpen(): Boolean = open
+
     fun textBlocks(): List<String> = buildList {
         if (prompt.factoryOrder) add(purposeText())
         if (prompt.instructions.isNotEmpty()) {
@@ -62,17 +76,31 @@ internal class TranscriptPromptView(
         }
     }
 
-    private fun purposeText(): String = if (prompt.purpose != 0) context.getString(prompt.purpose)
-        else (prompt.instructions.ifEmpty { prompt.text }).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-    private fun disclosureText(): String = context.getString(
-        if (prompt.factoryOrder) R.string.factory_full_request else R.string.prompt_additional_instructions)
+    private fun purposeText(): String =
+        if (prompt.purpose != 0) context.getString(prompt.purpose)
+        else
+            (prompt.instructions.ifEmpty { prompt.text })
+                .lineSequence()
+                .firstOrNull { it.isNotBlank() }
+                .orEmpty()
+
+    private fun disclosureText(): String =
+        context.getString(
+            if (prompt.factoryOrder) R.string.factory_full_request
+            else R.string.prompt_additional_instructions
+        )
 
     @Composable
     override fun Content() {
         YoloTheme {
-            TranscriptPromptScreen(prompt, open, { open = expansion.toggle() },
-                fileDialog?.linkCallback(),
-                { preview?.accept(it) }, { delivery?.accept(it) })
+            TranscriptPromptScreen(
+                prompt,
+                open,
+                { open = expansion.toggle() },
+                fileDialog,
+                { preview?.invoke(it) },
+                { delivery?.invoke(it) },
+            )
         }
     }
 
@@ -84,7 +112,8 @@ internal class TranscriptPromptView(
                 var start = end
                 while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
                 val line = text.substring(start, end)
-                if (!TextPolicy.blank(line)) blocks.addFirst(OpenCodeTranscript.PreviewLine(line, color, false))
+                if (!TextPolicy.blank(line))
+                    blocks.addFirst(OpenCodeTranscript.PreviewLine(line, color, false))
                 end = start - 1
             }
         }
@@ -98,7 +127,8 @@ internal class TranscriptPromptView(
         prompt.submitted?.let { content ->
             content.delivery?.let { state ->
                 plain(state.error, FactoryStyle.RED)
-                if (state.actions.isNotEmpty()) plain(context.getString(state.mode), FactoryStyle.MUTED)
+                if (state.actions.isNotEmpty())
+                    plain(context.getString(state.mode), FactoryStyle.MUTED)
             }
             for (file in content.files.asReversed()) {
                 if (blocks.size >= 3) break
@@ -124,36 +154,66 @@ internal fun TranscriptPromptScreen(
     preview: (Int) -> Unit,
     delivery: (String) -> Unit,
 ) {
-    TranscriptBox("transcript-prompt", Modifier.background(Color(prompt.background))
-        .drawBehind { drawRect(Color(prompt.marker), size = Size(6.dp.toPx(), size.height)) }
-        .padding(start = 6.dp), 12.dp) {
-        if (prompt.factoryOrder) PromptLiteral(if (prompt.purpose != 0) stringResource(prompt.purpose)
-            else (prompt.instructions.ifEmpty { prompt.text }).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(), FactoryStyle.PETROL)
+    TranscriptBox(
+        "transcript-prompt",
+        Modifier.background(Color(prompt.background))
+            .drawBehind { drawRect(Color(prompt.marker), size = Size(6.dp.toPx(), size.height)) }
+            .padding(start = 6.dp),
+        12.dp,
+    ) {
+        if (prompt.factoryOrder)
+            PromptLiteral(
+                if (prompt.purpose != 0) stringResource(prompt.purpose)
+                else
+                    (prompt.instructions.ifEmpty { prompt.text })
+                        .lineSequence()
+                        .firstOrNull { it.isNotBlank() }
+                        .orEmpty(),
+                FactoryStyle.PETROL,
+            )
         if (prompt.instructions.isNotEmpty()) {
-            val caption = stringResource(if (prompt.factoryOrder) R.string.factory_full_request else R.string.prompt_additional_instructions)
+            val caption =
+                stringResource(
+                    if (prompt.factoryOrder) R.string.factory_full_request
+                    else R.string.prompt_additional_instructions
+                )
             TranscriptDisclosureScreen(
-                TranscriptDisclosureState(AnnotatedString(caption), open, true, false, null, caption),
+                TranscriptDisclosureState(
+                    AnnotatedString(caption),
+                    open,
+                    true,
+                    false,
+                    null,
+                    caption,
+                ),
                 toggle,
             )
-            if (open) Column(Modifier.padding(start = 24.dp)) { TranscriptRichText(prompt.factoryCode, fileDialog) }
+            if (open)
+                Column(Modifier.padding(start = 24.dp)) {
+                    TranscriptRichText(prompt.factoryCode, fileDialog)
+                }
         }
         if (prompt.text.isNotEmpty()) {
             if (prompt.markdown) {
                 TranscriptRichText(prompt.body, fileDialog)
             } else PromptLiteral(prompt.literal, FactoryStyle.TEXT)
         }
-        prompt.submitted?.let {
-            SubmittedPromptScreen(it, preview, delivery)
-        }
+        prompt.submitted?.let { SubmittedPromptScreen(it, preview, delivery) }
     }
 }
 
 @Composable
 private fun PromptLiteral(text: String, color: Int) {
     SelectionContainer {
-        Text(text, color = Color(color), style = TextStyle(
-            fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-        ))
+        Text(
+            text,
+            color = Color(color),
+            style =
+                TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+        )
     }
 }

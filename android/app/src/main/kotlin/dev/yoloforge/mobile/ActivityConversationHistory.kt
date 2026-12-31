@@ -1,7 +1,5 @@
 package dev.yoloforge.mobile
 
-import android.content.Intent
-import android.graphics.Paint
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
@@ -17,9 +15,11 @@ import dev.yoloforge.mobile.Updates.latest
 import java.util.stream.Collectors
 import org.json.JSONObject
 
-@JvmOverloads
 internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean = false) {
-    if (unifiedHistory != null) { requestUnifiedHistory(force); return }
+    if (unifiedHistory != null) {
+        requestUnifiedHistory(force)
+        return
+    }
     with(this@request.owner) {
         with(this@request) {
             if (liveConversation != this) return
@@ -35,10 +35,19 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
             val manual = forceNext
             forceNext = false
             val active =
-                activityRow.active() || IntentFlow.live(run) || reply != null || reopeningRevision > 0 || integrator || showingOrchestrator()
+                activityRow.active() ||
+                    IntentFlow.live(run) ||
+                    reply != null ||
+                    reopeningRevision > 0 ||
+                    integrator ||
+                    showingOrchestrator()
             // A known Overview run can load its first history page from cached metadata.
-            val readSnapshot = snapshotNext || manual || !cachedFirst && (!eventUpdates.connected()
-                    || active && SystemClock.elapsedRealtime() - snapshotReadAt >= 5000)
+            val readSnapshot =
+                snapshotNext ||
+                    manual ||
+                    !cachedFirst &&
+                        (!eventUpdates.connected() ||
+                            active && SystemClock.elapsedRealtime() - snapshotReadAt >= 5000)
             snapshotNext = false
             val cached = loadedView
             inFlight = true
@@ -46,7 +55,10 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
             val selectedId = selected
             val showIntent = intentPane == IntentPane.INTENT
             val showOrchestrator = intentPane == IntentPane.ORCHESTRATOR
-            if (showingOrchestrator() && (manual || SystemClock.elapsedRealtime() >= integrationLogReadAt)) {
+            if (
+                showingOrchestrator() &&
+                    (manual || SystemClock.elapsedRealtime() >= integrationLogReadAt)
+            ) {
                 intentReadError = ""
                 renderPassive()
             }
@@ -59,20 +71,27 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
             val followSelected = follow
             val restartRevision = reopeningRevision
             val restartImplementation = reopeningImplementation
-            reads.submit(Runnable submit@{
+            reads.submit {
                 try {
                     val client = api()
                     var refreshed: ApiView? = null
-                    if (readSnapshot || cached == null) try {
-                        refreshed = loadSnapshot(client)
-                    } catch (failure: Exception) {
-                        if (failure is Api.MissingChat || failure is IncompatibleServer || cached == null || manual) throw failure
-                        Log.w(
-                            "YoloForge",
-                            "OpenCode snapshot refresh failed; using cached state",
-                            failure
-                        )
-                    }
+                    if (readSnapshot || cached == null)
+                        try {
+                            refreshed = loadSnapshot(client)
+                        } catch (failure: Exception) {
+                            if (
+                                failure is Api.MissingChat ||
+                                    failure is IncompatibleServer ||
+                                    cached == null ||
+                                    manual
+                            )
+                                throw failure
+                            Log.w(
+                                "YoloForge",
+                                "OpenCode snapshot refresh failed; using cached state",
+                                failure,
+                            )
+                        }
                     val view = (if (refreshed == null) cached else refreshed)!!
                     val fresh = view.snapshot
                     val snapshotLoaded = refreshed != null
@@ -83,38 +102,46 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                         if (ticketId == null) null else flow.find("tickets", ticketId)
                     val waitingForRun = directId == null && selectedId!!.isEmpty()
                     var observed =
-                        if (waitingForRun) (if (implementationRevision >= 0) flow.implementationAfter(
-                            currentTicket,
-                            implementationRevision
-                        ) else if (currentTicket == null) null else flow.currentRun(currentTicket)) else if (directId == null) flow.find(
-                            "commands",
-                            selectedId!!
-                        ) else directConversationRun(flow, observedDirect)
-                    if (followSelected && directId == null && observed != null) observed =
-                        flow.latestRun(IntentFlow.root(observed))
+                        if (waitingForRun)
+                            (if (implementationRevision >= 0)
+                                flow.implementationAfter(currentTicket, implementationRevision)
+                            else if (currentTicket == null) null
+                            else flow.currentRun(currentTicket))
+                        else if (directId == null) flow.find("commands", selectedId!!)
+                        else directConversationRun(flow, observedDirect)
+                    if (followSelected && directId == null && observed != null)
+                        observed = flow.latestRun(IntentFlow.root(observed))
                     val restartedRun =
-                        if (restartRevision > 0 && currentTicket != null && currentTicket.optLong("revision") >= restartRevision)
+                        if (
+                            restartRevision > 0 &&
+                                currentTicket != null &&
+                                currentTicket.optLong("revision") >= restartRevision
+                        )
                             flow.find(
                                 "commands",
-                                IntentFlow.field(currentTicket, "execution_command")
+                                IntentFlow.field(currentTicket, "execution_command"),
                             )
-                        else
-                            null
+                        else null
                     val restartStarted =
-                        if (restartImplementation) IntentFlow.agent(restartedRun) && !IntentFlow.discussion(
-                            restartedRun
-                        ) && "Implementer" == IntentFlow.runRole(restartedRun) else IntentFlow.discussion(
-                            restartedRun
-                        )
+                        if (restartImplementation)
+                            IntentFlow.agent(restartedRun) &&
+                                !IntentFlow.discussion(restartedRun) &&
+                                "Implementer" == IntentFlow.runRole(restartedRun)
+                        else IntentFlow.discussion(restartedRun)
                     if (restartStarted) observed = restartedRun
                     val merger =
-                        if (integrator && currentTicket != null) flow.integrationTab(currentTicket) else null
-                    val latest = if (integrator) (if (merger == null) null else merger.shown(null)!!
-                        .run()) else observed
+                        if (integrator && currentTicket != null) flow.integrationTab(currentTicket)
+                        else null
+                    val latest =
+                        if (integrator) (if (merger == null) null else merger.shown(null)!!.run)
+                        else observed
                     val orchestrator =
-                        showOrchestrator || !showIntent && !integrator && restartRevision == 0L && currentTicket != null && (latest == null || RunPhase.of(
-                            latest
-                        ) == RunPhase.ORCHESTRATOR)
+                        showOrchestrator ||
+                            !showIntent &&
+                                !integrator &&
+                                restartRevision == 0L &&
+                                currentTicket != null &&
+                                (latest == null || RunPhase.of(latest) == RunPhase.ORCHESTRATOR)
                     if (currentTicket != null && (showIntent || orchestrator)) {
                         var payload = priorPayload
                         var settings = priorSettings
@@ -128,19 +155,27 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                         try {
                             if (showIntent && (manual || error.isEmpty())) {
                                 error = ""
-                                if (manual || payload == null || payload.optLong("revision") < revision) payload =
-                                    client.request("GET", "/v1/tasks/" + ticketId, null)
-                                if (manual || (!settingsUnavailable && (settings == null || settings.optLong(
-                                        "revision"
-                                    ) < revision))
+                                if (
+                                    manual ||
+                                        payload == null ||
+                                        payload.optLong("revision") < revision
+                                )
+                                    payload = client.request("GET", "/v1/tasks/" + ticketId, null)
+                                if (
+                                    manual ||
+                                        (!settingsUnavailable &&
+                                            (settings == null ||
+                                                settings.optLong("revision") < revision))
                                 ) {
                                     settings =
                                         client.optionalObject("/v1/tasks/" + ticketId + "/settings")
                                     settingsUnavailable = settings == null
                                 }
-                                if ((settings?.optJSONArray("local_mcps")?.length() ?: 0) > 0
-                                    && (manual || mcpChoices == null)
-                                ) mcpChoices = client.array("/v1/mcp/local/choices")
+                                if (
+                                    (settings?.optJSONArray("local_mcps")?.length() ?: 0) > 0 &&
+                                        (manual || mcpChoices == null)
+                                )
+                                    mcpChoices = client.array("/v1/mcp/local/choices")
                             } else if (refreshLog) {
                                 log = readIntentLog(client, ticketId, "orchestrator", 0)
                                 error = ""
@@ -149,7 +184,9 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             return@submit
                         } catch (failure: Exception) {
                             error =
-                                if (showIntent) "Intent-Details konnten nicht vollständig geladen werden." else "Orchestrator-Verlauf konnte nicht geladen werden."
+                                if (showIntent)
+                                    "Intent-Details konnten nicht vollständig geladen werden."
+                                else "Orchestrator-Verlauf konnte nicht geladen werden."
                         }
                         val loadedPayload = payload
                         val loadedSettings = settings
@@ -157,7 +194,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                         val loadedMcpChoices = mcpChoices
                         val loadedSettingsUnavailable = settingsUnavailable
                         val readError = error
-                        ui(Runnable ui@{
+                        ui {
                             if (liveConversation != this || !foreground) {
                                 completeHistoryRead()
                                 return@ui
@@ -183,10 +220,10 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                                 flow,
                                 if (showOrchestrator) null else latest,
                                 currentTicket,
-                                null
+                                null,
                             )
                             completeHistoryRead()
-                        })
+                        }
                         return@submit
                     }
                     val archiveSources: List<String> =
@@ -195,15 +232,19 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                     sources.add(IntentFlow.field(latest, "id"))
                     var details: List<JSONObject>? = null
                     try {
-                        details = questionDetails.read(
-                            client, flow.list("questions"), sources,
-                            null, snapshotLoaded
-                        )
+                        details =
+                            questionDetails.read(
+                                client,
+                                flow.list("questions"),
+                                sources,
+                                null,
+                                snapshotLoaded,
+                            )
                     } catch (failure: Exception) {
                         Log.w("YoloForge", "OpenCode question details read failed", failure)
                     }
                     val loadedQuestions = details
-                    ui(Runnable ui@{
+                    ui {
                         if (liveConversation != this || !foreground || archiveImageDialog != null) {
                             snapshotNext = snapshotNext or readSnapshot
                             return@ui
@@ -218,25 +259,30 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             showReleaseFailures(client.base, fresh)
                             if (!online) setOnline(true)
                         }
-                        if (direct != null && observedDirect != null && direct!!.isNull("selection") != observedDirect.isNull(
-                                "selection"
-                            )
+                        if (
+                            direct != null &&
+                                observedDirect != null &&
+                                direct!!.isNull("selection") != observedDirect.isNull("selection")
                         ) {
                             directSession(observedDirect)
                             return@ui
                         }
-                        if (restartRevision > 0 && reopeningRevision == restartRevision && (restartStarted || currentTicket != null && IntentFlow.state(
-                                currentTicket
-                            ) == IntentState.Cancelled)
+                        if (
+                            restartRevision > 0 &&
+                                reopeningRevision == restartRevision &&
+                                (restartStarted ||
+                                    currentTicket != null &&
+                                        IntentFlow.state(currentTicket) == IntentState.Cancelled)
                         ) {
                             if (restartStarted) {
                                 followIntentScope(ticketId, latest)
-                                if (reopeningPrompt != null && editor != null) rememberSentPrompt(
-                                    latest!!.optString("id"),
-                                    editor!!.key,
-                                    reopeningPrompt!!,
-                                    false
-                                )
+                                if (reopeningPrompt != null && editor != null)
+                                    rememberSentPrompt(
+                                        latest!!.optString("id"),
+                                        editor!!.key,
+                                        reopeningPrompt!!,
+                                        false,
+                                    )
                             }
                             reopeningRevision = 0
                             reopeningPrompt = null
@@ -248,39 +294,42 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             }
                             selected = latest.optString("id")
                             follow = followsRun(flow, latest, currentTicket)
-                        } else if (followSelected && directId == null && latest != null) selected =
-                            latest.optString("id")
+                        } else if (followSelected && directId == null && latest != null)
+                            selected = latest.optString("id")
                         if (loadedQuestions != null) {
                             displayedQuestions = loadedQuestions
                             questionReadFailed = false
                         } else if (manual || !questionReadFailed) {
                             questionReadFailed = true
-                            toast("Rückfrage konnte nicht geladen werden. Aktualisiere die Session.")
+                            toast(
+                                "Rückfrage konnte nicht geladen werden. Aktualisiere die Session."
+                            )
                         }
-                        if (latest != null || observedDirect != null || (integrator || waitingForRun) && currentTicket != null) update(
-                            flow,
-                            latest,
-                            currentTicket,
-                            observedDirect
+                        if (
+                            latest != null ||
+                                observedDirect != null ||
+                                (integrator || waitingForRun) && currentTicket != null
                         )
-                    })
+                            update(flow, latest, currentTicket, observedDirect)
+                    }
                     var rows: ConversationHistory.Page? = null
                     try {
-                        rows = history.read(
-                            client, archiveSources.stream()
-                                .filter { id ->
-                                    "pending" != IntentFlow.field(
-                                        flow.find(
-                                            "commands",
-                                            id
-                                        ), "state"
-                                    )
-                                }
-                                .collect(Collectors.toList()), manual,
-                            if ("accepted" == IntentFlow.field(latest, "state")) IntentFlow.field(
-                                latest,
-                                "id"
-                            ) else "", integrator)
+                        rows =
+                            history.read(
+                                client,
+                                archiveSources
+                                    .stream()
+                                    .filter { id ->
+                                        "pending" !=
+                                            IntentFlow.field(flow.find("commands", id), "state")
+                                    }
+                                    .collect(Collectors.toList()),
+                                manual,
+                                if ("accepted" == IntentFlow.field(latest, "state"))
+                                    IntentFlow.field(latest, "id")
+                                else "",
+                                integrator,
+                            )
                     } catch (cancelled: InterruptedException) {
                         return@submit
                     } catch (failure: Exception) {
@@ -292,37 +341,45 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                     if (!archiveCommand.isEmpty() && flow.supports("subagent-archives-v1")) {
                         try {
                             childPage =
-                                client.optionalObject("/v1/commands/" + archiveCommand + "/subagents")
+                                client.optionalObject(
+                                    "/v1/commands/" + archiveCommand + "/subagents"
+                                )
                         } catch (failure: Exception) {
                             Log.w("YoloForge", "Subagent list read failed", failure)
                         }
                     }
                     val children = childPage
                     var automationView: JSONObject? = null
-                    if (observedDirect != null && observedDirect.optBoolean("release_agent")) try {
-                        automationView = client.request(
-                            "GET",
-                            "/v1/projects/" + observedDirect.getString("project_id") + "/releases",
-                            null
-                        )
-                    } catch (failure: Exception) {
-                        Log.w("YoloForge", "Project Engineer timeline read failed", failure)
-                    }
+                    if (observedDirect != null && observedDirect.optBoolean("release_agent"))
+                        try {
+                            automationView =
+                                client.request(
+                                    "GET",
+                                    "/v1/projects/" +
+                                        observedDirect.getString("project_id") +
+                                        "/releases",
+                                    null,
+                                )
+                        } catch (failure: Exception) {
+                            Log.w("YoloForge", "Project Engineer timeline read failed", failure)
+                        }
                     val observedAutomation = automationView
-                    ui(Runnable ui@{
+                    ui {
                         if (liveConversation != this || !foreground || archiveImageDialog != null) {
                             completeHistoryRead()
                             return@ui
                         }
                         if (observedAutomation != null) {
                             automation = ProjectAutomation.engineerTimeline(observedAutomation)
-                            automationKey = automation.stream()
-                                .map<String> { entry -> entry!!.kind + ":" + entry.value }
-                                .collect(Collectors.joining("\n"))
-                            if (validationOutput != null) validationOutput!!.refresh(
-                                observedAutomation
-                            )
-                            if (releaseOutput != null && releaseOutput!!.running()) releaseOutput!!.load()
+                            automationKey =
+                                automation
+                                    .stream()
+                                    .map<String> { entry -> entry!!.kind + ":" + entry.value }
+                                    .collect(Collectors.joining("\n"))
+                            if (validationOutput != null)
+                                validationOutput!!.refresh(observedAutomation)
+                            if (releaseOutput != null && releaseOutput!!.running())
+                                releaseOutput!!.load()
                         }
                         var firstEntries = false
                         if (loaded != null) {
@@ -335,55 +392,51 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             viewport.showLoading(false)
                             renderMessages()
                         }
-                        if (!loadingOlder && (manual || firstEntries && (savedViewport == null || savedViewport!!.following))) scrollToEnd()
-                        if (children != null || archiveCommand != subagentCommand) showSubagents(
-                            archiveCommand,
-                            children
+                        if (
+                            !loadingOlder &&
+                                (manual ||
+                                    firstEntries &&
+                                        (savedViewport == null || savedViewport!!.following))
                         )
+                            scrollToEnd()
+                        if (children != null || archiveCommand != subagentCommand)
+                            showSubagents(archiveCommand, children)
                         completeHistoryRead()
-                    })
+                    }
                 } catch (failure: Api.MissingChat) {
-                    ui(Runnable {
+                    ui {
                         if (liveConversation == this && foreground && directId == failure.id) {
                             showSection()
                             toast(getString(R.string.project_agent_direct_gone))
                         }
                         completeHistoryRead()
-                    })
+                    }
                 } catch (failure: Exception) {
                     Log.w("YoloForge", "OpenCode refresh failed", failure)
-                    ui(Runnable ui@{
+                    ui {
                         if (liveConversation == this && foreground && (manual || !failed)) {
                             viewport.showLoading(false)
                             reportReadFailure(failure, "OpenCode konnte nicht aktualisiert werden.")
                             failed = true
                         }
                         completeHistoryRead()
-                    })
+                    }
                 }
-            })
-
+            }
         }
     }
 }
 
-internal fun ActivityConversation.returnToMain(): Runnable {
+internal fun ActivityConversation.returnToMain(): () -> Unit {
     with(this@returnToMain.owner) {
         with(this@returnToMain) {
             val currentRun = run
             val currentTicket = ticket
             val currentDirect = direct
-            return Runnable {
-                if (currentDirect != null) directSession(currentDirect) else session(
-                    currentRun,
-                    currentTicket,
-                    back,
-                    -1,
-                    integrator,
-                    intentPane
-                )
+            return {
+                if (currentDirect != null) directSession(currentDirect)
+                else session(currentRun, currentTicket, back, -1, integrator, intentPane)
             }
-
         }
     }
 }
@@ -401,7 +454,9 @@ internal fun ActivityConversation.showSubagents(command: String, list: JSONObjec
     refreshNativeShell()
 }
 
-/** Deliberately distinct from Activity.finish(): owner-scoped callbacks must not close the window. */
+/**
+ * Deliberately distinct from Activity.finish(): owner-scoped callbacks must not close the window.
+ */
 internal fun ActivityConversation.completeHistoryRead() {
     with(this@completeHistoryRead.owner) {
         with(this@completeHistoryRead) {
@@ -409,7 +464,6 @@ internal fun ActivityConversation.completeHistoryRead() {
             if (liveConversation != this || !foreground) return
             if (unifiedHistory == null && showingOrchestrator()) renderPassive()
             if (olderRequested) readOlder() else if (forceNext || snapshotNext) request(false)
-
         }
     }
 }
@@ -418,14 +472,13 @@ internal fun ActivityConversation.applyHistory(loaded: ConversationHistory.Page)
     with(this@applyHistory.owner) {
         with(this@applyHistory) {
             historyReady = true
-            lastMessages = loaded.messages()
-            hasOlder = loaded.hasOlder()
-            confirmedEmpty = loaded.confirmedEmpty()
-            displayedPrompts = loaded.prompts()
+            lastMessages = loaded.messages
+            hasOlder = loaded.hasOlder
+            confirmedEmpty = loaded.confirmedEmpty
+            displayedPrompts = loaded.prompts
             updateOlderLink()
             renderMessages()
             restoreSavedViewport()
-
         }
     }
 }
@@ -433,11 +486,16 @@ internal fun ActivityConversation.applyHistory(loaded: ConversationHistory.Page)
 internal fun ActivityConversation.updateOlderLink() {
     with(this@updateOlderLink.owner) {
         with(this@updateOlderLink) {
-            olderLink.setVisibility(if (loadingOlder || hasOlder || integrationBefore > 0) View.VISIBLE else View.GONE)
-            olderLink.show(getString(R.string.load_older_entries),
+            olderLink.setVisibility(
+                if (loadingOlder || hasOlder || integrationBefore > 0) View.VISIBLE else View.GONE
+            )
+            olderLink.show(
+                getString(R.string.load_older_entries),
                 if (loadingOlder) "Ältere Einträge werden gerade geladen."
-                else if (!online) "Keine Verbindung zur Factory." else null, Runnable { loadOlder() }, loadingOlder)
-
+                else if (!online) "Keine Verbindung zur Factory." else null,
+                { loadOlder() },
+                loadingOlder,
+            )
         }
     }
 }
@@ -450,7 +508,6 @@ internal fun ActivityConversation.loadOlder() {
             olderRequested = true
             updateOlderLink()
             if (!inFlight) readOlder()
-
         }
     }
 }
@@ -464,7 +521,7 @@ internal fun ActivityConversation.readOlder() {
             val before = integrationBefore
             val ticketId = openTicket
             val orchestrator = showingOrchestrator()
-            reads.submit(Runnable submit@{
+            reads.submit {
                 var loaded: ConversationHistory.Page? = null
                 try {
                     if (!orchestrator) loaded = history.older(api())
@@ -475,18 +532,14 @@ internal fun ActivityConversation.readOlder() {
                 }
                 val result = loaded
                 var log: JSONObject? = null
-                if (orchestrator && before > 0) try {
-                    log = readIntentLog(
-                        api(),
-                        ticketId,
-                        "orchestrator",
-                        before
-                    )
-                } catch (failure: Exception) {
-                    Log.w("YoloForge", "Older Integrator log read failed", failure)
-                }
+                if (orchestrator && before > 0)
+                    try {
+                        log = readIntentLog(api(), ticketId, "orchestrator", before)
+                    } catch (failure: Exception) {
+                        Log.w("YoloForge", "Older Integrator log read failed", failure)
+                    }
                 val olderLog = log
-                ui(Runnable ui@{
+                ui {
                     if (liveConversation != this) return@ui
                     val anchor = transcriptAnchor()
                     val restoring =
@@ -497,37 +550,43 @@ internal fun ActivityConversation.readOlder() {
                     if (orchestrator) {
                         updateOlderLink()
                         renderPassive()
-                    } else if (result != null) applyHistory(result) else {
+                    } else if (result != null) applyHistory(result)
+                    else {
                         updateOlderLink()
                         renderMessages()
                     }
                     if (!restoring) restoreTranscriptAnchor(anchor)
-                    if (foreground && (!orchestrator && result == null || before > 0 && olderLog == null)) toast(
-                        "Ältere Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten."
+                    if (
+                        foreground &&
+                            (!orchestrator && result == null || before > 0 && olderLog == null)
                     )
+                        toast(
+                            "Ältere Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten."
+                        )
                     completeHistoryRead()
-                })
-            })
-
+                }
+            }
         }
     }
 }
 
-@Throws(Exception::class)
 internal fun ActivityConversation.readIntentLog(
     client: Api,
     ticketId: String?,
     role: String?,
-    before: Long
+    before: Long,
 ): JSONObject {
     with(this@readIntentLog.owner) {
         with(this@readIntentLog) {
             return client.request(
                 "GET",
-                "/v1/tasks/" + ticketId + "/agent-log/" + role + (if (before == 0L) "" else "?before=" + before),
-                null
+                "/v1/tasks/" +
+                    ticketId +
+                    "/agent-log/" +
+                    role +
+                    (if (before == 0L) "" else "?before=" + before),
+                null,
             )
-
         }
     }
 }
@@ -535,14 +594,14 @@ internal fun ActivityConversation.readIntentLog(
 internal fun ActivityConversation.mergeIntegrationLog(page: JSONObject, before: Long) {
     with(this@mergeIntegrationLog.owner) {
         with(this@mergeIntegrationLog) {
-            if (before > 0 || integrationLog.isEmpty()) integrationBefore =
-                page.optLong("next_before")
+            if (before > 0 || integrationLog.isEmpty())
+                integrationBefore = page.optLong("next_before")
             for (entry in records(page.optJSONArray("entries"))) {
                 val previous = integrationLog.put(entry.optLong("sequence"), entry)
-                if (previous == null || previous.toString() != entry.toString()) integrationLogVersion++
+                if (previous == null || previous.toString() != entry.toString())
+                    integrationLogVersion++
             }
             updateOlderLink()
-
         }
     }
 }
@@ -551,7 +610,6 @@ internal fun ActivityConversation.transcriptAnchor(): TranscriptAnchors.Anchor? 
     with(this@transcriptAnchor.owner) {
         with(this@transcriptAnchor) {
             return capture(messages, scroll)
-
         }
     }
 }

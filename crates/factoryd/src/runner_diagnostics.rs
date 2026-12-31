@@ -1,7 +1,7 @@
 use super::*;
 use factory_protocol::runner_diagnostics::{Job, Page, Query, CAPABILITY};
-use tokio::sync::{oneshot, Notify};
 use std::time::Duration;
+use tokio::sync::{oneshot, Notify};
 
 #[derive(Default)]
 pub(super) struct Broker {
@@ -16,23 +16,51 @@ struct Pending {
 }
 struct Cleanup(Arc<Broker>, RequestId);
 impl Drop for Cleanup {
-    fn drop(&mut self) { self.0.pending.lock().unwrap().remove(&self.1); }
+    fn drop(&mut self) {
+        self.0.pending.lock().unwrap().remove(&self.1);
+    }
 }
 fn response(page: Page) -> Response {
-    ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(page)).into_response()
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(page),
+    )
+        .into_response()
 }
 
-pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(RunnerId, CommandId)>,
-    headers: HeaderMap, Json(query): Json<Query>) -> Response {
-    if !query.valid() { return response(Page::error("invalid_query")); }
-    let Some(token) = headers.get("authorization").and_then(|v| v.to_str().ok())
+pub(super) async fn agent(
+    State(app): State<App>,
+    Path((actor, command)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap,
+    Json(query): Json<Query>,
+) -> Response {
+    if !query.valid() {
+        return response(Page::error("invalid_query"));
+    }
+    let Some(token) = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_owned)
-    else { return error(StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized, "Active Factory session grant required"); };
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned)
+    else {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "Active Factory session grant required",
+        );
+    };
     let registry = app.registry.read().await;
-    let registration = if actor == store::factory_merger::actor() { None } else {
-        let Some(entry) = registry.entries.get(&actor).filter(|e| e.connection() != ConnectionState::Unreachable)
-        else { return response(Page::error("agent_runner_unreachable")); };
+    let registration = if actor == store::factory_merger::actor() {
+        None
+    } else {
+        let Some(entry) = registry
+            .entries
+            .get(&actor)
+            .filter(|e| e.connection() != ConnectionState::Unreachable)
+        else {
+            return response(Page::error("agent_runner_unreachable"));
+        };
         Some(entry.registration)
     };
     let store = app.store.clone();
@@ -40,8 +68,9 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
         let authorize = || {
             let store = store.clone();
             let token = token.clone();
-            tokio::task::spawn_blocking(move ||
-                store.authorize_runner_log(actor, registration, command, &token))
+            tokio::task::spawn_blocking(move || {
+                store.authorize_runner_log(actor, registration, command, &token)
+            })
         };
         match authorize().await {
             Ok(Ok(_)) => (),
@@ -57,7 +86,11 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
             Err(_) => db_error(StoreError::Internal, RequestId::new()),
         };
     }
-    let allowed = match tokio::task::spawn_blocking(move || store.diagnostic_runners(actor, registration, command, &token)).await {
+    let allowed = match tokio::task::spawn_blocking(move || {
+        store.diagnostic_runners(actor, registration, command, &token)
+    })
+    .await
+    {
         Ok(Ok(ids)) => ids,
         Ok(Err(err)) => return db_error(err, RequestId::new()),
         Err(_) => return db_error(StoreError::Internal, RequestId::new()),
@@ -83,16 +116,23 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
                     && e.input.capabilities.iter().any(|c| c == CAPABILITY)),
             })
         }).collect();
-        ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(serde_json::json!({"runners": runners}))).into_response()
+        (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(serde_json::json!({"runners": runners})),
+        )
+            .into_response()
     }
 }
 
 fn diagnostic_issues(issues: &[RunnerIssue]) -> Vec<RunnerIssue> {
-    issues.iter().map(|issue| RunnerIssue {
-        operation: factory_protocol::runner_diagnostics::redact(&issue.operation),
-        message: factory_protocol::runner_diagnostics::redact(&issue.message),
-        retrying: issue.retrying,
-    }).collect()
+    issues
+        .iter()
+        .map(|issue| RunnerIssue {
+            operation: factory_protocol::runner_diagnostics::redact(&issue.operation),
+            message: factory_protocol::runner_diagnostics::redact(&issue.message),
+            retrying: issue.retrying,
+        })
+        .collect()
 }
 
 async fn read(app: &App, runner: RunnerId, query: Query) -> Response {
@@ -100,32 +140,63 @@ async fn read(app: &App, runner: RunnerId, query: Query) -> Response {
     let (reply, receive) = oneshot::channel();
     {
         let registry = app.registry.read().await;
-        let Some(entry) = registry.entries.get(&runner).filter(|e| e.connection() != ConnectionState::Unreachable)
-        else { return response(Page::error("runner_unreachable")); };
-        if !entry.input.capabilities.iter().any(|c| c == CAPABILITY) { return response(Page::error("runner_upgrade_required")); }
+        let Some(entry) = registry
+            .entries
+            .get(&runner)
+            .filter(|e| e.connection() != ConnectionState::Unreachable)
+        else {
+            return response(Page::error("runner_unreachable"));
+        };
+        if !entry.input.capabilities.iter().any(|c| c == CAPABILITY) {
+            return response(Page::error("runner_upgrade_required"));
+        }
         let mut pending = app.runner_diagnostics.pending.lock().unwrap();
         if pending.len() >= 64 || pending.values().filter(|p| p.runner == runner).count() >= 4 {
             return response(Page::error("runner_diagnostics_busy"));
         }
-        pending.insert(id, Pending { runner, registration: entry.registration, job: Some(Job { id, query }), reply });
+        pending.insert(
+            id,
+            Pending {
+                runner,
+                registration: entry.registration,
+                job: Some(Job { id, query }),
+                reply,
+            },
+        );
     }
     let _cleanup = Cleanup(app.runner_diagnostics.clone(), id);
     app.runner_diagnostics.changed.notify_waiters();
-    response(tokio::time::timeout(Duration::from_secs(8), receive).await.ok()
-        .and_then(Result::ok).unwrap_or_else(|| Page::error("runner_diagnostics_timeout")))
+    response(
+        tokio::time::timeout(Duration::from_secs(8), receive)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_else(|| Page::error("runner_diagnostics_timeout")),
+    )
 }
 
-pub(super) async fn poll(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {
+pub(super) async fn poll(
+    State(app): State<App>,
+    Path(runner): Path<RunnerId>,
+    headers: HeaderMap,
+) -> Response {
     let receive = async {
         loop {
             let changed = app.runner_diagnostics.changed.notified();
             let registry = runner_access(&app, runner, &headers).await?;
             let registration = registry.entries[&runner].registration;
-            let job = app.runner_diagnostics.pending.lock().unwrap().values_mut()
+            let job = app
+                .runner_diagnostics
+                .pending
+                .lock()
+                .unwrap()
+                .values_mut()
                 .find(|p| p.runner == runner && p.registration == registration && p.job.is_some())
                 .and_then(|p| p.job.take());
             drop(registry);
-            if job.is_some() { return Ok::<_, Box<Response>>(job); }
+            if job.is_some() {
+                return Ok::<_, Box<Response>>(job);
+            }
             tokio::select! {
                 _=changed=>{},
                 _=app.store.0.work_wakeups.shutdown.cancelled()=>return Ok(None),
@@ -140,24 +211,51 @@ pub(super) async fn poll(State(app): State<App>, Path(runner): Path<RunnerId>, h
 }
 
 impl Broker {
-    fn complete(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, mut page: Page) -> bool {
-        if !page.bounded() { return false; }
-        // Defense in depth: no credential-bearing Runner response reaches the agent.
-        if let Page::Ok { lines, .. } = &mut page {
-            for line in lines { line.text = factory_protocol::runner_diagnostics::redact(&line.text); }
-        }
-        if !page.bounded() { return false; }
-        let mut pending = self.pending.lock().unwrap();
-        if !pending.get(&id).is_some_and(|p| p.runner == runner && p.registration == registration && p.job.is_none()) {
+    fn complete(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        id: RequestId,
+        mut page: Page,
+    ) -> bool {
+        if !page.bounded() {
             return false;
         }
-        pending.remove(&id).is_some_and(|p| p.reply.send(page).is_ok())
+        // Defense in depth: no credential-bearing Runner response reaches the agent.
+        if let Page::Ok { lines, .. } = &mut page {
+            for line in lines {
+                line.text = factory_protocol::runner_diagnostics::redact(&line.text);
+            }
+        }
+        if !page.bounded() {
+            return false;
+        }
+        let mut pending = self.pending.lock().unwrap();
+        if !pending.get(&id).is_some_and(|p| {
+            p.runner == runner && p.registration == registration && p.job.is_none()
+        }) {
+            return false;
+        }
+        pending
+            .remove(&id)
+            .is_some_and(|p| p.reply.send(page).is_ok())
     }
 }
-pub(super) async fn report(State(app): State<App>, Path((runner, id)): Path<(RunnerId, RequestId)>,
-    headers: HeaderMap, Json(page): Json<Page>) -> Response {
-    let registry = match runner_access(&app, runner, &headers).await { Ok(r) => r, Err(e) => return *e };
-    Json(app.runner_diagnostics.complete(runner, registry.entries[&runner].registration, id, page)).into_response()
+pub(super) async fn report(
+    State(app): State<App>,
+    Path((runner, id)): Path<(RunnerId, RequestId)>,
+    headers: HeaderMap,
+    Json(page): Json<Page>,
+) -> Response {
+    let registry = match runner_access(&app, runner, &headers).await {
+        Ok(r) => r,
+        Err(e) => return *e,
+    };
+    Json(
+        app.runner_diagnostics
+            .complete(runner, registry.entries[&runner].registration, id, page),
+    )
+    .into_response()
 }
 
 #[cfg(test)]

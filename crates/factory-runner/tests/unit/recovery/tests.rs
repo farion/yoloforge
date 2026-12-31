@@ -15,31 +15,56 @@ fn controller_reattachment_requires_exact_native_identity_prompt_and_tool_denial
         "agent_spec":{"role":"reviewer","read_only":true,"prompt":"review",
             "profile":{"provider_id":"openai","model_id":"explicit","toolchain":"","start_command":"","test_command":""}}
     })).unwrap();
-    let permissions=factory_opencode::session_permissions(true,None,&[],&[],false).unwrap();
-    let plan=crate::workspace::Plan {
-        spec:WorkspaceSpec {project_id:ProjectId::new(),branch:"review".into(),base_branch:"main".into(),
-            target_git:None,checkpoint:None,setup:None},
-        repository:"/repo".into(),common_dir:"/repo/.git".into(),path:"/work/review".into(),
-        commit:"a".repeat(40),ready:true,
+    let permissions = factory_opencode::session_permissions(true, None, &[], &[], false).unwrap();
+    let plan = crate::workspace::Plan {
+        spec: WorkspaceSpec {
+            project_id: ProjectId::new(),
+            branch: "review".into(),
+            base_branch: "main".into(),
+            target_git: None,
+            checkpoint: None,
+            setup: None,
+        },
+        repository: "/repo".into(),
+        common_dir: "/repo/.git".into(),
+        path: "/work/review".into(),
+        commit: "a".repeat(40),
+        ready: true,
     };
-    let session=json!({"id":command.session_id(),"metadata":{"factory_command":command.id},
+    let session = json!({"id":command.session_id(),"metadata":{"factory_command":command.id},
         "location":{"directory":"/work/review"},"model":{"providerID":"openai","id":"explicit"},
         "permissions":permissions});
-    let prompt=json!({"type":"user","text":"review"});
-    let matches=|session:&serde_json::Value,prompt:Option<&serde_json::Value>|
-        controller_receipt_matches(&command,&plan,session,prompt,Some(&permissions));
-    assert!(matches(&session,Some(&prompt)));
-    for pointer in ["/id","/metadata/factory_command","/location/directory","/model/providerID","/model/id"] {
-        let mut changed=session.clone();
-        *changed.pointer_mut(pointer).unwrap()=json!("different");
-        assert!(!matches(&changed,Some(&prompt)),"{pointer}");
+    let prompt = json!({"type":"user","text":"review"});
+    let matches = |session: &serde_json::Value, prompt: Option<&serde_json::Value>| {
+        controller_receipt_matches(&command, &plan, session, prompt, Some(&permissions))
+    };
+    assert!(matches(&session, Some(&prompt)));
+    for pointer in [
+        "/id",
+        "/metadata/factory_command",
+        "/location/directory",
+        "/model/providerID",
+        "/model/id",
+    ] {
+        let mut changed = session.clone();
+        *changed.pointer_mut(pointer).unwrap() = json!("different");
+        assert!(!matches(&changed, Some(&prompt)), "{pointer}");
     }
-    let mut changed=session.clone();
-    changed["permissions"]=json!([]);
-    assert!(!matches(&changed,Some(&prompt)));
-    assert!(!matches(&session,None),"An absent message is not a delivery receipt");
-    assert!(!matches(&session,Some(&json!({"type":"user","text":"other"}))));
-    assert!(!matches(&session,Some(&json!({"type":"assistant","text":"review"}))));
+    let mut changed = session.clone();
+    changed["permissions"] = json!([]);
+    assert!(!matches(&changed, Some(&prompt)));
+    assert!(
+        !matches(&session, None),
+        "An absent message is not a delivery receipt"
+    );
+    assert!(!matches(
+        &session,
+        Some(&json!({"type":"user","text":"other"}))
+    ));
+    assert!(!matches(
+        &session,
+        Some(&json!({"type":"assistant","text":"review"}))
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -50,9 +75,9 @@ async fn lost_journal_observation_is_read_only_and_never_releases_success() {
     let id = CommandId::new();
     let session = agent_session_id(id);
     let root = dir.path().join("work");
-    let workspace = root.join(stream.to_string().replace('-',""));
-    let legacy_workspace=root.join(stream.to_string());
-    let legacy=Arc::new(AtomicBool::new(false));
+    let workspace = root.join(stream.to_string().replace('-', ""));
+    let legacy_workspace = root.join(stream.to_string());
+    let legacy = Arc::new(AtomicBool::new(false));
     let writes = Arc::new(AtomicUsize::new(0));
     let mismatch = Arc::new(AtomicBool::new(false));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -109,46 +134,90 @@ async fn lost_journal_observation_is_read_only_and_never_releases_success() {
     assert!(observed.summary.contains("prompt_projected=true"));
     assert!(observed.summary.contains("outcome=succeeded"));
     assert!(record.agent.is_none() && record.result.is_none());
-    legacy.store(true,Ordering::SeqCst);
-    assert!(observe(&record,&args).await.summary.contains("prompt_projected=true"),
-        "Both journalled legacy paths and current compact worktree paths remain valid");
+    legacy.store(true, Ordering::SeqCst);
+    assert!(
+        observe(&record, &args)
+            .await
+            .summary
+            .contains("prompt_projected=true"),
+        "Both journalled legacy paths and current compact worktree paths remain valid"
+    );
     mismatch.store(true, Ordering::SeqCst);
     assert!(observe(&record, &args)
         .await
         .summary
         .contains("identity differs"));
-    let mut worker=record.clone();
-    assert!(!restore_controller(&journal,&mut worker,&args).await.unwrap(),
-        "A missing worker journal must never authorize a replay");
-    mismatch.store(false,Ordering::SeqCst);
-    legacy.store(false,Ordering::SeqCst);
-    let restored_journal=crate::journal::Journal::open(
-        &dir.path().join("controller-db"),"http://factory.invalid",runner).unwrap();
-    let mut command=record.command.clone();
-    let spec=command.agent_spec.as_mut().unwrap();
-    spec.role="reviewer".into();
-    spec.read_only=true;
-    let workspace_spec=WorkspaceSpec {project_id:ProjectId::new(),branch:"review".into(),
-        base_branch:"main".into(),setup:None,checkpoint:None,target_git:None};
-    command.workspace_spec=Some(workspace_spec.clone());
-    let mut controller=restored_journal.receive(command.clone()).unwrap();
-    assert!(!restore_controller(&restored_journal,&mut controller,&args).await.unwrap(),
-        "A missing workspace binding cannot be invented from the native path");
-    restored_journal.save_workspace_plan(&crate::workspace::key(&command),&crate::workspace::Plan {
-        spec:workspace_spec,repository:root.clone(),common_dir:root.join(".git"),
-        path:root.join(stream.to_string().replace('-',"")),commit:"a".repeat(40),ready:true,
-    }).unwrap();
-    mismatch.store(true,Ordering::SeqCst);
-    assert!(!restore_controller(&restored_journal,&mut controller,&args).await.unwrap());
+    let mut worker = record.clone();
+    assert!(
+        !restore_controller(&journal, &mut worker, &args)
+            .await
+            .unwrap(),
+        "A missing worker journal must never authorize a replay"
+    );
+    mismatch.store(false, Ordering::SeqCst);
+    legacy.store(false, Ordering::SeqCst);
+    let restored_journal = crate::journal::Journal::open(
+        &dir.path().join("controller-db"),
+        "http://factory.invalid",
+        runner,
+    )
+    .unwrap();
+    let mut command = record.command.clone();
+    let spec = command.agent_spec.as_mut().unwrap();
+    spec.role = "reviewer".into();
+    spec.read_only = true;
+    let workspace_spec = WorkspaceSpec {
+        project_id: ProjectId::new(),
+        branch: "review".into(),
+        base_branch: "main".into(),
+        setup: None,
+        checkpoint: None,
+        target_git: None,
+    };
+    command.workspace_spec = Some(workspace_spec.clone());
+    let mut controller = restored_journal.receive(command.clone()).unwrap();
+    assert!(
+        !restore_controller(&restored_journal, &mut controller, &args)
+            .await
+            .unwrap(),
+        "A missing workspace binding cannot be invented from the native path"
+    );
+    restored_journal
+        .save_workspace_plan(
+            &crate::workspace::key(&command),
+            &crate::workspace::Plan {
+                spec: workspace_spec,
+                repository: root.clone(),
+                common_dir: root.join(".git"),
+                path: root.join(stream.to_string().replace('-', "")),
+                commit: "a".repeat(40),
+                ready: true,
+            },
+        )
+        .unwrap();
+    mismatch.store(true, Ordering::SeqCst);
+    assert!(
+        !restore_controller(&restored_journal, &mut controller, &args)
+            .await
+            .unwrap()
+    );
     assert!(controller.recovery_required && controller.agent.is_none());
-    mismatch.store(false,Ordering::SeqCst);
-    assert!(restore_controller(&restored_journal,&mut controller,&args).await.unwrap());
-    let replay=restored_journal.receive(command).unwrap();
+    mismatch.store(false, Ordering::SeqCst);
+    assert!(
+        restore_controller(&restored_journal, &mut controller, &args)
+            .await
+            .unwrap()
+    );
+    let replay = restored_journal.receive(command).unwrap();
     assert!(!replay.recovery_required);
-    let execution=replay.agent.unwrap();
+    let execution = replay.agent.unwrap();
     assert!(execution.session_attempted && execution.prompt_attempted);
-    assert_eq!(execution.input_prompt.as_deref(),Some("task"));
-    assert!(!restore_controller(&restored_journal,&mut controller,&args).await.unwrap());
+    assert_eq!(execution.input_prompt.as_deref(), Some("task"));
+    assert!(
+        !restore_controller(&restored_journal, &mut controller, &args)
+            .await
+            .unwrap()
+    );
     assert_eq!(writes.load(Ordering::SeqCst), 0);
     server.abort();
 }

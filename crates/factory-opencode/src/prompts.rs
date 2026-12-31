@@ -23,7 +23,8 @@ impl OpenCodeClient {
         images: &[factory_core::PromptImage],
         files: &[factory_core::PromptFile],
     ) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, false, false, true).await
+        self.submit_prompt(session, id, text, images, files, false, false, true)
+            .await
     }
 
     pub async fn queue_prompt_with_files(
@@ -34,7 +35,8 @@ impl OpenCodeClient {
         images: &[factory_core::PromptImage],
         files: &[factory_core::PromptFile],
     ) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, true, false, true).await
+        self.submit_prompt(session, id, text, images, files, true, false, true)
+            .await
     }
 
     /// Runner already verified and materialized files; text contains their usable local paths.
@@ -49,14 +51,22 @@ impl OpenCodeClient {
         files: &[factory_core::PromptFile],
         queue: bool,
     ) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, queue, true, true).await
+        self.submit_prompt(session, id, text, images, files, queue, true, true)
+            .await
     }
 
     /// Admit input without starting execution. The caller must explicitly wake
     /// this exact item after checking for cancellation.
-    pub async fn stage_materialized_prompt(&self, session: &str, id: &str, text: &str,
-        images: &[factory_core::PromptImage], files: &[factory_core::PromptFile]) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, true, true, false).await
+    pub async fn stage_materialized_prompt(
+        &self,
+        session: &str,
+        id: &str,
+        text: &str,
+        images: &[factory_core::PromptImage],
+        files: &[factory_core::PromptFile],
+    ) -> Result<()> {
+        self.submit_prompt(session, id, text, images, files, true, true, false)
+            .await
     }
 
     pub(super) async fn submit_prompt(
@@ -75,7 +85,9 @@ impl OpenCodeClient {
         factory_core::validate_assembled_images(images).map_err(anyhow::Error::msg)?;
         factory_core::validate_files(files).map_err(anyhow::Error::msg)?;
         let mut body = serde_json::json!({"id":id,"text":text});
-        if !resume { body["resume"] = serde_json::json!(false); }
+        if !resume {
+            body["resume"] = serde_json::json!(false);
+        }
         body["delivery"] = serde_json::json!(if queue { "queue" } else { "steer" });
         if !images.is_empty() || !files.is_empty() {
             body["files"] = serde_json::json!(images
@@ -84,10 +96,13 @@ impl OpenCodeClient {
                 .chain(
                     files
                         .iter()
-                        .filter(|f| !materialized || (
-                            (f.mime.starts_with("text/") || matches!(f.mime.as_str(), "application/pdf" | "application/json"))
-                            && f.data.len() <= factory_core::IMAGE_BYTES * 4 / 3 + 4
-                        ))
+                        .filter(|f| !materialized
+                            || ((f.mime.starts_with("text/")
+                                || matches!(
+                                    f.mime.as_str(),
+                                    "application/pdf" | "application/json"
+                                ))
+                                && f.data.len() <= factory_core::IMAGE_BYTES * 4 / 3 + 4))
                         .map(|f| serde_json::json!({"uri":f.uri(),"name":f.name}))
                 )
                 .collect::<Vec<_>>());
@@ -130,40 +145,84 @@ impl OpenCodeClient {
 
     /// Change custody of the existing inbox item, never submit another message.
     /// A missing item may already have been consumed; callers must reconcile history.
-    pub async fn set_inbox_prompt_delivery(&self, session: &str, id: &str, delivery: &str) -> Result<bool> {
+    pub async fn set_inbox_prompt_delivery(
+        &self,
+        session: &str,
+        id: &str,
+        delivery: &str,
+    ) -> Result<bool> {
         safe_id(session)?;
         safe_id(id)?;
-        ensure!(matches!(delivery, "queue" | "steer"), "Invalid inbox delivery");
+        ensure!(
+            matches!(delivery, "queue" | "steer"),
+            "Invalid inbox delivery"
+        );
         let inbox = self.session_items(session, "inbox").await?;
-        let item = inbox.as_array().context("Invalid OpenCode inbox")?.iter().find(|item| item["id"] == id);
+        let item = inbox
+            .as_array()
+            .context("Invalid OpenCode inbox")?
+            .iter()
+            .find(|item| item["id"] == id);
         let Some(item) = item else { return Ok(false) };
         if item["delivery"] == delivery {
-            return self.resume_existing_inbox_prompt(session, id, delivery, item).await;
+            return self
+                .resume_existing_inbox_prompt(session, id, delivery, item)
+                .await;
         }
         // Native PATCH is a transition, not an idempotent setter: repeating
         // steer -> steer (or queue -> queue) returns 409 in OpenCode 2.4.1.
-        let response = self.client.patch(format!("{}/api/session/{session}/inbox/{id}",
-            self.registration.url.trim_end_matches('/')))
+        let response = self
+            .client
+            .patch(format!(
+                "{}/api/session/{session}/inbox/{id}",
+                self.registration.url.trim_end_matches('/')
+            ))
             .basic_auth("opencode", Some(&self.registration.password))
-            .json(&serde_json::json!({"delivery":delivery})).send().await?;
-        if response.status().is_success() { return Ok(true); }
-        if matches!(response.status(), StatusCode::CONFLICT | StatusCode::NOT_FOUND) {
+            .json(&serde_json::json!({"delivery":delivery}))
+            .send()
+            .await?;
+        if response.status().is_success() {
+            return Ok(true);
+        }
+        if matches!(
+            response.status(),
+            StatusCode::CONFLICT | StatusCode::NOT_FOUND
+        ) {
             // Execution or another delivery pass can consume/change this item
             // between GET and PATCH. Reconcile only this identity, never replay it.
             let inbox = self.session_items(session, "inbox").await?;
-            let item = inbox.as_array().context("Invalid OpenCode inbox")?.iter().find(|item| item["id"] == id);
+            let item = inbox
+                .as_array()
+                .context("Invalid OpenCode inbox")?
+                .iter()
+                .find(|item| item["id"] == id);
             let Some(item) = item else { return Ok(false) };
             if item["delivery"] == delivery {
-                return self.resume_existing_inbox_prompt(session, id, delivery, item).await;
+                return self
+                    .resume_existing_inbox_prompt(session, id, delivery, item)
+                    .await;
             }
         }
-        anyhow::bail!("OpenCode inbox delivery HTTP {}", response.status().as_u16())
+        anyhow::bail!(
+            "OpenCode inbox delivery HTTP {}",
+            response.status().as_u16()
+        )
     }
 
-    pub(super) async fn resume_existing_inbox_prompt(&self, session: &str, id: &str, delivery: &str,
-        item: &serde_json::Value) -> Result<bool> {
-        if delivery == "queue" { return Ok(true); }
-        ensure!(item["type"] == "user", "Only user prompts support idempotent inbox wake");
+    pub(super) async fn resume_existing_inbox_prompt(
+        &self,
+        session: &str,
+        id: &str,
+        delivery: &str,
+        item: &serde_json::Value,
+    ) -> Result<bool> {
+        if delivery == "queue" {
+            return Ok(true);
+        }
+        ensure!(
+            item["type"] == "user",
+            "Only user prompts support idempotent inbox wake"
+        );
         // Native prompt admission reconciles the SAME ID and wakes execution.
         // Keep the entire original payload, including native attachments.
         let mut body = item["payload"].clone();
@@ -171,9 +230,20 @@ impl OpenCodeClient {
         body["id"] = serde_json::json!(id);
         body["delivery"] = serde_json::json!(delivery);
         body["resume"] = serde_json::json!(true);
-        let receipt = self.request(Method::POST, &format!("/api/session/{session}/prompt"), Some(body)).await?;
-        ensure!(receipt.as_ref().is_some_and(|value| value["data"]["id"] == id
-            && value["data"]["payload"] == item["payload"]), "OpenCode inbox wake receipt differs");
+        let receipt = self
+            .request(
+                Method::POST,
+                &format!("/api/session/{session}/prompt"),
+                Some(body),
+            )
+            .await?;
+        ensure!(
+            receipt
+                .as_ref()
+                .is_some_and(|value| value["data"]["id"] == id
+                    && value["data"]["payload"] == item["payload"]),
+            "OpenCode inbox wake receipt differs"
+        );
         Ok(true)
     }
 
@@ -181,16 +251,29 @@ impl OpenCodeClient {
     /// External work is not guaranteed to stop when this request completes.
     pub async fn interrupt_and_resume(&self, session: &str) -> Result<bool> {
         safe_id(session)?;
-        let value=self.request(Method::POST, &format!("/api/session/{session}/interrupt?resume=true"), None).await?
+        let value = self
+            .request(
+                Method::POST,
+                &format!("/api/session/{session}/interrupt?resume=true"),
+                None,
+            )
+            .await?
             .context("Native interruption endpoint is unavailable")?;
-        value["interrupted"].as_bool().or_else(||value["data"]["interrupted"].as_bool())
+        value["interrupted"]
+            .as_bool()
+            .or_else(|| value["data"]["interrupted"].as_bool())
             .context("Invalid native interruption response")
     }
 
     pub async fn cancel_inbox_prompt(&self, session: &str, id: &str) -> Result<()> {
         safe_id(session)?;
         safe_id(id)?;
-        self.request(Method::DELETE, &format!("/api/session/{session}/inbox/{id}"), None).await?;
+        self.request(
+            Method::DELETE,
+            &format!("/api/session/{session}/inbox/{id}"),
+            None,
+        )
+        .await?;
         Ok(())
     }
 
@@ -212,7 +295,11 @@ impl OpenCodeClient {
         ensure!(
             matches!(
                 kind,
-                "inbox" | "form" | "permission" | "message?limit=1" | "message?type=assistant&order=desc&limit=1"
+                "inbox"
+                    | "form"
+                    | "permission"
+                    | "message?limit=1"
+                    | "message?type=assistant&order=desc&limit=1"
                     | "message?order=desc&limit=8"
             ),
             "Invalid session resource"
@@ -220,8 +307,14 @@ impl OpenCodeClient {
         let value = self
             .request(Method::GET, &format!("/api/session/{session}/{kind}"), None)
             .await?
-            .ok_or_else(|| RequestFailure::new(StatusCode::NOT_FOUND,Method::GET,
-                &format!("/api/session/{session}/{kind}"),&[]))?;
+            .ok_or_else(|| {
+                RequestFailure::new(
+                    StatusCode::NOT_FOUND,
+                    Method::GET,
+                    &format!("/api/session/{session}/{kind}"),
+                    &[],
+                )
+            })?;
         ensure!(
             value["data"].is_array(),
             "Invalid session resource response"

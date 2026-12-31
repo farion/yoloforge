@@ -1,4 +1,5 @@
 """Keep Android's native answer typography aligned with the desktop palette."""
+
 import re
 import unittest
 from pathlib import Path
@@ -14,16 +15,17 @@ class TranscriptTypographyContractTest(unittest.TestCase):
         rgb = re.search(r"pub const EMPHASIS:.*?from_rgb\((\d+), (\d+), (\d+)\)", desktop)
         self.assertIsNotNone(rgb)
         expected = "0xff" + "".join(f"{int(value):02x}" for value in rgb.groups())
-        self.assertIn(f"EMPHASIS: Int = {expected}.toInt()", mobile)
-        self.assertIn("strong(run) -> EMPHASIS", mobile)
+        self.assertRegex(mobile, rf"\bEMPHASIS\s*:\s*Int\s*=\s*{expected}\b")
 
     def test_inline_code_background_matches_desktop(self):
-        desktop = (ROOT / "crates/factory-gui/src/conversation/selection.rs").read_text(encoding="utf-8")
+        desktop = (ROOT / "crates/factory-gui/src/conversation/selection.rs").read_text(
+            encoding="utf-8"
+        )
         mobile = (MOBILE / "TranscriptTypography.kt").read_text(encoding="utf-8")
         rgb = re.search(r"code_bg_color = Color32::from_rgb\((\d+), (\d+), (\d+)\)", desktop)
         self.assertIsNotNone(rgb)
         expected = "0xff" + "".join(f"{int(value):02x}" for value in rgb.groups())
-        self.assertIn(f"CODE_BACKGROUND: Int = {expected}.toInt()", mobile)
+        self.assertRegex(mobile, rf"\bCODE_BACKGROUND\s*:\s*Int\s*=\s*{expected}\b")
 
 
 if __name__ == "__main__":

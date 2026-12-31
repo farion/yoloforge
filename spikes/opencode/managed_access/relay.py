@@ -31,8 +31,13 @@ class Access:
 class Relay(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, routes: dict[str, Access], grants: dict[str, set[str]],
-                 credentials: Callable, upstream: str = CODEX):
+    def __init__(
+        self,
+        routes: dict[str, Access],
+        grants: dict[str, set[str]],
+        credentials: Callable,
+        upstream: str = CODEX,
+    ):
         super().__init__(("127.0.0.1", 0), Handler)
         self.routes, self.grants = routes, grants
         self.credentials, self.upstream = credentials, upstream
@@ -64,8 +69,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(404, "Unknown Factory route")
         name = route[2]
         authorization = self.headers.get("Authorization", "").encode()
-        if not any(hmac.compare_digest(authorization, f"Bearer {key}".encode()) and name in allowed
-                   for key, allowed in self.server.grants.items()):
+        if not any(
+            hmac.compare_digest(authorization, f"Bearer {key}".encode()) and name in allowed
+            for key, allowed in self.server.grants.items()
+        ):
             return self.fail(403, "Runner is not authorized for this access")
         access = self.server.routes.get(name)
         if access is None:
@@ -88,20 +95,31 @@ class Handler(BaseHTTPRequestHandler):
         body.setdefault("instructions", "Follow the instructions in the input.")
         try:
             entries = self.server.credentials()
-            entry = next(e for e in entries if e["id"] == access.credential_id
-                         and e["integrationID"] == "openai")
+            entry = next(
+                e
+                for e in entries
+                if e["id"] == access.credential_id and e["integrationID"] == "openai"
+            )
             value = entry["value"]
             account = value["metadata"]["accountID"]
-            if (value["type"] != "oauth" or not account or not value["access"]
-                    or value["expires"] <= time.time() * 1000):
+            if (
+                value["type"] != "oauth"
+                or not account
+                or not value["access"]
+                or value["expires"] <= time.time() * 1000
+            ):
                 raise ValueError
-            request = urllib.request.Request(self.server.upstream, json.dumps(body).encode(), {
-                "Authorization": "Bearer " + value["access"],
-                "ChatGPT-Account-Id": account,
-                "Originator": "opencode",
-                "Accept": "text/event-stream",
-                "Content-Type": "application/json",
-            })
+            request = urllib.request.Request(
+                self.server.upstream,
+                json.dumps(body).encode(),
+                {
+                    "Authorization": "Bearer " + value["access"],
+                    "ChatGPT-Account-Id": account,
+                    "Originator": "opencode",
+                    "Accept": "text/event-stream",
+                    "Content-Type": "application/json",
+                },
+            )
         except (OSError, ValueError, KeyError, TypeError, StopIteration):
             return self.fail(503, "Factory access is not ready")
         try:

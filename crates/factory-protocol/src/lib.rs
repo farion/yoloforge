@@ -2,20 +2,31 @@
 use factory_core::*;
 pub mod directs;
 pub mod subagents;
-pub const REPORT_STREAM_HEADER:&str="x-factory-report-stream";
-#[derive(Clone,Copy,Debug,Serialize,Deserialize)]
-#[serde(rename_all="snake_case")]
+pub const REPORT_STREAM_HEADER: &str = "x-factory-report-stream";
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReportKind {
-    Archive, Statistics, Navigation, Subagent, Control, Termination, Compaction,
-    Interrupt, Selection, PromptQueue, Questions, Observe, Excerpt,
+    Archive,
+    Statistics,
+    Navigation,
+    Subagent,
+    Control,
+    Termination,
+    Compaction,
+    Interrupt,
+    Selection,
+    PromptQueue,
+    Questions,
+    Observe,
+    Excerpt,
 }
-pub mod statistics;
-pub mod releases;
-pub mod settings_values;
-pub mod provider_usage;
-pub mod runner_diagnostics;
-pub mod process_logs;
 pub mod chat_admin;
+pub mod process_logs;
+pub mod provider_usage;
+pub mod releases;
+pub mod runner_diagnostics;
+pub mod settings_values;
+pub mod statistics;
 
 pub const DELETE_TASK_CAPABILITY: &str = "delete-intent-v2";
 
@@ -40,7 +51,10 @@ pub struct PublicationRecoveryRelease {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/recovery_release_accepts_existing_claims_and_roundtrips_errors.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/lib/support/recovery_release_accepts_existing_claims_and_roundtrips_errors.rs"
+));
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -289,7 +303,9 @@ pub struct RunnerView {
 
 impl RunnerView {
     pub fn no_intents(&self) -> bool {
-        self.capabilities.iter().any(|capability| capability == NO_INTENTS_CAPABILITY)
+        self.capabilities
+            .iter()
+            .any(|capability| capability == NO_INTENTS_CAPABILITY)
     }
 
     /// Synchronization can run on a project other than the one the client is showing.
@@ -321,8 +337,10 @@ impl RunnerIssue {
     }
 
     pub fn valid(&self) -> bool {
-        !self.operation.trim().is_empty() && self.operation.len() <= 160
-            && !self.message.trim().is_empty() && self.message.len() <= 4096
+        !self.operation.trim().is_empty()
+            && self.operation.len() <= 160
+            && !self.message.trim().is_empty()
+            && self.message.len() <= 4096
     }
 }
 
@@ -395,7 +413,10 @@ pub struct IntentProblem {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpBlocker { pub id: String, pub optional: bool }
+pub struct McpBlocker {
+    pub id: String,
+    pub optional: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SkipBlockedMcp {
@@ -484,7 +505,8 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub intent_integration_activity: std::collections::BTreeMap<TicketId, desktop_reads::IntegrationPreview>,
+    pub intent_integration_activity:
+        std::collections::BTreeMap<TicketId, desktop_reads::IntegrationPreview>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_sessions: Vec<CommandId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -619,9 +641,9 @@ pub struct IntentArchivePage {
 
 include!("execution_requests.rs");
 
+pub mod intent_history;
 #[cfg(test)]
 #[path = "../tests/unit/intent_state_contract_tests.rs"]
 mod intent_state_contract_tests;
-pub mod project_checks;
 pub mod project_agents;
-pub mod intent_history;
+pub mod project_checks;

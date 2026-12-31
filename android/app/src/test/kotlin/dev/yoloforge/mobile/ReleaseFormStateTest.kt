@@ -6,17 +6,31 @@ import org.junit.Test
 
 class ReleaseFormStateTest {
     private fun field(json: String) = JSONObject(json)
-    private fun state(fields: List<JSONObject>, selection: Boolean = true, preferred: String? = "two") =
-        ReleaseFormState(fields, listOf(field("""{"id":"one","name":"One"}"""),
-            field("""{"id":"two","name":"Two"}""")), selection, preferred)
 
-    @Test fun defaultsAndOptionalTriStateKeepTheExistingProtocolTypes() {
-        val form = state(listOf(
-            field("""{"key":"required","kind":"checkbox","required":true}"""),
-            field("""{"key":"optional","kind":"checkbox"}"""),
-            field("""{"key":"set","kind":"checkbox","default":false}"""),
-            field("""{"key":"choice","kind":"choice","options":["a","b"],"default":"b"}"""),
-            field("""{"key":"number","kind":"number","default":4}""")))
+    private fun state(
+        fields: List<JSONObject>,
+        selection: Boolean = true,
+        preferred: String? = "two",
+    ) =
+        ReleaseFormState(
+            fields,
+            listOf(field("""{"id":"one","name":"One"}"""), field("""{"id":"two","name":"Two"}""")),
+            selection,
+            preferred,
+        )
+
+    @Test
+    fun defaultsAndOptionalTriStateKeepTheExistingProtocolTypes() {
+        val form =
+            state(
+                listOf(
+                    field("""{"key":"required","kind":"checkbox","required":true}"""),
+                    field("""{"key":"optional","kind":"checkbox"}"""),
+                    field("""{"key":"set","kind":"checkbox","default":false}"""),
+                    field("""{"key":"choice","kind":"choice","options":["a","b"],"default":"b"}"""),
+                    field("""{"key":"number","kind":"number","default":4}"""),
+                )
+            )
         val values = requireNotNull(form.values())
         assertFalse(values.getBoolean("required"))
         assertTrue(values.isNull("optional"))
@@ -28,10 +42,15 @@ class ReleaseFormStateTest {
         assertEquals("two", form.runnerId())
     }
 
-    @Test fun lastTextEditIsCanonicalAndInvalidSubmissionKeepsEveryInput() {
-        val form = state(listOf(
-            field("""{"key":"title","kind":"text","required":true}"""),
-            field("""{"key":"amount","kind":"number","required":true}""")))
+    @Test
+    fun lastTextEditIsCanonicalAndInvalidSubmissionKeepsEveryInput() {
+        val form =
+            state(
+                listOf(
+                    field("""{"key":"title","kind":"text","required":true}"""),
+                    field("""{"key":"amount","kind":"number","required":true}"""),
+                )
+            )
         form.text.getValue("title").edit { replace(0, length, "Letzte Eingabe") }
         form.text.getValue("amount").edit { replace(0, length, "NaN") }
         assertNull(form.values())
@@ -45,25 +64,39 @@ class ReleaseFormStateTest {
         assertTrue(form.errors.isEmpty())
     }
 
-    @Test fun missingRequiredChoiceCannotLeakAnUnlistedDefault() {
-        val form = state(listOf(field("""{"key":"choice","kind":"choice","required":true,"options":["a"],"default":"unknown"}""")))
+    @Test
+    fun missingRequiredChoiceCannotLeakAnUnlistedDefault() {
+        val form =
+            state(
+                listOf(
+                    field(
+                        """{"key":"choice","kind":"choice","required":true,"options":["a"],"default":"unknown"}"""
+                    )
+                )
+            )
         assertNull(form.values())
         assertEquals("Pflichtfeld", form.errors["choice"])
         form.choices["choice"] = "a"
         assertEquals("a", requireNotNull(form.values()).getString("choice"))
     }
 
-    @Test fun absentOrDisabledRunnerSelectionPreservesNullAndFallbackRules() {
+    @Test
+    fun absentOrDisabledRunnerSelectionPreservesNullAndFallbackRules() {
         assertNull(state(emptyList(), selection = false).runnerId())
         assertEquals("one", state(emptyList(), preferred = "missing").runnerId())
         assertNull(ReleaseFormState(emptyList(), emptyList(), true, null).runnerId())
     }
 
-    @Test fun discardGuardTracksEveryInputAndStopsGuardingAfterReverting() {
-        val form = state(listOf(
-            field("""{"key":"title","kind":"text","default":"Original"}"""),
-            field("""{"key":"flag","kind":"checkbox"}"""),
-            field("""{"key":"choice","kind":"choice","options":["a","b"],"default":"a"}""")))
+    @Test
+    fun discardGuardTracksEveryInputAndStopsGuardingAfterReverting() {
+        val form =
+            state(
+                listOf(
+                    field("""{"key":"title","kind":"text","default":"Original"}"""),
+                    field("""{"key":"flag","kind":"checkbox"}"""),
+                    field("""{"key":"choice","kind":"choice","options":["a","b"],"default":"a"}"""),
+                )
+            )
         assertFalse(form.hasChanges())
         form.text.getValue("title").edit { replace(0, length, "Neu") }
         assertTrue(form.hasChanges())
@@ -83,8 +116,13 @@ class ReleaseFormStateTest {
         assertFalse(form.hasChanges())
     }
 
-    @Test fun validationErrorsAndInactiveRunnerSelectionAreNotUnsavedChanges() {
-        val form = state(listOf(field("""{"key":"title","kind":"text","required":true}""")), selection = false)
+    @Test
+    fun validationErrorsAndInactiveRunnerSelectionAreNotUnsavedChanges() {
+        val form =
+            state(
+                listOf(field("""{"key":"title","kind":"text","required":true}""")),
+                selection = false,
+            )
         assertNull(form.values())
         assertFalse(form.hasChanges())
         form.runnerIndex = 0

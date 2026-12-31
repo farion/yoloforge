@@ -6,10 +6,18 @@ pub(crate) fn image_loading_bar(ui: &mut egui::Ui, rect: egui::Rect) -> egui::Re
         egui::pos2(rect.left(), (rect.bottom() - 6.0).max(rect.top())),
         egui::vec2(rect.width(), rect.height().min(6.0)),
     );
-    let mut overlay = ui.new_child(egui::UiBuilder::new().id_salt("image-progress").max_rect(bar));
+    let mut overlay = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("image-progress")
+            .max_rect(bar),
+    );
     overlay.set_clip_rect(bar.intersect(ui.clip_rect()));
-    overlay.add(egui::ProgressBar::new(0.0).animate(true)
-        .desired_width(bar.width()).desired_height(bar.height()));
+    overlay.add(
+        egui::ProgressBar::new(0.0)
+            .animate(true)
+            .desired_width(bar.width())
+            .desired_height(bar.height()),
+    );
     bar
 }
 
@@ -50,7 +58,9 @@ pub(super) fn attachment_tile_mode(
     ));
     child.set_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect()));
     let content = preview(&mut child);
-    InfoTooltip::new(name, "").section(crate::tr!("Datei"), detail).show(response.union(content));
+    InfoTooltip::new(name, "")
+        .section(crate::tr!("Datei"), detail)
+        .show(response.union(content));
     if !removable {
         return false;
     }

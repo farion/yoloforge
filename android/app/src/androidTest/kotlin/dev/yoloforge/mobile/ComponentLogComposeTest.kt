@@ -20,20 +20,39 @@ import org.junit.Test
 class ComponentLogComposeTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun state(online: Boolean = true, loading: Boolean = false) = ComponentLogUiState(
-        listOf(ComponentLog.Source("", "Alle Komponenten"), ComponentLog.Source("GUI", "GUI")), "",
-        (40 downTo 1).map { ComponentLog.Entry(0, "Factory", "entry-$it", it.toLong(), "factory.event") },
-        mapOf("Factory" to "Factory"), online, loading, true)
+    private fun state(online: Boolean = true, loading: Boolean = false) =
+        ComponentLogUiState(
+            listOf(ComponentLog.Source("", "Alle Komponenten"), ComponentLog.Source("GUI", "GUI")),
+            "",
+            (40 downTo 1).map {
+                ComponentLog.Entry(0, "Factory", "entry-$it", it.toLong(), "factory.event")
+            },
+            mapOf("Factory" to "Factory"),
+            online,
+            loading,
+            true,
+        )
 
-    @Test fun initialViewShowsNewestAtBottomAndRecompositionKeepsSelection() {
+    @Test
+    fun initialViewShowsNewestAtBottomAndRecompositionKeepsSelection() {
         var state by mutableStateOf(state())
         val selected = ArrayList<String>()
         compose.setContent {
             YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, selected::add) } }
         }
         compose.onNodeWithText("entry-40", substring = true).assertIsDisplayed()
-        val newest = compose.onNodeWithText("entry-40", substring = true).fetchSemanticsNode().positionInRoot.y
-        val previous = compose.onNodeWithText("entry-39", substring = true).fetchSemanticsNode().positionInRoot.y
+        val newest =
+            compose
+                .onNodeWithText("entry-40", substring = true)
+                .fetchSemanticsNode()
+                .positionInRoot
+                .y
+        val previous =
+            compose
+                .onNodeWithText("entry-39", substring = true)
+                .fetchSemanticsNode()
+                .positionInRoot
+                .y
         assertTrue(newest > previous)
         compose.runOnIdle { state = state.copy(online = false) }
         compose.onNodeWithText("entry-40", substring = true).assertIsDisplayed()
@@ -41,42 +60,79 @@ class ComponentLogComposeTest {
         compose.runOnIdle { assertTrue(selected.isEmpty()) }
     }
 
-    @Test fun sourceSelectionIsExplicitAndNewestInsertionsPreserveTheScrolledRowAndOffset() {
+    @Test
+    fun sourceSelectionIsExplicitAndNewestInsertionsPreserveTheScrolledRowAndOffset() {
         var state by mutableStateOf(state())
         val selected = ArrayList<String>()
         compose.setContent {
-            YoloTheme {
-                Box(Modifier.height(400.dp)) { ComponentLogScreen(state, selected::add) }
-            }
+            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, selected::add) } }
         }
         compose.onNodeWithTag("component-log-rows").performScrollToIndex(10)
-        val before = compose.onNodeWithText("entry-30", substring = true).fetchSemanticsNode().positionInRoot.y
+        val before =
+            compose
+                .onNodeWithText("entry-30", substring = true)
+                .fetchSemanticsNode()
+                .positionInRoot
+                .y
         compose.runOnIdle {
-            state = state.copy(rows = listOf(ComponentLog.Entry(0, "Factory", "new", 41, "factory.event")) + state.rows)
+            state =
+                state.copy(
+                    rows =
+                        listOf(ComponentLog.Entry(0, "Factory", "new", 41, "factory.event")) +
+                            state.rows
+                )
         }
-        val after = compose.onNodeWithText("entry-30", substring = true).fetchSemanticsNode().positionInRoot.y
+        val after =
+            compose
+                .onNodeWithText("entry-30", substring = true)
+                .fetchSemanticsNode()
+                .positionInRoot
+                .y
         assertEquals(before, after, 1f)
         compose.onNodeWithText("Alle Komponenten").performClick()
         compose.onNodeWithText("GUI").performClick()
         compose.runOnIdle { assertEquals(listOf("GUI"), selected) }
     }
 
-    @Test fun bottomFollowsNewRowsIncludingRowsTallerThanTheViewport() {
+    @Test
+    fun bottomFollowsNewRowsIncludingRowsTallerThanTheViewport() {
         var state by mutableStateOf(state())
-        compose.setContent { YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } } }
-        compose.runOnIdle {
-            state = state.copy(rows = listOf(
-                ComponentLog.Entry(0, "Factory", "new\n".repeat(80) + "tail", 41, "factory.event")) + state.rows)
+        compose.setContent {
+            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } }
         }
-        val tail = compose.onNodeWithText("tail", substring = true).fetchSemanticsNode().boundsInRoot.bottom
-        val bottom = compose.onNodeWithTag("component-log-rows").fetchSemanticsNode().boundsInRoot.bottom
+        compose.runOnIdle {
+            state =
+                state.copy(
+                    rows =
+                        listOf(
+                            ComponentLog.Entry(
+                                0,
+                                "Factory",
+                                "new\n".repeat(80) + "tail",
+                                41,
+                                "factory.event",
+                            )
+                        ) + state.rows
+                )
+        }
+        val tail =
+            compose
+                .onNodeWithText("tail", substring = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+                .bottom
+        val bottom =
+            compose.onNodeWithTag("component-log-rows").fetchSemanticsNode().boundsInRoot.bottom
         assertTrue(tail <= bottom)
         assertTrue(bottom - tail < 40f)
     }
 
-    @Test fun delayedFirstLoadAndSourceChangeStartAtBottom() {
+    @Test
+    fun delayedFirstLoadAndSourceChangeStartAtBottom() {
         var state by mutableStateOf(state().copy(rows = emptyList(), loading = true))
-        compose.setContent { YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } } }
+        compose.setContent {
+            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } }
+        }
         compose.runOnIdle { state = state() }
         compose.onNodeWithText("entry-40", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("component-log-rows").performScrollToIndex(20)
@@ -84,18 +140,43 @@ class ComponentLogComposeTest {
         compose.onNodeWithText("entry-40", substring = true).assertIsDisplayed()
     }
 
-    @Test fun loadingOlderRowsKeepsReadingPositionAndReturningToBottomResumesFollowing() {
+    @Test
+    fun loadingOlderRowsKeepsReadingPositionAndReturningToBottomResumesFollowing() {
         var state by mutableStateOf(state())
-        compose.setContent { YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } } }
-        compose.onNodeWithTag("component-log-rows").performScrollToIndex(20)
-        val before = compose.onNodeWithText("entry-20", substring = true).fetchSemanticsNode().positionInRoot.y
-        compose.runOnIdle {
-            state = state.copy(rows = state.rows + ComponentLog.Entry(0, "Factory", "older", 0, "factory.event"))
+        compose.setContent {
+            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } }
         }
-        assertEquals(before, compose.onNodeWithText("entry-20", substring = true).fetchSemanticsNode().positionInRoot.y, 1f)
+        compose.onNodeWithTag("component-log-rows").performScrollToIndex(20)
+        val before =
+            compose
+                .onNodeWithText("entry-20", substring = true)
+                .fetchSemanticsNode()
+                .positionInRoot
+                .y
+        compose.runOnIdle {
+            state =
+                state.copy(
+                    rows =
+                        state.rows + ComponentLog.Entry(0, "Factory", "older", 0, "factory.event")
+                )
+        }
+        assertEquals(
+            before,
+            compose
+                .onNodeWithText("entry-20", substring = true)
+                .fetchSemanticsNode()
+                .positionInRoot
+                .y,
+            1f,
+        )
         compose.onNodeWithTag("component-log-rows").performScrollToIndex(0)
         compose.runOnIdle {
-            state = state.copy(rows = listOf(ComponentLog.Entry(0, "Factory", "new", 41, "factory.event")) + state.rows)
+            state =
+                state.copy(
+                    rows =
+                        listOf(ComponentLog.Entry(0, "Factory", "new", 41, "factory.event")) +
+                            state.rows
+                )
         }
         compose.onNodeWithText("new", substring = true).assertIsDisplayed()
     }

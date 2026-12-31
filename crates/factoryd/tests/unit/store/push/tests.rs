@@ -18,11 +18,17 @@ fn wakeups_coalesce_survive_restart_back_off_and_fence_old_destinations() {
             INSERT INTO questions(id,command_id,kind,external_id,session_id,revision,state,orchestration_note)
                 VALUES('q','c','form','f','session',1,'pending','');
             INSERT INTO question_native(question_id) VALUES('q');").unwrap();
-        super::super::structured_storage::insert_event(&db,"question.created","q",&serde_json::json!({
-            "id":"q","command_id":"c","session_id":"session","revision":1,
-            "external":{"external_id":"f","kind":"form","payload":{}},
-            "state":"pending","answer":null,"answer_request":null
-        })).unwrap();
+        super::super::structured_storage::insert_event(
+            &db,
+            "question.created",
+            "q",
+            &serde_json::json!({
+                "id":"q","command_id":"c","session_id":"session","revision":1,
+                "external":{"external_id":"f","kind":"form","payload":{}},
+                "state":"pending","answer":null,"answer_request":null
+            }),
+        )
+        .unwrap();
     }
     let sequence = store.claim_push("first", 1000).unwrap().unwrap();
     assert!(store.claim_push("first", 1001).unwrap().is_none());

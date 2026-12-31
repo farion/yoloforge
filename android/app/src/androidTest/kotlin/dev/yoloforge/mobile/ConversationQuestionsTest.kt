@@ -6,7 +6,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.function.ThrowingRunnable
 
-
 class ConversationQuestionsTest {
     @Test
     fun cachedFormWithoutHeaderStaysInItsSessionAndRefreshesDelivery() {
@@ -15,56 +14,65 @@ class ConversationQuestionsTest {
             val questions = ConversationQuestions()
             val sources = mutableSetOf<String>("run")
             factory.reply(
-                ConversationQuestionsTest.Companion.DETAILS,
+                ConversationQuestionsTest.DETAILS,
                 200,
-                ConversationQuestionsTest.Companion.detail("chosen", "run", 1, "pending")
+                ConversationQuestionsTest.detail("chosen", "run", 1, "pending"),
             )
 
             val open = questions.read(client, mutableListOf<JSONObject>(), sources, "chosen", true)
             assertEquals(1, open.size.toLong())
-            assertTrue(MainActivity.questionOpen(open.get(0)))
+            assertTrue(OpenCodeQuestion.isOpen(open.get(0)))
             assertEquals("chosen", open.get(0).getString("id"))
             assertEquals(
-                "Antwort eingeben", open.get(0).getJSONObject("external").getJSONObject("payload")
-                    .getJSONArray("fields").getJSONObject(0).getString("title")
+                "Antwort eingeben",
+                open
+                    .get(0)
+                    .getJSONObject("external")
+                    .getJSONObject("payload")
+                    .getJSONArray("fields")
+                    .getJSONObject(0)
+                    .getString("title"),
             )
-            assertEquals(1, factory.count(ConversationQuestionsTest.Companion.DETAILS).toLong())
+            assertEquals(1, factory.count(ConversationQuestionsTest.DETAILS).toLong())
             val cached = questions.read(client, mutableListOf<JSONObject>(), sources, null, false)
             assertEquals(1, cached.size.toLong())
             assertEquals("chosen", cached.get(0).getString("id"))
-            assertTrue(MainActivity.questionOpen(cached.get(0)))
+            assertTrue(OpenCodeQuestion.isOpen(cached.get(0)))
             assertTrue(
-                questions.read(
-                    client,
-                    mutableListOf<JSONObject>(),
-                    mutableSetOf<String>("foreign-run"),
-                    null,
-                    true
-                ).isEmpty()
+                questions
+                    .read(
+                        client,
+                        mutableListOf<JSONObject>(),
+                        mutableSetOf<String>("foreign-run"),
+                        null,
+                        true,
+                    )
+                    .isEmpty()
             )
-            assertEquals(1, factory.count(ConversationQuestionsTest.Companion.DETAILS).toLong())
+            assertEquals(1, factory.count(ConversationQuestionsTest.DETAILS).toLong())
 
             factory.reply(
-                ConversationQuestionsTest.Companion.DETAILS,
+                ConversationQuestionsTest.DETAILS,
                 200,
-                ConversationQuestionsTest.Companion.detail("chosen", "run", 2, "answer_queued")
+                ConversationQuestionsTest.detail("chosen", "run", 2, "answer_queued"),
             )
             assertEquals(
                 "answer_queued",
-                questions.read(client, mutableListOf<JSONObject>(), sources, null, true).get(0)
-                    .getString("state")
+                questions
+                    .read(client, mutableListOf<JSONObject>(), sources, null, true)
+                    .get(0)
+                    .getString("state"),
             )
             factory.reply(
-                ConversationQuestionsTest.Companion.DETAILS,
+                ConversationQuestionsTest.DETAILS,
                 200,
-                ConversationQuestionsTest.Companion.detail("chosen", "run", 3, "answered")
+                ConversationQuestionsTest.detail("chosen", "run", 3, "answered"),
             )
             val answered =
                 questions.read(client, mutableListOf<JSONObject>(), sources, null, true).get(0)
             assertEquals("answered", answered.getString("state"))
             assertEquals(3L, answered.getLong("revision"))
-            assertEquals(3, factory.count(ConversationQuestionsTest.Companion.DETAILS).toLong())
-
+            assertEquals(3, factory.count(ConversationQuestionsTest.DETAILS).toLong())
         }
     }
 
@@ -74,9 +82,9 @@ class ConversationQuestionsTest {
             val client = Api(factory.endpoint(), "test-key")
             val questions = ConversationQuestions()
             factory.reply(
-                ConversationQuestionsTest.Companion.DETAILS,
+                ConversationQuestionsTest.DETAILS,
                 200,
-                ConversationQuestionsTest.Companion.detail("other", "run", 1, "pending")
+                ConversationQuestionsTest.detail("other", "run", 1, "pending"),
             )
 
             assertThrows<JSONException>(
@@ -87,10 +95,10 @@ class ConversationQuestionsTest {
                         mutableListOf<JSONObject>(),
                         mutableSetOf<String>("run"),
                         "chosen",
-                        true
+                        true,
                     )
-                })
-
+                },
+            )
         }
     }
 
@@ -99,10 +107,12 @@ class ConversationQuestionsTest {
 
         private fun detail(id: String, run: String?, revision: Int, state: String?): String {
             return """
-            [{"id":"%s","command_id":"%s","revision":%d,"state":"%s",
-              "external":{"kind":"form","payload":{"fields":[{"title":"Antwort eingeben"}]}}}]
-            
-            """.trimIndent().format(id, run, revision, state)
+                   [{"id":"%s","command_id":"%s","revision":%d,"state":"%s",
+                     "external":{"kind":"form","payload":{"fields":[{"title":"Antwort eingeben"}]}}}]
+                   
+                   """
+                       .trimIndent()
+                .format(id, run, revision, state)
         }
     }
 }

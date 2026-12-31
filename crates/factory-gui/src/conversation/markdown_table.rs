@@ -77,7 +77,9 @@ impl<'a> Cell<'a> {
                 }
                 Event::End(TagEnd::Link) => {
                     if let Some((start, url)) = link.take() {
-                        if !url.starts_with("yoloforge:") { links.push((start..chars, url)); }
+                        if !url.starts_with("yoloforge:") {
+                            links.push((start..chars, url));
+                        }
                     }
                     continue;
                 }
@@ -98,7 +100,13 @@ impl<'a> Cell<'a> {
         Self { job, links }
     }
 
-    fn show(mut self, ui: &mut Ui, width: f32, align: Align, local: &mut impl FnMut(&str, super::FileAction)) {
+    fn show(
+        mut self,
+        ui: &mut Ui,
+        width: f32,
+        align: Align,
+        local: &mut impl FnMut(&str, super::FileAction),
+    ) {
         self.job.wrap.max_width = width;
         self.job.halign = align;
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(self.job));
@@ -112,18 +120,24 @@ impl<'a> Cell<'a> {
             let index = galley.cursor_from_pos(pointer - origin).index;
             if let Some((_, url)) = self.links.iter().find(|(range, _)| range.contains(&index)) {
                 if response.clicked() {
-                    if factory_protocol::file_preview::is_local(url) { local(url, super::FileAction::Preview); }
-                    else { ui.ctx().open_url(egui::OpenUrl::new_tab(*url)); }
+                    if factory_protocol::file_preview::is_local(url) {
+                        local(url, super::FileAction::Preview);
+                    } else {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(*url));
+                    }
                 }
                 if response.secondary_clicked() && factory_protocol::file_preview::is_local(url) {
                     menu.push((*url).to_owned());
                 }
-                response.clone()
+                response
+                    .clone()
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(*url);
             }
         }
-        if !self.links.is_empty() { super::file_menu::show(&response, menu, local); }
+        if !self.links.is_empty() {
+            super::file_menu::show(&response, menu, local);
+        }
     }
 }
 
@@ -152,8 +166,15 @@ impl Table<'_> {
     pub(super) fn into_owned(self) -> Table<'static> {
         Table {
             alignments: self.alignments,
-            rows: self.rows.into_iter().map(|row| row.into_iter()
-                .map(|cell| cell.into_iter().map(Event::into_static).collect()).collect()).collect(),
+            rows: self
+                .rows
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|cell| cell.into_iter().map(Event::into_static).collect())
+                        .collect()
+                })
+                .collect(),
         }
     }
 
@@ -212,7 +233,7 @@ impl Table<'_> {
                                     Layout::top_down(align),
                                     |ui| {
                                         ui.set_width(width);
-                                         cell.show(ui, width, align, local);
+                                        cell.show(ui, width, align, local);
                                     },
                                 );
                             });

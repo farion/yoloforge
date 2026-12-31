@@ -188,7 +188,7 @@ fn sync(
             runner,
             cmd,
             QuestionSnapshot {
-                family:false,
+                family: false,
                 ownership_epoch: 1,
                 questions,
             },
@@ -196,11 +196,11 @@ fn sync(
         .unwrap()
 }
 
+#[path = "questions/answers.rs"]
+mod answers;
+#[path = "questions/control_recovery.rs"]
+mod control_recovery;
 #[path = "questions/excerpts.rs"]
 mod excerpts;
 #[path = "questions/freezer.rs"]
 mod freezer;
-#[path = "questions/control_recovery.rs"]
-mod control_recovery;
-#[path = "questions/answers.rs"]
-mod answers;

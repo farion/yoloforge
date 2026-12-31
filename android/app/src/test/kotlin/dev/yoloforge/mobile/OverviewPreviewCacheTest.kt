@@ -3,7 +3,6 @@ package dev.yoloforge.mobile
 import org.junit.Assert.*
 import org.junit.Test
 
-
 class OverviewPreviewCacheTest {
     @Test
     fun snapshotRefreshKeepsPreviewVisibleUntilReplacementArrives() {
@@ -47,4 +46,3 @@ class OverviewPreviewCacheTest {
         assertFalse(cache.isFresh("current"))
     }
 }
-

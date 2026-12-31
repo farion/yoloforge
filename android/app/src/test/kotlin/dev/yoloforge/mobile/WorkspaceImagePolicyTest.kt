@@ -4,7 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkspaceImagePolicyTest {
-    @Test fun originalImageRoutesDoNotDependOnTheRunnersThumbnailDecodeBudget() {
+    @Test
+    fun originalImageRoutesDoNotDependOnTheRunnersThumbnailDecodeBudget() {
         for (mime in listOf("image/png", "image/jpeg", "image/gif", "image/webp")) {
             assertTrue(mime, WorkspaceImagePolicy.supports(mime))
         }

@@ -53,28 +53,52 @@ impl ProviderUsage {
 
     /// Bounds runner telemetry before retaining it in the transient registry.
     pub fn valid(&self) -> bool {
-        self.windows.len() <= 16 && self.plan.as_ref().is_none_or(|plan| plan.len() <= 120)
-            && [&self.access_id, &self.name, &self.provider_id].iter().all(|text| text.len() <= 200)
-            && self.windows.iter().all(|window| window.duration_seconds > 0
-                && window.remaining_percent.is_finite()
-                && (0.0..=100.0).contains(&window.remaining_percent)
-                && window.scope.as_ref().is_none_or(|scope| scope.len() <= 120))
+        self.windows.len() <= 16
+            && self.plan.as_ref().is_none_or(|plan| plan.len() <= 120)
+            && [&self.access_id, &self.name, &self.provider_id]
+                .iter()
+                .all(|text| text.len() <= 200)
+            && self.windows.iter().all(|window| {
+                window.duration_seconds > 0
+                    && window.remaining_percent.is_finite()
+                    && (0.0..=100.0).contains(&window.remaining_percent)
+                    && window.scope.as_ref().is_none_or(|scope| scope.len() <= 120)
+            })
     }
 
     pub fn fresh(&self, now: u64) -> bool {
-        self.checked_unix_ms.is_some_and(|checked|
-            checked <= now.saturating_add(5_000) && now.saturating_sub(checked) < MAX_AGE_MS)
+        self.checked_unix_ms.is_some_and(|checked| {
+            checked <= now.saturating_add(5_000) && now.saturating_sub(checked) < MAX_AGE_MS
+        })
     }
 
     pub fn remaining_percent(&self, now: u64) -> Option<f64> {
-        if self.issue.is_some_and(|issue| issue != UsageIssue::RequestFailed) { return None; }
-        let windows = self.windows.iter().filter(|window| self.display_window(window)).collect::<Vec<_>>();
-        if windows.iter().any(|window| window.resets_unix_ms.is_some_and(|reset| reset <= now)) {
+        if self
+            .issue
+            .is_some_and(|issue| issue != UsageIssue::RequestFailed)
+        {
             return None;
         }
-        windows.into_iter().filter_map(|window| {
-            window.remaining_percent.is_finite().then_some(window.remaining_percent.clamp(0.0,100.0))
-        }).reduce(f64::min)
+        let windows = self
+            .windows
+            .iter()
+            .filter(|window| self.display_window(window))
+            .collect::<Vec<_>>();
+        if windows
+            .iter()
+            .any(|window| window.resets_unix_ms.is_some_and(|reset| reset <= now))
+        {
+            return None;
+        }
+        windows
+            .into_iter()
+            .filter_map(|window| {
+                window
+                    .remaining_percent
+                    .is_finite()
+                    .then_some(window.remaining_percent.clamp(0.0, 100.0))
+            })
+            .reduce(f64::min)
     }
 
     /// Reset of the account-wide window driving the displayed percentage.
@@ -86,16 +110,22 @@ impl ProviderUsage {
     pub fn remaining_time_fraction(&self, now: u64) -> Option<f64> {
         let window = self.binding_window(now)?;
         let reset = window.resets_unix_ms?;
-        if window.duration_seconds == 0 { return None; }
-        Some((reset.saturating_sub(now) as f64
-            / (window.duration_seconds as f64 * 1000.0)).clamp(0.0, 1.0))
+        if window.duration_seconds == 0 {
+            return None;
+        }
+        Some(
+            (reset.saturating_sub(now) as f64 / (window.duration_seconds as f64 * 1000.0))
+                .clamp(0.0, 1.0),
+        )
     }
 
     fn binding_window(&self, now: u64) -> Option<&UsageWindow> {
         let remaining = self.remaining_percent(now)?;
-        self.windows.iter().find(|window| self.display_window(window)
-            && window.remaining_percent.is_finite()
-            && window.remaining_percent.clamp(0.0,100.0) == remaining)
+        self.windows.iter().find(|window| {
+            self.display_window(window)
+                && window.remaining_percent.is_finite()
+                && window.remaining_percent.clamp(0.0, 100.0) == remaining
+        })
     }
 
     // Google Cloud quotas are per project/model, never an account-wide pool.

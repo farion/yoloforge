@@ -1,10 +1,10 @@
 use super::*;
 
 fn policy(tx: &Transaction<'_>, id: ProjectId) -> Result<Option<SupervisorPolicy>> {
-    super::supervisor_policy::load(tx,id)
+    super::supervisor_policy::load(tx, id)
 }
 fn save_policy(tx: &Transaction<'_>, p: &SupervisorPolicy) -> Result<()> {
-    super::supervisor_policy::save(tx,p)?;
+    super::supervisor_policy::save(tx, p)?;
     event(tx, "supervisor.policy", p.project_id.to_string(), p)
 }
 pub(super) fn ensure_automatic(
@@ -32,7 +32,7 @@ fn waiting_work(tx: &Transaction<'_>, project: ProjectId) -> Result<bool> {
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id LEFT JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND q.state='pending' AND NOT COALESCE(a.read_only,false) AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[project.to_string()],|r|r.get(0))?)
 }
 fn load_command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
-    super::command_storage::load(tx,id)
+    super::command_storage::load(tx, id)
 }
 fn save_evaluation(tx: &Transaction<'_>, e: &SupervisorEvaluation) -> Result<()> {
     super::workflow_storage::save_supervisor_evaluation(tx, e)?;
@@ -79,27 +79,35 @@ impl Store {
     }
     /// One transaction covers observation, knowledge, decision, and action enqueueing.
     pub fn supervisor_tick(&self, now: u64) -> Result<()> {
-        self.supervisor_tick_in(now,None)
+        self.supervisor_tick_in(now, None)
     }
 
-    pub(crate) fn supervisor_project_tick(&self, now:u64, project:ProjectId)->Result<()> {
-        self.supervisor_tick_in(now,Some(project))
+    pub(crate) fn supervisor_project_tick(&self, now: u64, project: ProjectId) -> Result<()> {
+        self.supervisor_tick_in(now, Some(project))
     }
 
-    fn supervisor_tick_in(&self,now:u64,project:Option<ProjectId>)->Result<()> {
+    fn supervisor_tick_in(&self, now: u64, project: Option<ProjectId>) -> Result<()> {
         let mut db = self.0.background("supervisor")?;
-        super::agent_policy::retire_untriggered(&mut db,project)?;
+        super::agent_policy::retire_untriggered(&mut db, project)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let query=super::supervisor_policy::ACTIONABLE.replacen("WHERE",
-            &format!("WHERE {} AND (",crate::background::project_scope(project,"p.project_id")),1)
-            .replace("ORDER BY",") ORDER BY");
-        let policies=super::supervisor_policy::query(&tx,&query,[now])?;
+        let query = super::supervisor_policy::ACTIONABLE
+            .replacen(
+                "WHERE",
+                &format!(
+                    "WHERE {} AND (",
+                    crate::background::project_scope(project, "p.project_id")
+                ),
+                1,
+            )
+            .replace("ORDER BY", ") ORDER BY");
+        let policies = super::supervisor_policy::query(&tx, &query, [now])?;
         for mut p in policies {
             let pending = super::workflow_storage::query_supervisor_evaluations(
                 &tx,
                 "WHERE project_id=$1 AND resolved=0 ORDER BY rowid NULLS FIRST LIMIT 1",
                 [p.project_id.to_string()],
-            )?.pop();
+            )?
+            .pop();
             if let Some(mut e) = pending {
                 let command = load_command(&tx, e.command_id)?;
                 if matches!(
@@ -156,8 +164,10 @@ impl Store {
                 }
                 continue;
             }
-            let excerpt=super::excerpts::load(&tx,target.id)?
-                .map(|value|serde_json::to_string(&value)).transpose()?.unwrap_or_default();
+            let excerpt = super::excerpts::load(&tx, target.id)?
+                .map(|value| serde_json::to_string(&value))
+                .transpose()?
+                .unwrap_or_default();
             let mut end = excerpt.len().min(2000);
             while !excerpt.is_char_boundary(end) {
                 end -= 1;
@@ -197,17 +207,34 @@ impl Store {
             }
             let provider = match &supervisor {
                 Some(model) => model.access_id.clone(),
-                None => super::relational::load_project(&tx, p.project_id)?.profile.provider_id,
+                None => {
+                    super::relational::load_project(&tx, p.project_id)?
+                        .profile
+                        .provider_id
+                }
             };
             let owner = if provider == factory_protocol::models::CLAUDE_AGENT_ACCESS
-                && !super::models::claude_runner_ready(&tx, owner.runner_id)? {
-                let Some(policy) = super::scheduler::policy(&tx, p.project_id)? else { continue; };
+                && !super::models::claude_runner_ready(&tx, owner.runner_id)?
+            {
+                let Some(policy) = super::scheduler::policy(&tx, p.project_id)? else {
+                    continue;
+                };
                 let Some(local) = super::question_orchestrator::controller_for_model(
-                    &tx, &policy, supervisor.as_ref(), Some(target_stream.runner_id),
-                )? else { continue; };
-                if !super::models::claude_runner_ready(&tx, local.runner_id)? { continue; }
+                    &tx,
+                    &policy,
+                    supervisor.as_ref(),
+                    Some(target_stream.runner_id),
+                )?
+                else {
+                    continue;
+                };
+                if !super::models::claude_runner_ready(&tx, local.runner_id)? {
+                    continue;
+                }
                 local
-            } else { owner };
+            } else {
+                owner
+            };
             let mut command = Self::enqueue_with_model(
                 &tx,
                 owner.id,
@@ -274,8 +301,11 @@ fn candidate(
         params![p.project_id.to_string(), p.stream_id.to_string()],
     )?;
     for c in candidates {
-        if !c.agent_spec.as_ref().is_some_and(|s| super::agent_policy::primary_role(&s.role,s.read_only))
-            || !super::agent_policy::postprocessing_source(tx,c.id)?
+        if !c
+            .agent_spec
+            .as_ref()
+            .is_some_and(|s| super::agent_policy::primary_role(&s.role, s.read_only))
+            || !super::agent_policy::postprocessing_source(tx, c.id)?
             || super::sessions::closed(tx, c.session_root())?
         {
             continue;
@@ -294,7 +324,10 @@ fn candidate(
             continue;
         }
         let stream = super::work::stream(tx, c.stream_id)?;
-        if super::manual_sessions::held(tx, stream.id)? || super::merger::owns_conflict(&c, &stream) || super::validation::awaiting(tx, stream.id)? {
+        if super::manual_sessions::held(tx, stream.id)?
+            || super::merger::owns_conflict(&c, &stream)
+            || super::validation::awaiting(tx, stream.id)?
+        {
             continue;
         }
         if !terminable
@@ -314,7 +347,9 @@ fn candidate(
             )?;
             let archive = super::archive_state_storage::status(tx, c.id)?;
             if automatic {
-                if archive.as_ref().is_none_or(|st| super::super::unix_ms().saturating_sub(st.captured_unix_ms) < 900_000) {
+                if archive.as_ref().is_none_or(|st| {
+                    super::super::unix_ms().saturating_sub(st.captured_unix_ms) < 900_000
+                }) {
                     continue;
                 }
             }
@@ -327,7 +362,7 @@ fn candidate(
     Ok(None)
 }
 fn postprocessing_action(action: SupervisorAction) -> bool {
-    matches!(action,SupervisorAction::Wait|SupervisorAction::Close)
+    matches!(action, SupervisorAction::Wait | SupervisorAction::Close)
 }
 
 #[cfg(test)]
@@ -380,12 +415,11 @@ fn resolve(
     // Postprocessing may record observations or close completed work. It must
     // never spawn implementation, compaction or another background task.
     if !postprocessing_action(decision.action) {
-        e.outcome="postprocessing_only".into();
+        e.outcome = "postprocessing_only".into();
         return Ok(());
     }
     let target = load_command(tx, e.target_command_id)?;
-    if decision.action == SupervisorAction::Close && command_publication_blocked(&target)
-    {
+    if decision.action == SupervisorAction::Close && command_publication_blocked(&target) {
         e.outcome = "publication_conflict_preserves_session".into();
         return Ok(());
     }
@@ -498,7 +532,10 @@ fn resolve(
                     "",
                     pins.as_ref().and_then(|m| m.implementer.as_ref()),
                 )?;
-                next.agent_spec.as_mut().ok_or(StoreError::Internal)?.user_prompt = Some(String::new());
+                next.agent_spec
+                    .as_mut()
+                    .ok_or(StoreError::Internal)?
+                    .user_prompt = Some(String::new());
                 super::work::save_command(tx, &next, "pending")?;
                 e.followup_command_id = Some(next.id);
             }
@@ -577,8 +614,11 @@ const REALLOCATION_TICKETS: &str = " FROM tickets t JOIN stream_tickets st ON st
     WHERE st.stream_id=$1 AND t.execution_command=$2
         AND t.requested_session IS NULL AND t.prompt IS NOT NULL AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued')";
 fn reallocation_tickets(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<Vec<Ticket>> {
-    super::relational::select_tickets(tx,&format!("SELECT t.id{REALLOCATION_TICKETS} ORDER BY t.rowid"),
-        params![target.stream_id.to_string(),target.id.to_string()])
+    super::relational::select_tickets(
+        tx,
+        &format!("SELECT t.id{REALLOCATION_TICKETS} ORDER BY t.rowid"),
+        params![target.stream_id.to_string(), target.id.to_string()],
+    )
 }
 fn can_reallocate(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<bool> {
     if target.kind != CommandKind::RunAgent
@@ -604,8 +644,11 @@ fn can_reallocate(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<bool> 
     {
         return Ok(false);
     }
-    Ok(tx.query_row(&format!("SELECT EXISTS(SELECT 1{REALLOCATION_TICKETS})"),
-        params![target.stream_id.to_string(),target.id.to_string()],|r|r.get(0))?)
+    Ok(tx.query_row(
+        &format!("SELECT EXISTS(SELECT 1{REALLOCATION_TICKETS})"),
+        params![target.stream_id.to_string(), target.id.to_string()],
+        |r| r.get(0),
+    )?)
 }
 fn reallocate(
     tx: &Transaction<'_>,
@@ -630,7 +673,7 @@ fn reallocate(
         );
         ticket.revision.0 += 1;
         ticket.updated_unix_ms = super::super::unix_ms();
-        super::relational::save_ticket_header(tx,&mut ticket)?;
+        super::relational::save_ticket_header(tx, &mut ticket)?;
         tx.execute(
             "DELETE FROM stream_tickets WHERE ticket_id=$1",
             [ticket.id.to_string()],

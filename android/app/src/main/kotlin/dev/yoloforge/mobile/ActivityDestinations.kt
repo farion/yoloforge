@@ -1,13 +1,11 @@
 package dev.yoloforge.mobile
 
 import android.view.Gravity
-import android.widget.LinearLayout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
-import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.PromptDeliveryNotices.changed
 import org.json.JSONObject
 
@@ -27,13 +25,16 @@ internal fun MainActivity.showSection() {
 internal fun MainActivity.showEmptyProjectPage(): Boolean {
     if (snapshot == null || array("projects").length() != 0) return false
     screen("Factory", false)
-    pageBody!!.setBackground(sectionBackground.drawable(getAssets(), Section.OVERVIEW.artwork))
-    page!!.setGravity(Gravity.CENTER)
+    pageBody.setBackground(sectionBackground.drawable(getAssets(), Section.OVERVIEW.artwork))
+    page.setGravity(Gravity.CENTER)
     collectionContent(labels = listOf("Noch kein Projekt angelegt")) {
-        androidx.compose.material3.Text("Noch kein Projekt angelegt",
-            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+        androidx.compose.material3.Text(
+            "Noch kein Projekt angelegt",
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
             color = androidx.compose.ui.graphics.Color(FactoryStyle.MUTED),
-            fontSize = 24.sp)
+            fontSize = 24.sp,
+        )
     }
     return true
 }

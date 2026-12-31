@@ -8,9 +8,17 @@ use factory_protocol::{
 use serde_json::Value;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
-fn selected_project_for_view(query: &desktop_reads::ViewQuery, projects: &[Project]) -> Option<ProjectId> {
-    if query.direct.is_some() && query.project.is_some() { return query.project; }
-    query.navigation_project.or(query.project).or_else(||projects.first().map(|p|p.id))
+fn selected_project_for_view(
+    query: &desktop_reads::ViewQuery,
+    projects: &[Project],
+) -> Option<ProjectId> {
+    if query.direct.is_some() && query.project.is_some() {
+        return query.project;
+    }
+    query
+        .navigation_project
+        .or(query.project)
+        .or_else(|| projects.first().map(|p| p.id))
 }
 
 fn missing_project_details(
@@ -18,18 +26,35 @@ fn missing_project_details(
     selected: Option<ProjectId>,
     details: &std::collections::BTreeMap<ProjectId, Project>,
 ) -> Vec<ProjectId> {
-    view.snapshot.projects.iter().filter(|project| {
-        // A missing picker entry is not a negative answer. Older views omit
-        // this metadata; resolve artwork for their projects by global ID too.
-        (selected == Some(project.id) || view.project_picker.get(&project.id).is_none_or(|entry| entry.has_logo))
-            && !details.get(&project.id).is_some_and(|detail| detail.revision == project.revision)
-    }).map(|project| project.id).collect()
+    view.snapshot
+        .projects
+        .iter()
+        .filter(|project| {
+            // A missing picker entry is not a negative answer. Older views omit
+            // this metadata; resolve artwork for their projects by global ID too.
+            (selected == Some(project.id)
+                || view
+                    .project_picker
+                    .get(&project.id)
+                    .is_none_or(|entry| entry.has_logo))
+                && !details
+                    .get(&project.id)
+                    .is_some_and(|detail| detail.revision == project.revision)
+        })
+        .map(|project| project.id)
+        .collect()
 }
 
-fn attach_project_details(projects: &mut [Project], details: &std::collections::BTreeMap<ProjectId,Project>) {
+fn attach_project_details(
+    projects: &mut [Project],
+    details: &std::collections::BTreeMap<ProjectId, Project>,
+) {
     for metadata in projects {
-        if let Some(project)=details.get(&metadata.id).filter(|p|p.revision==metadata.revision) {
-            *metadata=project.clone();
+        if let Some(project) = details
+            .get(&metadata.id)
+            .filter(|p| p.revision == metadata.revision)
+        {
+            *metadata = project.clone();
         }
     }
 }
@@ -39,27 +64,33 @@ async fn read_desktop_view<F>(
     mut read: impl FnMut(desktop_reads::ViewQuery) -> F,
 ) -> Result<(desktop_reads::ViewResponse, Option<std::net::IpAddr>), ClientError>
 where
-    F: std::future::Future<Output = Result<(desktop_reads::ViewResponse, Option<std::net::IpAddr>), ClientError>>,
+    F: std::future::Future<
+        Output = Result<(desktop_reads::ViewResponse, Option<std::net::IpAddr>), ClientError>,
+    >,
 {
     read(query.clone()).await
 }
 
-#[path = "shared_metadata.rs"]
-mod shared_metadata;
 #[path = "backend/global_reads.rs"]
 mod global_reads;
+#[path = "shared_metadata.rs"]
+mod shared_metadata;
 pub(crate) use global_reads::GlobalModels;
 
 pub enum Event {
     AttachmentPreparing(RequestId, RequestId, String),
     AttachmentPrepared(RequestId, RequestId, Result<InputAttachment, String>),
-    Statistics(crate::statistics::Target, RequestId, Result<factory_core::statistics::Statistics,String>),
+    Statistics(
+        crate::statistics::Target,
+        RequestId,
+        Result<factory_core::statistics::Statistics, String>,
+    ),
     StatisticsChanged(String),
-    ModelSettingsChanged(String,String),
+    ModelSettingsChanged(String, String),
     GlobalModels(BootId, Box<GlobalModels>),
     SessionDataChanged(Option<factory_protocol::FactoryEvent>),
     ReleaseChanged(factory_protocol::FactoryEvent),
-    SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
+    SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>, String>),
     NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
     SessionExecution(CommandId, CommandId, Result<RunnerCommand, String>),
@@ -81,7 +112,11 @@ pub enum Event {
         ArchiveRead,
         Result<Box<ArchiveWindow>, String>,
     ),
-    OverviewArchive(CommandId, u64, Result<Vec<(CommandId, ArchiveWindow)>, String>),
+    OverviewArchive(
+        CommandId,
+        u64,
+        Result<Vec<(CommandId, ArchiveWindow)>, String>,
+    ),
     Attachment(RequestId, Result<InputAttachment, String>),
     QuestionImage(String, QuestionId, Result<PromptImage, String>),
     Preview(String, Result<egui::ColorImage, String>, Duration),
@@ -89,27 +124,59 @@ pub enum Event {
     Local(Result<crate::persistence::LocalConnection, String>),
     LocalProgress(crate::local_startup::Step),
     LocalRunners(crate::local_runners::Report),
-    RunnerStartupError(RunnerId,std::time::Instant,String),
+    RunnerStartupError(RunnerId, std::time::Instant, String),
     Access(Result<AccessView, String>),
     TaskPayload(TicketId, Revision, u64, Result<Ticket, String>),
     IntentArchivePage(u64, Result<IntentArchivePage, String>),
-    DesktopView(factory_protocol::desktop_reads::ViewQuery, factory_protocol::desktop_reads::ViewResponse, Vec<crate::scroll_window::PageView>),
-    IntentContext(TicketId, Result<factory_protocol::desktop_reads::IntentContext,String>),
-    IntentDocument(TicketId, Result<Box<factory_protocol::desktop_reads::IntentDocument>,String>),
-    IntentPhaseRefresh(TicketId, Result<Box<factory_protocol::desktop_reads::IntentContext>,String>),
-    SessionContext(CommandId, Option<u64>, Result<factory_protocol::desktop_reads::SessionContext,String>),
+    DesktopView(
+        factory_protocol::desktop_reads::ViewQuery,
+        factory_protocol::desktop_reads::ViewResponse,
+        Vec<crate::scroll_window::PageView>,
+    ),
+    IntentContext(
+        TicketId,
+        Result<factory_protocol::desktop_reads::IntentContext, String>,
+    ),
+    IntentDocument(
+        TicketId,
+        Result<Box<factory_protocol::desktop_reads::IntentDocument>, String>,
+    ),
+    IntentPhaseRefresh(
+        TicketId,
+        Result<Box<factory_protocol::desktop_reads::IntentContext>, String>,
+    ),
+    SessionContext(
+        CommandId,
+        Option<u64>,
+        Result<factory_protocol::desktop_reads::SessionContext, String>,
+    ),
     OpenArchivedIntent(u64, Result<Ticket, String>),
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
-    IntegrationPage(ProjectId, u64, Result<project_sync::IntegrationPage, Failure>),
+    IntegrationPage(
+        ProjectId,
+        u64,
+        Result<project_sync::IntegrationPage, Failure>,
+    ),
     ProjectSyncStatus(ProjectId, u64, Option<project_sync::StatusView>),
-    ProviderUsage(BootId, Result<Vec<factory_protocol::provider_usage::ProviderUsage>,Failure>),
-    TabStatus(u64, Vec<(desktop_reads::TabStatusTarget, desktop_reads::TabStatus)>),
+    ProviderUsage(
+        BootId,
+        Result<Vec<factory_protocol::provider_usage::ProviderUsage>, Failure>,
+    ),
+    TabStatus(
+        u64,
+        Vec<(desktop_reads::TabStatusTarget, desktop_reads::TabStatus)>,
+    ),
     LocalTarget(ProjectId, project_sync::TargetReport),
-    LocalSyncFailure(ProjectId,String),
+    LocalSyncFailure(ProjectId, String),
     LocalTargets(ProjectId, u64, Result<project_sync::TargetPage, Failure>),
     LocalCopyFolder(ProjectId, Option<String>),
     Merger(ProjectId, Result<project_sync::MergerView, Failure>),
-    MergerTask(ProjectId, u64, Option<TicketId>, Result<project_sync::MergerView, Failure>),
+    MergerTask(
+        ProjectId,
+        u64,
+        Option<TicketId>,
+        Result<project_sync::MergerView, Failure>,
+    ),
 }
 
 pub struct Envelope {
@@ -123,17 +190,21 @@ pub struct Failure {
     pub uncertain: bool,
 }
 fn local_failure(error: impl std::fmt::Display) -> Failure {
-    Failure {message:error.to_string(),uncertain:false}
+    Failure {
+        message: error.to_string(),
+        uncertain: false,
+    }
 }
 impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
-        let uncertain =
-            !matches!(&error, ClientError::Http { status, .. }
+        let uncertain = !matches!(&error, ClientError::Http { status, .. }
                 if status.is_client_error() && !matches!(status.as_u16(), 401 | 408 | 429));
         Self {
             message: if matches!(error, ClientError::RequestTimeout) {
                 crate::tr!("Zeitüberschreitung beim Laden der Factory-Antwort.").into()
-            } else { error.to_string() },
+            } else {
+                error.to_string()
+            },
             uncertain,
         }
     }
@@ -159,10 +230,18 @@ pub(crate) enum AttachmentTarget {
 
 impl AttachmentTarget {
     fn preparing(self, import: RequestId, name: String) -> Option<Event> {
-        match self { Self::Prompt(target) => Some(Event::AttachmentPreparing(target, import, name)), _ => None }
+        match self {
+            Self::Prompt(target) => Some(Event::AttachmentPreparing(target, import, name)),
+            _ => None,
+        }
     }
 
-    fn prepared(self, server: String, import: RequestId, result: Result<InputAttachment, String>) -> Event {
+    fn prepared(
+        self,
+        server: String,
+        import: RequestId,
+        result: Result<InputAttachment, String>,
+    ) -> Event {
         match self {
             Self::Prompt(target) => Event::AttachmentPrepared(target, import, result),
             _ => self.event(server, result),
@@ -172,10 +251,14 @@ impl AttachmentTarget {
     pub(crate) fn event(self, server: String, result: Result<InputAttachment, String>) -> Event {
         match self {
             Self::Prompt(target) => Event::Attachment(target, result),
-            Self::Question(question) => Event::QuestionImage(server, question, result.and_then(|attachment| match attachment {
-                InputAttachment::Image(image) => Ok(image),
-                InputAttachment::File(_) => Err("PNG, JPEG, GIF oder WebP erforderlich".into()),
-            })),
+            Self::Question(question) => Event::QuestionImage(
+                server,
+                question,
+                result.and_then(|attachment| match attachment {
+                    InputAttachment::Image(image) => Ok(image),
+                    InputAttachment::File(_) => Err("PNG, JPEG, GIF oder WebP erforderlich".into()),
+                }),
+            ),
         }
     }
 }
@@ -289,7 +372,9 @@ fn each_reader(
     mut visit: impl FnMut(&ReadSubscriber),
 ) {
     subscribers.lock().unwrap().retain(|weak| {
-        let Some(reader) = weak.upgrade() else { return false; };
+        let Some(reader) = weak.upgrade() else {
+            return false;
+        };
         visit(&reader);
         true
     });
@@ -301,38 +386,70 @@ impl CommonReads {
         // Register and replay under the same lock order as publishers, so a new
         // window cannot miss an update between cache replay and subscription.
         let cached = self.cached.lock().unwrap();
-        self.subscribers.lock().unwrap().push(std::sync::Arc::downgrade(&reader));
+        self.subscribers
+            .lock()
+            .unwrap()
+            .push(std::sync::Arc::downgrade(&reader));
         for (&project, report) in &cached.local_targets {
-            reader.sender.send(Event::LocalTarget(project, report.clone()));
+            reader
+                .sender
+                .send(Event::LocalTarget(project, report.clone()));
         }
-        if let Some(value) = &cached.presence { reader.sender.send(Event::Presence(value.clone())); }
-        if let Some(error) = &cached.presence_error { reader.sender.send(Event::PresenceFailure(error.clone())); }
-        if let Some(value) = &cached.access { reader.sender.send(Event::Access(value.clone())); }
-        if let Some(value) = &cached.instances { reader.sender.send(Event::Instances(value.clone())); }
-        if let Some(value) = &cached.clients { reader.sender.send(Event::Clients(value.clone())); }
-        if let Some((boot, value)) = &cached.models { reader.sender.send(Event::GlobalModels(*boot, Box::new(value.clone()))); }
+        if let Some(value) = &cached.presence {
+            reader.sender.send(Event::Presence(value.clone()));
+        }
+        if let Some(error) = &cached.presence_error {
+            reader.sender.send(Event::PresenceFailure(error.clone()));
+        }
+        if let Some(value) = &cached.access {
+            reader.sender.send(Event::Access(value.clone()));
+        }
+        if let Some(value) = &cached.instances {
+            reader.sender.send(Event::Instances(value.clone()));
+        }
+        if let Some(value) = &cached.clients {
+            reader.sender.send(Event::Clients(value.clone()));
+        }
+        if let Some((boot, value)) = &cached.models {
+            reader
+                .sender
+                .send(Event::GlobalModels(*boot, Box::new(value.clone())));
+        }
         cached.send_usage(&reader.sender);
         reader
     }
 
     fn observe(self: &std::sync::Arc<Self>, snapshot: &Snapshot, client: &FactoryClient) -> bool {
         let mut tasks = self.tasks.lock().unwrap();
-        if !*self.online.borrow() { return false; }
-        if tasks.retired_boots.contains(&snapshot.boot_id) { return false; }
+        if !*self.online.borrow() {
+            return false;
+        }
+        if tasks.retired_boots.contains(&snapshot.boot_id) {
+            return false;
+        }
         if tasks.boot != Some(snapshot.boot_id) {
             let mut retired_boots = std::mem::take(&mut tasks.retired_boots);
-            if let Some(boot) = tasks.boot { retired_boots.insert(boot); }
-            *tasks = CommonReadTasks { boot: Some(snapshot.boot_id), retired_boots, ..Default::default() };
+            if let Some(boot) = tasks.boot {
+                retired_boots.insert(boot);
+            }
+            *tasks = CommonReadTasks {
+                boot: Some(snapshot.boot_id),
+                retired_boots,
+                ..Default::default()
+            };
             let mut cache = self.cached.lock().unwrap();
-            *cache = CommonReadCache { presence: cache.presence.take(),
-                local_targets: std::mem::take(&mut cache.local_targets), ..Default::default() };
+            *cache = CommonReadCache {
+                presence: cache.presence.take(),
+                local_targets: std::mem::take(&mut cache.local_targets),
+                ..Default::default()
+            };
         }
         if tasks.feed.as_ref().is_none_or(|task| task.0.is_finished()) {
             let client = client.clone();
             let subscribers = self.subscribers.clone();
             let sync = self.sync.clone();
             let presence_changed = self.presence_changed.clone();
-            let online=self.online.subscribe();
+            let online = self.online.subscribe();
             let activity_changed = self.activity_changed.clone();
             let models_changed = self.models_changed.clone();
             let usage_changed = self.usage_changed.clone();
@@ -343,41 +460,75 @@ impl CommonReads {
                     if let Ok(mut stream) = client.desktop_event_stream(after).await {
                         sync.notify_one();
                         if reconnect {
-                            activity_changed.send_modify(|n|*n=n.wrapping_add(1));
+                            activity_changed.send_modify(|n| *n = n.wrapping_add(1));
                             models_changed.send_replace(());
                             usage_changed.send_replace(());
                         }
                         reconnect = true;
                         each_reader(&subscribers, |reader| {
                             reader.sender.send(Event::StatisticsChanged(String::new()));
-                            reader.sender.send(Event::ModelSettingsChanged(String::new(),String::new()));
+                            reader
+                                .sender
+                                .send(Event::ModelSettingsChanged(String::new(), String::new()));
                             reader.sender.send(Event::SessionDataChanged(None));
                             reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
                         });
                         while let Ok(Some(event)) = stream.next().await {
                             after = event.sequence;
                             wake_local_sync(&sync, &event);
-                            if (matches!(event.kind.as_str(),"command.created"|"command.updated"|"release.started"|"release.finished")
-                                || event.kind.starts_with("runner.")) && *online.borrow() {
-                                activity_changed.send_modify(|n|*n=n.wrapping_add(1));
+                            if (matches!(
+                                event.kind.as_str(),
+                                "command.created"
+                                    | "command.updated"
+                                    | "release.started"
+                                    | "release.finished"
+                            ) || event.kind.starts_with("runner."))
+                                && *online.borrow()
+                            {
+                                activity_changed.send_modify(|n| *n = n.wrapping_add(1));
                             }
                             if event.kind.starts_with("models.") {
                                 models_changed.send_replace(());
                                 usage_changed.send_replace(());
                             }
                             each_reader(&subscribers, |reader| {
-                                if matches!(event.kind.as_str(), "release.started"|"release.finished") {
+                                if matches!(
+                                    event.kind.as_str(),
+                                    "release.started" | "release.finished"
+                                ) {
                                     reader.sender.send(Event::ReleaseChanged(event.clone()));
                                 }
-                                if crate::tab_activity::event_relevant(&event.kind) || matches!(event.kind.as_str(),"archive.updated"|"archive.subagents"|"archive.file"|"project.mcp.local") || event.kind.starts_with("mcp.") {
-                                    reader.sender.send(Event::SessionDataChanged(Some(event.clone())));
+                                if crate::tab_activity::event_relevant(&event.kind)
+                                    || matches!(
+                                        event.kind.as_str(),
+                                        "archive.updated"
+                                            | "archive.subagents"
+                                            | "archive.file"
+                                            | "project.mcp.local"
+                                    )
+                                    || event.kind.starts_with("mcp.")
+                                {
+                                    reader
+                                        .sender
+                                        .send(Event::SessionDataChanged(Some(event.clone())));
                                 }
                                 if event.kind.starts_with("models.") {
-                                    reader.sender.send(Event::ModelSettingsChanged(event.kind.clone(),event.aggregate_id.clone()));
+                                    reader.sender.send(Event::ModelSettingsChanged(
+                                        event.kind.clone(),
+                                        event.aggregate_id.clone(),
+                                    ));
                                 }
                                 if event.kind == "statistics.updated" {
-                                    reader.sender.send(Event::StatisticsChanged(event.aggregate_id.clone()));
-                                } else if !matches!(event.kind.as_str(),"archive.updated"|"archive.subagents") && desktop_event_relevant(&reader.scope.borrow(), &event) {
+                                    reader
+                                        .sender
+                                        .send(Event::StatisticsChanged(event.aggregate_id.clone()));
+                                } else if !matches!(
+                                    event.kind.as_str(),
+                                    "archive.updated" | "archive.subagents"
+                                ) && desktop_event_relevant(
+                                    &reader.scope.borrow(),
+                                    &event,
+                                ) {
                                     reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
                                 }
                             });
@@ -385,38 +536,59 @@ impl CommonReads {
                     }
                     // A broken event stream is a reason to check reachability,
                     // not to fetch every window while the Factory may be down.
-                    if *online.borrow() {presence_changed.send_replace(());}
+                    if *online.borrow() {
+                        presence_changed.send_replace(());
+                    }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             })));
         }
-        let live = snapshot.server_capabilities.iter().any(|c| c == DESKTOP_PRESENCE_CAPABILITY);
+        let live = snapshot
+            .server_capabilities
+            .iter()
+            .any(|c| c == DESKTOP_PRESENCE_CAPABILITY);
         self.start_globals(&mut tasks, snapshot.boot_id, client);
-        if tasks.metadata.as_ref().is_none_or(|task| task.0.is_finished()) {
+        if tasks
+            .metadata
+            .as_ref()
+            .is_none_or(|task| task.0.is_finished())
+        {
             let client = client.clone();
             let cached = self.cached.clone();
             let subscribers = self.subscribers.clone();
             tasks.metadata = Some(AbortTask(tokio::spawn(async move {
                 loop {
-                    let access = client.management_request("GET", "/v1/me", &Value::Null).await
-                        .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
+                    let access = client
+                        .management_request("GET", "/v1/me", &Value::Null)
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
                     {
                         let mut cache = cached.lock().unwrap();
                         cache.access = Some(access.clone());
-                        each_reader(&subscribers, |reader| reader.sender.send(Event::Access(access.clone())));
+                        each_reader(&subscribers, |reader| {
+                            reader.sender.send(Event::Access(access.clone()))
+                        });
                     }
                     if !live {
                         let instances = client.instances().await.map_err(|e| e.to_string());
                         {
                             let mut cache = cached.lock().unwrap();
                             cache.instances = Some(instances.clone());
-                            each_reader(&subscribers, |reader| reader.sender.send(Event::Instances(instances.clone())));
+                            each_reader(&subscribers, |reader| {
+                                reader.sender.send(Event::Instances(instances.clone()))
+                            });
                         }
-                        let clients = client.management_request("GET", "/v1/desktop/clients", &Value::Null).await
-                            .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
+                        let clients = client
+                            .management_request("GET", "/v1/desktop/clients", &Value::Null)
+                            .await
+                            .map_err(|e| e.to_string())
+                            .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
                         let mut cache = cached.lock().unwrap();
                         cache.clients = Some(clients.clone());
-                        each_reader(&subscribers, |reader| reader.sender.send(Event::Clients(clients.clone())));
+                        each_reader(&subscribers, |reader| {
+                            reader.sender.send(Event::Clients(clients.clone()))
+                        });
                     }
                     tokio::time::sleep(Duration::from_secs(60)).await;
                 }
@@ -434,7 +606,10 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/projec
 // Values and Secrets writes are deliberately never queued on disk or retried.
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/impl_Backend.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/backend/support/impl_Backend.rs"
+));
 
 #[cfg(test)]
 #[path = "../tests/unit/backend/indexed_reads_tests.rs"]
@@ -466,7 +641,9 @@ struct WindowWake {
 impl WindowWake {
     fn send(&self, ctx: &egui::Context) {
         if let Some(notify) = self.notify.get() {
-            if !self.pending.swap(true, std::sync::atomic::Ordering::AcqRel) { notify(); }
+            if !self.pending.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                notify();
+            }
         } else {
             ctx.request_repaint();
         }
@@ -479,10 +656,14 @@ impl Backend {
     }
 
     pub(crate) fn begin_receive(&self) {
-        self.wake.pending.store(false, std::sync::atomic::Ordering::Release);
+        self.wake
+            .pending
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 
-    pub(crate) fn continue_receive(&self) { self.wake.send(&self.ctx); }
+    pub(crate) fn continue_receive(&self) {
+        self.wake.send(&self.ctx);
+    }
 }
 
 #[derive(Clone)]
@@ -503,14 +684,18 @@ impl Sender {
                     cache.local_targets.insert(*project, report.clone());
                     each_reader(&readers.subscribers, |reader| {
                         if reader.sender.id != self.id {
-                            reader.sender.send(Event::LocalTarget(*project, report.clone()));
+                            reader
+                                .sender
+                                .send(Event::LocalTarget(*project, report.clone()));
                         }
                     });
                 }
                 Event::LocalSyncFailure(project, error) => {
                     each_reader(&readers.subscribers, |reader| {
                         if reader.sender.id != self.id {
-                            reader.sender.send(Event::LocalSyncFailure(*project, error.clone()));
+                            reader
+                                .sender
+                                .send(Event::LocalSyncFailure(*project, error.clone()));
                         }
                     });
                 }
@@ -546,18 +731,20 @@ struct DurableRequest {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/sync_checkout.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/backend/support/sync_checkout.rs"
+));
 
-#[cfg(test)]
-#[path = "../tests/unit/backend/local_sync_tests.rs"]
-mod local_sync_tests;
 mod availability;
 #[cfg(test)]
 #[path = "../tests/unit/backend/availability_tests.rs"]
 mod availability_tests;
+#[cfg(test)]
+#[path = "../tests/unit/backend/local_sync_tests.rs"]
+mod local_sync_tests;
 
 struct AbortTask(tokio::task::JoinHandle<()>);
-
 
 #[cfg(test)]
 #[path = "../tests/unit/backend/provider_usage_tests.rs"]
@@ -587,43 +774,49 @@ impl Drop for AbortTask {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/clipboard_attachment_keeps_the_screenshot_bytes.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/backend/support/clipboard_attachment_keeps_the_screenshot_bytes.rs"
+));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/thumbnail_respects_the_renderer_texture_limit.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/backend/support/thumbnail_respects_the_renderer_texture_limit.rs"
+));
 
-#[path = "backend/connection.rs"]
-mod connection;
-#[path = "backend/requests.rs"]
-mod requests;
-#[path = "backend/local_copies.rs"]
-mod local_copies;
 #[path = "backend/archive_reads.rs"]
 mod archive_reads;
-pub(crate) mod workspace_file;
-#[path = "backend/files.rs"]
-mod files;
-#[path = "backend/snapshot_reads.rs"]
-mod snapshot_reads;
-#[path = "backend/request_transport.rs"]
-mod request_transport;
 #[path = "backend/attachment_decode.rs"]
 mod attachment_decode;
-use snapshot_reads::wake_local_sync;
-use snapshot_reads::desktop_event_relevant;
-use snapshot_reads::decode_thumbnail;
-use snapshot_reads::snapshot_retry_delay;
-use snapshot_reads::wait_for_snapshot;
-pub(crate) use snapshot_reads::{missing_chat, snapshot_error};
-use request_transport::wait_for_settings_write;
-use request_transport::sync_local_copy;
-#[cfg(test)]
-use request_transport::sync_checkout_with_quiet;
-pub(crate) use request_transport::oauth_completion_path;
-pub(crate) use request_transport::journal_reconcilable;
-use request_transport::oauth_completion_status;
-use request_transport::decode_integration;
-use request_transport::read_provider_usage;
-use request_transport::perform_request;
+#[path = "backend/connection.rs"]
+mod connection;
+#[path = "backend/files.rs"]
+mod files;
+#[path = "backend/local_copies.rs"]
+mod local_copies;
+#[path = "backend/request_transport.rs"]
+mod request_transport;
+#[path = "backend/requests.rs"]
+mod requests;
+#[path = "backend/snapshot_reads.rs"]
+mod snapshot_reads;
+pub(crate) mod workspace_file;
 use attachment_decode::clipboard_attachment;
 use attachment_decode::load_attachment;
+use request_transport::decode_integration;
+pub(crate) use request_transport::journal_reconcilable;
+pub(crate) use request_transport::oauth_completion_path;
+use request_transport::oauth_completion_status;
+use request_transport::perform_request;
+use request_transport::read_provider_usage;
+#[cfg(test)]
+use request_transport::sync_checkout_with_quiet;
+use request_transport::sync_local_copy;
+use request_transport::wait_for_settings_write;
+use snapshot_reads::decode_thumbnail;
+use snapshot_reads::desktop_event_relevant;
+use snapshot_reads::snapshot_retry_delay;
+use snapshot_reads::wait_for_snapshot;
+use snapshot_reads::wake_local_sync;
+pub(crate) use snapshot_reads::{missing_chat, snapshot_error};

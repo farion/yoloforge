@@ -13,7 +13,12 @@ impl App {
         self.project_notice(ToastKind::Success, None, message);
     }
 
-    pub(super) fn write_failure_notice(&mut self, error: &Failure, project: Option<ProjectId>, message: impl Into<String>) {
+    pub(super) fn write_failure_notice(
+        &mut self,
+        error: &Failure,
+        project: Option<ProjectId>,
+        message: impl Into<String>,
+    ) {
         // A request awaiting automatic recovery is not a user-facing failure.
         // Keep its technical details in the log while the saved request retries.
         if error.uncertain {
@@ -23,11 +28,21 @@ impl App {
         }
     }
 
-    pub(crate) fn project_notice(&mut self, kind: ToastKind, project: Option<ProjectId>, message: impl Into<String>) {
+    pub(crate) fn project_notice(
+        &mut self,
+        kind: ToastKind,
+        project: Option<ProjectId>,
+        message: impl Into<String>,
+    ) {
         self.push_toast(kind, self.toast_logo(project), message.into());
     }
 
-    pub(super) fn push_toast(&mut self, kind: ToastKind, logo: Option<(Option<ProjectLogo>, String)>, message: String) -> RequestId {
+    pub(super) fn push_toast(
+        &mut self,
+        kind: ToastKind,
+        logo: Option<(Option<ProjectLogo>, String)>,
+        message: String,
+    ) -> RequestId {
         self.record_gui_log(kind.severity(), message.clone());
         let toast = Toast::new(message, kind, logo);
         let id = toast.4;
@@ -41,7 +56,10 @@ impl App {
         }
     }
 
-    pub(super) fn toast_logo(&self, project: Option<ProjectId>) -> Option<(Option<ProjectLogo>, String)> {
+    pub(super) fn toast_logo(
+        &self,
+        project: Option<ProjectId>,
+    ) -> Option<(Option<ProjectLogo>, String)> {
         let id = project?;
         let project = self.available_projects().iter().find(|p| p.id == id)?;
         Some((project.logo.clone(), project.name.clone()))
@@ -53,11 +71,17 @@ impl App {
         }
         let mut path = request.path.strip_prefix("/v1/")?.split('/');
         let (collection, id) = (path.next()?, path.next()?);
-        if collection == "projects" { return id.parse().ok(); }
+        if collection == "projects" {
+            return id.parse().ok();
+        }
         let snapshot = self.snapshot.as_ref()?;
         if collection == "tasks" {
             let id: TicketId = id.parse().ok()?;
-            return snapshot.tickets.iter().find(|ticket| ticket.id == id).map(|ticket| ticket.project_id);
+            return snapshot
+                .tickets
+                .iter()
+                .find(|ticket| ticket.id == id)
+                .map(|ticket| ticket.project_id);
         }
         let command = match collection {
             "commands" => id.parse().ok()?,
@@ -67,12 +91,22 @@ impl App {
             }
             _ => return None,
         };
-        let stream = snapshot.commands.iter().find(|c| c.id == command)?.stream_id;
-        snapshot.streams.iter().find(|s| s.id == stream).map(|s| s.project_id)
+        let stream = snapshot
+            .commands
+            .iter()
+            .find(|c| c.id == command)?
+            .stream_id;
+        snapshot
+            .streams
+            .iter()
+            .find(|s| s.id == stream)
+            .map(|s| s.project_id)
     }
 
     pub(crate) fn draw_toasts(&mut self, ctx: &egui::Context) {
-        if self.notices.is_empty() { return; }
+        if self.notices.is_empty() {
+            return;
+        }
         const CLOSE_SIZE: f32 = 24.0;
         const GAP: f32 = 10.0;
         let mut dismissed = Vec::new();
@@ -89,25 +123,51 @@ impl App {
                             .stroke(egui::Stroke::new(1.0_f32, color))
                             .inner_margin(egui::Margin::symmetric(14, 8))
                             .show(ui, |ui| {
-                                ui.set_width((ctx.content_rect().width() - 68.0).clamp(80.0, 400.0));
+                                ui.set_width(
+                                    (ctx.content_rect().width() - 68.0).clamp(80.0, 400.0),
+                                );
                                 ui.spacing_mut().interact_size.y = CLOSE_SIZE;
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = GAP;
                                     if let Some((logo, name)) = logo {
-                                        crate::project_logo::show_logo(ui, logo.as_ref(), name, 24.0);
+                                        crate::project_logo::show_logo(
+                                            ui,
+                                            logo.as_ref(),
+                                            name,
+                                            24.0,
+                                        );
                                     }
                                     ui.scope(|ui| {
-                                        ui.set_width((ui.available_width() - CLOSE_SIZE - GAP).max(1.0));
+                                        ui.set_width(
+                                            (ui.available_width() - CLOSE_SIZE - GAP).max(1.0),
+                                        );
                                         ui.add(egui::Label::new(message).wrap());
                                     });
                                     ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
-                                    let close = design::button(ui, egui::Button::new(
-                                        RichText::new(egui_phosphor::regular::X).size(16.0),
-                                    ).min_size(egui::Vec2::splat(CLOSE_SIZE)).frame_when_inactive(false), None);
+                                    let close = design::button(
+                                        ui,
+                                        egui::Button::new(
+                                            RichText::new(egui_phosphor::regular::X).size(16.0),
+                                        )
+                                        .min_size(egui::Vec2::splat(CLOSE_SIZE))
+                                        .frame_when_inactive(false),
+                                        None,
+                                    );
                                     let label = crate::tr!("Meldung schließen");
-                                    close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, close.enabled(), label));
+                                    close.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::WidgetType::Button,
+                                            close.enabled(),
+                                            label,
+                                        )
+                                    });
                                     #[cfg(test)]
-                                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("test-toast-close", id)), close.rect));
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp(
+                                            egui::Id::new(("test-toast-close", id)),
+                                            close.rect,
+                                        )
+                                    });
                                     if close.on_hover_text(label).clicked() {
                                         dismissed.push(*id);
                                     }
@@ -135,7 +195,10 @@ impl App {
         if self.online {
             self.record_gui_log(Severity::Warn, format!("Factory connection lost: {error}"));
         } else if self.error.as_deref() != Some(&error) {
-            self.record_gui_log(Severity::Error, format!("Factory connection attempt failed: {error}"));
+            self.record_gui_log(
+                Severity::Error,
+                format!("Factory connection attempt failed: {error}"),
+            );
         }
         if !self.backend.is_connected() && matches!(self.dialog, Some(Dialog::Connection { .. })) {
             self.project_notice(ToastKind::Action, None, crate::tr!("Die Factory hat den Zugang abgelehnt. Bitte im Verbindungsdialog einen gültigen Zugangstoken eingeben."));
@@ -160,6 +223,7 @@ impl App {
         if self.gui_log.len() >= 200 {
             self.gui_log.pop_front();
         }
-        self.gui_log.push_back((crate::overview::now_ms(), severity, message));
+        self.gui_log
+            .push_back((crate::overview::now_ms(), severity, message));
     }
 }

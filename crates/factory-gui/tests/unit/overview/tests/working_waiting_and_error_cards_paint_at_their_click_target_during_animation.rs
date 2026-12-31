@@ -5,7 +5,11 @@ fn working_waiting_and_error_cards_paint_at_their_click_target_during_animation(
     let snapshot = app.snapshot.as_ref().unwrap();
     let mut ticket = snapshot.tickets[0].clone();
     let base = Rect::from_min_size(egui::pos2(32.0, 32.0), design::FLOW_CARD_SIZE);
-    for status in [TicketState::InProgress, TicketState::ImplementationNeedsReply, TicketState::HandoffBlocked] {
+    for status in [
+        TicketState::InProgress,
+        TicketState::ImplementationNeedsReply,
+        TicketState::HandoffBlocked,
+    ] {
         ticket.status = status;
         let mut tile = card(snapshot, &ticket);
         tile.working = status == TicketState::InProgress;
@@ -18,7 +22,18 @@ fn working_waiting_and_error_cards_paint_at_their_click_target_during_animation(
         let clock = period - ticket.id.0.as_u128() as u64 % period + 300;
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let response = draw_card(ui, snapshot, &tile, &[], base, base.width(), None, None, true, clock);
+                let response = draw_card(
+                    ui,
+                    snapshot,
+                    &tile,
+                    &[],
+                    base,
+                    base.width(),
+                    None,
+                    None,
+                    true,
+                    clock,
+                );
                 assert_eq!(response.rect, base);
             });
         });

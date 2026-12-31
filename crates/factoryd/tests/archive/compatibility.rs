@@ -138,8 +138,13 @@ pub(super) fn imported_retired_supervisor_observations_keep_their_provenance() {
         .is_empty());
     // Opening an already upgraded PostgreSQL store must not synthesize another
     // SQLite scope-migration event; imported history remains unchanged.
-    assert!(!store.events(0, 200).unwrap().events.iter().any(|e|
-        e.kind == "knowledge.retired_for_scope_migration" && e.aggregate_id == note.id.to_string()));
+    assert!(!store
+        .events(0, 200)
+        .unwrap()
+        .events
+        .iter()
+        .any(|e| e.kind == "knowledge.retired_for_scope_migration"
+            && e.aggregate_id == note.id.to_string()));
 }
 
 #[tokio::test]
@@ -212,7 +217,10 @@ pub(super) async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
         let register = || {
             http.post(format!("{base}/v1/runners/register"))
                 .bearer_auth(token)
-                .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+                .header(
+                    VERSION_HEADER,
+                    factory_protocol::PROTOCOL_VERSION.to_string(),
+                )
         };
         let registration: Registration = register()
             .json(&input)
@@ -227,7 +235,10 @@ pub(super) async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
         let poll = || {
             http.get(format!("{base}/v1/runners/{}/commands", first.runner_id))
                 .bearer_auth(token)
-                .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+                .header(
+                    VERSION_HEADER,
+                    factory_protocol::PROTOCOL_VERSION.to_string(),
+                )
                 .header(RUNNER_HEADER, registration.registration_id.to_string())
         };
         let pending: Vec<RunnerCommand> = poll()
@@ -246,7 +257,10 @@ pub(super) async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
                 first.runner_id, follow.id
             ))
             .bearer_auth(token)
-            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+            .header(
+                VERSION_HEADER,
+                factory_protocol::PROTOCOL_VERSION.to_string(),
+            )
             .header(RUNNER_HEADER, registration.registration_id.to_string())
             .json(&AckCommand {
                 request_id: RequestId::new(),
@@ -255,10 +269,7 @@ pub(super) async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
             .send()
             .await
             .unwrap();
-        assert_eq!(
-            response.status(),
-            reqwest::StatusCode::CONFLICT
-        );
+        assert_eq!(response.status(), reqwest::StatusCode::CONFLICT);
         input.capabilities.push(capability.into());
         register()
             .json(&input)

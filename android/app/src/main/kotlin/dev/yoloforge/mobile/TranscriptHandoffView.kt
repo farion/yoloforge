@@ -24,15 +24,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Factory-origin receipt; it is not a request for user approval. */
-internal class TranscriptHandoffView(context: Context, private val receipt: String, private val note: String) :
-    AbstractComposeView(context) {
+internal class TranscriptHandoffView(
+    context: Context,
+    private val receipt: String,
+    private val note: String,
+) : AbstractComposeView(context) {
     constructor(context: Context) : this(context, "", "")
 
-    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
-    fun textBlocks(): List<String> = listOf(receipt) + if (note.isEmpty()) emptyList() else listOf(note)
+    init {
+        setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
+    }
+
+    fun textBlocks(): List<String> =
+        listOf(receipt) + if (note.isEmpty()) emptyList() else listOf(note)
 
     @Composable
-    override fun Content() { YoloTheme { TranscriptHandoffScreen(receipt, note) } }
+    override fun Content() {
+        YoloTheme { TranscriptHandoffScreen(receipt, note) }
+    }
 
     fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
@@ -45,8 +56,20 @@ internal class TranscriptHandoffView(context: Context, private val receipt: Stri
                 while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
                 val line = SpannableString(text.substring(start, end))
                 if (!TextPolicy.blank(line.toString())) {
-                    if (index == 0) line.setSpan(StyleSpan(Typeface.BOLD), 0, line.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    result.addFirst(OpenCodeTranscript.PreviewLine(line, if (index == 0) FactoryStyle.PETROL else FactoryStyle.MUTED, false))
+                    if (index == 0)
+                        line.setSpan(
+                            StyleSpan(Typeface.BOLD),
+                            0,
+                            line.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                        )
+                    result.addFirst(
+                        OpenCodeTranscript.PreviewLine(
+                            line,
+                            if (index == 0) FactoryStyle.PETROL else FactoryStyle.MUTED,
+                            false,
+                        )
+                    )
                 }
                 end = start - 1
             }
@@ -57,15 +80,30 @@ internal class TranscriptHandoffView(context: Context, private val receipt: Stri
 
 @Composable
 internal fun TranscriptHandoffScreen(receipt: String, note: String) {
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-        platformStyle = PlatformTextStyle(includeFontPadding = false))
+    val style =
+        TextStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = 14.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
     SelectionContainer {
-        TranscriptBox("factory-handoff", Modifier.background(Color(FactoryStyle.FACTORY_BACKGROUND))
-            .drawBehind {
+        TranscriptBox(
+            "factory-handoff",
+            Modifier.background(Color(FactoryStyle.FACTORY_BACKGROUND)).drawBehind {
                 val width = 6.dp.toPx()
-                drawRect(Color(FactoryStyle.PETROL), Offset(size.width - width, 0f), Size(width, size.height))
-            }, 14.dp) {
-            Text(receipt, color = Color(FactoryStyle.PETROL), style = style.copy(fontWeight = FontWeight.Bold))
+                drawRect(
+                    Color(FactoryStyle.PETROL),
+                    Offset(size.width - width, 0f),
+                    Size(width, size.height),
+                )
+            },
+            14.dp,
+        ) {
+            Text(
+                receipt,
+                color = Color(FactoryStyle.PETROL),
+                style = style.copy(fontWeight = FontWeight.Bold),
+            )
             if (note.isNotEmpty()) Text(note, color = Color(FactoryStyle.MUTED), style = style)
         }
     }

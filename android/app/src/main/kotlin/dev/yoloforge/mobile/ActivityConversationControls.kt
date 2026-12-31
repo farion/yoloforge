@@ -1,12 +1,9 @@
 package dev.yoloforge.mobile
 
-import androidx.core.view.isVisible
-
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.ModelLabels.label
-import kotlin.math.max
+import androidx.core.view.isVisible
 
 internal fun ActivityConversation.updateDirect(flow: IntentFlow) {
     with(this@updateDirect.owner) {
@@ -19,11 +16,15 @@ internal fun ActivityConversation.updateDirect(flow: IntentFlow) {
                 if (info == null) {
                     info = column()
                     info!!.setPadding(dp(14), dp(14), dp(14), dp(8))
-                    page!!.addView(info, 0)
-                    val hint = if (flow.directPromptQueue(direct))
-                        "Die Vorbereitung ist fehlgeschlagen. Ein neuer Prompt stößt die Vorbereitung erneut an. Eingereihte Prompts bleiben erhalten."
-                    else "Die Vorbereitung ist fehlgeschlagen. Sende den Prompt erneut, um sie zu wiederholen."
-                    collectionContent(info!!, listOf(hint)) { IntentLiteralScreen(hint, FactoryStyle.MUTED) }
+                    page.addView(info, 0)
+                    val hint =
+                        if (flow.directPromptQueue(direct))
+                            "Die Vorbereitung ist fehlgeschlagen. Ein neuer Prompt stößt die Vorbereitung erneut an. Eingereihte Prompts bleiben erhalten."
+                        else
+                            "Die Vorbereitung ist fehlgeschlagen. Sende den Prompt erneut, um sie zu wiederholen."
+                    collectionContent(info!!, listOf(hint)) {
+                        IntentLiteralScreen(hint, FactoryStyle.MUTED)
+                    }
                 }
                 info!!.setVisibility(View.VISIBLE)
             } else if (!preparationFailed && info != null) info!!.setVisibility(View.GONE)
@@ -31,34 +32,33 @@ internal fun ActivityConversation.updateDirect(flow: IntentFlow) {
             val root = IntentFlow.root(run)
             val directQueue = flow.directPromptQueue(direct)
             val queued =
-                (!directQueue || flow.supports("session-prompt-delivery-v1")) && flow.nativePromptQueue(
-                    run
-                )
+                (!directQueue || flow.supports("session-prompt-delivery-v1")) &&
+                    flow.nativePromptQueue(run)
             val pinned = !direct!!.isNull("selection")
             directTrash?.blocked = directActionBlocker(flow, "direct-delete-v1")
             if (directArchive != null) {
                 directArchive!!.setVisibility(if (open) View.VISIBLE else View.GONE)
                 directArchive!!.blocked = directActionBlocker(flow, "direct-archive-v1")
             }
-            if (directOptions != null) directOptions!!.setVisibility(if (open && !pinned) View.VISIBLE else View.GONE)
+            if (directOptions != null)
+                directOptions!!.setVisibility(if (open && !pinned) View.VISIBLE else View.GONE)
             if (pinned && editor != null) editor!!.selection = null
-            if (pinned || editor != null) updateEditor(
-                path, if (open) (if (queued) queuedPromptPath(root) else path) else null,
-                if (!online)
-                    "Keine Verbindung zur Factory."
-                else
-                    if (!directQueue && flow.promptQuestionBlocker(run) != null)
+            if (pinned || editor != null)
+                updateEditor(
+                    path,
+                    if (open) (if (queued) queuedPromptPath(root) else path) else null,
+                    if (!online) "Keine Verbindung zur Factory."
+                    else if (!directQueue && flow.promptQuestionBlocker(run) != null)
                         flow.promptQuestionBlocker(run)
-                    else null
-            )
-
+                    else null,
+                )
         }
     }
 }
 
 internal fun ActivityConversation.directActionBlocker(
     flow: IntentFlow,
-    capability: String?
+    capability: String?,
 ): String? {
     with(this@directActionBlocker.owner) {
         with(this@directActionBlocker) {
@@ -69,7 +69,6 @@ internal fun ActivityConversation.directActionBlocker(
             // The server checks live work transactionally. A scoped response
             // can omit the command; that must not permanently disable deletion.
             return null
-
         }
     }
 }
@@ -86,7 +85,6 @@ internal fun ActivityConversation.updateFactoryNotice(agent: String) {
                 factoryNotice!!.setTag(agent)
                 addControl(extra, factoryNotice, true)
             }
-
         }
     }
 }
@@ -94,26 +92,26 @@ internal fun ActivityConversation.updateFactoryNotice(agent: String) {
 internal fun ActivityConversation.updateEditor(
     draftPath: String?,
     path: String?,
-    blocked: String?
+    blocked: String?,
 ) {
     with(this@updateEditor.owner) {
         with(this@updateEditor) {
             showNormalEditor = path != null
             normalEditorBlocker = blocked
             if (showNormalEditor && editor != null && (editor!!.draftPath != draftPath)) {
-                editor!!.persist.run()
+                editor!!.persist()
                 inlineDrafts.remove(editor!!.persist)
-                surface!!.removeView(editor!!.container)
+                surface.removeView(editor!!.container)
                 editor = null
             }
-            if (showNormalEditor && editor == null) editor =
-                sessionComposer(requireNotNull(draftPath), path, null, blocked)
+            if (showNormalEditor && editor == null)
+                editor = sessionComposer(requireNotNull(draftPath), path, null, blocked)
             if (editor == null) return
             editor!!.path = path
             editor!!.intentSession = ticket != null
-            editor!!.intentImplementation = ticket != null && run != null && !IntentFlow.discussion(run)
+            editor!!.intentImplementation =
+                ticket != null && run != null && !IntentFlow.discussion(run)
             if (editor!!.answerAction == null) showNormalPrompt()
-
         }
     }
 }
@@ -134,10 +132,10 @@ internal fun ActivityConversation.showNormalPrompt() {
             editor!!.container.setVisibility(if (showNormalEditor) View.VISIBLE else View.GONE)
             editor!!.action(
                 "Prompt senden",
-                if (normalEditorBlocker == null) promptWriteBlocker(editor!!.path) else normalEditorBlocker,
-                false
+                if (normalEditorBlocker == null) promptWriteBlocker(editor!!.path)
+                else normalEditorBlocker,
+                false,
             )
-
         }
     }
 }
@@ -149,25 +147,25 @@ internal fun ActivityConversation.updateActivityFooter(): Boolean {
             val parent = if (composing) editor!!.footer else surface
             if (activityRow.getParent() !== parent) {
                 (activityRow.getParent() as ViewGroup).removeView(activityRow)
-                if (composing) parent!!.addView(
-                    activityRow,
-                    0,
-                    LinearLayout.LayoutParams(-1, -2)
-                )
-                else surface!!.addView(
-                    activityRow,
-                    surface!!.indexOfChild(pageBody) + 1,
-                    LinearLayout.LayoutParams(-1, -2)
-                )
+                if (composing) parent.addView(activityRow, 0, LinearLayout.LayoutParams(-1, -2))
+                else
+                    surface.addView(
+                        activityRow,
+                        surface.indexOfChild(pageBody) + 1,
+                        LinearLayout.LayoutParams(-1, -2),
+                    )
             }
             presentNavigation()
             return composing
-
         }
     }
 }
 
-internal fun ActivityConversation.extraAction(title: String?, blocked: String?, action: Runnable) {
+internal fun ActivityConversation.extraAction(
+    title: String?,
+    blocked: String?,
+    action: () -> Unit,
+) {
     with(this@extraAction.owner) {
         with(this@extraAction) {
             if (extraAction == null) {
@@ -176,7 +174,6 @@ internal fun ActivityConversation.extraAction(title: String?, blocked: String?, 
             }
             extraAction!!.setVisibility(View.VISIBLE)
             extraAction!!.show(title.orEmpty(), blocked, action)
-
         }
     }
 }
@@ -184,9 +181,16 @@ internal fun ActivityConversation.extraAction(title: String?, blocked: String?, 
 internal fun ActivityConversation.followUpBrief(): Pair<String, String>? {
     val preferences = DevicePreferences.read(owner) ?: return null
     val prefix = "direct-action/${owner.activeApiBase}/${IntentFlow.field(direct, "id")}/"
-    return lastMessages.mapNotNull { row ->
-        DirectAction.offers(row.value(), DirectAction.answerId(row)).lastOrNull {
-            DirectAction.created(direct, it.key) == null && !preferences.getBoolean(prefix + it.key, false)
-        }?.let { row to it }
-    }.maxWithOrNull(compareBy({ it.first.capturedMs() }, { it.first.sequence() }))?.second?.let { it.key to it.brief }
+    return lastMessages
+        .mapNotNull { row ->
+            DirectAction.offers(row.value, DirectAction.answerId(row))
+                .lastOrNull {
+                    DirectAction.created(direct, it.key) == null &&
+                        !preferences.getBoolean(prefix + it.key, false)
+                }
+                ?.let { row to it }
+        }
+        .maxWithOrNull(compareBy({ it.first.capturedMs }, { it.first.sequence }))
+        ?.second
+        ?.let { it.key to it.brief }
 }

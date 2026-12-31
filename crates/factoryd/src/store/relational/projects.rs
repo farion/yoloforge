@@ -3,8 +3,10 @@ use super::*;
 pub(in super::super) fn save_project(tx: &Transaction<'_>, project: &Project) -> Result<()> {
     // Unknown native config must not be hidden in a generic value/blob table.
     // Existing unsupported values must stop migration before changing sources.
-    let harness=super::super::harness_storage::parse(project.setup.as_ref().and_then(|s|s.harness.as_ref()))?;
-    let harness_enabled=harness.is_some();
+    let harness = super::super::harness_storage::parse(
+        project.setup.as_ref().and_then(|s| s.harness.as_ref()),
+    )?;
+    let harness_enabled = harness.is_some();
     let logo = project
         .logo
         .as_ref()
@@ -50,8 +52,10 @@ pub(in super::super) fn save_project(tx: &Transaction<'_>, project: &Project) ->
         "DELETE FROM project_runner_bindings WHERE project_id=$1",
         [project.id.to_string()],
     )?;
-    tx.execute("UPDATE projects SET profile_reasoning_variant=$2 WHERE id=$1",
-        params![project.id.to_string(),project.profile.reasoning_variant])?;
+    tx.execute(
+        "UPDATE projects SET profile_reasoning_variant=$2 WHERE id=$1",
+        params![project.id.to_string(), project.profile.reasoning_variant],
+    )?;
     for (runner, location) in &project.runner_bindings {
         tx.execute("INSERT INTO project_runner_bindings(project_id,runner_id,repository_path,service_registration)
             VALUES($1,$2,$3,$4)",params![project.id.to_string(),runner.to_string(),
@@ -84,8 +88,12 @@ pub(in super::super) fn save_project(tx: &Transaction<'_>, project: &Project) ->
                 harness_enabled
             ],
         )?;
-        super::super::harness_storage::save(tx,super::super::harness_storage::Owner::Project,
-            &project.id.to_string(),harness.as_ref())?;
+        super::super::harness_storage::save(
+            tx,
+            super::super::harness_storage::Owner::Project,
+            &project.id.to_string(),
+            harness.as_ref(),
+        )?;
     }
     Ok(())
 }
@@ -125,7 +133,7 @@ pub(in super::super) fn query_projects(
             };
             let context_planning = match r.get::<_, Option<String>>("context_tokenizer")? {
                 Some(kind) => Some(ContextPlanning {
-                    tokenizer: read_tokenizer(&kind).map_err(|_| pg::Error::Conversion)?,
+                    tokenizer: read_tokenizer(&kind)?,
                     knowledge_tokens: r.get("context_knowledge_tokens")?,
                 }),
                 None => None,
@@ -245,11 +253,14 @@ pub(in super::super) fn query_projects(
         let (project, setup) = row?;
         projects[*positions.get(&project).ok_or(StoreError::Internal)?].setup = Some(setup);
     }
-    let mut harnesses=super::super::harness_storage::load(db,super::super::harness_storage::Owner::Project,
-        projects.iter().map(|p|p.id.to_string()).collect())?;
+    let mut harnesses = super::super::harness_storage::load(
+        db,
+        super::super::harness_storage::Owner::Project,
+        projects.iter().map(|p| p.id.to_string()).collect(),
+    )?;
     for project in &mut projects {
-        if let Some(setup)=&mut project.setup {
-            setup.harness=harnesses.remove(&project.id.to_string());
+        if let Some(setup) = &mut project.setup {
+            setup.harness = harnesses.remove(&project.id.to_string());
         }
     }
     Ok(projects)

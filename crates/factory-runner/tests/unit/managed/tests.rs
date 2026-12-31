@@ -4,11 +4,26 @@ use clap::Parser;
 #[test]
 fn clone_errors_distinguish_branch_ownership_and_windows_paths_without_echoing_urls() {
     for (stderr, expected) in [
-        ("fatal: Remote branch main not found in upstream origin", "base branch"),
-        ("fatal: detected dubious ownership in repository at 'C:/work/project'", "ownership"),
-        ("fatal: cannot create directory: Filename too long", "too long"),
-        ("fatal: Authentication failed for 'https://secret@example.invalid/repo'", "authentication"),
-        ("fatal: repository 'https://secret@example.invalid/repo' does not exist", "could not find"),
+        (
+            "fatal: Remote branch main not found in upstream origin",
+            "base branch",
+        ),
+        (
+            "fatal: detected dubious ownership in repository at 'C:/work/project'",
+            "ownership",
+        ),
+        (
+            "fatal: cannot create directory: Filename too long",
+            "too long",
+        ),
+        (
+            "fatal: Authentication failed for 'https://secret@example.invalid/repo'",
+            "authentication",
+        ),
+        (
+            "fatal: repository 'https://secret@example.invalid/repo' does not exist",
+            "could not find",
+        ),
     ] {
         let cause = git_import_cause(stderr);
         assert!(cause.contains(expected), "{cause}");
@@ -25,7 +40,8 @@ fn project_parent_failure_reports_runner_path_and_os_error() {
     let target = parent.join("example");
     let cause = fs::create_dir_all(&parent).unwrap_err().to_string();
     let error = initialize_local(target.to_str().unwrap(), "main", ProjectId::new())
-        .unwrap_err().to_string();
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("on the runner"));
     assert!(error.contains(&cause));
     assert!(error.contains(parent.to_str().unwrap()));
@@ -85,8 +101,13 @@ async fn exercise(import: bool, local: bool, existing_empty: bool) {
     ensure_repository(&j, &mut r, &args).await.unwrap();
     if local {
         assert!(Path::new(&source).join(".git").is_dir());
-        assert_eq!(git(Path::new(&source), &["rev-list", "--count", "main"]).unwrap(), "1");
-        assert!(git(Path::new(&source), &["ls-tree", "-r", "main"]).unwrap().is_empty());
+        assert_eq!(
+            git(Path::new(&source), &["rev-list", "--count", "main"]).unwrap(),
+            "1"
+        );
+        assert!(git(Path::new(&source), &["ls-tree", "-r", "main"])
+            .unwrap()
+            .is_empty());
     }
     let resolved = resolve(&j.db, c.workspace_spec.as_ref().unwrap(), &root).unwrap();
     let head = git(&resolved, &["rev-parse", "main"]).unwrap();
@@ -125,7 +146,19 @@ async fn exercise(import: bool, local: bool, existing_empty: bool) {
         let source = Path::new(&source);
         fs::write(source.join("new-file"), "new committed source").unwrap();
         git(source, &["add", "new-file"]).unwrap();
-        git(source, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "new source"]).unwrap();
+        git(
+            source,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-m",
+                "new source",
+            ],
+        )
+        .unwrap();
         let next = git(source, &["rev-parse", "HEAD"]).unwrap();
         let mut fresh = c.clone();
         fresh.id = CommandId::new();
@@ -134,13 +167,20 @@ async fn exercise(import: bool, local: bool, existing_empty: bool) {
         let mut record = j.receive(fresh).unwrap();
         ensure_repository(&j, &mut record, &args).await.unwrap();
         assert_eq!(git(&resolved, &["rev-parse", "main"]).unwrap(), next);
-        assert_eq!(git(Path::new(&workspace.path), &["rev-parse", "HEAD"]).unwrap(), head);
-        assert_eq!(fs::read_to_string(source.join("user-draft")).unwrap(), "keep");
+        assert_eq!(
+            git(Path::new(&workspace.path), &["rev-parse", "HEAD"]).unwrap(),
+            head
+        );
+        assert_eq!(
+            fs::read_to_string(source.join("user-draft")).unwrap(),
+            "keep"
+        );
     }
     let mut occupied = c;
     occupied.id = CommandId::new();
     occupied.workspace_spec.as_mut().unwrap().project_id = ProjectId::new();
-    let target = directory(&root, occupied.workspace_spec.as_ref().unwrap()).unwrap()
+    let target = directory(&root, occupied.workspace_spec.as_ref().unwrap())
+        .unwrap()
         .join(occupied.id.to_string());
     fs::create_dir_all(&target).unwrap();
     fs::write(target.join("existing"), "keep").unwrap();

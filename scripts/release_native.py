@@ -1,4 +1,5 @@
 """Runner-local release builds and immutable, checked artifact handoff."""
+
 import hashlib
 import json
 import os
@@ -27,34 +28,54 @@ def cache_root(common, env):
 def identity(product, env, source=None):
     if product == "server":
         image = env.get("YOLOFORGE_BUILD_IMAGE", "rust:1.98-bookworm")
-        command = ["docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image]
+        command = [
+            "docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}} {{.Os}}/{{.Architecture}}",
+            image,
+        ]
         result = subprocess.run(command, env=env, text=True, capture_output=True)
         if result.returncode or not result.stdout.strip().endswith(" linux/amd64"):
-            subprocess.run(["docker", "pull", "--platform", "linux/amd64", image],
-                           env=env, check=True, stdout=sys.stderr)
+            subprocess.run(
+                ["docker", "pull", "--platform", "linux/amd64", image],
+                env=env,
+                check=True,
+                stdout=sys.stderr,
+            )
             result = subprocess.run(command, env=env, text=True, capture_output=True, check=True)
         image_id, platform = result.stdout.strip().split()
         if platform != "linux/amd64":
             raise ValueError(f"Server build requires linux/amd64, not {platform}")
         return {"builder": image_id, "platform": platform}
     compiler = subprocess.check_output(["rustc", "-vV"], cwd=source, env=env, text=True)
-    host = next(line.removeprefix("host: ") for line in compiler.splitlines() if line.startswith("host: "))
+    host = next(
+        line.removeprefix("host: ") for line in compiler.splitlines() if line.startswith("host: ")
+    )
     return {
-        "builder": compiler, "target": host,
+        "builder": compiler,
+        "target": host,
         "platform": os.uname().sysname + "/" + os.uname().machine,
-        "flags": {key: value for key, value in env.items()
-                  if key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN")
-                  or key.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_"))
-                  and key != "CARGO_TARGET_DIR"},
+        "flags": {
+            key: value
+            for key, value in env.items()
+            if key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN")
+            or key.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_"))
+            and key != "CARGO_TARGET_DIR"
+        },
     }
 
 
 def verify(receipt, commit, product):
-    if (not isinstance(receipt, dict)
-            or receipt.get("policy") != POLICY or receipt.get("commit") != commit
-            or receipt.get("product") != product
-            or not isinstance(receipt.get("files"), dict)
-            or set(receipt.get("files", {})) != set(PRODUCTS[product])):
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("policy") != POLICY
+        or receipt.get("commit") != commit
+        or receipt.get("product") != product
+        or not isinstance(receipt.get("files"), dict)
+        or set(receipt.get("files", {})) != set(PRODUCTS[product])
+    ):
         raise ValueError("Release artifact receipt does not match commit/product")
     if not isinstance(receipt.get("directory"), str):
         raise ValueError("Release artifact directory is missing")
@@ -72,8 +93,11 @@ def build(source, common, commit, product, env):
     # Linux release runners: flock fences shared Cargo output and artifact
     # publication across concurrent releases. No daemon or test DB is needed.
     import fcntl
+
     builder = identity(product, env, source)
-    key = hashlib.sha256(json.dumps([POLICY, product, builder], sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(
+        json.dumps([POLICY, product, builder], sort_keys=True).encode()
+    ).hexdigest()
     cache = cache_root(common, env) / key
     cache.mkdir(parents=True, exist_ok=True)
     with (cache / "build.lock").open("a") as lock:
@@ -99,12 +123,31 @@ def build(source, common, commit, product, env):
             # Use the resolved immutable image ID both for the cache key and
             # execution; a changed mutable tag cannot mix toolchains.
             command = [
-                "docker", "run", "--rm", "--platform", "linux/amd64",
-                "--user", f"{os.getuid()}:{os.getgid()}",
-                "-e", "HOME=/cargo", "-e", "CARGO_HOME=/cargo",
-                "-e", "CARGO_TARGET_DIR=/build", "-e", "CARGO_INCREMENTAL=0",
-                "-v", f"{source}:/src:ro", "-v", f"{cargo}:/cargo",
-                "-v", f"{target}:/build", "-w", "/src", builder["builder"], *command,
+                "docker",
+                "run",
+                "--rm",
+                "--platform",
+                "linux/amd64",
+                "--user",
+                f"{os.getuid()}:{os.getgid()}",
+                "-e",
+                "HOME=/cargo",
+                "-e",
+                "CARGO_HOME=/cargo",
+                "-e",
+                "CARGO_TARGET_DIR=/build",
+                "-e",
+                "CARGO_INCREMENTAL=0",
+                "-v",
+                f"{source}:/src:ro",
+                "-v",
+                f"{cargo}:/cargo",
+                "-v",
+                f"{target}:/build",
+                "-w",
+                "/src",
+                builder["builder"],
+                *command,
             ]
             build_env = env
         else:
@@ -122,12 +165,19 @@ def build(source, common, commit, product, env):
         destination.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="publish-", dir=destination.parent) as raw:
             staged = Path(raw)
-            binaries = target / "release" if product == "server" else target / builder["target"] / "release"
+            binaries = (
+                target / "release"
+                if product == "server"
+                else target / builder["target"] / "release"
+            )
             for name in PRODUCTS[product]:
                 shutil.copy2(binaries / name, staged / name)
             receipt = {
-                "policy": POLICY, "commit": commit, "product": product,
-                "builder": builder, "directory": str(destination),
+                "policy": POLICY,
+                "commit": commit,
+                "product": product,
+                "builder": builder,
+                "directory": str(destination),
                 "files": {name: digest(staged / name) for name in PRODUCTS[product]},
             }
             # Replacing a broken, known artifact set is safe under the lock.
@@ -142,9 +192,14 @@ def build(source, common, commit, product, env):
 
 def main():
     import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True,
-                        help="Disposable exported source directory, not the working checkout")
+    parser.add_argument(
+        "--source",
+        type=Path,
+        required=True,
+        help="Disposable exported source directory, not the working checkout",
+    )
     parser.add_argument("--common", type=Path, required=True)
     args = parser.parse_args()
     tree = hashlib.sha256()

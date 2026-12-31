@@ -24,9 +24,9 @@
           "desktop"
         ],
         "summary": "Indexed intents",
-        "description": "Implemented by `indexed_intents` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `indexed_intents` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "indexed_intents",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -148,9 +148,9 @@
           "desktop"
         ],
         "summary": "Indexed intent counts",
-        "description": "Implemented by `indexed_intent_counts` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `indexed_intent_counts` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "indexed_intent_counts",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -239,9 +239,9 @@
           "desktop"
         ],
         "summary": "Indexed intent context",
-        "description": "Implemented by `indexed_intent_context` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `indexed_intent_context` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "indexed_intent_context",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -365,9 +365,9 @@
           "desktop"
         ],
         "summary": "Indexed desktop view",
-        "description": "Implemented by `indexed_desktop_view` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `indexed_desktop_view` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "indexed_desktop_view",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -605,9 +605,9 @@
           "desktop"
         ],
         "summary": "Indexed desktop view json",
-        "description": "Implemented by `indexed_desktop_view_json` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `indexed_desktop_view_json` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "indexed_desktop_view_json",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -698,9 +698,9 @@
           "desktop"
         ],
         "summary": "Activity count",
-        "description": "Implemented by `activity_count` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `activity_count` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "activity_count",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -790,9 +790,9 @@
           "desktop"
         ],
         "summary": "Indexed project detail",
-        "description": "Implemented by `indexed_project_detail` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `indexed_project_detail` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "indexed_project_detail",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -881,9 +881,9 @@
           "desktop"
         ],
         "summary": "Indexed session context",
-        "description": "Implemented by `indexed_session_context` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `indexed_session_context` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "indexed_session_context",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -989,9 +989,9 @@
           "desktop"
         ],
         "summary": "Tab activity",
-        "description": "Implemented by `tab_activity` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `tab_activity` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "tab_activity",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -1085,9 +1085,9 @@
           "desktop"
         ],
         "summary": "Tab status",
-        "description": "Implemented by `tab_status` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `tab_status` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "tab_status",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -1350,9 +1350,9 @@
           "desktop"
         ],
         "summary": "Desktop snapshot",
-        "description": "Implemented by `desktop_snapshot` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `desktop_snapshot` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "desktop_snapshot",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -24565,9 +24565,9 @@
           "snapshot"
         ],
         "summary": "Snapshot",
-        "description": "Implemented by `snapshot` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `snapshot` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "snapshot",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -24649,9 +24649,9 @@
           "projects"
         ],
         "summary": "Scoped projects",
-        "description": "Implemented by `scoped_projects` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_projects` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_projects",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -25146,9 +25146,9 @@
           "commands"
         ],
         "summary": "Scoped commands",
-        "description": "Implemented by `scoped_commands` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_commands` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_commands",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -25245,9 +25245,9 @@
           "commands"
         ],
         "summary": "Scoped command execution context",
-        "description": "Implemented by `scoped_command_execution_context` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_command_execution_context` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_command_execution_context",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -25336,9 +25336,9 @@
           "projects"
         ],
         "summary": "Scoped hosting candidates",
-        "description": "Implemented by `scoped_hosting_candidates` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_hosting_candidates` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_hosting_candidates",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "project",
@@ -25438,9 +25438,9 @@
           "questions"
         ],
         "summary": "Scoped questions",
-        "description": "Implemented by `scoped_questions` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_questions` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_questions",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -25752,9 +25752,9 @@
           "projects"
         ],
         "summary": "Indexed project detail",
-        "description": "Implemented by `indexed_project_detail` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `indexed_project_detail` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "indexed_project_detail",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -26241,9 +26241,9 @@
           "questions"
         ],
         "summary": "Scoped question detail",
-        "description": "Implemented by `scoped_question_detail` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_question_detail` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_question_detail",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -26433,9 +26433,9 @@
           "questions"
         ],
         "summary": "Scoped question details",
-        "description": "Implemented by `scoped_question_details` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_question_details` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_question_details",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -26968,9 +26968,9 @@
           "tickets"
         ],
         "summary": "Scoped tickets",
-        "description": "Implemented by `scoped_tickets` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_tickets` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_tickets",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -27360,9 +27360,9 @@
           "streams"
         ],
         "summary": "Scoped streams",
-        "description": "Implemented by `scoped_streams` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `scoped_streams` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "scoped_streams",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "x-factory-protocol",
@@ -34614,9 +34614,9 @@
           "runners"
         ],
         "summary": "Runner snapshot",
-        "description": "Implemented by `runner_snapshot` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `runner_snapshot` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "runner_snapshot",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -34706,9 +34706,9 @@
           "runners"
         ],
         "summary": "Runner presence candidates",
-        "description": "Implemented by `runner_presence_candidates` in `crates/factoryd/src/lib.rs`.",
+        "description": "Implemented by `runner_presence_candidates` in `crates/factoryd/src/desktop_read_routes.rs`.",
         "x-rust-handler": "runner_presence_candidates",
-        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "x-rust-source": "crates/factoryd/src/desktop_read_routes.rs",
         "parameters": [
           {
             "name": "id",
@@ -41058,26 +41058,26 @@
       "protocol.AgentRecoveryAction": {
         "type": "string",
         "enum": [
-          "ReconnectOpenCode",
-          "RestoreSession",
-          "DeliverPrompt",
-          "DeliverFollowup",
-          "ModelMissing",
-          "ModelMismatch",
-          "WaitForSession",
-          "WaitForPromptReceipt",
-          "WaitForRuntime",
-          "StorageFull",
-          "PermissionDenied",
-          "InternalError",
-          "McpProblem",
-          "GitFailure",
-          "ExternalFileMissing",
-          "ModelUnavailable",
-          "ServiceUnavailable",
-          "WaitForWorktree",
-          "WaitForTurn",
-          "ControlFailure"
+          "reconnect_open_code",
+          "restore_session",
+          "deliver_prompt",
+          "deliver_followup",
+          "model_missing",
+          "model_mismatch",
+          "wait_for_session",
+          "wait_for_prompt_receipt",
+          "wait_for_runtime",
+          "storage_full",
+          "permission_denied",
+          "internal_error",
+          "mcp_problem",
+          "git_failure",
+          "external_file_missing",
+          "model_unavailable",
+          "service_unavailable",
+          "wait_for_worktree",
+          "wait_for_turn",
+          "control_failure"
         ],
         "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
@@ -49904,8 +49904,8 @@
       "protocol.project_sync.MainDeliveryWait": {
         "type": "string",
         "enum": [
-          "CheckoutBusy",
-          "FactoryReconciliation"
+          "checkout_busy",
+          "factory_reconciliation"
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },

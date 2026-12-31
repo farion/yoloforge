@@ -142,7 +142,8 @@ pub(super) fn control_recovery_rejects_changed_evidence_and_rolls_back_on_event_
         store.snapshot().unwrap().streams[0].revision,
         body.expected_revision
     );
-    db.execute_batch("DROP TRIGGER fail_retry ON events").unwrap();
+    db.execute_batch("DROP TRIGGER fail_retry ON events")
+        .unwrap();
     store.retry_control(cmd.stream_id, body).unwrap();
 }
 
@@ -216,7 +217,10 @@ pub(super) async fn control_recovery_http_round_trip_is_authenticated_and_dedupl
     assert_eq!(
         client
             .post(&url)
-            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+            .header(
+                VERSION_HEADER,
+                factory_protocol::PROTOCOL_VERSION.to_string()
+            )
             .json(&body)
             .send()
             .await
@@ -227,7 +231,10 @@ pub(super) async fn control_recovery_http_round_trip_is_authenticated_and_dedupl
     let response = client
         .post(&url)
         .bearer_auth(token)
-        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+        .header(
+            VERSION_HEADER,
+            factory_protocol::PROTOCOL_VERSION.to_string(),
+        )
         .json(&body)
         .send()
         .await
@@ -237,7 +244,10 @@ pub(super) async fn control_recovery_http_round_trip_is_authenticated_and_dedupl
     let replay = client
         .post(&url)
         .bearer_auth(token)
-        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+        .header(
+            VERSION_HEADER,
+            factory_protocol::PROTOCOL_VERSION.to_string(),
+        )
         .json(&body)
         .send()
         .await

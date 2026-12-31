@@ -1,42 +1,42 @@
 package dev.yoloforge.mobile
 
-import androidx.activity.ComponentActivity
-import java.lang.reflect.Modifier
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class MainActivityMigrationTest {
-    @Test fun activityEntryPointIsTheRealComponentActivityRatherThanALegacyFacade() {
-        assertEquals(ComponentActivity::class.java, MainActivity::class.java.superclass)
+    @Test
+    fun automationHidesPendingQuestionsUntilManualInputIsNeeded() {
+        val question =
+            JSONObject().put("state", "pending").put("orchestration_note", "automation pending")
+        assertFalse(OpenCodeQuestion.isOpen(question))
+        question.remove("orchestration_note")
+        assertTrue(OpenCodeQuestion.isOpen(question))
+        assertFalse(OpenCodeQuestion.isOpen(question.put("state", "answered")))
     }
 
-    @Test fun javaCallersKeepAllFiveStaticEntryPoints() {
-        val signatures = mapOf(
-            "questionOpen" to arrayOf(JSONObject::class.java),
-            "previewableImage" to arrayOf(JSONObject::class.java),
-            "intentPrompt" to arrayOf(JSONObject::class.java),
-            "intentTitle" to arrayOf(JSONObject::class.java),
-            "editDraftKey" to arrayOf(String::class.java, String::class.java),
+    @Test
+    fun previewRequiresAnImageMimeTypeEvenWhenTheNameLooksLikeAnImage() {
+        val file = JSONObject().put("name", "note.png")
+        assertFalse(MainActivity.previewableImage(file))
+        assertFalse(MainActivity.previewableImage(file.put("mime", "text/plain")))
+        assertTrue(MainActivity.previewableImage(file.put("mime", "image/png")))
+    }
+
+    @Test
+    fun draftKeysAndTitlesPreserveIdentityAndWhitespace() {
+        assertEquals(
+            "intent-edit:https://factory:ticket",
+            IntentDraftState.editKey("https://factory", "ticket"),
         )
-        signatures.forEach { (name, arguments) ->
-            assertTrue(name, Modifier.isStatic(MainActivity::class.java.getMethod(name, *arguments).modifiers))
-        }
-    }
-
-    @Test fun apiClientSynchronizationStillLocksTheActivityInstance() {
-        val method = MainActivity::class.java.declaredMethods.single {
-            it.name.substringBefore('$') == "api" && it.parameterCount == 0 && it.returnType == Api::class.java
-        }
-        assertTrue(Modifier.isSynchronized(method.modifiers))
-        assertFalse(Modifier.isStatic(method.modifiers))
-    }
-
-    @Test fun staticDraftKeysAndUnmodifiedUserFacingTitlesRemainInteroperable() {
-        assertEquals("intent-edit:https://factory:ticket", MainActivity.editDraftKey("https://factory", "ticket"))
-        assertEquals("Intent wird bearbeitet...", MainActivity.intentTitle(JSONObject()))
-        assertEquals(" \nAuftrag ä\t ", MainActivity.intentTitle(JSONObject().put("intent_title", " \nAuftrag ä\t ")))
-        assertEquals("Erste Zeile\n\n  Zweite Zeile", MainActivity.intentPrompt(
-            JSONObject().put("prompt", "Erste Zeile\n\n  Zweite Zeile")))
+        assertEquals("Intent wird bearbeitet...", IntentText.title(JSONObject()))
+        assertEquals(
+            " \nAuftrag ä\t ",
+            IntentText.title(JSONObject().put("intent_title", " \nAuftrag ä\t ")),
+        )
+        assertEquals(
+            "Erste Zeile\n\n  Zweite Zeile",
+            IntentText.prompt(JSONObject().put("prompt", "Erste Zeile\n\n  Zweite Zeile")),
+        )
     }
 }

@@ -3,7 +3,10 @@ use super::*;
 pub(in super::super) fn load(
     db: &Connection,
     id: CommandId,
-) -> Result<(Option<Vec<ExternalQuestion>>, BTreeMap<RequestId, crate::questions::Receipt>)> {
+) -> Result<(
+    Option<Vec<ExternalQuestion>>,
+    BTreeMap<RequestId, crate::questions::Receipt>,
+)> {
     let command = id.to_string();
     let payloads = load_payloads(db, &command)?;
     let snapshot = load_snapshot(db, &command, &payloads)?;
@@ -13,7 +16,10 @@ pub(in super::super) fn load(
 
 /// Hydrate every payload of one command with exactly one query per relation.
 /// The number of statements is independent of the number of questions.
-pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i64, HydratedPayload>> {
+pub(super) fn load_payloads(
+    db: &Connection,
+    command: &str,
+) -> Result<BTreeMap<i64, HydratedPayload>> {
     let mut payloads = BTreeMap::new();
     {
         let mut stmt = db.prepare("SELECT payload_id,native_id_present,native_session_present,title,description,
@@ -30,13 +36,19 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
         while let Some(row) = rows.next()? {
             let payload_id: i64 = row.get("payload_id")?;
             let state = if marker(row, "state_present")? {
-                Some(match row.get::<_, Option<String>>("state_status")?.as_deref() {
-                    Some("pending") => NativeFormState::Pending,
-                    Some("answered") => NativeFormState::Answered { answer: NativeFormAnswer::new() },
-                    Some("cancelled") => NativeFormState::Cancelled { message: row.get("state_message")? },
-                    Some(other) => bail!("Unsupported native question state {other:?}"),
-                    None => bail!("Native question state marker without a status"),
-                })
+                Some(
+                    match row.get::<_, Option<String>>("state_status")?.as_deref() {
+                        Some("pending") => NativeFormState::Pending,
+                        Some("answered") => NativeFormState::Answered {
+                            answer: NativeFormAnswer::new(),
+                        },
+                        Some("cancelled") => NativeFormState::Cancelled {
+                            message: row.get("state_message")?,
+                        },
+                        Some(other) => bail!("Unsupported native question state {other:?}"),
+                        None => bail!("Native question state marker without a status"),
+                    },
+                )
             } else {
                 None
             };
@@ -48,7 +60,9 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
                             id: row.get("metadata_tool_id")?,
                             message_id: row.get("metadata_tool_message_id")?,
                         })
-                    } else { None },
+                    } else {
+                        None
+                    },
                     factory_handoff: marker(row, "factory_handoff_present")?
                         .then(|| {
                             Ok::<_, anyhow::Error>(NativeHandoffMetadata {
@@ -126,7 +140,8 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
 
     let mut options: BTreeMap<(i64, i64), Vec<NativeFormOption>> = BTreeMap::new();
     {
-        let mut stmt = db.prepare("SELECT payload_id,field_position,option_position,option_value,label,description
+        let mut stmt = db.prepare(
+            "SELECT payload_id,field_position,option_position,option_value,label,description
              FROM question_form_options
              WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
              ORDER BY payload_id,field_position,option_position",
@@ -184,7 +199,8 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
 
     let mut defaults: BTreeMap<(i64, i64), Vec<String>> = BTreeMap::new();
     {
-        let mut stmt = db.prepare("SELECT payload_id,field_position,selection_position,selection
+        let mut stmt = db.prepare(
+            "SELECT payload_id,field_position,selection_position,selection
              FROM question_form_default_selections
              WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
              ORDER BY payload_id,field_position,selection_position",
@@ -204,7 +220,8 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
 
     let mut legacy_options: BTreeMap<(i64, i64), Vec<NativeLegacyOption>> = BTreeMap::new();
     {
-        let mut stmt = db.prepare("SELECT payload_id,question_position,option_position,label,description
+        let mut stmt = db.prepare(
+            "SELECT payload_id,question_position,option_position,label,description
              FROM question_legacy_options
              WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
              ORDER BY payload_id,question_position,option_position",
@@ -218,13 +235,17 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
                 position == values.len() as i64,
                 "Legacy option positions have a gap; restore the original journal"
             );
-            values.push(NativeLegacyOption { label: row.get(3)?, description: row.get(4)? });
+            values.push(NativeLegacyOption {
+                label: row.get(3)?,
+                description: row.get(4)?,
+            });
         }
     }
 
     let mut answer_selections: BTreeMap<(i64, String), Vec<String>> = BTreeMap::new();
     {
-        let mut stmt = db.prepare("SELECT payload_id,field_key,selection_position,selection
+        let mut stmt = db.prepare(
+            "SELECT payload_id,field_key,selection_position,selection
              FROM question_native_answer_selections
              WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
              ORDER BY payload_id,field_key,selection_position",
@@ -243,7 +264,8 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
     }
 
     {
-        let mut stmt = db.prepare("SELECT payload_id,resource FROM question_permission_resources
+        let mut stmt = db.prepare(
+            "SELECT payload_id,resource FROM question_permission_resources
              WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
              ORDER BY payload_id,resource_position",
         )?;
@@ -260,7 +282,8 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
         }
     }
     {
-        let mut stmt = db.prepare("SELECT payload_id,pattern FROM question_permission_save_patterns
+        let mut stmt = db.prepare(
+            "SELECT payload_id,pattern FROM question_permission_save_patterns
              WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
              ORDER BY payload_id,pattern_position",
         )?;
@@ -278,7 +301,8 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
     }
 
     {
-        let mut stmt = db.prepare("SELECT payload_id,field_position,field_key,field_type,title,description,required,
+        let mut stmt = db.prepare(
+            "SELECT payload_id,field_position,field_key,field_type,title,description,required,
                 hidden,conditions_present,string_format,min_length,max_length,pattern,
                 placeholder,default_value_kind,default_value_text,default_value_boolean,
                 default_value_signed,default_value_unsigned,default_value_real,options_present,
@@ -309,7 +333,9 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
                 None => None,
                 Some(kind) => {
                     let selections = if kind == "selections" {
-                        defaults.remove(&(payload_id, field_position)).unwrap_or_default()
+                        defaults
+                            .remove(&(payload_id, field_position))
+                            .unwrap_or_default()
                     } else {
                         Vec::new()
                     };
@@ -353,10 +379,16 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
                 kind: parse_field_kind(&row.get::<_, String>("field_type")?)?,
                 title: row.get("title")?,
                 description: row.get("description")?,
-                required: row.get::<_, Option<i64>>("required")?.map(|value| value != 0),
+                required: row
+                    .get::<_, Option<i64>>("required")?
+                    .map(|value| value != 0),
                 hidden: row.get::<_, Option<i64>>("hidden")?.map(|value| value != 0),
                 when: if conditions_present {
-                    Some(conditions.remove(&(payload_id, field_position)).unwrap_or_default())
+                    Some(
+                        conditions
+                            .remove(&(payload_id, field_position))
+                            .unwrap_or_default(),
+                    )
                 } else {
                     None
                 },
@@ -367,7 +399,11 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
                 placeholder: row.get("placeholder")?,
                 default,
                 options: if options_present {
-                    Some(options.remove(&(payload_id, field_position)).unwrap_or_default())
+                    Some(
+                        options
+                            .remove(&(payload_id, field_position))
+                            .unwrap_or_default(),
+                    )
                 } else {
                     None
                 },
@@ -382,7 +418,8 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
     }
 
     {
-        let mut stmt = db.prepare("SELECT payload_id,question_position,header,question_text,multiple,custom,
+        let mut stmt = db.prepare(
+            "SELECT payload_id,question_position,header,question_text,multiple,custom,
                 options_present
              FROM question_legacy_items
              WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
@@ -404,7 +441,11 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
                 "Legacy question positions have a gap; restore the original journal"
             );
             let options = if row.get::<_, Option<i64>>(6)?.is_some() {
-                Some(legacy_options.remove(&(payload_id, question_position)).unwrap_or_default())
+                Some(
+                    legacy_options
+                        .remove(&(payload_id, question_position))
+                        .unwrap_or_default(),
+                )
             } else {
                 None
             };
@@ -443,7 +484,11 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
                 chosen,
             )?;
             ensure!(
-                answers.entry(payload_id).or_default().insert(key, value).is_none(),
+                answers
+                    .entry(payload_id)
+                    .or_default()
+                    .insert(key, value)
+                    .is_none(),
                 "Duplicate native answer field; restore the original journal"
             );
         }
@@ -462,11 +507,26 @@ pub(super) fn load_payloads(db: &Connection, command: &str) -> Result<BTreeMap<i
         }
     }
 
-    ensure!(options.is_empty(), "Form options reference a missing field; restore the original journal");
-    ensure!(conditions.is_empty(), "Form conditions reference a missing field; restore the original journal");
-    ensure!(defaults.is_empty(), "Default selections reference a missing form field; restore the original journal");
-    ensure!(legacy_options.is_empty(), "Legacy options reference a missing question; restore the original journal");
-    ensure!(answer_selections.is_empty(), "Native answer selections reference a missing field; restore the original journal");
+    ensure!(
+        options.is_empty(),
+        "Form options reference a missing field; restore the original journal"
+    );
+    ensure!(
+        conditions.is_empty(),
+        "Form conditions reference a missing field; restore the original journal"
+    );
+    ensure!(
+        defaults.is_empty(),
+        "Default selections reference a missing form field; restore the original journal"
+    );
+    ensure!(
+        legacy_options.is_empty(),
+        "Legacy options reference a missing question; restore the original journal"
+    );
+    ensure!(
+        answer_selections.is_empty(),
+        "Native answer selections reference a missing field; restore the original journal"
+    );
     Ok(payloads)
 }
 
@@ -475,15 +535,18 @@ pub(super) fn load_snapshot(
     command: &str,
     payloads: &BTreeMap<i64, HydratedPayload>,
 ) -> Result<Option<StoredSnapshot>> {
-    let session: Option<String> = db.query_row("SELECT session_id FROM question_snapshots WHERE command_id=?1",
-        [command],
-        |row| row.get(0),
-    )
-    .optional()?;
+    let session: Option<String> = db
+        .query_row(
+            "SELECT session_id FROM question_snapshots WHERE command_id=?1",
+            [command],
+            |row| row.get(0),
+        )
+        .optional()?;
     let Some(session) = session else {
         return Ok(None);
     };
-    let mut stmt = db.prepare("SELECT position,external_id,kind,payload_id FROM question_snapshot_items
+    let mut stmt = db.prepare(
+        "SELECT position,external_id,kind,payload_id FROM question_snapshot_items
          WHERE command_id=?1 ORDER BY position",
     )?;
     let mut rows = stmt.query([command])?;
@@ -504,7 +567,11 @@ pub(super) fn load_snapshot(
             })?
             .render(&external_id, &session)
             .with_context(|| format!("Command {command}, question {external_id}"))?;
-        questions.push(ExternalQuestion { external_id, kind, payload });
+        questions.push(ExternalQuestion {
+            external_id,
+            kind,
+            payload,
+        });
     }
     Ok(Some(StoredSnapshot { session, questions }))
 }
@@ -516,7 +583,8 @@ pub(super) fn load_replies(
 ) -> Result<BTreeMap<RequestId, crate::questions::Receipt>> {
     let mut stored = Vec::new();
     {
-        let mut stmt = db.prepare("SELECT request_id,payload_id,delivery_request,state,reported,answered_at_ms,
+        let mut stmt = db.prepare(
+            "SELECT request_id,payload_id,delivery_request,state,reported,answered_at_ms,
                 reply_started_at_ms,continuation_prompt,question_id,question_command_id,session_id,
                 orchestration_note,revision,question_state,answer_present,answer_request,
                 external_id,kind
@@ -553,7 +621,10 @@ pub(super) fn load_replies(
     let mut replies = BTreeMap::new();
     for stored in stored {
         let request: RequestId = stored.request_id.parse().with_context(|| {
-            format!("Command {command}: unsupported reply identity {:?}", stored.request_id)
+            format!(
+                "Command {command}: unsupported reply identity {:?}",
+                stored.request_id
+            )
         })?;
         let receipt = decode_reply(payloads, &mut answers, stored)
             .with_context(|| format!("Command {command}, reply {request}"))?;
@@ -575,7 +646,8 @@ pub(super) fn load_reply_answers(
 ) -> Result<BTreeMap<String, NativeFormAnswer>> {
     let mut selections: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     {
-        let mut stmt = db.prepare("SELECT request_id,field_key,selection_position,selection
+        let mut stmt = db.prepare(
+            "SELECT request_id,field_key,selection_position,selection
              FROM question_reply_answer_selections WHERE command_id=?1
              ORDER BY request_id,field_key,selection_position",
         )?;
@@ -615,7 +687,11 @@ pub(super) fn load_reply_answers(
                 chosen,
             )?;
             ensure!(
-                answers.entry(request).or_default().insert(key, value).is_none(),
+                answers
+                    .entry(request)
+                    .or_default()
+                    .insert(key, value)
+                    .is_none(),
                 "Duplicate reply answer field; restore the original journal"
             );
         }
@@ -652,7 +728,11 @@ pub(super) fn decode_reply(
             command_id: stored.question_command_id.parse()?,
             session_id: stored.session_id,
             update_seq: Revision(required_u64(stored.revision)?),
-            external: ExternalQuestion { external_id: stored.external_id, kind, payload },
+            external: ExternalQuestion {
+                external_id: stored.external_id,
+                kind,
+                payload,
+            },
             state: parse_state(&stored.question_state)?,
             answer,
             answer_request: stored.answer_request.map(|raw| raw.parse()).transpose()?,

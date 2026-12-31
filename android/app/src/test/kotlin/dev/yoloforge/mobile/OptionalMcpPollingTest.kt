@@ -37,10 +37,16 @@ class OptionalMcpPollingTest {
     @Test
     fun failedOptionalReadStopsInsteadOfRetryingOrRequestingApproval() = runTest {
         var reads = 0
-        val polling = OptionalMcpPolling(
-            { true }, { reads++; throw java.io.IOException("unreachable") },
-            { fail("Failed optional read was published") }, StandardTestDispatcher(testScheduler),
-        )
+        val polling =
+            OptionalMcpPolling(
+                { true },
+                {
+                    reads++
+                    throw java.io.IOException("unreachable")
+                },
+                { fail("Failed optional read was published") },
+                StandardTestDispatcher(testScheduler),
+            )
         polling.run()
         advanceTimeBy(60_000)
         assertEquals(1, reads)
@@ -49,10 +55,16 @@ class OptionalMcpPollingTest {
     @Test
     fun unavailableCatalogStopsWithoutARefreshLoop() = runTest {
         var reads = 0
-        val polling = OptionalMcpPolling(
-            { true }, { reads++; DirectOptions().apply { mcpsAvailable = false } },
-            { fail("Unavailable catalog was published") }, StandardTestDispatcher(testScheduler),
-        )
+        val polling =
+            OptionalMcpPolling(
+                { true },
+                {
+                    reads++
+                    DirectOptions().apply { mcpsAvailable = false }
+                },
+                { fail("Unavailable catalog was published") },
+                StandardTestDispatcher(testScheduler),
+            )
         polling.run()
         advanceTimeBy(60_000)
         assertEquals(1, reads)
@@ -61,9 +73,16 @@ class OptionalMcpPollingTest {
     @Test
     fun closingOwnerOrCancellingLifecyclePreventsFurtherReads() = runTest {
         var reads = 0
-        val polling = OptionalMcpPolling(
-            { true }, { reads++; DirectOptions() }, {}, StandardTestDispatcher(testScheduler),
-        )
+        val polling =
+            OptionalMcpPolling(
+                { true },
+                {
+                    reads++
+                    DirectOptions()
+                },
+                {},
+                StandardTestDispatcher(testScheduler),
+            )
         val job = launch { polling.run() }
         runCurrent()
         assertEquals(1, reads)

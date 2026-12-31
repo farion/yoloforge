@@ -6,6 +6,6 @@ import org.json.JSONObject
 internal object NavigationCounts {
     fun agents(navigation: JSONObject?, project: String?, online: Boolean): Int {
         if (!online || project == null || navigation?.optString("project_id") != project) return 0
-        return (navigation?.optInt("working_agents", 0) ?: 0).coerceAtLeast(0)
+        return navigation.optInt("working_agents", 0).coerceAtLeast(0)
     }
 }

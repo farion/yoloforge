@@ -1,4 +1,5 @@
 """Resolve cloc, provisioning a verified upstream release when PATH lacks it."""
+
 import hashlib
 import os
 from pathlib import Path

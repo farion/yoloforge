@@ -90,8 +90,7 @@ async fn lost_compaction_confirmation_is_reconciled_after_restart_without_repost
     let registration = dir.path().join("service.json");
     std::fs::write(
         &registration,
-        serde_json::to_vec(&serde_json::json!({"url":endpoint,"password":"test-only"}))
-            .unwrap(),
+        serde_json::to_vec(&serde_json::json!({"url":endpoint,"password":"test-only"})).unwrap(),
     )
     .unwrap();
     let args = Args {

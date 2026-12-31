@@ -7,6 +7,9 @@ fn claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants() {
         {"providerID":"claude-agent","id":"haiku","enabled":false},
         {"providerID":"anthropic","id":"opus-api","enabled":true}
     ]});
-    assert_eq!(claude_agent_model_ids(&catalog).unwrap(), ["opus", "sonnet"]);
+    assert_eq!(
+        claude_agent_model_ids(&catalog).unwrap(),
+        ["opus", "sonnet"]
+    );
     assert!(claude_agent_model_ids(&serde_json::json!({})).is_err());
 }

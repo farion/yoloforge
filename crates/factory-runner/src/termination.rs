@@ -29,7 +29,10 @@ fn finished(journal: &Journal, record: &mut Record, t: &RuntimeTermination) -> R
     tokio::task::block_in_place(|| {
         journal.save(record)?;
         if let Some(execution) = &record.agent {
-            crate::input_files::cleanup(std::path::Path::new(&execution.workspace.path), record.command.id)?;
+            crate::input_files::cleanup(
+                std::path::Path::new(&execution.workspace.path),
+                record.command.id,
+            )?;
         }
         Ok(())
     })

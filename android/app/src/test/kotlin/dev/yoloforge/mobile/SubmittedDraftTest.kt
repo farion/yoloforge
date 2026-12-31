@@ -5,7 +5,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-
 class SubmittedDraftTest {
     private fun androidObject(): JSONObject {
         // The JVM org.json dependency otherwise hides Android's JSON-null stringification.
@@ -18,28 +17,28 @@ class SubmittedDraftTest {
     }
 
     private fun draft(): JSONObject {
-        return androidObject().put("prompt", "Chat umsetzen")
+        return androidObject()
+            .put("prompt", "Chat umsetzen")
             .put("include_project_knowledge", false)
-            .put("requested_runner", JSONObject.NULL).put("images", JSONArray())
+            .put("requested_runner", JSONObject.NULL)
+            .put("images", JSONArray())
             .put("files", JSONArray())
     }
 
     private fun submitted(): JSONObject {
-        return androidObject().put("prompt", "Chat umsetzen")
+        return androidObject()
+            .put("prompt", "Chat umsetzen")
             .put("include_project_knowledge", false)
-            .put("grill_me", false).put("requested_runner", "")
-            .put("implementer", JSONObject.NULL).put("local_mcps", JSONObject.NULL)
+            .put("grill_me", false)
+            .put("requested_runner", "")
+            .put("implementer", JSONObject.NULL)
+            .put("local_mcps", JSONObject.NULL)
     }
 
     @Test
     fun chatConversionWithAutomaticOptionsClearsTheSubmittedDraft() {
         assertTrue(
-            SentDraft.matches(
-                draft(),
-                submitted(),
-                JSONObject(),
-                *SubmittedDraftTest.Companion.FIELDS
-            )
+            SentDraft.matches(draft(), submitted(), JSONObject(), *SubmittedDraftTest.FIELDS)
         )
     }
 
@@ -51,7 +50,9 @@ class SubmittedDraftTest {
                     assertTrue(
                         SentDraft.matches(
                             androidObject().put(field, local),
-                            androidObject().put(field, sent), JSONObject(), field
+                            androidObject().put(field, sent),
+                            JSONObject(),
+                            field,
                         )
                     )
                 }
@@ -61,19 +62,17 @@ class SubmittedDraftTest {
 
     @Test
     fun textAndOptionEditsDuringDeliveryKeepTheDraft() {
-        for (field in SubmittedDraftTest.Companion.FIELDS) {
-            val changed = draft().put(
-                field,
-                if (field == "include_project_knowledge" || field == "grill_me") true else "changed"
-            )
+        for (field in SubmittedDraftTest.FIELDS) {
+            val changed =
+                draft()
+                    .put(
+                        field,
+                        if (field == "include_project_knowledge" || field == "grill_me") true
+                        else "changed",
+                    )
             assertFalse(
                 field,
-                SentDraft.matches(
-                    changed,
-                    submitted(),
-                    JSONObject(),
-                    *SubmittedDraftTest.Companion.FIELDS
-                )
+                SentDraft.matches(changed, submitted(), JSONObject(), *SubmittedDraftTest.FIELDS),
             )
         }
     }
@@ -83,73 +82,43 @@ class SubmittedDraftTest {
         for (field in arrayOf<String>("images", "files")) {
             val changed = draft().put(field, JSONArray().put(JSONObject().put("name", "neu")))
             assertFalse(
-                SentDraft.matches(
-                    changed,
-                    submitted(),
-                    JSONObject(),
-                    *SubmittedDraftTest.Companion.FIELDS
-                )
+                SentDraft.matches(changed, submitted(), JSONObject(), *SubmittedDraftTest.FIELDS)
             )
             assertFalse(
-                SentDraft.matches(
-                    draft(),
-                    submitted(),
-                    changed,
-                    *SubmittedDraftTest.Companion.FIELDS
-                )
+                SentDraft.matches(draft(), submitted(), changed, *SubmittedDraftTest.FIELDS)
             )
-            assertTrue(
-                SentDraft.matches(
-                    changed,
-                    submitted(),
-                    changed,
-                    *SubmittedDraftTest.Companion.FIELDS
-                )
-            )
+            assertTrue(SentDraft.matches(changed, submitted(), changed, *SubmittedDraftTest.FIELDS))
         }
     }
 
     @Test
     fun explicitModelAndMcpChoicesMustMatch() {
-        val content = submitted().put("implementer", JSONObject().put("model_id", "model"))
-            .put("local_mcps", JSONArray().put("mcp"))
-        val local = draft().put("implementer", content.getJSONObject("implementer"))
-            .put("local_mcps", content.getJSONArray("local_mcps"))
-        assertTrue(
-            SentDraft.matches(
-                local,
-                content,
-                JSONObject(),
-                *SubmittedDraftTest.Companion.FIELDS
-            )
-        )
-        assertFalse(
-            SentDraft.matches(
-                local,
-                submitted(),
-                JSONObject(),
-                *SubmittedDraftTest.Companion.FIELDS
-            )
-        )
+        val content =
+            submitted()
+                .put("implementer", JSONObject().put("model_id", "model"))
+                .put("local_mcps", JSONArray().put("mcp"))
+        val local =
+            draft()
+                .put("implementer", content.getJSONObject("implementer"))
+                .put("local_mcps", content.getJSONArray("local_mcps"))
+        assertTrue(SentDraft.matches(local, content, JSONObject(), *SubmittedDraftTest.FIELDS))
+        assertFalse(SentDraft.matches(local, submitted(), JSONObject(), *SubmittedDraftTest.FIELDS))
     }
 
     @Test
     fun alreadyRemovedDraftIsComplete() {
-        assertTrue(
-            SentDraft.matches(
-                null,
-                submitted(),
-                JSONObject(),
-                *SubmittedDraftTest.Companion.FIELDS
-            )
-        )
+        assertTrue(SentDraft.matches(null, submitted(), JSONObject(), *SubmittedDraftTest.FIELDS))
     }
 
     companion object {
-        private val FIELDS: Array<String> = arrayOf<String>(
-            "prompt", "include_project_knowledge", "grill_me",
-            "requested_runner", "implementer", "local_mcps"
-        )
+        private val FIELDS: Array<String> =
+            arrayOf<String>(
+                "prompt",
+                "include_project_knowledge",
+                "grill_me",
+                "requested_runner",
+                "implementer",
+                "local_mcps",
+            )
     }
 }
-

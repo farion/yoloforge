@@ -1,48 +1,66 @@
 package dev.yoloforge.mobile
 
 import android.widget.LinearLayout
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** Callbacks preserve the existing Android permission, update and login flows during navigation migration. */
+/**
+ * Callbacks preserve the existing Android permission, update and login flows during navigation
+ * migration.
+ */
 internal object SettingsContent {
-    @JvmStatic
-    fun app(page: LinearLayout, version: String, notifications: Runnable, updates: Runnable, login: Runnable) {
+    fun app(
+        page: LinearLayout,
+        version: String,
+        notifications: () -> Unit,
+        updates: () -> Unit,
+        login: () -> Unit,
+    ) {
         mount(page) {
             AppSettingsScreen(version) {
                 when (it) {
-                    SettingsAction.NOTIFICATIONS -> notifications.run()
-                    SettingsAction.UPDATES -> updates.run()
-                    SettingsAction.LOGIN -> login.run()
+                    SettingsAction.NOTIFICATIONS -> notifications()
+                    SettingsAction.UPDATES -> updates()
+                    SettingsAction.LOGIN -> login()
                     else -> error("Not an application setting")
                 }
             }
         }
     }
 
-    @JvmStatic
-    fun notifications(page: LinearLayout, model: ConnectionViewModel, enable: Runnable, disable: Runnable, push: Runnable) {
+    fun notifications(
+        page: LinearLayout,
+        model: ConnectionViewModel,
+        enable: () -> Unit,
+        disable: () -> Unit,
+        push: () -> Unit,
+    ) {
         mount(page) {
             val connection by model.state.collectAsStateWithLifecycle()
             val authority = connection.endpoint.toUri().authority ?: ""
             NotificationSettingsScreen(authority) {
                 when (it) {
-                    SettingsAction.ENABLE_NOTIFICATIONS -> enable.run()
-                    SettingsAction.DISABLE_NOTIFICATIONS -> disable.run()
-                    SettingsAction.PUSH -> push.run()
+                    SettingsAction.ENABLE_NOTIFICATIONS -> enable()
+                    SettingsAction.DISABLE_NOTIFICATIONS -> disable()
+                    SettingsAction.PUSH -> push()
                     else -> error("Not a notification setting")
                 }
             }
         }
     }
 
-    private fun mount(page: LinearLayout, content: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun mount(
+        page: LinearLayout,
+        content: @androidx.compose.runtime.Composable () -> Unit,
+    ) {
         page.addView(
             ComposeView(page.context).apply {
-                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+                setViewCompositionStrategy(
+                    ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+                )
                 setContent { YoloTheme(content) }
             },
             LinearLayout.LayoutParams(-1, -2),

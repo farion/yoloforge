@@ -17,8 +17,13 @@ internal class OverviewDismissals {
         errors[key] = error
     }
 
-    fun succeeded(key: String) { begin(key) }
+    fun succeeded(key: String) {
+        begin(key)
+    }
+
     fun hidden(key: String): Boolean = key in hidden
+
     fun takeReturn(key: String): Boolean = returning.remove(key)
+
     fun error(key: String): String? = errors[key]
 }

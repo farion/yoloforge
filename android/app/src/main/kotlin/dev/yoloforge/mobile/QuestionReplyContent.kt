@@ -6,7 +6,9 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** Transitional host for Compose question controls; the prompt/attachment editor stays independent. */
+/**
+ * Transitional host for Compose question controls; the prompt/attachment editor stays independent.
+ */
 internal class QuestionReplyContent(
     page: LinearLayout,
     model: ConversationViewModel,
@@ -15,7 +17,9 @@ internal class QuestionReplyContent(
     init {
         page.addView(
             ComposeView(page.context).apply {
-                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+                setViewCompositionStrategy(
+                    ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+                )
                 setContent {
                     val state by model.state.collectAsStateWithLifecycle()
                     YoloTheme { QuestionReplyScreen(state.reply, events) }

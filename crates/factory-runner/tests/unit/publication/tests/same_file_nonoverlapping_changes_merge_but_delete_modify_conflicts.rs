@@ -45,22 +45,39 @@ async fn merger_publishes_both_parents_from_the_implementer_worktree() {
     fs::write(original_work.join("result.txt"), "competing result").unwrap();
     publish(&f.journal, &f.record, &f.args).unwrap();
     let target = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
-    fs::write(f.target.join(".gitignore"), "target/\n# local staged edit\n").unwrap();
+    fs::write(
+        f.target.join(".gitignore"),
+        "target/\n# local staged edit\n",
+    )
+    .unwrap();
     git(&f.target, &["add", "--", ".gitignore"]).unwrap();
-    fs::write(f.target.join(".gitignore"), "target/\n# local unstaged edit\n").unwrap();
+    fs::write(
+        f.target.join(".gitignore"),
+        "target/\n# local unstaged edit\n",
+    )
+    .unwrap();
     fs::write(f.target.join(" local notes"), "untracked user file").unwrap();
     fs::write(f.target.join("result.txt"), "unpublished user changes").unwrap();
     let staged = git(&f.target, &["diff", "--cached", "--", ".gitignore"]).unwrap();
-    assert!(publish(&f.journal, &source, &f.args).unwrap_err().is::<PublicationConflict>());
+    assert!(publish(&f.journal, &source, &f.args)
+        .unwrap_err()
+        .is::<PublicationConflict>());
     let mut merger = f.journal.receive(merger_command(&source.command)).unwrap();
     let workspace = execution_workspace(&f.journal, &merger, &f.args, true).unwrap();
     let work = Path::new(&workspace.path);
-    assert_eq!(fs::canonicalize(work).unwrap(), fs::canonicalize(&original_work).unwrap());
+    assert_eq!(
+        fs::canonicalize(work).unwrap(),
+        fs::canonicalize(&original_work).unwrap()
+    );
     assert!(publish(&f.journal, &merger, &f.args).is_err());
     assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), target);
     git(work, &["add", "--all"]).unwrap();
     managed_commit(work, &["commit", "-m", "Save worktree changes"]).unwrap();
-    managed_commit(work, &["merge", "-s", "ours", "--no-edit", &workspace.base_commit]).unwrap();
+    managed_commit(
+        work,
+        &["merge", "-s", "ours", "--no-edit", &workspace.base_commit],
+    )
+    .unwrap();
     assert!(managed_commit(work, &["merge", "--no-edit", &target]).is_err());
     fs::write(work.join("result.txt"), "combined result").unwrap();
     git(work, &["add", "--", "result.txt"]).unwrap();
@@ -68,28 +85,56 @@ async fn merger_publishes_both_parents_from_the_implementer_worktree() {
     let error = publish(&f.journal, &merger, &f.args).unwrap_err();
     assert!(error.to_string().contains("überschneiden"), "{error}");
     assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), target);
-    assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "unpublished user changes");
-    assert_eq!(git(&f.target, &["diff", "--cached", "--", ".gitignore"]).unwrap(), staged);
+    assert_eq!(
+        fs::read_to_string(f.target.join("result.txt")).unwrap(),
+        "unpublished user changes"
+    );
+    assert_eq!(
+        git(&f.target, &["diff", "--cached", "--", ".gitignore"]).unwrap(),
+        staged
+    );
     assert!(published_commit(&f.journal, merger.command.id).is_err());
-    merger.result = Some(CommandOutput::Agent { agent: AgentProgress {
-        session_id: merger.command.session_id(), message_id: agent_message_id(merger.command.id),
-        phase: AgentPhase::Succeeded, summary: format!("{PUBLICATION_BLOCKED_PREFIX}\n{error}"),
-    }});
+    merger.result = Some(CommandOutput::Agent {
+        agent: AgentProgress {
+            session_id: merger.command.session_id(),
+            message_id: agent_message_id(merger.command.id),
+            phase: AgentPhase::Succeeded,
+            summary: format!("{PUBLICATION_BLOCKED_PREFIX}\n{error}"),
+        },
+    });
     merger.reported = true;
     f.journal.save(&merger).unwrap();
-    assert_eq!(recovery_candidate(&f.journal, 0).unwrap(), Some(merger.command.id));
+    assert_eq!(
+        recovery_candidate(&f.journal, 0).unwrap(),
+        Some(merger.command.id)
+    );
     assert!(recover_prepared(&f.journal, merger.command.id, RequestId::new()).is_err());
-    assert!(recover_prepared(&f.journal, merger.command.id, RequestId::new()).unwrap().is_none());
+    assert!(
+        recover_prepared(&f.journal, merger.command.id, RequestId::new())
+            .unwrap()
+            .is_none()
+    );
     let journal_path = f.args.journal.as_ref().unwrap().clone();
     drop(f.journal);
     let journal = Journal::open(&journal_path, &f.args.server, f.args.id).unwrap();
-    assert_eq!(recovery_candidate(&journal, 0).unwrap(), Some(merger.command.id));
-    assert!(recover_prepared(&journal, merger.command.id, RequestId::new()).unwrap().is_none());
+    assert_eq!(
+        recovery_candidate(&journal, 0).unwrap(),
+        Some(merger.command.id)
+    );
+    assert!(
+        recover_prepared(&journal, merger.command.id, RequestId::new())
+            .unwrap()
+            .is_none()
+    );
     fs::write(work.join("result.txt"), "later edit in merger worktree").unwrap();
     // Simulate the user moving the overlapping edit out of the checkout.
     git(&f.target, &["restore", "--", "result.txt"]).unwrap();
-    let proof = recover_prepared(&journal, merger.command.id, RequestId::new()).unwrap().unwrap();
-    let replay = recover_prepared(&journal, merger.command.id, RequestId::new()).unwrap().unwrap();
+    let proof = recover_prepared(&journal, merger.command.id, RequestId::new())
+        .unwrap()
+        .unwrap();
+    let replay = recover_prepared(&journal, merger.command.id, RequestId::new())
+        .unwrap()
+        .unwrap();
     assert_eq!(proof.target_commit, replay.target_commit);
     assert_eq!(proof.snapshot_commit, replay.snapshot_commit);
     acknowledge_recovery(&journal, merger.command.id).unwrap();
@@ -99,12 +144,30 @@ async fn merger_publishes_both_parents_from_the_implementer_worktree() {
     for commit in [&target, &workspace.base_commit] {
         git(&f.target, &["merge-base", "--is-ancestor", commit, &head]).unwrap();
     }
-    assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "combined result");
-    assert_eq!(fs::read_to_string(original_work.join("result.txt")).unwrap(), "later edit in merger worktree");
-    assert_eq!(fs::read_to_string(work.join("result.txt")).unwrap(), "later edit in merger worktree");
-    assert_eq!(git(&f.target, &["diff", "--cached", "--", ".gitignore"]).unwrap(), staged);
-    assert_eq!(fs::read_to_string(f.target.join(".gitignore")).unwrap(), "target/\n# local unstaged edit\n");
-    assert_eq!(fs::read_to_string(f.target.join(" local notes")).unwrap(), "untracked user file");
+    assert_eq!(
+        fs::read_to_string(f.target.join("result.txt")).unwrap(),
+        "combined result"
+    );
+    assert_eq!(
+        fs::read_to_string(original_work.join("result.txt")).unwrap(),
+        "later edit in merger worktree"
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("result.txt")).unwrap(),
+        "later edit in merger worktree"
+    );
+    assert_eq!(
+        git(&f.target, &["diff", "--cached", "--", ".gitignore"]).unwrap(),
+        staged
+    );
+    assert_eq!(
+        fs::read_to_string(f.target.join(".gitignore")).unwrap(),
+        "target/\n# local unstaged edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(f.target.join(" local notes")).unwrap(),
+        "untracked user file"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

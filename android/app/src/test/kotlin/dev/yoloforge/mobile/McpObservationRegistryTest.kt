@@ -20,7 +20,8 @@ class McpObservationRegistryTest {
         override val lifecycle = LifecycleRegistry.createUnsafe(this)
     }
 
-    @Test fun installationAndResumeWithoutAViewNeverReadACatalog() = runTest {
+    @Test
+    fun installationAndResumeWithoutAViewNeverReadACatalog() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val owner = Owner()
@@ -45,7 +46,8 @@ class McpObservationRegistryTest {
         }
     }
 
-    @Test fun stopPausesOneCurrentViewAndClosingItPreventsFurtherResumes() = runTest {
+    @Test
+    fun stopPausesOneCurrentViewAndClosingItPreventsFurtherResumes() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val owner = Owner()
@@ -54,7 +56,14 @@ class McpObservationRegistryTest {
             val registry = McpObservationRegistry(owner, dispatcher)
             var active = true
             var reads = 0
-            registry.watch({ active }, { reads++; DirectOptions() }, {})
+            registry.watch(
+                { active },
+                {
+                    reads++
+                    DirectOptions()
+                },
+                {},
+            )
             runCurrent()
             assertEquals(0, reads)
             owner.lifecycle.currentState = Lifecycle.State.STARTED
@@ -81,7 +90,8 @@ class McpObservationRegistryTest {
         }
     }
 
-    @Test fun failedOptionalViewIsRemovedRatherThanRetriedAfterResume() = runTest {
+    @Test
+    fun failedOptionalViewIsRemovedRatherThanRetriedAfterResume() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val owner = Owner()
@@ -89,7 +99,14 @@ class McpObservationRegistryTest {
             owner.lifecycle.currentState = Lifecycle.State.CREATED
             val registry = McpObservationRegistry(owner, dispatcher)
             var reads = 0
-            registry.watch({ true }, { reads++; throw java.io.IOException("unreachable") }, { fail("Unexpected catalog") })
+            registry.watch(
+                { true },
+                {
+                    reads++
+                    throw java.io.IOException("unreachable")
+                },
+                { fail("Unexpected catalog") },
+            )
             owner.lifecycle.currentState = Lifecycle.State.STARTED
             runCurrent()
             assertEquals(1, reads)

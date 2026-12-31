@@ -1,8 +1,12 @@
 //! Recovery of abandoned Git index locks, never based on age alone.
-use anyhow::{ensure, Result};
 #[cfg(target_os = "linux")]
 use anyhow::Context;
-use std::{fs, path::Path, time::{Duration, SystemTime}};
+use anyhow::{ensure, Result};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 const GRACE: Duration = Duration::from_secs(60);
 
@@ -18,9 +22,19 @@ fn recover_with(root: &Path, idle: impl FnOnce(&Path, &fs::Metadata) -> Result<(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    ensure!(metadata.is_file(), "Git-Indexsperre ist keine reguläre Datei: {}", path.display());
-    ensure!(SystemTime::now().duration_since(metadata.modified()?).unwrap_or_default() >= GRACE,
-        "Git-Indexsperre ist noch frisch; automatischer Wiederholungsversuch folgt: {}", path.display());
+    ensure!(
+        metadata.is_file(),
+        "Git-Indexsperre ist keine reguläre Datei: {}",
+        path.display()
+    );
+    ensure!(
+        SystemTime::now()
+            .duration_since(metadata.modified()?)
+            .unwrap_or_default()
+            >= GRACE,
+        "Git-Indexsperre ist noch frisch; automatischer Wiederholungsversuch folgt: {}",
+        path.display()
+    );
     idle(&path, &metadata)
 }
 
@@ -36,41 +50,64 @@ fn recover_idle(path: &Path, metadata: &fs::Metadata) -> Result<()> {
 
 #[cfg(not(target_os = "linux"))]
 fn recover_idle(path: &Path, _: &fs::Metadata) -> Result<()> {
-    anyhow::bail!("Git-Indexsperre verhindert den Sync; laufenden Git-Vorgang abschließen: {}", path.display())
+    anyhow::bail!(
+        "Git-Indexsperre verhindert den Sync; laufenden Git-Vorgang abschließen: {}",
+        path.display()
+    )
 }
 
 #[cfg(target_os = "linux")]
 fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    a.is_file() && a.dev() == b.dev() && a.ino() == b.ino()
-        && a.len() == b.len() && a.modified().ok() == b.modified().ok()
+    a.is_file()
+        && a.dev() == b.dev()
+        && a.ino() == b.ino()
+        && a.len() == b.len()
+        && a.modified().ok() == b.modified().ok()
 }
 
 #[cfg(target_os = "linux")]
 fn remove_same_file(path: &Path, original: &fs::Metadata) -> Result<()> {
-    use std::{os::{fd::AsRawFd, unix::fs::OpenOptionsExt}, io};
-    let file = fs::OpenOptions::new().read(true).write(true)
-        .custom_flags(libc::O_NOFOLLOW).open(path)?;
-    ensure!(same_file(&file.metadata()?, original), "Git-Indexsperre wurde während der Prüfung ersetzt");
+    use std::{
+        io,
+        os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    };
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    ensure!(
+        same_file(&file.metadata()?, original),
+        "Git-Indexsperre wurde während der Prüfung ersetzt"
+    );
     // A kernel write lease excludes *all* open descriptors, including other
     // users and embedded Git libraries that process-name inspection cannot see.
     // Disable lease-break signals: this very short lease is released below.
     // If the filesystem cannot provide this guarantee, preserve the lock.
     let fd = file.as_raw_fd();
-    ensure!(unsafe { libc::fcntl(fd, libc::F_SETOWN, 0) } != -1,
-        "Git-Indexsperre kann nicht sicher geprüft werden: {}", io::Error::last_os_error());
+    ensure!(
+        unsafe { libc::fcntl(fd, libc::F_SETOWN, 0) } != -1,
+        "Git-Indexsperre kann nicht sicher geprüft werden: {}",
+        io::Error::last_os_error()
+    );
     ensure!(unsafe { libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK) } != -1,
         "Git-Indexsperre ist noch geöffnet oder das Dateisystem unterstützt keine sichere Freigabe: {}",
         io::Error::last_os_error());
     struct Lease(fs::File);
     impl Drop for Lease {
         fn drop(&mut self) {
-            unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_SETLEASE, libc::F_UNLCK); }
+            unsafe {
+                libc::fcntl(self.0.as_raw_fd(), libc::F_SETLEASE, libc::F_UNLCK);
+            }
         }
     }
     let _lease = Lease(file);
     let current = fs::symlink_metadata(path)?;
-    ensure!(same_file(&current, original), "Git-Indexsperre wurde während der Prüfung verändert; Wiederholung folgt");
+    ensure!(
+        same_file(&current, original),
+        "Git-Indexsperre wurde während der Prüfung verändert; Wiederholung folgt"
+    );
     fs::remove_file(path)?;
     Ok(())
 }
@@ -79,20 +116,32 @@ fn remove_same_file(path: &Path, original: &fs::Metadata) -> Result<()> {
 fn inspect_processes(proc: &Path) -> Result<()> {
     for process in fs::read_dir(proc)? {
         let process = process?;
-        if !process.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) { continue; }
+        if !process
+            .file_name()
+            .to_string_lossy()
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+        {
+            continue;
+        }
         let directory = process.path();
         let inspect = || -> Result<()> {
             let name = fs::read_to_string(directory.join("comm"))?;
             let name = name.trim();
             if name == "git" || name.starts_with("git-") {
                 let status = fs::read_to_string(directory.join("status"))?;
-                let state = status.lines().find_map(|line| line.strip_prefix("State:"))
+                let state = status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("State:"))
                     .and_then(|state| state.trim_start().chars().next())
                     .context("Git-Prozessstatus ist unvollständig; Indexsperre bleibt erhalten")?;
                 // Zombies retain their process name until the parent reaps
                 // them, but cannot execute or retain open file descriptors.
-                ensure!(matches!(state, 'Z' | 'X' | 'x'),
-                    "Git-Prozess {} läuft noch; automatische Wiederholung folgt", process.file_name().to_string_lossy());
+                ensure!(
+                    matches!(state, 'Z' | 'X' | 'x'),
+                    "Git-Prozess {} läuft noch; automatische Wiederholung folgt",
+                    process.file_name().to_string_lossy()
+                );
             }
             // /proc/<pid>/fd can be inaccessible even for the same UID (e.g.
             // non-dumpable processes or sandbox policy). Do not require that
@@ -103,7 +152,9 @@ fn inspect_processes(proc: &Path) -> Result<()> {
         if let Err(error) = inspect() {
             // Processes may disappear during inspection, but permission errors
             // and live processes with missing inspection data are not safe.
-            if !directory.try_exists()? { continue; }
+            if !directory.try_exists()? {
+                continue;
+            }
             return Err(error);
         }
     }

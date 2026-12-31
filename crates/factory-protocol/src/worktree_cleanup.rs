@@ -31,8 +31,12 @@ pub struct Lifecycle {
 
 impl Lifecycle {
     pub fn can_retire(&self) -> bool {
-        !self.wrong_project && !self.chat && !self.active_command
-            && !self.unfinished_intent && !self.unfinished_runtime && !self.pending_publication
+        !self.wrong_project
+            && !self.chat
+            && !self.active_command
+            && !self.unfinished_intent
+            && !self.unfinished_runtime
+            && !self.pending_publication
             && (!self.stream_exists || self.terminal_stream)
     }
 }

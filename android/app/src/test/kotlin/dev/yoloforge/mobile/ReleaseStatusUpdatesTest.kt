@@ -7,19 +7,28 @@ import org.junit.Test
 
 class ReleaseStatusUpdatesTest {
     private fun run(status: String, id: String = "release", project: String = "project") =
-        JSONObject().put("id", id).put("project", project).put("status", status).put("started_unix_ms", 10)
+        JSONObject()
+            .put("id", id)
+            .put("project", project)
+            .put("status", status)
+            .put("started_unix_ms", 10)
 
-    @Test fun completionUpdatesMenuAndListAndDoesNotRegressOnDelayedReads() {
+    @Test
+    fun completionUpdatesMenuAndListAndDoesNotRegressOnDelayedReads() {
         for (status in listOf("succeeded", "failed", "cancelled")) {
             val updates = ReleaseStatusUpdates()
-            val stale = JSONObject().put("history", JSONArray().put(run("running"))).put("busy", true)
+            val stale =
+                JSONObject().put("history", JSONArray().put(run("running"))).put("busy", true)
             assertTrue(updates.observe(run("running")))
             assertTrue(updates.observe(run(status).put("finished_unix_ms", 30)))
             updates.merge(stale)
             assertFalse(ProjectRelease.hasRunningRelease(stale))
             assertFalse(stale.getBoolean("busy"))
             assertEquals(status, stale.getJSONArray("history").getJSONObject(0).getString("status"))
-            assertEquals(30, stale.getJSONArray("history").getJSONObject(0).getInt("finished_unix_ms"))
+            assertEquals(
+                30,
+                stale.getJSONArray("history").getJSONObject(0).getInt("finished_unix_ms"),
+            )
             assertFalse(updates.observe(run("running")))
             val delayed = JSONObject().put("history", JSONArray().put(run("running")))
             updates.merge(delayed)
@@ -27,7 +36,8 @@ class ReleaseStatusUpdatesTest {
         }
     }
 
-    @Test fun eventsWorkBeforeOpeningListAndDoNotMixProjectsOrHistoricalPages() {
+    @Test
+    fun eventsWorkBeforeOpeningListAndDoNotMixProjectsOrHistoricalPages() {
         val updates = ReleaseStatusUpdates()
         updates.observe(run("running"))
         assertTrue(updates.hasRunning("project", null))
@@ -54,7 +64,8 @@ class ReleaseStatusUpdatesTest {
         assertFalse(ProjectRelease.hasRunningRelease(empty))
     }
 
-    @Test fun terminalReadIsNotMaskedByAnEarlierStartEvent() {
+    @Test
+    fun terminalReadIsNotMaskedByAnEarlierStartEvent() {
         val updates = ReleaseStatusUpdates()
         updates.observe(run("running"))
         val finished = JSONObject().put("history", JSONArray().put(run("succeeded")))

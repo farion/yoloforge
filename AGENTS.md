@@ -1,5 +1,7 @@
 ## Logik
 
+- Bei widersprüchlichen Implementierungen gilt als Vorrangregel zuerst Desktop vor Android, danach neuer Code vor altem Code. Die maßgebliche Fachentscheidung durch Verhaltenstests absichern und die betroffenen Clients auf denselben Stand bringen.
+
 - Kaschieren ist nicht erlaubt. Fehler müssen nachhaltig an ihrer Ursache behoben werden. Falsche Architektur, unnötige Verarbeitung und verletzte Anforderungen sind zu korrigieren oder zu entfernen, nicht durch frühere Anzeigen, zusätzliche Statusmeldungen, Sonderfälle oder Workarounds zu verdecken. Eine Symptombehandlung gilt nicht als abgeschlossene Fehlerbehebung. Regressionstests müssen die Anforderung und die behobene Ursache absichern.
 
 - Bestehende Lösungen verwenden, nicht nachbauen. Wenn eine Funktion bereits durch etablierte Werkzeuge, Bibliotheken, Protokolle oder vorhandene Projektmechanismen abgedeckt ist, sind diese zu nutzen. Eigenimplementierungen und parallele Ersatzmechanismen dürfen erst nach vorheriger Besprechung und ausdrücklicher Zustimmung des Nutzers gebaut werden. Vorher sind die bestehende Lösung, die konkrete Anforderungslücke und die Gründe für eine Abweichung darzulegen. Das gilt insbesondere für Git-Transport und -Synchronisierung: native Git-Mechanismen nutzen, keine selbstgebauten Export-, Bundle- oder Synchronisierungsverfahren als Ersatz einführen.
@@ -45,6 +47,8 @@
 
 ## Test und Deployment
 
+- Tests führen die zu prüfende Produktivlogik aus und prüfen beobachtbares Verhalten anhand unabhängiger Erwartungen. Produktivquelltext im Normalfall weder als Testdaten einlesen noch nach Zeichenfolgen, Funktionsnamen, Formatierung oder Aufrufreihenfolge durchsuchen. Nur wenn die Quellstruktur selbst eine verbindliche Anforderung ist (z. B. Architekturgrenzen), ist eine begründete statische Prüfung zulässig. Keine Geschäftslogik im Test nachbauen. Wiederkehrenden Testaufbau über vorhandene, fachlich passende Fixtures teilen.
+
 - SDKs, JDKs, Toolchains, heruntergeladene Laufzeiten, Build-Caches, temporäre Dateien und Test- oder Crashlogs gehören weder in den Quellbaum noch in Review-Snapshots, Commits oder Übergaben. Das gilt ausdrücklich auch für `.factory/`. Vorhandene Installationen und Runner-Caches nutzen; fehlende Werkzeuge ausschließlich außerhalb des Checkouts bereitstellen. Temporäre Ausgaben im System-Tempverzeichnis ablegen. Keine lokalen Installationen mit `git add -f` aufnehmen.
 - Vor jeder Übergabe die geänderten und neu angelegten Dateien auf Build-Artefakte prüfen. Eigene versehentlich erzeugte Artefakte vor der Übergabe entfernen, fremde Änderungen erhalten. Ins Projekt gehören reproduzierbare Installationsskripte, Versionsangaben und Prüfsummen, keine lokal installierten Werkzeuge.
 
@@ -78,5 +82,7 @@
 
 ## Technik
 
+- Formatierung: `bash scripts/format.sh --check` wie in der CI, `--write` zum Formatieren. Rustfmt (Rust 1.98.0), Ruff 0.14.10 und ktfmt 0.58 verwenden. Generierte Dateien über ihren Generator aktualisieren.
+- Weniger Codezeilen sind kein Selbstzweck. Redundante Logik, unnötige Verarbeitung und überflüssige Abstraktionen entfernen. Niemals Lesbarkeit, Verständlichkeit oder Testabdeckung für niedrigere LOC opfern. Keine verdichteten Einzeiler, manuell zusammengezogenen Anweisungen oder Formatter-Ausnahmen zum Einhalten der Zeilengrenze. Maßgeblich ist der automatisch formatierte Code.
 - Das Projekt verwendet Rust Edition 2021
 - Pro Datei sind maximal 800 Codezeilen erlaubt, unabhängig von der Programmiersprache. Leerzeilen und reine Kommentarzeilen zählen nicht mit. Größere Dateien müssen fachlich sinnvoll in kleinere Dateien aufgeteilt werden; die Grenze gilt auch für Testcode.

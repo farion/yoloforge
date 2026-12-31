@@ -1,5 +1,8 @@
 use anyhow::{ensure, Result};
-use factory_core::{valid_repo_skill_id, AgentSpec, CommandId, LocalMcp, RegistrationId, RemoteMcpRef, RunnerCommand, RunnerId};
+use factory_core::{
+    valid_repo_skill_id, AgentSpec, CommandId, LocalMcp, RegistrationId, RemoteMcpRef,
+    RunnerCommand, RunnerId,
+};
 use factory_opencode::OpenCodeClient;
 use factory_protocol::client::FactoryClient;
 use factory_protocol::mcp::{LocalMcpProbeStatus as ProbeStatus, LocalMcpProbeView};
@@ -26,26 +29,53 @@ fn remote_name(mcp: &RemoteMcpRef, command: Option<CommandId>) -> Result<String>
 
 /// Unsupported or invalid optional integrations contribute no runtime grants.
 /// They never invalidate the user's session or prompt.
-pub(crate) fn runtime_names(spec: &AgentSpec, runner: RunnerId, managed: bool, contained: bool, command: Option<CommandId>) -> Vec<String> {
-    if !managed || contained || spec.read_only { return Vec::new(); }
-    spec.local_mcps.iter().filter(|mcp| mcp.enabled_on(runner)).filter_map(|mcp| name(mcp).ok())
-        .chain(spec.remote_mcps.iter().filter_map(|mcp| remote_name(mcp, command).ok())).collect()
+pub(crate) fn runtime_names(
+    spec: &AgentSpec,
+    runner: RunnerId,
+    managed: bool,
+    contained: bool,
+    command: Option<CommandId>,
+) -> Vec<String> {
+    if !managed || contained || spec.read_only {
+        return Vec::new();
+    }
+    spec.local_mcps
+        .iter()
+        .filter(|mcp| mcp.enabled_on(runner))
+        .filter_map(|mcp| name(mcp).ok())
+        .chain(
+            spec.remote_mcps
+                .iter()
+                .filter_map(|mcp| remote_name(mcp, command).ok()),
+        )
+        .collect()
 }
 
-pub async fn maintain(factory:&FactoryClient,args:&crate::Args,registration:RegistrationId)->Result<()> {
-    if args.managed_opencode.is_none() {return std::future::pending().await;}
-    let factory=factory.waiting_for_work(20);
+pub async fn maintain(
+    factory: &FactoryClient,
+    args: &crate::Args,
+    registration: RegistrationId,
+) -> Result<()> {
+    if args.managed_opencode.is_none() {
+        return std::future::pending().await;
+    }
+    let factory = factory.waiting_for_work(20);
     loop {
-        if test_next(&factory,args,registration).await.is_err() {
+        if test_next(&factory, args, registration).await.is_err() {
             // Optional unsupported/unreachable MCP tooling never blocks work.
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
     }
 }
 
-async fn test_next(factory: &FactoryClient, args: &crate::Args, registration: RegistrationId)
-    ->Result<(),factory_protocol::client::ClientError> {
-    let Some(probe)=factory.take_local_mcp_probe(args.id,registration).await? else {return Ok(());};
+async fn test_next(
+    factory: &FactoryClient,
+    args: &crate::Args,
+    registration: RegistrationId,
+) -> Result<(), factory_protocol::client::ClientError> {
+    let Some(probe) = factory.take_local_mcp_probe(args.id, registration).await? else {
+        return Ok(());
+    };
     let status = test_program(args.opencode_registration.as_deref(), &probe.command).await;
     let _ = factory
         .finish_local_mcp_probe(
@@ -106,20 +136,28 @@ async fn test_program(registration: Option<&Path>, command: &[String]) -> ProbeS
 
 fn executable(command: &[String]) -> bool {
     let executable = Path::new(command.first().map_or("", String::as_str));
-    executable.is_absolute()
-        && factory_platform::is_executable(executable)
+    executable.is_absolute() && factory_platform::is_executable(executable)
 }
 
 /// Authorize and connect each optional integration independently in the background.
 /// Neither a Factory lease nor OpenCode's transport may delay prompt delivery.
 pub(crate) fn configure_local(
-    client: &OpenCodeClient, directory: &str, command: &RunnerCommand, spec: &AgentSpec,
+    client: &OpenCodeClient,
+    directory: &str,
+    command: &RunnerCommand,
+    spec: &AgentSpec,
 ) -> Vec<crate::lifecycle::Task<()>> {
     let mut tasks = Vec::new();
-    if spec.read_only || spec.discussion { return tasks; }
+    if spec.read_only || spec.discussion {
+        return tasks;
+    }
     for mcp in &spec.local_mcps {
-        if !mcp.enabled_on(command.runner_id) { continue; }
-        let Ok(name) = name(mcp) else { continue; };
+        if !mcp.enabled_on(command.runner_id) {
+            continue;
+        }
+        let Ok(name) = name(mcp) else {
+            continue;
+        };
         let client = client.clone();
         let directory = directory.to_owned();
         let command = mcp.command.clone();
@@ -134,23 +172,42 @@ pub(crate) fn configure_local(
 }
 
 pub(crate) fn configure_remote(
-    client: &OpenCodeClient, directory: &str, factory: Option<(&FactoryClient, RegistrationId)>,
-    command: &RunnerCommand, spec: &AgentSpec,
+    client: &OpenCodeClient,
+    directory: &str,
+    factory: Option<(&FactoryClient, RegistrationId)>,
+    command: &RunnerCommand,
+    spec: &AgentSpec,
 ) -> Vec<crate::lifecycle::Task<()>> {
     let mut tasks = Vec::new();
-    if spec.read_only { return tasks; }
+    if spec.read_only {
+        return tasks;
+    }
     for mcp in &spec.remote_mcps {
-        let Some((factory, registration)) = factory else { continue; };
-        let Ok(name) = remote_name(mcp, Some(command.id)) else { continue; };
-        let (client, factory, directory, mcp) = (client.clone(), factory.clone(), directory.to_owned(), mcp.clone());
+        let Some((factory, registration)) = factory else {
+            continue;
+        };
+        let Ok(name) = remote_name(mcp, Some(command.id)) else {
+            continue;
+        };
+        let (client, factory, directory, mcp) = (
+            client.clone(),
+            factory.clone(),
+            directory.to_owned(),
+            mcp.clone(),
+        );
         let (runner, id) = (command.runner_id, command.id);
         tasks.push(remote_write(name, move |name| async move {
             // A denied lease skips only this MCP. The relay revalidates access
             // on every tool request, including previously connected transports.
             let result = async {
-                let (url, token) = factory.remote_mcp_lease(runner, registration, id, &mcp.id).await?;
-                client.connect_remote_mcp(&directory, &name, &url, &token).await
-            }.await;
+                let (url, token) = factory
+                    .remote_mcp_lease(runner, registration, id, &mcp.id)
+                    .await?;
+                client
+                    .connect_remote_mcp(&directory, &name, &url, &token)
+                    .await
+            }
+            .await;
             if let Err(error) = result {
                 eprintln!("Optionales MCP {name} ausgelassen: {error:#}");
             }
@@ -163,11 +220,16 @@ pub(crate) fn configure_remote(
 // name even if the first handshake finishes after the command. Other MCPs
 // and prompt delivery never wait for these writes.
 fn remote_write<F: std::future::Future<Output = ()> + Send + 'static>(
-    name: String, write: impl FnOnce(String) -> F + Send + 'static,
+    name: String,
+    write: impl FnOnce(String) -> F + Send + 'static,
 ) -> crate::lifecycle::Task<()> {
-    use std::{collections::HashMap, sync::{LazyLock, Mutex}};
+    use std::{
+        collections::HashMap,
+        sync::{LazyLock, Mutex},
+    };
     use tokio::sync::oneshot;
-    static WRITES: LazyLock<Mutex<HashMap<String, oneshot::Receiver<()>>>> = LazyLock::new(Default::default);
+    static WRITES: LazyLock<Mutex<HashMap<String, oneshot::Receiver<()>>>> =
+        LazyLock::new(Default::default);
     let (done, waiting) = oneshot::channel();
     let previous = {
         let mut writes = WRITES.lock().unwrap();
@@ -175,7 +237,9 @@ fn remote_write<F: std::future::Future<Output = ()> + Send + 'static>(
         writes.insert(name.clone(), waiting)
     };
     crate::lifecycle::spawn_in_scope(async move {
-        if let Some(previous) = previous { let _ = previous.await; }
+        if let Some(previous) = previous {
+            let _ = previous.await;
+        }
         write(name).await;
         let _ = done.send(());
     })
@@ -183,15 +247,29 @@ fn remote_write<F: std::future::Future<Output = ()> + Send + 'static>(
 
 pub(crate) fn release(args: &crate::Args, record: &crate::journal::Record) {
     let (Some(agent), Some(spec), Some(path)) = (
-        &record.agent, &record.command.agent_spec, &args.opencode_registration,
-    ) else { return; };
-    if args.managed_opencode.is_none() || agent.remote_mcp_registration.is_none() { return; }
+        &record.agent,
+        &record.command.agent_spec,
+        &args.opencode_registration,
+    ) else {
+        return;
+    };
+    if args.managed_opencode.is_none() || agent.remote_mcp_registration.is_none() {
+        return;
+    }
     for mcp in &spec.remote_mcps {
-        let Ok(name) = remote_name(mcp, Some(record.command.id)) else { continue; };
-        let (path, directory, endpoint) = (path.clone(), agent.workspace.path.clone(), agent.endpoint.clone());
+        let Ok(name) = remote_name(mcp, Some(record.command.id)) else {
+            continue;
+        };
+        let (path, directory, endpoint) = (
+            path.clone(),
+            agent.workspace.path.clone(),
+            agent.endpoint.clone(),
+        );
         drop(remote_write(name, move |name| async move {
             if let Ok(client) = OpenCodeClient::from_registration(&path) {
-                if client.endpoint() == endpoint { client.remove_runtime_mcp(&directory, &name).await; }
+                if client.endpoint() == endpoint {
+                    client.remove_runtime_mcp(&directory, &name).await;
+                }
             }
         }));
     }

@@ -16,10 +16,14 @@ struct Args {
 }
 
 fn main() -> Result<()> {
-    let args=Args::parse();
-    let store=Store::open_maintenance(&args.database)?;
-    let selected=store.retire_superseded_orchestrators(&args.commands,args.apply)
-        .map_err(|error|anyhow::anyhow!("{error:?}")).context("Orchestrator retirement guards")?;
-    for id in selected {println!("{id} {}",if args.apply {"retired"} else {"eligible"});}
+    let args = Args::parse();
+    let store = Store::open_maintenance(&args.database)?;
+    let selected = store
+        .retire_superseded_orchestrators(&args.commands, args.apply)
+        .map_err(|error| anyhow::anyhow!("{error:?}"))
+        .context("Orchestrator retirement guards")?;
+    for id in selected {
+        println!("{id} {}", if args.apply { "retired" } else { "eligible" });
+    }
     Ok(())
 }

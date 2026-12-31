@@ -5,10 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReleaseFixChatTest {
-    @Test fun promptIncludesFullUnmodifiedLogAndRepairScope() {
+    @Test
+    fun promptIncludesFullUnmodifiedLogAndRepairScope() {
         val log = "compiler detail\n".repeat(1000) + "last failure\n```"
-        val detail = JSONObject().put("release", JSONObject().put("id", "release-id")
-            .put("status", "failed").put("tag", "v1.2.3")).put("log", log)
+        val detail =
+            JSONObject()
+                .put(
+                    "release",
+                    JSONObject()
+                        .put("id", "release-id")
+                        .put("status", "failed")
+                        .put("tag", "v1.2.3"),
+                )
+                .put("log", log)
         val prompt = ReleaseFixChat.prompt(detail)
         assertTrue(prompt.endsWith(log))
         assertTrue(prompt.contains("Release: v1.2.3\nRelease-ID: release-id"))

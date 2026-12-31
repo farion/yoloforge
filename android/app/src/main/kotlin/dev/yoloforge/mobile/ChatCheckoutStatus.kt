@@ -10,9 +10,11 @@ internal data class ChatCheckoutBadge(val label: String, val color: Int) {
             return when (status.optString("state")) {
                 "running" -> ChatCheckoutBadge("Synchronisierung läuft", FactoryStyle.BLUE)
                 "available" -> ChatCheckoutBadge("Lokal verfügbar", FactoryStyle.GREEN)
-                "failed" -> ChatCheckoutBadge(
-                    "Synchronisierung fehlgeschlagen – ${status.optString("error")}", FactoryStyle.RED
-                )
+                "failed" ->
+                    ChatCheckoutBadge(
+                        "Synchronisierung fehlgeschlagen – ${status.optString("error")}",
+                        FactoryStyle.RED,
+                    )
                 else -> null
             }
         }

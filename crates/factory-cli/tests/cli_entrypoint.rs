@@ -2,8 +2,10 @@
 fn only_the_current_cli_binary_is_exposed() {
     assert!(!env!("CARGO_BIN_EXE_yoloforge").is_empty());
     assert!(option_env!("CARGO_BIN_EXE_factory").is_none());
-    assert!(option_env!("CARGO_BIN_EXE_factory-cli").is_none(),
-        "src/main.rs must not become an automatically discovered binary");
+    assert!(
+        option_env!("CARGO_BIN_EXE_factory-cli").is_none(),
+        "src/main.rs must not become an automatically discovered binary"
+    );
 }
 
 #[test]

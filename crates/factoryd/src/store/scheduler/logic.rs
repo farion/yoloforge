@@ -15,8 +15,15 @@ pub(super) fn preparation_complete(assigned: bool, state: CommandState, baseline
 /// Reevaluate transient waits before attempting runner/source selection.
 /// Concrete errors and queued modes with their own continuation context survive.
 pub(super) fn capacity_wait(status: TicketState) -> bool {
-    matches!(status, TicketState::Backlog | TicketState::Ready | TicketState::WaitingCapacity
-        | TicketState::WaitingSource | TicketState::WaitingSynchronization | TicketState::WaitingRunner)
+    matches!(
+        status,
+        TicketState::Backlog
+            | TicketState::Ready
+            | TicketState::WaitingCapacity
+            | TicketState::WaitingSource
+            | TicketState::WaitingSynchronization
+            | TicketState::WaitingRunner
+    )
 }
 
 #[derive(Clone, Copy, Default)]
@@ -30,7 +37,11 @@ impl Hardware {
         // Approximate build capacity: allow about 2 GiB per logical CPU.
         // Unlike CPU utilization or free RAM, this score does not fluctuate with load.
         let memory_slots = (self.memory / (2 * 1024 * 1024 * 1024)).max(1);
-        let cpu_slots = if self.cpus == 0 { u64::from(self.memory > 0) } else { u64::from(self.cpus) };
+        let cpu_slots = if self.cpus == 0 {
+            u64::from(self.memory > 0)
+        } else {
+            u64::from(self.cpus)
+        };
         (cpu_slots.min(memory_slots), self.memory, self.cpus)
     }
 }
@@ -40,10 +51,14 @@ impl Hardware {
 /// Missing, invalid and future samples are neutral. No running work is moved.
 /// Units are 0.001 percentage points, making the comparison integer-only.
 pub(super) fn cpu_pressure(percent: Option<f64>, captured_ms: Option<u64>, now: u64) -> u64 {
-    let Some((percent, age)) = percent.zip(captured_ms.and_then(|ms| now.checked_sub(ms))) else { return 0; };
-    if !percent.is_finite() || !(0.0..=100.0).contains(&percent) { return 0; }
-    let fade=factory_core::RUNNER_LEASE_MS-factory_core::HEARTBEAT_INTERVAL.as_millis() as u64;
-    let weight=factory_core::RUNNER_LEASE_MS.saturating_sub(age).min(fade);
+    let Some((percent, age)) = percent.zip(captured_ms.and_then(|ms| now.checked_sub(ms))) else {
+        return 0;
+    };
+    if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
+        return 0;
+    }
+    let fade = factory_core::RUNNER_LEASE_MS - factory_core::HEARTBEAT_INTERVAL.as_millis() as u64;
+    let weight = factory_core::RUNNER_LEASE_MS.saturating_sub(age).min(fade);
     ((percent * 1000.0).round() as u64) * weight / fade
 }
 
@@ -63,13 +78,17 @@ pub(super) fn working_chat(accepted: bool, phase: Option<&str>, waiting: bool) -
 /// One execution slot per stream, regardless of project, preparation, agent
 /// command or continuation. Store supplies only reserved/running slots and
 /// chats with outstanding agent turns, not idle chat roots.
-pub(super) fn occupancy(slots: impl IntoIterator<Item = (RunnerId, StreamId, bool)>)
-    -> BTreeMap<RunnerId, Load>
-{
+pub(super) fn occupancy(
+    slots: impl IntoIterator<Item = (RunnerId, StreamId, bool)>,
+) -> BTreeMap<RunnerId, Load> {
     let mut loads = BTreeMap::<RunnerId, Load>::new();
     for (runner, _, intent) in slots.into_iter().collect::<BTreeSet<_>>() {
         let load = loads.entry(runner).or_default();
-        if intent { load.intents += 1; } else { load.chats += 1; }
+        if intent {
+            load.intents += 1;
+        } else {
+            load.chats += 1;
+        }
     }
     loads
 }
@@ -78,15 +97,32 @@ pub(super) fn occupancy(slots: impl IntoIterator<Item = (RunnerId, StreamId, boo
 /// equal, compare working chats / slots with a bounded CPU penalty (1..1.5),
 /// then hardware and stable ID. Neither external CPU nor chats can reverse
 /// a lower Intent occupancy. Existing assignments are never moved here.
-pub(super) fn strongest(runners: impl IntoIterator<Item = (RunnerId, Hardware, Load, u64)>) -> Option<RunnerId> {
-    runners.into_iter().min_by(|(a_id, a_hardware, a_active, a_cpu), (b_id, b_hardware, b_active, b_cpu)| {
-        let (a, b) = (a_hardware.power(), b_hardware.power());
-        ((a_active.intents as u128 + 1) * u128::from(b.0))
-            .cmp(&((b_active.intents as u128 + 1) * u128::from(a.0)))
-            .then_with(|| ((a_active.chats as u128 + 1) * u128::from(b.0) * u128::from(200_000 + (*a_cpu).min(100_000)))
-                .cmp(&((b_active.chats as u128 + 1) * u128::from(a.0) * u128::from(200_000 + (*b_cpu).min(100_000)))))
-            .then(b.cmp(&a)).then(a_active.intents.cmp(&b_active.intents)).then(a_id.cmp(b_id))
-    }).map(|(id, _, _, _)| id)
+pub(super) fn strongest(
+    runners: impl IntoIterator<Item = (RunnerId, Hardware, Load, u64)>,
+) -> Option<RunnerId> {
+    runners
+        .into_iter()
+        .min_by(
+            |(a_id, a_hardware, a_active, a_cpu), (b_id, b_hardware, b_active, b_cpu)| {
+                let (a, b) = (a_hardware.power(), b_hardware.power());
+                ((a_active.intents as u128 + 1) * u128::from(b.0))
+                    .cmp(&((b_active.intents as u128 + 1) * u128::from(a.0)))
+                    .then_with(|| {
+                        ((a_active.chats as u128 + 1)
+                            * u128::from(b.0)
+                            * u128::from(200_000 + (*a_cpu).min(100_000)))
+                        .cmp(
+                            &((b_active.chats as u128 + 1)
+                                * u128::from(a.0)
+                                * u128::from(200_000 + (*b_cpu).min(100_000))),
+                        )
+                    })
+                    .then(b.cmp(&a))
+                    .then(a_active.intents.cmp(&b_active.intents))
+                    .then(a_id.cmp(b_id))
+            },
+        )
+        .map(|(id, _, _, _)| id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +143,8 @@ pub(super) struct RestartFacts {
 }
 
 pub(super) fn restart_disposition(facts: RestartFacts) -> RestartDisposition {
-    if facts.baseline || facts.stopped
+    if facts.baseline
+        || facts.stopped
         || (facts.kind == CommandKind::PrepareWorkspace
             && matches!(facts.state, CommandState::Succeeded | CommandState::Failed))
     {
@@ -127,8 +164,12 @@ pub(super) fn restart_disposition(facts: RestartFacts) -> RestartDisposition {
 }
 
 pub(super) fn offline_restart_eligible(draft: bool, assigned: bool, status: TicketState) -> bool {
-    !draft && assigned
-        && matches!(status.lifecycle(), TicketState::InProgress | TicketState::RecoveryQueued)
+    !draft
+        && assigned
+        && matches!(
+            status.lifecycle(),
+            TicketState::InProgress | TicketState::RecoveryQueued
+        )
 }
 
 pub(super) fn repository_source_available(

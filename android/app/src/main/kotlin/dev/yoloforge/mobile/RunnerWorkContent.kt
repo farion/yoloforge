@@ -12,14 +12,27 @@ import androidx.compose.ui.unit.dp
 
 internal data class RunnerWorkLine(val text: String, val color: Int, val details: String?) {
     companion object {
-        fun from(text: String, deliveryFailures: List<String>, readFailures: List<String>): RunnerWorkLine {
+        fun from(
+            text: String,
+            deliveryFailures: List<String>,
+            readFailures: List<String>,
+        ): RunnerWorkLine {
             val read = text == Infrastructure.OPENCODE_READ_NOTICE
             val delivery = text.startsWith(Infrastructure.RESULT_DELIVERY_PENDING + "\n")
-            return RunnerWorkLine(text, when {
-                read || delivery || text.startsWith("Automatischer Wiederholungsversuch folgt.") -> FactoryStyle.AMBER
-                text.startsWith("Fehlerhaft · ") -> FactoryStyle.RED
-                else -> FactoryStyle.TEXT
-            }, if (read || delivery) (if (delivery) deliveryFailures else readFailures).joinToString("\n") else null)
+            return RunnerWorkLine(
+                text,
+                when {
+                    read ||
+                        delivery ||
+                        text.startsWith("Automatischer Wiederholungsversuch folgt.") ->
+                        FactoryStyle.AMBER
+                    text.startsWith("Fehlerhaft · ") -> FactoryStyle.RED
+                    else -> FactoryStyle.TEXT
+                },
+                if (read || delivery)
+                    (if (delivery) deliveryFailures else readFailures).joinToString("\n")
+                else null,
+            )
         }
     }
 }

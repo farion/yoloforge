@@ -22,14 +22,16 @@ impl Gate {
         &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Error> {
-        let permit = tokio::time::timeout(
-            Duration::from_secs(2),
-            self.0.clone().acquire_owned(),
-        ).await.map_err(|_| Error::Busy)?.map_err(|_| Error::Worker)?;
+        let permit = tokio::time::timeout(Duration::from_secs(2), self.0.clone().acquire_owned())
+            .await
+            .map_err(|_| Error::Busy)?
+            .map_err(|_| Error::Worker)?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             work()
-        }).await.map_err(|_| Error::Worker)
+        })
+        .await
+        .map_err(|_| Error::Worker)
     }
 }
 

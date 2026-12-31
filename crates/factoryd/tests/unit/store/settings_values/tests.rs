@@ -83,8 +83,10 @@ fn stateless_values_shadow_wins_even_when_denied_or_wrong_type() {
     let mut entries = [row(Some(project), "URL", Kind::Secret), global];
     let spec = [input("URL", Kind::Value)];
     assert!(agent_list(&entries, project, "implementer").is_empty());
-    assert!(message(workflow_script_inputs(&entries, project, &spec, None))
-        .contains("URL is not granted"));
+    assert!(
+        message(workflow_script_inputs(&entries, project, &spec, None))
+            .contains("URL is not granted")
+    );
     entries[0].grants.agents.insert("implementer".into());
     entries[0].grants.workflows.insert(RELEASE.into());
     assert_eq!(
@@ -95,8 +97,10 @@ fn stateless_values_shadow_wins_even_when_denied_or_wrong_type() {
         agent_value(&entries, project, "implementer", "URL".into()),
         Err(StoreError::NotFound)
     ));
-    assert!(message(workflow_script_inputs(&entries, project, &spec, None))
-        .contains("URL must be a normal value"));
+    assert!(
+        message(workflow_script_inputs(&entries, project, &spec, None))
+            .contains("URL must be a normal value")
+    );
     assert!(message(workflow_script_inputs(
         &entries,
         project,
@@ -108,12 +112,21 @@ fn stateless_values_shadow_wins_even_when_denied_or_wrong_type() {
 
 #[test]
 fn stateless_google_monitoring_private_keys_are_encrypted_and_bound_to_the_access() {
-    let vault=Vault::new(&[4;32]).unwrap();
-    let secret="private-key-for-offline-test";
-    let bytes=vault.seal("google-usage:v1:gemini-work",secret.into()).unwrap();
-    assert!(!bytes.windows(secret.len()).any(|part|part==secret.as_bytes()));
-    assert!(vault.decrypt("google-usage:v1:gemini-personal",bytes.clone()).is_err());
-    assert_eq!(vault.decrypt("google-usage:v1:gemini-work",bytes).unwrap(),secret);
+    let vault = Vault::new(&[4; 32]).unwrap();
+    let secret = "private-key-for-offline-test";
+    let bytes = vault
+        .seal("google-usage:v1:gemini-work", secret.into())
+        .unwrap();
+    assert!(!bytes
+        .windows(secret.len())
+        .any(|part| part == secret.as_bytes()));
+    assert!(vault
+        .decrypt("google-usage:v1:gemini-personal", bytes.clone())
+        .is_err());
+    assert_eq!(
+        vault.decrypt("google-usage:v1:gemini-work", bytes).unwrap(),
+        secret
+    );
 }
 
 #[test]
@@ -138,11 +151,17 @@ fn stateless_values_secret_is_scoped_to_authorized_release_and_never_in_public_m
         .agents
         .insert(factory_protocol::releases::AGENT_ROLE.into());
     let spec = [input("TOKEN", Kind::Secret)];
-    assert!(message(workflow_script_inputs(std::slice::from_ref(&secret), project, &spec, Some(&vault)))
-        .contains("TOKEN is not granted"));
+    assert!(message(workflow_script_inputs(
+        std::slice::from_ref(&secret),
+        project,
+        &spec,
+        Some(&vault)
+    ))
+    .contains("TOKEN is not granted"));
     secret.grants.workflows.insert(RELEASE.into());
     assert_eq!(
-        workflow_script_inputs(std::slice::from_ref(&secret), project, &spec, Some(&vault)).unwrap()["TOKEN"],
+        workflow_script_inputs(std::slice::from_ref(&secret), project, &spec, Some(&vault))
+            .unwrap()["TOKEN"],
         SECRET
     );
     let mut tag = row(Some(project), "TAG", Kind::Value);

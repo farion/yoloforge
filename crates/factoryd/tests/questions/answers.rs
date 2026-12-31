@@ -33,8 +33,7 @@ pub(super) fn first_answer_wins_without_revision_check_and_replay_survives_resta
     let first = task.join().unwrap();
     assert!(matches!(
         (&first, &second),
-        (Ok(_), Err(StoreError::WorkConflict))
-            | (Err(StoreError::WorkConflict), Ok(_))
+        (Ok(_), Err(StoreError::WorkConflict)) | (Err(StoreError::WorkConflict), Ok(_))
     ));
     if let Ok(first) = first {
         assert_eq!(a.answer_question(question.id, retry).unwrap(), first);
@@ -103,7 +102,8 @@ pub(super) fn missing_or_changed_questions_remain_unknown_and_are_not_recreated(
 }
 
 #[test]
-pub(super) fn queued_answer_missing_after_reply_can_be_confirmed_and_rejected_answer_can_be_corrected() {
+pub(super) fn queued_answer_missing_after_reply_can_be_confirmed_and_rejected_answer_can_be_corrected(
+) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (runner, cmd) = setup(&store);

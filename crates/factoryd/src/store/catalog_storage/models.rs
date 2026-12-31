@@ -1,6 +1,10 @@
 use super::*;
 
-pub(super) fn read_selection(row: &pg::Row, access_col: &str, model_col: &str) -> pg::Result<Option<ModelSelection>> {
+pub(super) fn read_selection(
+    row: &pg::Row,
+    access_col: &str,
+    model_col: &str,
+) -> pg::Result<Option<ModelSelection>> {
     match row.get::<_, Option<String>>(access_col)? {
         Some(access_id) => Ok(Some(ModelSelection {
             access_id,
@@ -38,33 +42,42 @@ pub(super) fn read_transport(s: &str) -> pg::Result<ModelTransport> {
     }
 }
 
-pub(in super::super) fn load_factory_models(db: &Connection) -> Result<Option<FactoryModelSettings>> {
-    let header = db.query_row(
-        "SELECT revision::text AS revision,default_access_id,default_model_id,
+pub(in super::super) fn load_factory_models(
+    db: &Connection,
+) -> Result<Option<FactoryModelSettings>> {
+    let header = db
+        .query_row(
+            "SELECT revision::text AS revision,default_access_id,default_model_id,
             orchestrator_access_id,orchestrator_model_id,implementer_access_id,implementer_model_id,
             reviewer_access_id,reviewer_model_id,supervisor_access_id,supervisor_model_id,
             memorizer_access_id,memorizer_model_id,merger_access_id,merger_model_id
          FROM factory_model_settings WHERE id=1",
-        [],
-        |row| {
-            Ok((
-                Revision(num(row, "revision")?),
-                read_selection(row, "default_access_id", "default_model_id")?,
-                read_roles(row)?,
-            ))
-        },
-    ).optional()?;
-    let Some((revision, default_model, roles)) = header else { return Ok(None); };
-    let mut stmt = db.prepare("SELECT access_id,name FROM factory_model_accesses ORDER BY position")?;
-    let mut accesses = stmt.query_map([], |row| {
-        Ok(ModelAccess {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            models: Vec::new(),
-            transports: BTreeMap::new(),
-            details: BTreeMap::new(),
-        })
-    })?.collect::<pg::Result<Vec<_>>>()?;
+            [],
+            |row| {
+                Ok((
+                    Revision(num(row, "revision")?),
+                    read_selection(row, "default_access_id", "default_model_id")?,
+                    read_roles(row)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((revision, default_model, roles)) = header else {
+        return Ok(None);
+    };
+    let mut stmt =
+        db.prepare("SELECT access_id,name FROM factory_model_accesses ORDER BY position")?;
+    let mut accesses = stmt
+        .query_map([], |row| {
+            Ok(ModelAccess {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                models: Vec::new(),
+                transports: BTreeMap::new(),
+                details: BTreeMap::new(),
+            })
+        })?
+        .collect::<pg::Result<Vec<_>>>()?;
     let mut idx = BTreeMap::new();
     for (i, a) in accesses.iter().enumerate() {
         idx.insert(a.id.clone(), i);
@@ -76,7 +89,9 @@ pub(in super::super) fn load_factory_models(db: &Connection) -> Result<Option<Fa
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?.map(|t| read_transport(&t)).transpose()?,
+            row.get::<_, Option<String>>(2)?
+                .map(|t| read_transport(&t))
+                .transpose()?,
         ))
     })? {
         let (access_id, model_id, transport) = row?;
@@ -89,11 +104,25 @@ pub(in super::super) fn load_factory_models(db: &Connection) -> Result<Option<Fa
     }
     super::reasoning::read_details(db, &mut accesses)?;
     let reasoning = super::reasoning::read_reasoning(db, "factory_reasoning", "settings_id", "1")?;
-    Ok(Some(FactoryModelSettings { revision, default_model, roles, accesses, reasoning }))
+    Ok(Some(FactoryModelSettings {
+        revision,
+        default_model,
+        roles,
+        accesses,
+        reasoning,
+    }))
 }
 
-pub(in super::super) fn save_factory_models(tx: &Transaction<'_>, s: &FactoryModelSettings) -> Result<()> {
-    let sel = |m: &Option<ModelSelection>| (m.as_ref().map(|x| x.access_id.clone()), m.as_ref().map(|x| x.model_id.clone()));
+pub(in super::super) fn save_factory_models(
+    tx: &Transaction<'_>,
+    s: &FactoryModelSettings,
+) -> Result<()> {
+    let sel = |m: &Option<ModelSelection>| {
+        (
+            m.as_ref().map(|x| x.access_id.clone()),
+            m.as_ref().map(|x| x.model_id.clone()),
+        )
+    };
     let (da, dm) = sel(&s.default_model);
     let (oa, om) = sel(&s.roles.orchestrator);
     let (ia, im) = sel(&s.roles.implementer);
@@ -144,22 +173,42 @@ pub(in super::super) fn enable_factory_models(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(in super::super) fn load_project_models(db: &Connection, project_id: ProjectId) -> Result<Option<ProjectModelSettings>> {
-    Ok(db.query_row(
-        "SELECT revision::text AS revision,
+pub(in super::super) fn load_project_models(
+    db: &Connection,
+    project_id: ProjectId,
+) -> Result<Option<ProjectModelSettings>> {
+    Ok(db
+        .query_row(
+            "SELECT revision::text AS revision,
             orchestrator_access_id,orchestrator_model_id,implementer_access_id,implementer_model_id,
             reviewer_access_id,reviewer_model_id,supervisor_access_id,supervisor_model_id,
             memorizer_access_id,memorizer_model_id,merger_access_id,merger_model_id
          FROM project_model_settings WHERE project_id=$1",
-        [project_id.to_string()],
-        |row| Ok(ProjectModelSettings { revision: Revision(num(row, "revision")?), roles: read_roles(row)?, reasoning: BTreeMap::new() }),
-    ).optional()?.map(|mut settings| {
-        settings.reasoning = super::reasoning::read_reasoning(db, "project_reasoning", "project_id", &project_id.to_string())?;
-        Ok::<_, StoreError>(settings)
-    }).transpose()?)
+            [project_id.to_string()],
+            |row| {
+                Ok(ProjectModelSettings {
+                    revision: Revision(num(row, "revision")?),
+                    roles: read_roles(row)?,
+                    reasoning: BTreeMap::new(),
+                })
+            },
+        )
+        .optional()?
+        .map(|mut settings| {
+            settings.reasoning = super::reasoning::read_reasoning(
+                db,
+                "project_reasoning",
+                "project_id",
+                &project_id.to_string(),
+            )?;
+            Ok::<_, StoreError>(settings)
+        })
+        .transpose()?)
 }
 
-pub(in super::super) fn all_project_models(db: &Connection) -> Result<Vec<(String, ProjectModelSettings)>> {
+pub(in super::super) fn all_project_models(
+    db: &Connection,
+) -> Result<Vec<(String, ProjectModelSettings)>> {
     let mut stmt = db.prepare(
         "SELECT project_id,revision::text AS revision,
             orchestrator_access_id,orchestrator_model_id,implementer_access_id,implementer_model_id,
@@ -167,20 +216,36 @@ pub(in super::super) fn all_project_models(db: &Connection) -> Result<Vec<(Strin
             memorizer_access_id,memorizer_model_id,merger_access_id,merger_model_id
          FROM project_model_settings ORDER BY project_id",
     )?;
-    let mut projects = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>("project_id")?,
-            ProjectModelSettings { revision: Revision(num(row, "revision")?), roles: read_roles(row)?, reasoning: BTreeMap::new() },
-        ))
-    })?.collect::<pg::Result<Vec<_>>>()?;
+    let mut projects = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>("project_id")?,
+                ProjectModelSettings {
+                    revision: Revision(num(row, "revision")?),
+                    roles: read_roles(row)?,
+                    reasoning: BTreeMap::new(),
+                },
+            ))
+        })?
+        .collect::<pg::Result<Vec<_>>>()?;
     for (id, settings) in &mut projects {
-        settings.reasoning = super::reasoning::read_reasoning(db, "project_reasoning", "project_id", id)?;
+        settings.reasoning =
+            super::reasoning::read_reasoning(db, "project_reasoning", "project_id", id)?;
     }
     Ok(projects)
 }
 
-pub(in super::super) fn save_project_models(db: &Connection, project_id: &str, s: &ProjectModelSettings) -> Result<()> {
-    let sel = |m: &Option<ModelSelection>| (m.as_ref().map(|x| x.access_id.clone()), m.as_ref().map(|x| x.model_id.clone()));
+pub(in super::super) fn save_project_models(
+    db: &Connection,
+    project_id: &str,
+    s: &ProjectModelSettings,
+) -> Result<()> {
+    let sel = |m: &Option<ModelSelection>| {
+        (
+            m.as_ref().map(|x| x.access_id.clone()),
+            m.as_ref().map(|x| x.model_id.clone()),
+        )
+    };
     let (oa, om) = sel(&s.roles.orchestrator);
     let (ia, im) = sel(&s.roles.implementer);
     let (ra, rm) = sel(&s.roles.reviewer);
@@ -202,7 +267,13 @@ pub(in super::super) fn save_project_models(db: &Connection, project_id: &str, s
             merger_access_id=EXCLUDED.merger_access_id,merger_model_id=EXCLUDED.merger_model_id",
         params![project_id, s.revision.0, oa, om, ia, im, ra, rm, sa, sm, ma, mm, mga, mgm],
     )?;
-    super::reasoning::write_reasoning(db, "project_reasoning", "project_id", project_id, &s.reasoning)?;
+    super::reasoning::write_reasoning(
+        db,
+        "project_reasoning",
+        "project_id",
+        project_id,
+        &s.reasoning,
+    )?;
     Ok(())
 }
 
@@ -218,20 +289,39 @@ pub(in super::super) fn task_models_row(row: &pg::Row) -> pg::Result<TaskModels>
     })
 }
 
-pub(in super::super) fn load_task_models(db: &Connection, ticket_id: TicketId) -> Result<Option<TaskModels>> {
-    let mut models = db.query_row(
-        &format!("SELECT {TASK_MODEL_COLS} FROM task_models m WHERE m.ticket_id=$1"),
-        [ticket_id.to_string()],
-        task_models_row,
-    ).optional()?;
+pub(in super::super) fn load_task_models(
+    db: &Connection,
+    ticket_id: TicketId,
+) -> Result<Option<TaskModels>> {
+    let mut models = db
+        .query_row(
+            &format!("SELECT {TASK_MODEL_COLS} FROM task_models m WHERE m.ticket_id=$1"),
+            [ticket_id.to_string()],
+            task_models_row,
+        )
+        .optional()?;
     if let Some(models) = models.as_mut() {
-        models.reasoning = super::reasoning::read_reasoning(db, "task_reasoning", "ticket_id", &ticket_id.to_string())?;
+        models.reasoning = super::reasoning::read_reasoning(
+            db,
+            "task_reasoning",
+            "ticket_id",
+            &ticket_id.to_string(),
+        )?;
     }
     Ok(models)
 }
 
-pub(in super::super) fn save_task_models(db: &Connection, ticket_id: TicketId, m: &TaskModels) -> Result<()> {
-    let sel = |s: &Option<ModelSelection>| (s.as_ref().map(|x| x.access_id.clone()), s.as_ref().map(|x| x.model_id.clone()));
+pub(in super::super) fn save_task_models(
+    db: &Connection,
+    ticket_id: TicketId,
+    m: &TaskModels,
+) -> Result<()> {
+    let sel = |s: &Option<ModelSelection>| {
+        (
+            s.as_ref().map(|x| x.access_id.clone()),
+            s.as_ref().map(|x| x.model_id.clone()),
+        )
+    };
     let (ova, ovm) = sel(&m.implementer_override);
     let (oa, om) = sel(&m.orchestrator);
     let (ia, im) = sel(&m.implementer);
@@ -253,33 +343,49 @@ pub(in super::super) fn save_task_models(db: &Connection, ticket_id: TicketId, m
             memorizer_access_id=EXCLUDED.memorizer_access_id,memorizer_model_id=EXCLUDED.memorizer_model_id",
         params![ticket_id.to_string(), ova, ovm, oa, om, ia, im, ra, rm, sa, sm, ma, mm],
     )?;
-    super::reasoning::write_reasoning(db, "task_reasoning", "ticket_id", &ticket_id.to_string(), &m.reasoning)?;
+    super::reasoning::write_reasoning(
+        db,
+        "task_reasoning",
+        "ticket_id",
+        &ticket_id.to_string(),
+        &m.reasoning,
+    )?;
     Ok(())
 }
 
-pub(in super::super) fn save_oauth_outcome(db: &Connection, access: &str, attempt: &str, result: &serde_json::Value) -> Result<()> {
-    let (kind, state, def_access, def_model) = if result.get("cancelled") == Some(&serde_json::Value::Bool(true)) {
-        ("cancelled", None, None, None)
-    } else if let Some(s) = result.get("state").and_then(|v| v.as_str()) {
-        ("state", Some(s.to_owned()), None, None)
-    } else if result.get("connected") == Some(&serde_json::Value::Bool(true)) {
-        if let Some(def) = result.get("automatic_default") {
-            if def.is_null() {
-                ("connected_new", None, None, None)
+pub(in super::super) fn save_oauth_outcome(
+    db: &Connection,
+    access: &str,
+    attempt: &str,
+    result: &serde_json::Value,
+) -> Result<()> {
+    let (kind, state, def_access, def_model) =
+        if result.get("cancelled") == Some(&serde_json::Value::Bool(true)) {
+            ("cancelled", None, None, None)
+        } else if let Some(s) = result.get("state").and_then(|v| v.as_str()) {
+            ("state", Some(s.to_owned()), None, None)
+        } else if result.get("connected") == Some(&serde_json::Value::Bool(true)) {
+            if let Some(def) = result.get("automatic_default") {
+                if def.is_null() {
+                    ("connected_new", None, None, None)
+                } else {
+                    (
+                        "connected_new",
+                        None,
+                        def.get("access_id")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned),
+                        def.get("model_id")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned),
+                    )
+                }
             } else {
-                (
-                    "connected_new",
-                    None,
-                    def.get("access_id").and_then(|v| v.as_str()).map(str::to_owned),
-                    def.get("model_id").and_then(|v| v.as_str()).map(str::to_owned),
-                )
+                ("connected_rebound", None, None, None)
             }
         } else {
-            ("connected_rebound", None, None, None)
-        }
-    } else {
-        return Err(StoreError::Invalid("Unsupported OAuth outcome"));
-    };
+            return Err(StoreError::Invalid("Unsupported OAuth outcome"));
+        };
     db.execute(
         "UPDATE model_oauth_completions SET outcome_kind=$3,outcome_state=$4,default_access_id=$5,default_model_id=$6
          WHERE access_id=$1 AND attempt_id=$2 AND outcome_kind IS NULL",
@@ -288,29 +394,41 @@ pub(in super::super) fn save_oauth_outcome(db: &Connection, access: &str, attemp
     Ok(())
 }
 
-pub(in super::super) fn load_oauth_outcome(db: &Connection, access: &str, attempt: &str) -> Result<Option<Option<serde_json::Value>>> {
-    let row = db.query_row(
-        "SELECT outcome_kind,outcome_state,default_access_id,default_model_id
+pub(in super::super) fn load_oauth_outcome(
+    db: &Connection,
+    access: &str,
+    attempt: &str,
+) -> Result<Option<Option<serde_json::Value>>> {
+    let row = db
+        .query_row(
+            "SELECT outcome_kind,outcome_state,default_access_id,default_model_id
          FROM model_oauth_completions WHERE access_id=$1 AND attempt_id=$2",
-        params![access, attempt],
-        |row| {
-            Ok((
-                row.get::<_, Option<String>>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        },
-    ).optional()?;
-    let Some((kind, state, def_access, def_model)) = row else { return Ok(None); };
-    let Some(kind) = kind else { return Ok(Some(None)); };
+            params![access, attempt],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((kind, state, def_access, def_model)) = row else {
+        return Ok(None);
+    };
+    let Some(kind) = kind else {
+        return Ok(Some(None));
+    };
     let val = match kind.as_str() {
         "cancelled" => serde_json::json!({"cancelled": true}),
         "state" => serde_json::json!({"state": state.ok_or(StoreError::Internal)?}),
         "connected_rebound" => serde_json::json!({"connected": true}),
         "connected_new" => {
             let def = match (def_access, def_model) {
-                (Some(access_id), Some(model_id)) => serde_json::json!({"access_id": access_id, "model_id": model_id}),
+                (Some(access_id), Some(model_id)) => {
+                    serde_json::json!({"access_id": access_id, "model_id": model_id})
+                }
                 _ => serde_json::Value::Null,
             };
             serde_json::json!({"connected": true, "automatic_default": def})

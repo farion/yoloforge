@@ -1,7 +1,14 @@
 //! PostgreSQL libraries own transport, pooling, statements and transactions.
 //! The remaining boundary retains synchronous Store callers and Factory rules.
-use std::{cell::{Cell, RefCell}, collections::BTreeSet, path::Path,
-    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
 use tokio_postgres::types::ToSql;
 mod background_notifications;
 mod driver;
@@ -10,11 +17,11 @@ mod parameters;
 mod pool;
 mod rows;
 mod transaction;
+use driver::wait;
 pub use parameters::{bytea_array, params, Params, ToValue, Value};
 pub use pool::Pool;
 pub use rows::{OptionalExtension, Row, RowStream, Rows};
 pub use transaction::{Transaction, TransactionBehavior};
-use driver::wait;
 
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
@@ -36,11 +43,16 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self { Self::Driver(error) => Some(error), _ => None }
+        match self {
+            Self::Driver(error) => Some(error),
+            _ => None,
+        }
     }
 }
 impl From<tokio_postgres::Error> for Error {
-    fn from(error: tokio_postgres::Error) -> Self { Self::Driver(error) }
+    fn from(error: tokio_postgres::Error) -> Self {
+        Self::Driver(error)
+    }
 }
 impl Error {
     pub fn is_constraint_violation(&self) -> bool {
@@ -68,32 +80,48 @@ impl<'db> Connection<'db> {
     #[doc(hidden)]
     pub fn open_test(path: impl AsRef<Path>) -> Result<Self> {
         use sha2::{Digest, Sha256};
-        let url = std::env::var("TEST_DATABASE_URL").map_err(|_| Error::Configuration(
-            "Set TEST_DATABASE_URL to a disposable PostgreSQL 16+ database".into()))?;
+        let url = std::env::var("TEST_DATABASE_URL").map_err(|_| {
+            Error::Configuration(
+                "Set TEST_DATABASE_URL to a disposable PostgreSQL 16+ database".into(),
+            )
+        })?;
         if url.trim().is_empty() {
-            return Err(Error::Configuration("TEST_DATABASE_URL must not be empty".into()));
+            return Err(Error::Configuration(
+                "TEST_DATABASE_URL must not be empty".into(),
+            ));
         }
         let identity = if path.as_ref() == Path::new(":memory:") {
-            format!("{}-{:?}-{}", std::process::id(), std::time::SystemTime::now(),
-                NEXT_TEST.fetch_add(1, Ordering::Relaxed))
+            format!(
+                "{}-{:?}-{}",
+                std::process::id(),
+                std::time::SystemTime::now(),
+                NEXT_TEST.fetch_add(1, Ordering::Relaxed)
+            )
         } else {
-            std::path::absolute(path.as_ref()).map_err(|_| Error::Conversion)?
-                .to_string_lossy().into_owned()
+            std::path::absolute(path.as_ref())
+                .map_err(|_| Error::Conversion)?
+                .to_string_lossy()
+                .into_owned()
         };
         let hash = format!("{:x}", Sha256::digest(identity.as_bytes()));
         let schema = format!("factory_test_{}", &hash[..40]);
         let connection = Self::connect(url)?;
         connection.execute_batch(&format!(
-            "CREATE SCHEMA IF NOT EXISTS {schema}; SET search_path TO {schema};"))?;
+            "CREATE SCHEMA IF NOT EXISTS {schema}; SET search_path TO {schema};"
+        ))?;
         Ok(connection)
     }
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::configured(path.as_ref(), std::env::var("DATABASE_URL"))
     }
-    fn configured(path: &Path, url: std::result::Result<String, std::env::VarError>) -> Result<Self> {
+    fn configured(
+        path: &Path,
+        url: std::result::Result<String, std::env::VarError>,
+    ) -> Result<Self> {
         match url {
-            Ok(url) if url.trim().is_empty() =>
-                Err(Error::Configuration("DATABASE_URL must not be empty".into())),
+            Ok(url) if url.trim().is_empty() => Err(Error::Configuration(
+                "DATABASE_URL must not be empty".into(),
+            )),
             Ok(url) => Self::connect(url),
             Err(std::env::VarError::NotPresent) => {
                 let (url, server) = embedded::Server::start(path)?;
@@ -101,7 +129,9 @@ impl<'db> Connection<'db> {
                 connection.embedded = Some(server);
                 Ok(connection)
             }
-            Err(_) => Err(Error::Configuration("DATABASE_URL must contain valid Unicode".into())),
+            Err(_) => Err(Error::Configuration(
+                "DATABASE_URL must contain valid Unicode".into(),
+            )),
         }
     }
     pub fn connect(url: String) -> Result<Self> {
@@ -113,13 +143,19 @@ impl<'db> Connection<'db> {
         Self {
             workflow: false,
             driver: RefCell::new(Driver::Client(client)),
-            sync_projects: Default::default(), url, broken: Default::default(),
-            embedded: None, work_wakeups: None,
+            sync_projects: Default::default(),
+            url,
+            broken: Default::default(),
+            embedded: None,
+            work_wakeups: None,
             #[cfg(test)]
             statement_counts: Default::default(),
         }
     }
-    fn with_client<T>(&self, action: impl FnOnce(&tokio_postgres::Client) -> Result<T>) -> Result<T> {
+    fn with_client<T>(
+        &self,
+        action: impl FnOnce(&tokio_postgres::Client) -> Result<T>,
+    ) -> Result<T> {
         self.ensure_healthy()?;
         match &*self.driver.borrow() {
             Driver::Client(client) => action(client),
@@ -138,9 +174,12 @@ impl<'db> Connection<'db> {
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
         let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         // DDL/search_path changes invalidate native prepared handles as before.
-        if sql.split(';').any(|part| matches!(part.split_whitespace().next(),
-            Some("CREATE" | "ALTER" | "DROP" | "DISCARD" | "DEALLOCATE" | "DO"))
-            || part.trim_start().starts_with("SET search_path")) {
+        if sql.split(';').any(|part| {
+            matches!(
+                part.split_whitespace().next(),
+                Some("CREATE" | "ALTER" | "DROP" | "DISCARD" | "DEALLOCATE" | "DO")
+            ) || part.trim_start().starts_with("SET search_path")
+        }) {
             self.cache()?.clear();
         }
         self.with_client(|client| Ok(wait(client.batch_execute(sql))?))
@@ -150,18 +189,27 @@ impl<'db> Connection<'db> {
     }
     fn publish_sync_work(&self) {
         let projects = std::mem::take(&mut *self.sync_projects.lock().unwrap());
-        if let Some(wakeups) = &self.work_wakeups { wakeups.sync.enqueue(projects); }
+        if let Some(wakeups) = &self.work_wakeups {
+            wakeups.sync.enqueue(projects);
+        }
     }
     pub(crate) fn connected_sync_desktops(&self) -> Vec<String> {
-        self.work_wakeups.as_ref().map(|w| w.sync.connected_desktops()).unwrap_or_default()
+        self.work_wakeups
+            .as_ref()
+            .map(|w| w.sync.connected_desktops())
+            .unwrap_or_default()
     }
     fn write<T>(&self, action: impl FnOnce(&tokio_postgres::Client) -> Result<T>) -> Result<T> {
         self.ensure_healthy()?;
         let mut driver = self.driver.borrow_mut();
         match &mut *driver {
             Driver::Client(client) => {
-                let tx = wait(client.build_transaction()
-                    .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted).start())?;
+                let tx = wait(
+                    client
+                        .build_transaction()
+                        .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted)
+                        .start(),
+                )?;
                 let value = action(tx.client())?;
                 if let Err(error) = wait(tx.commit()) {
                     self.broken.store(true, Ordering::Release);
@@ -182,8 +230,12 @@ impl<'db> Connection<'db> {
         let statement = self.prepare(sql)?.handle;
         self.write(|client| Ok(wait(client.execute(&statement, &refs))? as usize))
     }
-    pub fn query_row<T>(&self, sql: &str, params: impl Params,
-        map: impl FnOnce(&Row) -> Result<T>) -> Result<T> {
+    pub fn query_row<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        map: impl FnOnce(&Row) -> Result<T>,
+    ) -> Result<T> {
         self.prepare(sql)?.query_row(params, map)
     }
     pub fn prepare<'a>(&'a self, sql: &str) -> Result<Statement<'a, 'db>> {
@@ -199,12 +251,24 @@ impl<'db> Connection<'db> {
             Driver::Closed => return Err(Error::Closed),
         };
         #[cfg(test)]
-        if cache.size() > before { self.statement_counts.1.fetch_add(1, Ordering::Relaxed); }
-        Ok(Statement { connection: self, handle,
-            standalone_write: matches!(sql.split_whitespace().next(), Some("INSERT" | "UPDATE" | "DELETE")) })
+        if cache.size() > before {
+            self.statement_counts.1.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(Statement {
+            connection: self,
+            handle,
+            standalone_write: matches!(
+                sql.split_whitespace().next(),
+                Some("INSERT" | "UPDATE" | "DELETE")
+            ),
+        })
     }
     fn ensure_healthy(&self) -> Result<()> {
-        if self.broken.load(Ordering::Acquire) { Err(Error::Closed) } else { Ok(()) }
+        if self.broken.load(Ordering::Acquire) {
+            Err(Error::Closed)
+        } else {
+            Ok(())
+        }
     }
 }
 impl Drop for Connection<'_> {
@@ -218,7 +282,9 @@ impl Drop for Connection<'_> {
             // Taking an object prevents recycling. ClientWrapper aborts the
             // native connection task, releasing server locks/transactions.
             if matches!(self.driver.get_mut(), Driver::Client(_)) {
-                if let Driver::Client(client) = std::mem::replace(self.driver.get_mut(), Driver::Closed) {
+                if let Driver::Client(client) =
+                    std::mem::replace(self.driver.get_mut(), Driver::Closed)
+                {
                     drop(deadpool_postgres::Object::take(client));
                 }
             }
@@ -234,44 +300,80 @@ impl Statement<'_, '_> {
     fn rows(&self, params: impl Params) -> Result<Vec<Row>> {
         let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         #[cfg(test)]
-        self.connection.statement_counts.0.fetch_add(1, Ordering::Relaxed);
+        self.connection
+            .statement_counts
+            .0
+            .fetch_add(1, Ordering::Relaxed);
         let values = params.values();
         let refs: Vec<&(dyn ToSql + Sync)> = values.iter().map(|value| value as _).collect();
         let query = |client: &tokio_postgres::Client| {
-            Ok(wait(client.query(&self.handle, &refs))?.into_iter().map(Row).collect())
+            Ok(wait(client.query(&self.handle, &refs))?
+                .into_iter()
+                .map(Row)
+                .collect())
         };
-        if self.standalone_write { self.connection.write(query) }
-        else { self.connection.with_client(query) }
+        if self.standalone_write {
+            self.connection.write(query)
+        } else {
+            self.connection.with_client(query)
+        }
     }
-    pub fn query_row<T>(&mut self, params: impl Params, map: impl FnOnce(&Row) -> Result<T>) -> Result<T> {
+    pub fn query_row<T>(
+        &mut self,
+        params: impl Params,
+        map: impl FnOnce(&Row) -> Result<T>,
+    ) -> Result<T> {
         let rows = self.rows(params)?;
         map(rows.first().ok_or(Error::MissingRow)?)
     }
-    pub fn query_map<T>(&mut self, params: impl Params, mut map: impl FnMut(&Row) -> Result<T>)
-        -> Result<std::vec::IntoIter<Result<T>>> {
+    pub fn query_map<T>(
+        &mut self,
+        params: impl Params,
+        mut map: impl FnMut(&Row) -> Result<T>,
+    ) -> Result<std::vec::IntoIter<Result<T>>> {
         let mut rows = self.query_stream(params)?;
         let mut mapped = Vec::new();
-        while let Some(row) = rows.next()? { mapped.push(map(&row)); }
+        while let Some(row) = rows.next()? {
+            mapped.push(map(&row));
+        }
         Ok(mapped.into_iter())
     }
     pub fn query_stream(&mut self, params: impl Params) -> Result<RowStream<'_>> {
         use futures_util::TryStreamExt;
         if self.standalone_write {
-            return Ok(RowStream { rows: Box::pin(futures_util::stream::iter(
-                self.rows(params)?.into_iter().map(Ok))), finished: false, timed: false });
+            return Ok(RowStream {
+                rows: Box::pin(futures_util::stream::iter(
+                    self.rows(params)?.into_iter().map(Ok),
+                )),
+                finished: false,
+                timed: false,
+            });
         }
         let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         #[cfg(test)]
-        self.connection.statement_counts.0.fetch_add(1, Ordering::Relaxed);
+        self.connection
+            .statement_counts
+            .0
+            .fetch_add(1, Ordering::Relaxed);
         let values = params.values();
         let refs: Vec<&(dyn ToSql + Sync)> = values.iter().map(|value| value as _).collect();
-        let stream = self.connection.with_client(|client|
-            Ok(wait(client.query_raw(&self.handle, refs))?))?;
-        Ok(RowStream { rows: Box::pin(stream.map_ok(Row).map_err(Error::from)), finished: false, timed: true })
+        let stream = self
+            .connection
+            .with_client(|client| Ok(wait(client.query_raw(&self.handle, refs))?))?;
+        Ok(RowStream {
+            rows: Box::pin(stream.map_ok(Row).map_err(Error::from)),
+            finished: false,
+            timed: true,
+        })
     }
-    pub fn query(&mut self, params: impl Params) -> Result<Rows> { Ok(Rows::new(self.rows(params)?)) }
+    pub fn query(&mut self, params: impl Params) -> Result<Rows> {
+        Ok(Rows::new(self.rows(params)?))
+    }
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/database/support/impl_Connection.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/database/support/impl_Connection.rs"
+));
 static NEXT_TEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

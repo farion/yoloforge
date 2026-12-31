@@ -19,19 +19,38 @@ import androidx.compose.ui.unit.sp
 internal class HeaderTitleView(context: Context) : AbstractComposeView(context) {
     private var title by mutableStateOf("")
     private var tooltip by mutableStateOf<String?>(null)
-    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
-    fun show(title: String, tooltip: String? = title) { this.title = title; this.tooltip = tooltip }
+
+    init {
+        setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
+    }
+
+    fun show(title: String, tooltip: String? = title) {
+        this.title = title
+        this.tooltip = tooltip
+    }
+
     fun textBlocks() = listOf(title)
-    @Composable override fun Content() { YoloTheme {
-        HeaderTitleScreen(title, tooltip)
-    } }
+
+    @Composable
+    override fun Content() {
+        YoloTheme { HeaderTitleScreen(title, tooltip) }
+    }
 }
 
 @Composable
 internal fun HeaderTitleScreen(title: String, tooltip: String? = title) {
     val text: @Composable () -> Unit = {
-        Text(title, Modifier.semantics { heading() }, color = Color(FactoryStyle.TEXT),
-            fontSize = 19.sp, lineHeight = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            title,
+            Modifier.semantics { heading() },
+            color = Color(FactoryStyle.TEXT),
+            fontSize = 19.sp,
+            lineHeight = 23.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
     if (tooltip == null) text() else ActionHelp(tooltip, null, content = text)
 }

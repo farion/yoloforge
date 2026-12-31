@@ -7,5 +7,8 @@ fn release_session_directory_accepts_equivalent_absolute_paths_only() {
     assert!(same_checkout_path(path, alias.to_str().unwrap()));
     assert!(!same_checkout_path(path, other.path().to_str().unwrap()));
     assert!(!same_checkout_path(path, "."));
-    assert!(!same_checkout_path(path, checkout.path().join("missing").to_str().unwrap()));
+    assert!(!same_checkout_path(
+        path,
+        checkout.path().join("missing").to_str().unwrap()
+    ));
 }

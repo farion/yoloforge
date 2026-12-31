@@ -148,7 +148,8 @@ pub fn archive_file_references(value: &serde_json::Value) -> Vec<(String, String
 }
 fn inline_attachment_data(value: &serde_json::Value) -> Option<(&str, &str)> {
     let mime = value["mime"].as_str().filter(|mime| mime.len() <= 200)?;
-    let data = value["uri"].as_str()
+    let data = value["uri"]
+        .as_str()
         .and_then(|uri| uri.strip_prefix("data:"))
         .and_then(|uri| uri.split_once(";base64,"))
         .map(|(_, data)| data)
@@ -160,10 +161,15 @@ fn inline_attachment_data(value: &serde_json::Value) -> Option<(&str, &str)> {
 /// Invalid/oversized inline data is still an attachment and must remain visible.
 pub fn has_archive_inline_files(value: &serde_json::Value) -> bool {
     fn walk(value: &serde_json::Value, depth: usize) -> bool {
-        if depth > 32 { return false; }
-        if inline_attachment_data(value).is_some() { return true; }
+        if depth > 32 {
+            return false;
+        }
+        if inline_attachment_data(value).is_some() {
+            return true;
+        }
         match value {
-            serde_json::Value::Object(map) => map.iter()
+            serde_json::Value::Object(map) => map
+                .iter()
                 .any(|(key, value)| key != ARCHIVE_FILES_KEY && walk(value, depth + 1)),
             serde_json::Value::Array(values) => values.iter().any(|value| walk(value, depth + 1)),
             _ => false,
@@ -189,8 +195,7 @@ pub fn archive_inline_files(value: &serde_json::Value) -> Vec<ArchiveFile> {
                 .collect::<String>();
             let file = if data.len() <= ARCHIVE_FILE_LIMIT.div_ceil(3) * 4 {
                 STANDARD.decode(data).ok().and_then(|bytes| {
-                    ArchiveFile::captured("inline".into(), name.clone(), mime.into(), &bytes)
-                        .ok()
+                    ArchiveFile::captured("inline".into(), name.clone(), mime.into(), &bytes).ok()
                 })
             } else {
                 None

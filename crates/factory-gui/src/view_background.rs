@@ -1,5 +1,5 @@
 use crate::model::Page;
-use egui::{Color32, Image, ImageSource, Pos2, Rect, Ui, Vec2, load::TexturePoll};
+use egui::{load::TexturePoll, Color32, Image, ImageSource, Pos2, Rect, Ui, Vec2};
 
 fn artwork(page: Page) -> Option<ImageSource<'static>> {
     Some(match page {

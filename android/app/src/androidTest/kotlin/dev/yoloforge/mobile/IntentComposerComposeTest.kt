@@ -41,11 +41,19 @@ class IntentComposerComposeTest {
             YoloTheme {
                 val color = LocalContentColor.current
                 val onSurface = MaterialTheme.colorScheme.onSurface
-                SideEffect { foreground = color; expected = onSurface }
+                SideEffect {
+                    foreground = color
+                    expected = onSurface
+                }
                 Box(Modifier.width(360.dp).testTag("actions")) {
                     IntentComposerActions(
                         IntentComposerOptions(false, true, false, "Auto Runner"),
-                        IntentSubmitMode.QUEUE, false, false, null, Events(), {},
+                        IntentSubmitMode.QUEUE,
+                        false,
+                        false,
+                        null,
+                        Events(),
+                        {},
                     )
                 }
             }
@@ -56,7 +64,8 @@ class IntentComposerComposeTest {
         }
         val row = compose.onNodeWithTag("actions").getUnclippedBoundsInRoot()
         for (description in listOf("Erweiterte Optionen", "Bilder und Dateien hinzufügen")) {
-            val button = compose.onNodeWithContentDescription(description).getUnclippedBoundsInRoot()
+            val button =
+                compose.onNodeWithContentDescription(description).getUnclippedBoundsInRoot()
             assertTrue("Space above $description", button.top - row.top >= 8.dp)
             assertTrue("Space below $description", row.bottom - button.bottom >= 8.dp)
         }
@@ -64,17 +73,50 @@ class IntentComposerComposeTest {
 
     private class Events : IntentComposerEvents {
         val calls = mutableListOf<String>()
-        override fun chooseModel() { calls.add("model") }
-        override fun chooseMcps() { calls.add("mcps") }
-        override fun chooseRunner() { calls.add("runner") }
-        override fun toggleGrillMe() { calls.add("grill") }
-        override fun toggleProjectKnowledge() { calls.add("knowledge") }
-        override fun pickAttachment() { calls.add("attach") }
-        override fun pasteImage(uri: Uri) { calls.add("paste:$uri") }
-        override fun deleteDraft() { calls.add("delete") }
-        override fun submit(mode: IntentSubmitMode) { calls.add("submit:${mode.name}") }
-        override fun modeChanged(mode: IntentSubmitMode) { calls.add("mode:${mode.name}") }
-        override fun draftChanged() { calls.add("draft") }
+
+        override fun chooseModel() {
+            calls.add("model")
+        }
+
+        override fun chooseMcps() {
+            calls.add("mcps")
+        }
+
+        override fun chooseRunner() {
+            calls.add("runner")
+        }
+
+        override fun toggleGrillMe() {
+            calls.add("grill")
+        }
+
+        override fun toggleProjectKnowledge() {
+            calls.add("knowledge")
+        }
+
+        override fun pickAttachment() {
+            calls.add("attach")
+        }
+
+        override fun pasteImage(uri: Uri) {
+            calls.add("paste:$uri")
+        }
+
+        override fun deleteDraft() {
+            calls.add("delete")
+        }
+
+        override fun submit(mode: IntentSubmitMode) {
+            calls.add("submit:${mode.name}")
+        }
+
+        override fun modeChanged(mode: IntentSubmitMode) {
+            calls.add("mode:${mode.name}")
+        }
+
+        override fun draftChanged() {
+            calls.add("draft")
+        }
     }
 
     @Test
@@ -92,7 +134,10 @@ class IntentComposerComposeTest {
                 }
             }
         }
-        compose.runOnIdle { options.value = options.value.copy(grillMe = true); assertTrue(events.calls.isEmpty()) }
+        compose.runOnIdle {
+            options.value = options.value.copy(grillMe = true)
+            assertTrue(events.calls.isEmpty())
+        }
         compose.onNodeWithContentDescription("Einreichmodus wählen").performClick()
         compose.onNodeWithText("Entwurf & neu").performClick()
         assertEquals(listOf("mode:DRAFT_NEXT"), events.calls)
@@ -110,17 +155,28 @@ class IntentComposerComposeTest {
         val events = Events()
         lateinit var editor: IntentComposer
         compose.setContent {
-            AndroidView(factory = { context ->
-                editor = IntentComposer(
-                    context, "Initial prompt", ArrayList(), ArrayList(), false, IntentSubmitMode.DRAFT,
-                    false, null, events, { _, _ -> fail("Unexpected image preview") },
-                )
-                LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(editor.body)
-                    addView(editor.actions)
+            AndroidView(
+                factory = { context ->
+                    editor =
+                        IntentComposer(
+                            context,
+                            "Initial prompt",
+                            ArrayList(),
+                            ArrayList(),
+                            false,
+                            IntentSubmitMode.DRAFT,
+                            false,
+                            null,
+                            events,
+                            { _, _ -> fail("Unexpected image preview") },
+                        )
+                    LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(editor.body)
+                        addView(editor.actions)
+                    }
                 }
-            })
+            )
         }
         val input = compose.onNodeWithContentDescription("Was soll bearbeitet werden?")
         input.performTextReplacement("first line")
@@ -138,25 +194,46 @@ class IntentComposerComposeTest {
         val events = Events()
         val image = JSONObject().put("name", "Screenshot").put("data", "")
         val pictures = arrayListOf(image)
-        var remove: Runnable? = null
+        var remove: (() -> Unit)? = null
         compose.setContent {
-            AndroidView(factory = { context ->
-                val editor = IntentComposer(
-                    context, "retained", pictures, ArrayList(), true, IntentSubmitMode.SAVE, false, null,
-                    events, { captured, deletion -> assertSame(image, captured); remove = deletion },
-                )
-                LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(editor.body)
-                    addView(editor.actions)
+            AndroidView(
+                factory = { context ->
+                    val editor =
+                        IntentComposer(
+                            context,
+                            "retained",
+                            pictures,
+                            ArrayList(),
+                            true,
+                            IntentSubmitMode.SAVE,
+                            false,
+                            null,
+                            events,
+                            { captured, deletion ->
+                                assertSame(image, captured)
+                                remove = deletion
+                            },
+                        )
+                    LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(editor.body)
+                        addView(editor.actions)
+                    }
                 }
-            })
+            )
         }
         compose.onNodeWithContentDescription("Einreichmodus wählen").assertDoesNotExist()
         compose.onNodeWithText("Speichern").assertIsDisplayed()
         compose.onNodeWithContentDescription("Bild vergrößern: Screenshot").performClick()
-        compose.runOnIdle { assertEquals(1, pictures.size); assertTrue(events.calls.isEmpty()); requireNotNull(remove).run() }
+        compose.runOnIdle {
+            assertEquals(1, pictures.size)
+            assertTrue(events.calls.isEmpty())
+            requireNotNull(remove)()
+        }
         compose.onNodeWithContentDescription("Bild vergrößern: Screenshot").assertDoesNotExist()
-        compose.runOnIdle { assertTrue(pictures.isEmpty()); assertEquals(listOf("draft"), events.calls) }
+        compose.runOnIdle {
+            assertTrue(pictures.isEmpty())
+            assertEquals(listOf("draft"), events.calls)
+        }
     }
 }

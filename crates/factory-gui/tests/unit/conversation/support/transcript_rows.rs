@@ -6,5 +6,5 @@ pub fn transcript_rows(
     root: CommandId,
     selected: Option<CommandId>,
 ) -> Vec<TranscriptRow> {
-    transcript_rows_with_history(entries,snapshot,root,selected,&BTreeMap::new())
+    transcript_rows_with_history(entries, snapshot, root, selected, &BTreeMap::new())
 }

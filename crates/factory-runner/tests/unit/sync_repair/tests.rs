@@ -33,10 +33,26 @@ fn repair_restores_missing_sources_and_preserves_occupied_directories() {
     fs::write(occupied.join("private"), b"keep original bytes").unwrap();
     restore_local(occupied.to_str().unwrap(), &cache, &cache, "main", &head).unwrap();
     assert_eq!(tip(&occupied, "HEAD").as_deref(), Some(head.as_str()));
-    let backup = fs::read_dir(&root).unwrap().filter_map(|entry| entry.ok().map(|e| e.path()))
-        .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(".factory-sync-backup-")).unwrap();
-    assert_eq!(fs::read(backup.join("private")).unwrap(), b"keep original bytes");
-    assert!(restore_local(root.to_str().unwrap(), &cache, &cache, "main", &head).is_err(),
-        "An incorrect project mapping must never move the runner's storage");
-    assert_eq!(tip(&cache, "refs/heads/main").as_deref(), Some(head.as_str()));
+    let backup = fs::read_dir(&root)
+        .unwrap()
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".factory-sync-backup-")
+        })
+        .unwrap();
+    assert_eq!(
+        fs::read(backup.join("private")).unwrap(),
+        b"keep original bytes"
+    );
+    assert!(
+        restore_local(root.to_str().unwrap(), &cache, &cache, "main", &head).is_err(),
+        "An incorrect project mapping must never move the runner's storage"
+    );
+    assert_eq!(
+        tip(&cache, "refs/heads/main").as_deref(),
+        Some(head.as_str())
+    );
 }

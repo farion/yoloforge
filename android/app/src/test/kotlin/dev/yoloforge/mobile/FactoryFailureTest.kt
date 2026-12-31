@@ -17,7 +17,10 @@ class FactoryFailureTest {
                 assertFalse(log.contains("Verbindung"))
                 assertFalse(log.contains("erreichbar"))
                 for (connecting in listOf(false, true)) {
-                    assertEquals("Factory HTTP $status", factoryOfflineCaption(connecting, "HTTP $status"))
+                    assertEquals(
+                        "Factory HTTP $status",
+                        factoryOfflineCaption(connecting, "HTTP $status"),
+                    )
                 }
             }
         }
@@ -26,7 +29,9 @@ class FactoryFailureTest {
     @Test
     fun responseTimeoutAndInvalidResponseAreNotUnreachable() {
         assertTrue(factoryFailureMessage(SocketTimeoutException()).startsWith("Zeitüberschreitung"))
-        assertTrue(factoryFailureMessage(IOException()).startsWith("Factory-Verbindung fehlgeschlagen"))
+        assertTrue(
+            factoryFailureMessage(IOException()).startsWith("Factory-Verbindung fehlgeschlagen")
+        )
         assertTrue(factoryFailureMessage(IllegalArgumentException()).startsWith("Factory-Antwort"))
         assertEquals("Factory HTTP 503", factoryFailureMessage(Api.HttpFailure(503)))
     }

@@ -11,7 +11,6 @@ internal object ArchiveContent {
     const val KEY = "__yoloforge_files_v1"
     const val LIMIT = 4 * 1024 * 1024
 
-    @JvmStatic @Throws(Exception::class)
     fun bytes(file: JSONObject): ByteArray {
         if (file.optString("status") != "captured") throw Exception("Anhang nicht verfuegbar")
         val data = file.getString("data")
@@ -22,16 +21,17 @@ internal object ArchiveContent {
         return bytes
     }
 
-    private fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
-        .joinToString("") { String.format(Locale.ROOT, "%02x", it.toInt() and 255) }
+    private fun digest(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+            String.format(Locale.ROOT, "%02x", it.toInt() and 255)
+        }
 
-    @JvmStatic
     fun safeName(name: String): String {
         val safe = name.replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
-        return if (safe.isEmpty() || safe == "." || safe == "..") "attachment.bin" else safe.take(160)
+        return if (safe.isEmpty() || safe == "." || safe == "..") "attachment.bin"
+        else safe.take(160)
     }
 
-    @JvmStatic @Throws(Exception::class)
     fun files(message: JSONObject): ArrayList<JSONObject> {
         val out = ArrayList<JSONObject>()
         message.optJSONArray(KEY)?.let { stored ->
@@ -55,13 +55,20 @@ internal object ArchiveContent {
                     else if (value.opt("data") is String) data = value.getString("data")
                 }
                 if (data != null) {
-                    val file = JSONObject().put("name", value.optString("name", "attachment.bin"))
-                        .put("mime", mime).put("status", "invalid_inline_data_or_over_limit")
-                    if (data.length <= ((LIMIT + 2) / 3) * 4) try {
-                        val bytes = Base64.decode(data, Base64.NO_WRAP)
-                        if (bytes.size <= LIMIT) file.put("status", "captured").put("data", data)
-                            .put("sha256", digest(bytes))
-                    } catch (_: IllegalArgumentException) { }
+                    val file =
+                        JSONObject()
+                            .put("name", value.optString("name", "attachment.bin"))
+                            .put("mime", mime)
+                            .put("status", "invalid_inline_data_or_over_limit")
+                    if (data.length <= ((LIMIT + 2) / 3) * 4)
+                        try {
+                            val bytes = Base64.decode(data, Base64.NO_WRAP)
+                            if (bytes.size <= LIMIT)
+                                file
+                                    .put("status", "captured")
+                                    .put("data", data)
+                                    .put("sha256", digest(bytes))
+                        } catch (_: IllegalArgumentException) {}
                     out.add(file)
                 }
                 for (key in value.keys()) if (key != KEY) inline(value.get(key), out, depth + 1)
@@ -70,24 +77,30 @@ internal object ArchiveContent {
         }
     }
 
-    @JvmStatic @Throws(Exception::class)
     fun render(message: JSONObject): String = (display(message, 0) as JSONObject).toString(2)
 
     private fun display(value: Any, depth: Int): Any {
         if (depth > 32) return "[Verschachtelungsgrenze]"
         return when (value) {
-            is JSONObject -> JSONObject().also { out ->
-                for (key in value.keys()) {
-                    if (key == KEY) continue
-                    val child = value.get(key)
-                    val binary = (key == "data" && value.has("mime")) ||
-                        (key == "uri" && child is String && child.startsWith("data:"))
-                    out.put(key, if (binary) "[Binaeranhang separat speichern]" else display(child, depth + 1))
+            is JSONObject ->
+                JSONObject().also { out ->
+                    for (key in value.keys()) {
+                        if (key == KEY) continue
+                        val child = value.get(key)
+                        val binary =
+                            (key == "data" && value.has("mime")) ||
+                                (key == "uri" && child is String && child.startsWith("data:"))
+                        out.put(
+                            key,
+                            if (binary) "[Binaeranhang separat speichern]"
+                            else display(child, depth + 1),
+                        )
+                    }
                 }
-            }
-            is JSONArray -> JSONArray().also { out ->
-                for (i in 0 until value.length()) out.put(display(value.get(i), depth + 1))
-            }
+            is JSONArray ->
+                JSONArray().also { out ->
+                    for (i in 0 until value.length()) out.put(display(value.get(i), depth + 1))
+                }
             else -> value
         }
     }

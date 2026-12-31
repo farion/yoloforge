@@ -78,14 +78,28 @@ pub(super) fn orchestrator_answers_supported_questions_or_escalates_to_the_user(
             "key":"color","type":"string","required":true,
             "options":[{"value":"blue"},{"value":"green"}]
         }]});
-        if matches!(reply, "approved form" | "conflicting form" | "interview with FAQ") {
-            for answer in ["blue", "green"].into_iter().take(if reply == "conflicting form" { 2 } else { 1 }) {
+        if matches!(
+            reply,
+            "approved form" | "conflicting form" | "interview with FAQ"
+        ) {
+            for answer in ["blue", "green"]
+                .into_iter()
+                .take(if reply == "conflicting form" { 2 } else { 1 })
+            {
                 s.create_knowledge(CreateKnowledge {
-                    request_id: RequestId::new(), project_id: p.id, ticket_id: None, branch: Some("main".into()),
-                    title: "Approved question".into(), source: "orchestrator-approved-faq".into(),
-                    content: serde_json::json!({ "form": schema, "answer": { "color": answer } }).to_string(),
-                    source_command: None, priority: 1, supersedes: None,
-                }).unwrap();
+                    request_id: RequestId::new(),
+                    project_id: p.id,
+                    ticket_id: None,
+                    branch: Some("main".into()),
+                    title: "Approved question".into(),
+                    source: "orchestrator-approved-faq".into(),
+                    content: serde_json::json!({ "form": schema, "answer": { "color": answer } })
+                        .to_string(),
+                    source_command: None,
+                    priority: 1,
+                    supersedes: None,
+                })
+                .unwrap();
             }
         }
         let mut form_payload = schema;
@@ -93,23 +107,36 @@ pub(super) fn orchestrator_answers_supported_questions_or_escalates_to_the_user(
         form_payload["sessionID"] = worker.session_id().into();
         let external = ExternalQuestion {
             external_id: "request_test".into(),
-            kind: if form { QuestionKind::Form } else { QuestionKind::Permission },
+            kind: if form {
+                QuestionKind::Form
+            } else {
+                QuestionKind::Permission
+            },
             payload: if form {
                 form_payload
             } else {
                 serde_json::json!({"id":"request_test","sessionID":worker.session_id(),"action":"read","resources":["resource"]})
             },
         };
-        let question = s.sync_questions(runner, worker.id, QuestionSnapshot {
-            family:false,
-            ownership_epoch: 1,
-            questions: vec![external.clone()],
-        }).unwrap()[0].clone();
+        let question = s
+            .sync_questions(
+                runner,
+                worker.id,
+                QuestionSnapshot {
+                    family: false,
+                    ownership_epoch: 1,
+                    questions: vec![external.clone()],
+                },
+            )
+            .unwrap()[0]
+            .clone();
         if reply == "permission timeout" {
             let db = factoryd::database::Connection::open_test(&path).unwrap();
             db.execute("UPDATE events SET created_unix_ms=0 WHERE kind='question.created' AND aggregate_id=$1",
                 [question.id.to_string()]).unwrap();
-            for _ in 0..3 { s.scheduler_tick().unwrap(); }
+            for _ in 0..3 {
+                s.scheduler_tick().unwrap();
+            }
             let timed_out = &s.snapshot().unwrap().questions[0];
             assert_eq!(timed_out.state, QuestionState::Pending);
             assert!(timed_out.orchestration_note.starts_with("human:"));
@@ -117,12 +144,24 @@ pub(super) fn orchestrator_answers_supported_questions_or_escalates_to_the_user(
         }
         s.scheduler_tick().unwrap();
         if matches!(reply, "ordinary form" | "conflicting form") {
-            let prep = s.pending(runner).unwrap().into_iter()
-                .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+            let prep = s
+                .pending(runner)
+                .unwrap()
+                .into_iter()
+                .find(|c| c.kind == CommandKind::PrepareWorkspace)
+                .unwrap();
             prepare(&s, &prep);
             s.scheduler_tick().unwrap();
-            let evaluation = s.pending(runner).unwrap().into_iter()
-                .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator-question")).unwrap();
+            let evaluation = s
+                .pending(runner)
+                .unwrap()
+                .into_iter()
+                .find(|c| {
+                    c.agent_spec
+                        .as_ref()
+                        .is_some_and(|a| a.role == "orchestrator-question")
+                })
+                .unwrap();
             let reply = if reply == "ordinary form" {
                 r#"{"action":"answer","answer":{"color":"blue"},"reason":"The intent says use blue"}"#
             } else {
@@ -137,7 +176,7 @@ pub(super) fn orchestrator_answers_supported_questions_or_escalates_to_the_user(
             } else {
                 assert_eq!(evaluated.state, QuestionState::Pending);
                 assert!(evaluated.orchestration_note.starts_with("human:"));
-                }
+            }
             continue;
         }
         if form {
@@ -163,24 +202,42 @@ pub(super) fn orchestrator_answers_supported_questions_or_escalates_to_the_user(
                 .agent_spec
                 .as_ref()
                 .is_some_and(|a| a.role == "orchestrator-question")));
-            let queued = s.answer_question(question.id, AnswerQuestion {
-                request_id: RequestId::new(),
-                legacy_revision: None,
-                answer: serde_json::json!({"color":"red"}),
-            }).unwrap();
-            let answered = s.answer_delivery(runner, question.id, AnswerDelivery {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-                answer_request: queued.answer_request.unwrap(),
-                state: QuestionState::Answered,
-            }).unwrap();
+            let queued = s
+                .answer_question(
+                    question.id,
+                    AnswerQuestion {
+                        request_id: RequestId::new(),
+                        legacy_revision: None,
+                        answer: serde_json::json!({"color":"red"}),
+                    },
+                )
+                .unwrap();
+            let answered = s
+                .answer_delivery(
+                    runner,
+                    question.id,
+                    AnswerDelivery {
+                        request_id: RequestId::new(),
+                        ownership_epoch: 1,
+                        answer_request: queued.answer_request.unwrap(),
+                        state: QuestionState::Answered,
+                    },
+                )
+                .unwrap();
             let mut repeated_external = external;
-            repeated_external.payload["title"] = serde_json::json!("Changed text under the same ID");
-            let repeated = s.sync_questions(runner, worker.id, QuestionSnapshot {
-                family:false,
-                ownership_epoch: 1,
-                questions: vec![repeated_external],
-            }).unwrap();
+            repeated_external.payload["title"] =
+                serde_json::json!("Changed text under the same ID");
+            let repeated = s
+                .sync_questions(
+                    runner,
+                    worker.id,
+                    QuestionSnapshot {
+                        family: false,
+                        ownership_epoch: 1,
+                        questions: vec![repeated_external],
+                    },
+                )
+                .unwrap();
             assert_eq!(repeated, vec![answered]);
             continue;
         }

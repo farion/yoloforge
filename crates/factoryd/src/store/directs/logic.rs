@@ -1,20 +1,33 @@
-use factory_core::{direct_recovery::{next_prompt, NextPrompt}, CommandKind, CommandState, RunnerCommand};
+use factory_core::{
+    direct_recovery::{next_prompt, NextPrompt},
+    CommandKind, CommandState, RunnerCommand,
+};
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/support/imports_2.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/directs/logic/support/imports_2.rs"
+));
 use factory_protocol::directs::DirectQueueWait;
 
 /// Reserve at most eight short candidates, then the full chat ID. Both forms
 /// use the stored project key; existing references are never regenerated.
 pub(in crate::store) fn chat_reference<E>(
-    key: &str, id: factory_core::CommandId,
+    key: &str,
+    id: factory_core::CommandId,
     retries: impl Iterator<Item = factory_core::CommandId>,
     mut reserve: impl FnMut(&str) -> Result<bool, E>,
 ) -> Result<Option<String>, E> {
-    let candidates = std::iter::once(id).chain(retries.take(7))
+    let candidates = std::iter::once(id)
+        .chain(retries.take(7))
         .map(|candidate| format!("{key}-{}", &candidate.to_string()[..6]))
-        .chain(std::iter::once(format!("{key}-{}", id.to_string().replace('-', ""))));
+        .chain(std::iter::once(format!(
+            "{key}-{}",
+            id.to_string().replace('-', "")
+        )));
     for reference in candidates {
-        if reserve(&reference)? { return Ok(Some(reference)); }
+        if reserve(&reference)? {
+            return Ok(Some(reference));
+        }
     }
     Ok(None)
 }
@@ -32,11 +45,16 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/su
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/support/stateless_chat_reference_never_accepts_a_failed_reservation.rs"));
 
 pub(in crate::store) fn validate_follow_up(with_changes: bool) -> Result<(), &'static str> {
-    if with_changes { Err("Ein Folge-Intent übernimmt nur den Auftragstext, keinen Git-Snapshot aus dem Chat.") }
-    else { Ok(()) }
+    if with_changes {
+        Err("Ein Folge-Intent übernimmt nur den Auftragstext, keinen Git-Snapshot aus dem Chat.")
+    } else {
+        Ok(())
+    }
 }
 
-pub(in crate::store) fn chat_workspace(project: &factory_core::Project) -> factory_core::WorkspaceSpec {
+pub(in crate::store) fn chat_workspace(
+    project: &factory_core::Project,
+) -> factory_core::WorkspaceSpec {
     // Only project identity crosses the wire. Storage layout belongs to the Runner.
     factory_core::WorkspaceSpec {
         project_id: project.id,
@@ -48,29 +66,49 @@ pub(in crate::store) fn chat_workspace(project: &factory_core::Project) -> facto
     }
 }
 
-pub(in crate::store) fn chat_can_continue(previous: &RunnerCommand, current: &factory_core::WorkspaceSpec) -> bool {
+pub(in crate::store) fn chat_can_continue(
+    previous: &RunnerCommand,
+    current: &factory_core::WorkspaceSpec,
+) -> bool {
     factory_protocol::directs::is_chat(previous)
         && factory_protocol::directs::uses_checkout(previous)
-        && previous.workspace_spec.as_ref().is_some_and(|prior|
+        && previous.workspace_spec.as_ref().is_some_and(|prior| {
             prior.project_id == current.project_id
                 // Personal-checkout sessions cannot be moved into Runner storage.
                 // Keep their files and native history; start a new session instead.
-                && prior.setup.as_ref().is_none_or(|setup| setup.repository_path.is_empty()))
+                && prior.setup.as_ref().is_none_or(|setup| setup.repository_path.is_empty())
+        })
 }
 
-pub(in crate::store) fn predecessor_after_unsent_turn(command: &RunnerCommand, cancelled_without_session: bool) -> Option<factory_core::CommandId> {
+pub(in crate::store) fn predecessor_after_unsent_turn(
+    command: &RunnerCommand,
+    cancelled_without_session: bool,
+) -> Option<factory_core::CommandId> {
     if cancelled_without_session || factory_protocol::directs::unsent_chat_turn(command) {
-        command.agent_spec.as_ref().and_then(|spec|spec.continuation.as_ref()).map(|c|c.previous_command_id)
-    } else {Some(command.id)}
+        command
+            .agent_spec
+            .as_ref()
+            .and_then(|spec| spec.continuation.as_ref())
+            .map(|c| c.previous_command_id)
+    } else {
+        Some(command.id)
+    }
 }
 
-pub(in crate::store) fn next_turn(kind: CommandKind, state: CommandState, retry: bool,
-    publication: bool, engineer_main_without_session: bool) -> NextPrompt {
+pub(in crate::store) fn next_turn(
+    kind: CommandKind,
+    state: CommandState,
+    retry: bool,
+    publication: bool,
+    engineer_main_without_session: bool,
+) -> NextPrompt {
     // Historical first prompts may still wait behind a failed/finished Factory
     // preparation. Consume their saved input directly; another preparation
     // would retain the obsolete worktree dependency after upgrading.
-    if engineer_main_without_session && kind == CommandKind::PrepareWorkspace
-        && matches!(state, CommandState::Succeeded | CommandState::Failed) {
+    if engineer_main_without_session
+        && kind == CommandKind::PrepareWorkspace
+        && matches!(state, CommandState::Succeeded | CommandState::Failed)
+    {
         NextPrompt::StartFirst
     } else {
         next_prompt(kind, state, retry, publication)
@@ -95,27 +133,45 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/su
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/support/stateless_chat_ignores_all_personal_paths_on_windows_and_linux.rs"));
 
-pub(in crate::store) fn turn_prompt(user_prompt: &str) -> String {
+pub(in crate::store) fn turn_prompt(user_prompt: String) -> (String, Option<String>) {
     if user_prompt.is_empty() {
-        factory_core::embedded_prompt!("shared/direct-attachments.md").into()
+        (
+            factory_core::embedded_prompt!("shared/direct-attachments.md").into(),
+            Some(user_prompt),
+        )
     } else {
-        user_prompt.into()
+        (user_prompt, None)
     }
 }
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/support/stateless_engineer_turn_prompt_has_no_factory_wrapper.rs"));
 
-pub(in crate::store) fn queue_wait(paused: bool, queued: bool, publication: bool, terminal: bool,
-    error: Option<String>) -> Option<DirectQueueWait> {
-    if paused && queued { return Some(DirectQueueWait::Paused); }
+pub(in crate::store) fn queue_wait(
+    paused: bool,
+    queued: bool,
+    publication: bool,
+    terminal: bool,
+    error: Option<String>,
+) -> Option<DirectQueueWait> {
+    if paused && queued {
+        return Some(DirectQueueWait::Paused);
+    }
     if !terminal || publication || queued {
-        if let Some(error)=error {return Some(DirectQueueWait::Retry(error));}
+        if let Some(error) = error {
+            return Some(DirectQueueWait::Retry(error));
+        }
     }
     if publication || queued && terminal {
-        return Some(if publication { DirectQueueWait::Publication } else { DirectQueueWait::Admission });
+        return Some(if publication {
+            DirectQueueWait::Publication
+        } else {
+            DirectQueueWait::Admission
+        });
     }
-    if queued { return Some(DirectQueueWait::CurrentTurn); }
+    if queued {
+        return Some(DirectQueueWait::CurrentTurn);
+    }
     None
 }
 

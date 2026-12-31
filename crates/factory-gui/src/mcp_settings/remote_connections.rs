@@ -20,7 +20,12 @@ impl RemoteConnections {
             .insert(entry.id.clone(), (entry.revision, status, now));
     }
 
-    pub(super) fn update(&mut self, ui: &egui::Ui, app: &mut App, entries: &[factory_core::RemoteMcpRef]) {
+    pub(super) fn update(
+        &mut self,
+        ui: &egui::Ui,
+        app: &mut App,
+        entries: &[factory_core::RemoteMcpRef],
+    ) {
         let now = Instant::now();
         self.results.retain(|id, (revision, _, _)| {
             entries
@@ -36,9 +41,10 @@ impl RemoteConnections {
         for request in finished {
             let entry = self.pending.remove(&request).expect("pending request");
             let result = app.responses.remove(&request).expect("completed request");
-            if entries.iter().any(|saved| {
-                saved.id == entry.id && saved.revision == entry.revision
-            }) {
+            if entries
+                .iter()
+                .any(|saved| saved.id == entry.id && saved.revision == entry.revision)
+            {
                 let status = match result {
                     Ok(value) if value["status"] == "connected" => ConnectionStatus::Connected,
                     Ok(_) => ConnectionStatus::Disconnected,
@@ -437,10 +443,14 @@ impl RemoteEditor {
                         self.verified_attempt = None;
                     }
                 });
-                if design::button(ui, egui::Button::new(crate::tr!("Authentifizierung prüfen")), blocked
-                    .or((!draft.url.starts_with("https://") || draft.name.trim().is_empty())
-                        .then_some(crate::tr!("Gib einen Namen und einen HTTPS-Endpunkt ein."))))
-                    .clicked()
+                if design::button(
+                    ui,
+                    egui::Button::new(crate::tr!("Authentifizierung prüfen")),
+                    blocked.or((!draft.url.starts_with("https://")
+                        || draft.name.trim().is_empty())
+                    .then_some(crate::tr!("Gib einen Namen und einen HTTPS-Endpunkt ein."))),
+                )
+                .clicked()
                 {
                     if (draft.auth_view == AuthView::Manual && draft.manual_chosen)
                         || (draft.auth_view == AuthView::Saved
@@ -487,7 +497,9 @@ impl RemoteEditor {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(crate::tr!("Anmeldung im Browser abschließen …"));
-                        if design::button(ui, egui::Button::new(crate::tr!("Warten beenden")), None).clicked() {
+                        if design::button(ui, egui::Button::new(crate::tr!("Warten beenden")), None)
+                            .clicked()
+                        {
                             self.oauth_wait = None;
                             self.status = Some(false);
                         }
@@ -517,7 +529,11 @@ impl RemoteEditor {
                 } else {
                     old
                 };
-                let options = [(0, crate::tr!("Keine")), (1, crate::tr!("Bearer-Token")), (2, crate::tr!("API-Key-Header"))];
+                let options = [
+                    (0, crate::tr!("Keine")),
+                    (1, crate::tr!("Bearer-Token")),
+                    (2, crate::tr!("API-Key-Header")),
+                ];
                 if draft.auth_view == AuthView::Manual {
                     design::settings_field(ui, crate::tr!("Authentifizierung"), |ui| {
                         let mut items = options.to_vec();

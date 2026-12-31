@@ -14,7 +14,9 @@ async fn prepared_project_readiness_needs_no_agent_or_factory_token() {
     let app = Router::new()
         .route(
             "/api/info",
-            get(|| async { Json(serde_json::json!({"version":factory_opencode::distribution::VERSION})) }),
+            get(|| async {
+                Json(serde_json::json!({"version":factory_opencode::distribution::VERSION}))
+            }),
         )
         .route(
             "/api/integration",
@@ -29,8 +31,7 @@ async fn prepared_project_readiness_needs_no_agent_or_factory_token() {
     .unwrap();
     let runner = RunnerId::new();
     let id = CommandId::new();
-    let journal =
-        crate::journal::Journal::open(&path, "http://factory.invalid", runner).unwrap();
+    let journal = crate::journal::Journal::open(&path, "http://factory.invalid", runner).unwrap();
     let command:RunnerCommand=serde_json::from_value(serde_json::json!({"id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,"kind":"prepare_workspace","state":"pending","created_unix_ms":1})).unwrap();
     let mut record = journal.receive(command).unwrap();
     record.result = Some(CommandOutput::Workspace {
@@ -141,8 +142,7 @@ async fn fetch_uses_recorded_workspace_and_preserves_dirty_index_and_branch() {
     let runner = RunnerId::new();
     let id = CommandId::new();
     let path = dir.path().join("journal");
-    let journal =
-        crate::journal::Journal::open(&path, "http://factory.invalid", runner).unwrap();
+    let journal = crate::journal::Journal::open(&path, "http://factory.invalid", runner).unwrap();
     let command:RunnerCommand=serde_json::from_value(serde_json::json!({"id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,"kind":"prepare_workspace","state":"accepted","created_unix_ms":1})).unwrap();
     let mut record = journal.receive(command).unwrap();
     record.result = Some(CommandOutput::Workspace {

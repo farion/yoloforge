@@ -4,9 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.view.View
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.PromptDelivery.target
-import java.util.function.Consumer
 import org.json.JSONObject
 
 internal fun MainActivity.launchDocument(intent: Intent, request: Int) {
@@ -26,31 +24,39 @@ internal fun MainActivity.addImage(uri: Uri) {
 
 internal fun MainActivity.pickAttachment(request: Int) {
     launchDocument(
-        Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-            .addCategory(Intent.CATEGORY_OPENABLE), request
+        Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),
+        request,
     )
 }
 
-internal fun MainActivity.pickQuestionImage(target: Consumer<Uri>) {
-    documents!!.pickQuestionImage(target)
+internal fun MainActivity.pickQuestionImage(target: (Uri) -> Unit) {
+    documents.pickQuestionImage(target)
 }
 
 internal fun MainActivity.questionImagesSupported(question: JSONObject): Boolean {
     val id = IntentFlow.field(question.optJSONObject("external"), "external_id")
-    return intentFlow().supports("question-answer-images-v1")
-            && !id.startsWith("intent-clarification-") && !id.startsWith("routing-clarification-")
+    return intentFlow().supports("question-answer-images-v1") &&
+        !id.startsWith("intent-clarification-") &&
+        !id.startsWith("routing-clarification-")
 }
 
 internal fun MainActivity.renderQuestionImages(
     view: LinearLayout,
     images: MutableList<JSONObject>,
     locked: Boolean,
-    save: Runnable
+    save: () -> Unit,
 ) {
     view.removeAllViews()
-    promptImageThumbnails(view, images, false, if (locked) null else Runnable {
-        save.run()
-        renderQuestionImages(view, images, false, save)
-    })
+    promptImageThumbnails(
+        view,
+        images,
+        false,
+        if (locked) null
+        else
+            fun() {
+                save()
+                renderQuestionImages(view, images, false, save)
+            },
+    )
     view.setVisibility(if (images.isEmpty()) View.GONE else View.VISIBLE)
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Bound deployment caches without touching workspaces, databases or histories."""
+
 import argparse
 import json
 from pathlib import Path
@@ -19,21 +20,33 @@ def expired_archives(root, now, days=7, keep=2):
     incoming = root / "yoloforgeincoming"
     if incoming.is_dir() and not incoming.is_symlink():
         stages = sorted(
-            (p for p in incoming.glob("local-build-*")
-             if p.is_dir() and not p.is_symlink()),
-            key=lambda p: p.stat().st_mtime, reverse=True,
+            (p for p in incoming.glob("local-build-*") if p.is_dir() and not p.is_symlink()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
         )
         for stage in stages[keep:]:
-            result.extend(p for p in stage.iterdir()
-                          if not p.is_symlink() and p.is_file()
-                          and UPLOAD.fullmatch(p.name) and p.stat().st_mtime < cutoff)
+            result.extend(
+                p
+                for p in stage.iterdir()
+                if not p.is_symlink()
+                and p.is_file()
+                and UPLOAD.fullmatch(p.name)
+                and p.stat().st_mtime < cutoff
+            )
     downloads = root / "yoloforge" / "downloads"
     if downloads.is_dir() and not downloads.is_symlink():
         for kind in ("server", "runner"):
             archives = sorted(
-                (p for p in downloads.iterdir() if not p.is_symlink() and p.is_file()
-                 and (match := DOWNLOAD.fullmatch(p.name)) and match[1] == kind),
-                key=lambda p: p.stat().st_mtime, reverse=True,
+                (
+                    p
+                    for p in downloads.iterdir()
+                    if not p.is_symlink()
+                    and p.is_file()
+                    and (match := DOWNLOAD.fullmatch(p.name))
+                    and match[1] == kind
+                ),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
             )
             result.extend(p for p in archives[keep:] if p.stat().st_mtime < cutoff)
     return result
@@ -43,8 +56,11 @@ def obsolete_images(images, used, keep=2):
     """Docker lists newest first. Never remove any container's image."""
     protected = set(used)
     protected.update(image["ID"] for image in images[:keep])
-    return [image["Repository"] + ":" + image["Tag"] for image in images[keep:]
-            if image["ID"] not in protected and image["Tag"] != "<none>"]
+    return [
+        image["Repository"] + ":" + image["Tag"]
+        for image in images[keep:]
+        if image["ID"] not in protected and image["Tag"] != "<none>"
+    ]
 
 
 def docker_output(*args):
@@ -54,17 +70,36 @@ def docker_output(*args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("/opt/localbox"))
-    parser.add_argument("--apply", action="store_true", help="Delete expired cache entries; otherwise preview")
+    parser.add_argument(
+        "--apply", action="store_true", help="Delete expired cache entries; otherwise preview"
+    )
     args = parser.parse_args()
     archives = expired_archives(args.root, time.time())
-    images = [json.loads(line) for line in docker_output(
-        "image", "ls", "--no-trunc", "local/yoloforge-server", "--format", "{{json .}}").splitlines()]
+    images = [
+        json.loads(line)
+        for line in docker_output(
+            "image", "ls", "--no-trunc", "local/yoloforge-server", "--format", "{{json .}}"
+        ).splitlines()
+    ]
     containers = docker_output("ps", "-aq").split()
-    used = docker_output("inspect", "--format", "{{.Image}}", *containers).splitlines() if containers else []
+    used = (
+        docker_output("inspect", "--format", "{{.Image}}", *containers).splitlines()
+        if containers
+        else []
+    )
     images = obsolete_images(images, used)
     size = sum(p.stat().st_size for p in archives)
-    print(json.dumps({"apply": args.apply, "archive_count": len(archives),
-                      "archive_bytes": size, "obsolete_images": images}), flush=True)
+    print(
+        json.dumps(
+            {
+                "apply": args.apply,
+                "archive_count": len(archives),
+                "archive_bytes": size,
+                "obsolete_images": images,
+            }
+        ),
+        flush=True,
+    )
     if not args.apply:
         return
     for path in archives:
@@ -75,8 +110,20 @@ def main():
     for image in images:
         # No --force: a newly created container remains protected by Docker.
         subprocess.run(["docker", "image", "rm", image], check=True, timeout=120)
-    subprocess.run(["docker", "builder", "prune", "--force", "--filter", "until=168h",
-                    "--keep-storage", "2GB"], check=True, timeout=300)
+    subprocess.run(
+        [
+            "docker",
+            "builder",
+            "prune",
+            "--force",
+            "--filter",
+            "until=168h",
+            "--keep-storage",
+            "2GB",
+        ],
+        check=True,
+        timeout=300,
+    )
 
 
 if __name__ == "__main__":

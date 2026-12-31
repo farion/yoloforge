@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run a Factory client through a verified OpenSSH host alias and supervised tunnel."""
+
 import argparse
 import os
 from pathlib import Path
@@ -30,8 +31,11 @@ def main():
     parser.add_argument("--ssh-config", help="Optional explicit OpenSSH config file")
     parser.add_argument("--local-port", type=int, default=17432)
     parser.add_argument("--remote-port", type=int, default=7432)
-    parser.add_argument("--via-internet", action="store_true",
-                        help="Mark this SSH route as an internet connection in the Desktop overview")
+    parser.add_argument(
+        "--via-internet",
+        action="store_true",
+        help="Mark this SSH route as an internet connection in the Desktop overview",
+    )
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", args.host):
@@ -46,11 +50,29 @@ def main():
     with tempfile.TemporaryDirectory(prefix="yf-ssh-", dir=parent) as directory:
         control = str(Path(directory) / "ctl")
         base = ["ssh"] + (["-F", args.ssh_config] if args.ssh_config else [])
-        ssh = subprocess.Popen([*base, "-M", "-S", control, "-N", "-T",
-                                "-o", "ExitOnForwardFailure=yes", "-o", "BatchMode=yes",
-                                "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=15",
-                                "-o", "ServerAliveCountMax=3", "-L",
-                                f"127.0.0.1:{args.local_port}:127.0.0.1:{args.remote_port}", args.host])
+        ssh = subprocess.Popen(
+            [
+                *base,
+                "-M",
+                "-S",
+                control,
+                "-N",
+                "-T",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
+                "-L",
+                f"127.0.0.1:{args.local_port}:127.0.0.1:{args.remote_port}",
+                args.host,
+            ]
+        )
         child = None
         previous = signal.signal(signal.SIGTERM, interrupted)
         try:
@@ -58,8 +80,16 @@ def main():
             while True:
                 if ssh.poll() is not None:
                     raise RuntimeError("SSH tunnel failed; check host key and SSH access")
-                if Path(control).exists() and subprocess.run([*base, "-S", control, "-O", "check", args.host],
-                                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3).returncode == 0:
+                if (
+                    Path(control).exists()
+                    and subprocess.run(
+                        [*base, "-S", control, "-O", "check", args.host],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3,
+                    ).returncode
+                    == 0
+                ):
                     break
                 if time.monotonic() >= deadline:
                     raise RuntimeError("SSH tunnel did not become ready")
@@ -72,7 +102,9 @@ def main():
             child = subprocess.Popen([command[0], "--server", endpoint, *command[1:]], env=env)
             while child.poll() is None:
                 if ssh.poll() is not None:
-                    raise RuntimeError("SSH connection ended; Factory client stopped, remote work ownership unchanged")
+                    raise RuntimeError(
+                        "SSH connection ended; Factory client stopped, remote work ownership unchanged"
+                    )
                 time.sleep(0.1)
             return child.returncode
         finally:

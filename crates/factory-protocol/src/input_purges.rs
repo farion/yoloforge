@@ -28,8 +28,12 @@ pub struct InputPurgeReport {
     pub retryable: bool,
 }
 
-fn retryable_default() -> bool { true }
-fn is_retryable(value: &bool) -> bool { *value }
+fn retryable_default() -> bool {
+    true
+}
+fn is_retryable(value: &bool) -> bool {
+    *value
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InputPurgeStatus {

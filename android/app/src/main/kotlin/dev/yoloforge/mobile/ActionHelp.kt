@@ -20,25 +20,38 @@ import kotlinx.coroutines.launch
 /** Disabled actions explain themselves on a short tap as well as native hover/long press. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ActionHelp(label: String, blocked: String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun ActionHelp(
+    label: String,
+    blocked: String?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     val state = rememberTooltipState()
     val scope = rememberCoroutineScope()
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        positionProvider =
+            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(blocked ?: label) } },
         state = state,
-        modifier = if (blocked == null) modifier else modifier.pointerInput(blocked) {
-            // Disabled clickables still consume touch events in Main. Observe
-            // short taps in Initial without stealing events from scrolling or
-            // TooltipBox's existing long-press and hover handlers.
-            awaitEachGesture {
-                val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                if (up != null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
-                    scope.launch { state.show() }
-                }
-            }
-        },
+        modifier =
+            if (blocked == null) modifier
+            else
+                modifier.pointerInput(blocked) {
+                    // Disabled clickables still consume touch events in Main. Observe
+                    // short taps in Initial without stealing events from scrolling or
+                    // TooltipBox's existing long-press and hover handlers.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                        if (
+                            up != null &&
+                                up.uptimeMillis - down.uptimeMillis <
+                                    viewConfiguration.longPressTimeoutMillis
+                        ) {
+                            scope.launch { state.show() }
+                        }
+                    }
+                },
         content = content,
     )
 }

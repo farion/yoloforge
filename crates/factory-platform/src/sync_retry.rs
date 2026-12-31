@@ -9,13 +9,22 @@ pub struct Step {
 
 impl Step {
     pub fn new(project: factory_core::ProjectId, operation: &'static str) -> Self {
-        Self {project,operation,started:std::time::Instant::now()}
+        Self {
+            project,
+            operation,
+            started: std::time::Instant::now(),
+        }
     }
 }
 
 impl Drop for Step {
     fn drop(&mut self) {
-        eprintln!("Sync {} {}: {} ms",self.project,self.operation,self.started.elapsed().as_millis());
+        eprintln!(
+            "Sync {} {}: {} ms",
+            self.project,
+            self.operation,
+            self.started.elapsed().as_millis()
+        );
     }
 }
 
@@ -25,11 +34,15 @@ pub struct Retry {
 }
 
 impl Retry {
-    pub fn reset(&mut self) { self.failures = 0; }
+    pub fn reset(&mut self) {
+        self.failures = 0;
+    }
 
     pub fn next_delay(&mut self) -> Duration {
-        let salt = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default().subsec_nanos();
+        let salt = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos();
         self.delay(salt)
     }
 
@@ -38,7 +51,9 @@ impl Retry {
         self.failures = self.failures.saturating_add(1);
         // ±10%, capped at 60 seconds, without synchronizing reconnecting peers.
         let millis = seconds * 1000;
-        Duration::from_millis((millis - millis / 10 + u64::from(salt) % (millis / 5 + 1)).min(60_000))
+        Duration::from_millis(
+            (millis - millis / 10 + u64::from(salt) % (millis / 5 + 1)).min(60_000),
+        )
     }
 }
 

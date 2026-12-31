@@ -1,17 +1,14 @@
 package dev.yoloforge.mobile
 
-import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.drawable.Drawable
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.HashSet
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-
 
 @RunWith(AndroidJUnit4::class)
 class SectionBackgroundTest {
@@ -39,4 +36,3 @@ class SectionBackgroundTest {
         assertEquals(7, artwork.size.toLong())
     }
 }
-

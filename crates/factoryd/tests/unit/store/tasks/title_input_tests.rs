@@ -11,7 +11,10 @@ fn title_input_ignores_outer_whitespace_but_detects_attachment_and_text_changes(
     let files = [PromptFile::from_bytes("notes.txt".into(), b"original").unwrap()];
     let changed = [PromptFile::from_bytes("notes.txt".into(), b"replacement").unwrap()];
     let original = (Some("Fix search\nMore details"), &[][..], &files[..]);
-    assert!(same_title_input(original, (Some("\n Fix search\nMore details \t"), &[], &files)));
+    assert!(same_title_input(
+        original,
+        (Some("\n Fix search\nMore details \t"), &[], &files)
+    ));
     assert!(!same_title_input(original, (Some("Fix sync"), &[], &files)));
     assert!(!same_title_input(original, (original.0, &[], &changed)));
     assert!(!same_title_input(original, (original.0, &[], &[])));

@@ -8,8 +8,13 @@ import org.junit.Test
 class TranscriptDiagnosticsTest {
     @Test
     fun nestedKeysSortAndArraysRetainTheirOneBasedOrder() {
-        val payload = JSONObject().put("z", JSONArray().put("first").put(JSONObject().put("message", "second")))
-            .put("a", JSONObject().put("empty_array", JSONArray()).put("empty_object", JSONObject()))
+        val payload =
+            JSONObject()
+                .put("z", JSONArray().put("first").put(JSONObject().put("message", "second")))
+                .put(
+                    "a",
+                    JSONObject().put("empty_array", JSONArray()).put("empty_object", JSONObject()),
+                )
         assertEquals(
             "OpenCode:\n  a:\n    empty_array: —\n    empty_object: —\n  z:\n    1: first\n    2:\n      message: second",
             TranscriptDiagnostics.fields(payload),

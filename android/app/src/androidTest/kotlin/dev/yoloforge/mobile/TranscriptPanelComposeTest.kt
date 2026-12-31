@@ -19,29 +19,46 @@ import org.junit.Test
 
 class TranscriptPanelComposeTest {
     @get:Rule val compose = createComposeRule()
-    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val context
+        get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
     fun reviewerDecisionRendersOnceAndUnknownFieldsOrDuplicateKeysRemainLiteral() {
-        val known = """{"action":"rework","problem":"Original problem","evidence":"Original evidence","followup":"Original followup"}"""
+        val known =
+            """{"action":"rework","problem":"Original problem","evidence":"Original evidence","followup":"Original followup"}"""
         val extra = """{"action":"approve","extra":"Preserve me"}"""
-        val duplicate = """{"action":"approve","action":"rework","followup":"Preserve duplicates"}"""
+        val duplicate =
+            """{"action":"approve","action":"rework","followup":"Preserve duplicates"}"""
         compose.setContent {
-            AndroidView(factory = { owner ->
-                LinearLayout(owner).apply {
-                    orientation = LinearLayout.VERTICAL
-                    OpenCodeTranscript(this, JSONObject().put("role", "reviewer")).apply {
-                        for (body in listOf(known, extra, duplicate)) append(
-                            JSONObject().put("type", "assistant").put("finish", "stop").put("text", body))
+            AndroidView(
+                factory = { owner ->
+                    LinearLayout(owner).apply {
+                        orientation = LinearLayout.VERTICAL
+                        OpenCodeTranscript(this, JSONObject().put("role", "reviewer")).apply {
+                            for (body in listOf(known, extra, duplicate)) append(
+                                JSONObject()
+                                    .put("type", "assistant")
+                                    .put("finish", "stop")
+                                    .put("text", body)
+                            )
+                        }
                     }
                 }
-            })
+            )
         }
         val rework = context.getString(R.string.open_code_review_rework)
         compose.onAllNodesWithText(rework).assertCountEquals(1)
         compose.onNodeWithText("Original problem").assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.open_code_review_evidence, "Original evidence")).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.open_code_review_followup, "Original followup")).assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                context.getString(R.string.open_code_review_evidence, "Original evidence")
+            )
+            .assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                context.getString(R.string.open_code_review_followup, "Original followup")
+            )
+            .assertIsDisplayed()
         compose.onNodeWithText(extra).assertIsDisplayed()
         compose.onNodeWithText(duplicate).assertIsDisplayed()
     }
@@ -50,13 +67,21 @@ class TranscriptPanelComposeTest {
     fun archivedQuestionKeepsBadgeRichBodyAnswerAndOriginalAnchor() {
         lateinit var rows: LinearLayout
         compose.setContent {
-            AndroidView(factory = { owner ->
-                LinearLayout(owner).apply {
-                    orientation = LinearLayout.VERTICAL
-                    rows = this
-                    OpenCodeTranscript(this).question("native-question", "**Which option?**", "Original answer", "Beantwortet")
+            AndroidView(
+                factory = { owner ->
+                    LinearLayout(owner).apply {
+                        orientation = LinearLayout.VERTICAL
+                        rows = this
+                        OpenCodeTranscript(this)
+                            .question(
+                                "native-question",
+                                "**Which option?**",
+                                "Original answer",
+                                "Beantwortet",
+                            )
+                    }
                 }
-            })
+            )
         }
         compose.onNodeWithText("Beantwortet").assertIsDisplayed()
         compose.onNodeWithText("Which option?").assertIsDisplayed()
@@ -65,7 +90,10 @@ class TranscriptPanelComposeTest {
             val question = rows.getChildAt(0) as TranscriptPanelView
             assertEquals("message/question/native-question/0", question.tag)
             assertEquals(listOf("Beantwortet", "Which option?"), question.textBlocks())
-            assertEquals("Which option?", OpenCodeTranscript.previewLines(question).last().text().toString())
+            assertEquals(
+                "Which option?",
+                TranscriptPreviewCollector.lines(question).last().text.toString(),
+            )
         }
     }
 
@@ -73,29 +101,48 @@ class TranscriptPanelComposeTest {
     fun followUpLinksCanBeOpenedInAnyOrderUntilConfirmed() {
         val opened = mutableListOf<String>()
         val title = "Folge-Intent erstellen …"
-        val source = (1..3).joinToString("\n\n") { "Brief $it\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)" }
+        val source =
+            (1..3).joinToString("\n\n") {
+                "Brief $it\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"
+            }
         compose.setContent {
-            AndroidView(factory = { owner ->
-                LinearLayout(owner).apply {
-                    orientation = LinearLayout.VERTICAL
-                    OpenCodeTranscript(this).append(
-                        JSONObject().put("type", "assistant").put("finish", "stop").put("text", source),
-                        "native-reply", followUp = { offer ->
-                            TranscriptActionView(owner, title, Runnable { opened.add(offer.brief) }, false)
-                        },
-                    )
+            AndroidView(
+                factory = { owner ->
+                    LinearLayout(owner).apply {
+                        orientation = LinearLayout.VERTICAL
+                        OpenCodeTranscript(this)
+                            .append(
+                                JSONObject()
+                                    .put("type", "assistant")
+                                    .put("finish", "stop")
+                                    .put("text", source),
+                                "native-reply",
+                                followUp = { offer ->
+                                    TranscriptActionView(
+                                        owner,
+                                        title,
+                                        { opened.add(offer.brief) },
+                                        false,
+                                    )
+                                },
+                            )
+                    }
                 }
-            })
+            )
         }
         for (index in listOf(1, 0, 2, 1)) compose.onAllNodesWithText(title)[index].performClick()
-        compose.runOnIdle { assertEquals(listOf("Brief 2", "Brief 1", "Brief 3", "Brief 2"), opened) }
+        compose.runOnIdle {
+            assertEquals(listOf("Brief 2", "Brief 1", "Brief 3", "Brief 2"), opened)
+        }
     }
 
     @Test
     fun actionWithoutAvailableCallbackStartsAsAnExecutedNonInteractiveReceipt() {
         val title = "Release anlegen"
         compose.setContent { AndroidView(factory = { TranscriptActionView(it, title, null) }) }
-        compose.onNodeWithText(context.getString(R.string.direct_action_executed, title)).assertIsDisplayed()
+        compose
+            .onNodeWithText(context.getString(R.string.direct_action_executed, title))
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
     }
 }

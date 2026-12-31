@@ -58,12 +58,22 @@ fn receipt(identity: Identity) -> Receipt {
 }
 fn receipt_journal(path: &Path, identity: &Identity) -> crate::journal::Journal {
     let journal = crate::journal::Journal::open(path, &identity.server, identity.runner).unwrap();
-    journal.receive(RunnerCommand {
-        id: identity.review, stream_id: StreamId::new(), runner_id: identity.runner,
-        intent_key: None, ownership_epoch: 1, kind: CommandKind::ReviewCheckpoint,
-        state: CommandState::Pending, result: None, workspace_spec: None,
-        agent_spec: None, agent_progress: None, created_unix_ms: 1,
-    }).unwrap();
+    journal
+        .receive(RunnerCommand {
+            id: identity.review,
+            stream_id: StreamId::new(),
+            runner_id: identity.runner,
+            intent_key: None,
+            ownership_epoch: 1,
+            kind: CommandKind::ReviewCheckpoint,
+            state: CommandState::Pending,
+            result: None,
+            workspace_spec: None,
+            agent_spec: None,
+            agent_progress: None,
+            created_unix_ms: 1,
+        })
+        .unwrap();
     journal
 }
 #[test]
@@ -121,11 +131,18 @@ fn pushed_candidate_reconciles_after_restart_and_never_overwrites_a_remote_write
     i.destination.git_remote = remote.to_str().unwrap().into();
     let mut receipt = receipt(i);
     let journal_path = dir.path().join("runner.db");
-    let journal = receipt_journal(&journal_path,&receipt.identity);
+    let journal = receipt_journal(&journal_path, &receipt.identity);
     push(&journal.db, &mut receipt).unwrap();
     drop(journal);
-    let path = receipts::open(&journal_path,&receipt.identity.server,receipt.identity.runner).unwrap();
-    let mut receipt = receipts::load(&path,receipt.identity.review).unwrap().unwrap();
+    let path = receipts::open(
+        &journal_path,
+        &receipt.identity.server,
+        receipt.identity.runner,
+    )
+    .unwrap();
+    let mut receipt = receipts::load(&path, receipt.identity.review)
+        .unwrap()
+        .unwrap();
     assert!(receipt.push_attempted);
     push(&path, &mut receipt).unwrap();
     assert_eq!(git(&repo, &["rev-parse", "HEAD"]).unwrap().trim(), commit);
@@ -203,17 +220,29 @@ async fn lost_pr_response_is_reconciled_without_a_duplicate_post_for_both_provid
             .with_state(state);
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let mut receipt = receipt(i);
-        let journal = receipt_journal(&journal_path,&receipt.identity);
+        let journal = receipt_journal(&journal_path, &receipt.identity);
         drop(journal);
-        let path = receipts::open(&journal_path,&receipt.identity.server,receipt.identity.runner).unwrap();
+        let path = receipts::open(
+            &journal_path,
+            &receipt.identity.server,
+            receipt.identity.runner,
+        )
+        .unwrap();
         let http = reqwest::Client::new();
         assert!(publish_pull(&http, "test-token", &path, &mut receipt)
             .await
             .is_err());
         assert!(receipt.create_attempted);
         drop(path);
-        let path = receipts::open(&journal_path,&receipt.identity.server,receipt.identity.runner).unwrap();
-        let mut receipt = receipts::load(&path,receipt.identity.review).unwrap().unwrap();
+        let path = receipts::open(
+            &journal_path,
+            &receipt.identity.server,
+            receipt.identity.runner,
+        )
+        .unwrap();
+        let mut receipt = receipts::load(&path, receipt.identity.review)
+            .unwrap()
+            .unwrap();
         let url = publish_pull(&http, "test-token", &path, &mut receipt)
             .await
             .unwrap();

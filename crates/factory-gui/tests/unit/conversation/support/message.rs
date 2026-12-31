@@ -6,5 +6,14 @@ fn message(
     entry: &ArchivedMessage,
     versions: bool,
 ) -> egui::Response {
-    message_content(ui, app, command, &Arc::new(entry.clone()), versions, None, true, false)
+    message_content(
+        ui,
+        app,
+        command,
+        &Arc::new(entry.clone()),
+        versions,
+        None,
+        true,
+        false,
+    )
 }

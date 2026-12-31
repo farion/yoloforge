@@ -48,8 +48,18 @@ fn language_switch_changes_static_and_formatted_text() {
 #[test]
 fn sidebar_rail_actions_are_localized_in_both_languages() {
     for (language, collapse, expand, switch) in [
-        (Language::German, "Menü einklappen", "Menü ausklappen", "Projekt wechseln: Test"),
-        (Language::English, "Collapse menu", "Expand menu", "Switch project: Test"),
+        (
+            Language::German,
+            "Menü einklappen",
+            "Menü ausklappen",
+            "Projekt wechseln: Test",
+        ),
+        (
+            Language::English,
+            "Collapse menu",
+            "Expand menu",
+            "Switch project: Test",
+        ),
     ] {
         set_language(language);
         assert_eq!(crate::tr!("Menü einklappen"), collapse);

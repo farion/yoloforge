@@ -26,33 +26,53 @@ internal data class SubmittedPromptContent(
     val transferring: Boolean = false,
 ) {
     companion object {
-        @JvmStatic
-        fun create(images: List<JSONObject>, files: List<String>, delivery: JSONObject?, blocker: String?,
-                   implementation: Boolean = false, feedback: DeliveryFeedback? = null): SubmittedPromptContent {
-            val status = delivery?.let {
-                val actual = it.optString("actual")
-                val canChange = PromptDelivery.canChange(
-                    actual, it.optBoolean("pending"), it.optString("operation_id"), it.optString("prompt_request_id"),
-                )
-                SubmittedDelivery(
-                    when (actual) {
-                        "preparing" -> if (it.optString("requested") == "steer")
-                            R.string.prompt_mode_steer else R.string.prompt_mode_queue
-                        "queue" -> R.string.prompt_mode_queue
-                        "interrupting" -> R.string.prompt_mode_interrupting
-                        else -> R.string.prompt_mode_steer
-                    },
-                    SubmittedDeliveryAction.entries.filter { action ->
-                        action.wire in PromptDelivery.actions(actual) && (!implementation || action != SubmittedDeliveryAction.QUEUE)
-                    },
-                    blocker, !canChange,
-                    if (it.isNull("error")) "" else it.optString("error"),
-                    feedback?.row(it.optString("prompt_request_id")),
-                )
-            }
+        fun create(
+            images: List<JSONObject>,
+            files: List<String>,
+            delivery: JSONObject?,
+            blocker: String?,
+            implementation: Boolean = false,
+            feedback: DeliveryFeedback? = null,
+        ): SubmittedPromptContent {
+            val status =
+                delivery?.let {
+                    val actual = it.optString("actual")
+                    val canChange =
+                        PromptDelivery.canChange(
+                            actual,
+                            it.optBoolean("pending"),
+                            it.optString("operation_id"),
+                            it.optString("prompt_request_id"),
+                        )
+                    SubmittedDelivery(
+                        when (actual) {
+                            "preparing" ->
+                                if (it.optString("requested") == "steer") R.string.prompt_mode_steer
+                                else R.string.prompt_mode_queue
+                            "queue" -> R.string.prompt_mode_queue
+                            "interrupting" -> R.string.prompt_mode_interrupting
+                            else -> R.string.prompt_mode_steer
+                        },
+                        SubmittedDeliveryAction.entries.filter { action ->
+                            action.wire in PromptDelivery.actions(actual) &&
+                                (!implementation || action != SubmittedDeliveryAction.QUEUE)
+                        },
+                        blocker,
+                        !canChange,
+                        if (it.isNull("error")) "" else it.optString("error"),
+                        feedback?.row(it.optString("prompt_request_id")),
+                    )
+                }
             return SubmittedPromptContent(
-                images.mapIndexed { index, image -> ComposerAttachment(index, image.optString("name", "Bild"), image.optString("data")) },
-                files.toList(), status,
+                images.mapIndexed { index, image ->
+                    ComposerAttachment(
+                        index,
+                        image.optString("name", "Bild"),
+                        image.optString("data"),
+                    )
+                },
+                files.toList(),
+                status,
             )
         }
     }
@@ -71,39 +91,63 @@ internal data class TranscriptPromptUi(
     val factoryCode: List<RichTranscriptBlock>,
     val purpose: Int,
 ) {
-    val background: Int get() = if (factoryOrder) FactoryStyle.FACTORY_BACKGROUND else FactoryStyle.CELL
-    val empty: Boolean get() = text.isEmpty() && instructions.isEmpty() && submitted == null
+    val background: Int
+        get() = if (factoryOrder) FactoryStyle.FACTORY_BACKGROUND else FactoryStyle.CELL
+
+    val empty: Boolean
+        get() = text.isEmpty() && instructions.isEmpty() && submitted == null
 
     companion object {
-        @JvmStatic
-        fun create(text: String, instructions: String, factoryOrder: Boolean, marker: Int, submitted: SubmittedPromptContent?,
-                   role: String = ""): TranscriptPromptUi {
+        fun create(
+            text: String,
+            instructions: String,
+            factoryOrder: Boolean,
+            marker: Int,
+            submitted: SubmittedPromptContent?,
+            role: String = "",
+        ): TranscriptPromptUi {
             val markdown = TranscriptMarkdown.isPromptMarkdown(text)
             return TranscriptPromptUi(
-                text, instructions, factoryOrder, marker, submitted,
-                if (markdown) TranscriptRichTextProjection.markdown(text) else emptyList(), markdown,
                 text,
-                if (instructions.isEmpty()) emptyList() else listOf(
-                    RichTranscriptBlock.Code(TranscriptCode.project(instructions, "", false), FactoryStyle.MUTED, false),
-                ),
+                instructions,
+                factoryOrder,
+                marker,
+                submitted,
+                if (markdown) TranscriptRichTextProjection.markdown(text) else emptyList(),
+                markdown,
+                text,
+                if (instructions.isEmpty()) emptyList()
+                else
+                    listOf(
+                        RichTranscriptBlock.Code(
+                            TranscriptCode.project(instructions, "", false),
+                            FactoryStyle.MUTED,
+                            false,
+                        )
+                    ),
                 purpose(role, instructions.ifEmpty { text }),
             )
         }
 
-        fun purpose(role: String, text: String): Int = when (role) {
-            "merger" -> when {
-                text.contains("Resolve the Git conflict ") ||
-                    text.contains("Resolve the integration conflict only.") ||
-                    text.contains("Resolve the reviewed change against the target pin") -> R.string.factory_purpose_conflict
-                text.contains("This is automatic maintenance, not a\nuser conversation.") -> R.string.factory_purpose_repair
-                else -> R.string.factory_purpose_merge
+        fun purpose(role: String, text: String): Int =
+            when (role) {
+                "merger" ->
+                    when {
+                        text.contains("Resolve the Git conflict ") ||
+                            text.contains("Resolve the integration conflict only.") ||
+                            text.contains("Resolve the reviewed change against the target pin") ->
+                            R.string.factory_purpose_conflict
+                        text.contains("This is automatic maintenance, not a\nuser conversation.") ->
+                            R.string.factory_purpose_repair
+                        else -> R.string.factory_purpose_merge
+                    }
+                "reviewer" -> R.string.factory_purpose_review
+                "supervisor" -> R.string.factory_purpose_supervisor
+                "memorizer",
+                "orchestrator-memory" -> R.string.factory_purpose_memory
+                "orchestrator-question" -> R.string.factory_purpose_question
+                "orchestrator" -> R.string.factory_purpose_plan
+                else -> 0
             }
-            "reviewer" -> R.string.factory_purpose_review
-            "supervisor" -> R.string.factory_purpose_supervisor
-            "memorizer", "orchestrator-memory" -> R.string.factory_purpose_memory
-            "orchestrator-question" -> R.string.factory_purpose_question
-            "orchestrator" -> R.string.factory_purpose_plan
-            else -> 0
-        }
     }
 }

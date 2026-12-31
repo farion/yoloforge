@@ -4,7 +4,9 @@ pub(super) fn clipboard_attachment(name: &str, bytes: &[u8]) -> Result<InputAtta
     let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .and_then(|reader| reader.into_dimensions().map_err(std::io::Error::other))
-        .map_err(|_| crate::tr!("Das Bild in der Zwischenablage konnte nicht gelesen werden.").to_owned())?;
+        .map_err(|_| {
+            crate::tr!("Das Bild in der Zwischenablage konnte nicht gelesen werden.").to_owned()
+        })?;
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
         return Err(crate::tr!("Bildgröße ungültig (maximal 8192 × 8192).").into());
     }
@@ -12,9 +14,17 @@ pub(super) fn clipboard_attachment(name: &str, bytes: &[u8]) -> Result<InputAtta
         let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Bmp)
             .map_err(|error| error.to_string())?;
         let mut png = std::io::Cursor::new(Vec::new());
-        decoded.write_to(&mut png, image::ImageFormat::Png).map_err(|error| error.to_string())?;
-        PromptImage::from_bytes(format!("{}.png", name.strip_suffix(".bmp").unwrap_or(name)), png.get_ref())
-    } else { PromptImage::from_bytes(name.into(), bytes) }.map_err(str::to_string)?;
+        decoded
+            .write_to(&mut png, image::ImageFormat::Png)
+            .map_err(|error| error.to_string())?;
+        PromptImage::from_bytes(
+            format!("{}.png", name.strip_suffix(".bmp").unwrap_or(name)),
+            png.get_ref(),
+        )
+    } else {
+        PromptImage::from_bytes(name.into(), bytes)
+    }
+    .map_err(str::to_string)?;
     Ok(InputAttachment::Image(image))
 }
 

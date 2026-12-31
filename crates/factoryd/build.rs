@@ -1,9 +1,9 @@
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf, time::Duration};
-#[path = "../windows-icon.rs"]
-mod windows_icon;
 #[path = "tests/unit/bundle_target.rs"]
 mod bundle_target;
+#[path = "../windows-icon.rs"]
+mod windows_icon;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     windows_icon::embed();

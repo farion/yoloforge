@@ -59,7 +59,13 @@ pub(super) fn structured_editor(ui: &mut egui::Ui, value: &mut Value, key: &str)
     .inner
 }
 
-pub(super) fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str, app: &App, staged: bool) -> bool {
+pub(super) fn management_editor(
+    ui: &mut egui::Ui,
+    value: &mut Value,
+    key: &str,
+    app: &App,
+    staged: bool,
+) -> bool {
     if matches!(
         key,
         "expected"
@@ -81,9 +87,15 @@ pub(super) fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str,
         names.sort_by_key(|name| (field_rank(name), name.clone()));
         for name in names {
             if name == "request_id"
-                || (staged && matches!(name.as_str(), "expected_revision" | "expected_stream_revision"))
-                || (app.models.managed() && key == "profile"
-                && matches!(name.as_str(), "provider_id" | "model_id")) {
+                || (staged
+                    && matches!(
+                        name.as_str(),
+                        "expected_revision" | "expected_stream_revision"
+                    ))
+                || (app.models.managed()
+                    && key == "profile"
+                    && matches!(name.as_str(), "provider_id" | "model_id"))
+            {
                 continue;
             }
             let v = map.get_mut(&name).expect("existing key");
@@ -141,14 +153,20 @@ pub(super) fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str,
             ),
             "transport" => Some(vec![
                 (json!("local"), crate::tr!("Auf diesem Rechner").into()),
-                (json!("ssh"), crate::tr!("Über das SSH-Profil des Runners").into()),
+                (
+                    json!("ssh"),
+                    crate::tr!("Über das SSH-Profil des Runners").into(),
+                ),
             ]),
             "status" => Some(
                 [
                     ("backlog", "Backlog"),
                     ("ready", crate::tr!("Bereit")),
                     ("in_progress", crate::tr!("In Bearbeitung")),
-                    ("recovery_queued", crate::model::intent_status_label(TicketState::RecoveryQueued)),
+                    (
+                        "recovery_queued",
+                        crate::model::intent_status_label(TicketState::RecoveryQueued),
+                    ),
                     ("review", "Review"),
                     ("done", crate::tr!("Abgeschlossen")),
                     ("cancelled", crate::tr!("Abgebrochen")),
@@ -178,13 +196,17 @@ pub(super) fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str,
                         ui.selectable_value(
                             value,
                             Value::Null,
-                            crate::tr!("Keine Bindung (nur bei gerätebezogener Runner-Rolle erforderlich)"),
+                            crate::tr!(
+                                "Keine Bindung (nur bei gerätebezogener Runner-Rolle erforderlich)"
+                            ),
                         );
                     }
                     for (v, label) in options {
                         ui.selectable_value(value, v, label);
                     }
-                }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                })
+                .response
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
             design::action_tooltip(ui, selector, None);
             return true;
         }
@@ -197,14 +219,18 @@ pub(super) fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str,
             } else {
                 s.tickets
                     .iter()
-                    .filter(|t| Some(t.project_id) == app.settings.project && t.status != TicketState::Draft)
+                    .filter(|t| {
+                        Some(t.project_id) == app.settings.project && t.status != TicketState::Draft
+                    })
                     .map(|t| (json!(t.id), task_summary(s, t)))
                     .collect()
             };
             let mut values = value.as_array().cloned().unwrap_or_default();
             for (id, label) in options {
                 let mut checked = values.contains(&id);
-                if design::action_widget(ui, egui::Checkbox::new(&mut checked, label), None).changed() {
+                if design::action_widget(ui, egui::Checkbox::new(&mut checked, label), None)
+                    .changed()
+                {
                     if checked {
                         values.push(id);
                     } else {
@@ -218,7 +244,13 @@ pub(super) fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str,
     }
     if matches!(key, "work" | "orchestration" | "memory") {
         let mut unlimited = value.is_null();
-        if design::action_widget(ui, egui::Checkbox::new(&mut unlimited, crate::tr!("Unbegrenzt")), None).changed() {
+        if design::action_widget(
+            ui,
+            egui::Checkbox::new(&mut unlimited, crate::tr!("Unbegrenzt")),
+            None,
+        )
+        .changed()
+        {
             *value = if unlimited { Value::Null } else { json!(0) };
         }
         if unlimited {
@@ -238,10 +270,16 @@ pub(super) fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str,
 
 pub(crate) fn devices(ui: &mut egui::Ui, app: &mut App, devices: &[Device]) {
     let active: Vec<_> = devices.iter().filter(|device| !device.revoked).collect();
-    if active.is_empty() { ui.label(crate::tr!("Keine aktiven Gerätezugänge.")); }
+    if active.is_empty() {
+        ui.label(crate::tr!("Keine aktiven Gerätezugänge."));
+    }
     for device in active {
         let path = format!("/v1/devices/{}/revoke", device.id);
-        let pending = app.settings.pending.iter().any(|r| r.server == app.server && r.path == path);
+        let pending = app
+            .settings
+            .pending
+            .iter()
+            .any(|r| r.server == app.server && r.path == path);
         design::task_row_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {
@@ -287,7 +325,8 @@ pub(crate) fn read_content(ui: &mut egui::Ui, app: &mut App, value: &Value, path
         if ui.button(crate::tr!("SSH-Profil bearbeiten …")).clicked() {
             app.dialog = Some(Dialog::form(crate::tr!("SSH-Profil speichern"), crate::tr!("Absolute Pfade auf dem Runnerhost angeben. Eine zwischenzeitliche Änderung desselben Profils wird nicht überschrieben."), "LOCAL_SSH_SAVE", path.into(), body));
         }
-        if !value["profile"].is_null() && ui.button(crate::tr!("SSH-Profil entfernen …")).clicked() {
+        if !value["profile"].is_null() && ui.button(crate::tr!("SSH-Profil entfernen …")).clicked()
+        {
             let mut body = value.clone();
             body["profile"] = Value::Null;
             app.dialog = Some(Dialog::form(
@@ -325,8 +364,15 @@ pub(crate) fn read_content(ui: &mut egui::Ui, app: &mut App, value: &Value, path
         }
     } else if path.ends_with("/runtime-binding") {
         if let Ok(binding) = serde_json::from_value::<RuntimeBinding>(value.clone()) {
-            ui.label(crate::tr!("Container {} · gestartet {}", binding.runtime.container_id, binding.runtime.started_at));
-            if ui.button(crate::tr!("Diese Runtime gezielt beenden …")).clicked() {
+            ui.label(crate::tr!(
+                "Container {} · gestartet {}",
+                binding.runtime.container_id,
+                binding.runtime.started_at
+            ));
+            if ui
+                .button(crate::tr!("Diese Runtime gezielt beenden …"))
+                .clicked()
+            {
                 let revision = app
                     .snapshot
                     .as_ref()
@@ -349,13 +395,20 @@ pub(crate) fn read_content(ui: &mut egui::Ui, app: &mut App, value: &Value, path
             for file in index.files {
                 app::card().show(ui, |ui| {
                     ui.strong(&file.name);
-                    ui.label(crate::tr!("{} · {} Bytes · erfasst {}", file.mime,
+                    ui.label(crate::tr!(
+                        "{} · {} Bytes · erfasst {}",
+                        file.mime,
                         file.bytes,
-                        timestamp(file.captured_unix_ms)));
+                        timestamp(file.captured_unix_ms)
+                    ));
                     ui.colored_label(MUTED, &file.sha256);
                     if let Some(command) = command {
-                        if design::button(ui, egui::Button::new(crate::tr!("SHA256-geprüft exportieren …")), design::offline(app.online))
-                            .clicked()
+                        if design::button(
+                            ui,
+                            egui::Button::new(crate::tr!("SHA256-geprüft exportieren …")),
+                            design::offline(app.online),
+                        )
+                        .clicked()
                         {
                             app.backend.save_archive_file(
                                 command,
@@ -381,13 +434,16 @@ pub(crate) fn read_content(ui: &mut egui::Ui, app: &mut App, value: &Value, path
         });
         }
     } else if let Ok(policy) = serde_json::from_value::<SupervisorPolicy>(value.clone()) {
-        ui.label(crate::tr!("{} · {} Auswertungen verbleibend · Intervall {} s", if policy.enabled {
+        ui.label(crate::tr!(
+            "{} · {} Auswertungen verbleibend · Intervall {} s",
+            if policy.enabled {
                 crate::tr!("Aktiv")
             } else {
                 crate::tr!("Deaktiviert")
             },
             policy.remaining_evaluations,
-            policy.interval_seconds));
+            policy.interval_seconds
+        ));
     } else if let Ok(budget) = serde_json::from_value::<TokenBudget>(value.clone()) {
         if ui.button(crate::tr!("Tokenlimits ändern …")).clicked() {
             app.dialog = Some(Dialog::form(crate::tr!("Tokenbudget ändern"), crate::tr!("Limits gelten für beobachtete Tokenverbräuche. Fehlende historische Angaben sind keine Nullverbräuche. null bedeutet unbegrenzt."), "PUT", format!("/v1/projects/{}/token-budget", budget.project_id), json!(SetTokenBudget { request_id: RequestId::new(), expected_revision: budget.revision, limits: budget.limits })));

@@ -5,13 +5,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -31,15 +31,23 @@ import org.robolectric.annotation.GraphicsMode
 class IntentHistoryHeaderTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun orderHeaderHasUserIconAndOneBlankTextLine() {
+    @Test
+    fun orderHeaderHasUserIconAndOneBlankTextLine() {
         lateinit var header: IntentHistoryActivityView
         lateinit var title: String
         compose.setContent {
-            AndroidView(factory = { context ->
-                title = context.getString(R.string.intent_history_order)
-                IntentHistoryActivityView(context, title, color = FactoryStyle.MUTED, orderHeader = true)
-                    .also { header = it }
-            })
+            AndroidView(
+                factory = { context ->
+                    title = context.getString(R.string.intent_history_order)
+                    IntentHistoryActivityView(
+                            context,
+                            title,
+                            color = FactoryStyle.MUTED,
+                            orderHeader = true,
+                        )
+                        .also { header = it }
+                }
+            )
         }
         compose.onNodeWithContentDescription(title).assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
@@ -50,14 +58,17 @@ class IntentHistoryHeaderTest {
         compose.runOnIdle { assertEquals(layouts.single().size.height * 2, header.height) }
     }
 
-    @Test fun narrowHeaderContainsOnlyTheTitleWithoutStatusOrActions() {
+    @Test
+    fun narrowHeaderContainsOnlyTheTitleWithoutStatusOrActions() {
         val width = mutableStateOf(320)
         compose.setContent {
             YoloTheme {
                 Box(Modifier.width(width.value.dp)) {
-                    AndroidView(factory = { context ->
-                        HeaderTitleView(context).also { it.show("A long Intent title", null) }
-                    })
+                    AndroidView(
+                        factory = { context ->
+                            HeaderTitleView(context).also { it.show("A long Intent title", null) }
+                        }
+                    )
                 }
             }
         }

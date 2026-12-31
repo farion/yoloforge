@@ -1,9 +1,18 @@
 #[test]
 fn mcp_tool_labels_strip_only_managed_namespaces_and_keep_native_tools_unchanged() {
     for (name, expected) in [
-        ("yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-2_openart_generate_image", "openart_generate_image"),
-        ("yfr-other-12_openart_creation_wait", "openart_creation_wait"),
-        ("yf-local-server-012345abcdef_tool_with_underscores", "tool_with_underscores"),
+        (
+            "yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-2_openart_generate_image",
+            "openart_generate_image",
+        ),
+        (
+            "yfr-other-12_openart_creation_wait",
+            "openart_creation_wait",
+        ),
+        (
+            "yf-local-server-012345abcdef_tool_with_underscores",
+            "tool_with_underscores",
+        ),
         ("yfr-other-2_shell", "shell"),
         ("patch", "patch"),
         ("openart_generate_image", "openart_generate_image"),
@@ -22,15 +31,22 @@ fn mcp_tool_labels_strip_only_managed_namespaces_and_keep_native_tools_unchanged
 fn mcp_tool_rows_show_readable_names_but_details_retain_the_full_identity() {
     let command = CommandId::new();
     for field in ["name", "tool"] {
-        for server in ["yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-2", "yf-local-012345abcdef"] {
+        for server in [
+            "yfr-mcp-4a5b8248-0f8c-4b1c-86f3-13bd31d8293b-2",
+            "yf-local-012345abcdef",
+        ] {
             for name in ["openart_generate_image", "openart_creation_wait", "shell"] {
                 let full = format!("{server}_{name}");
                 let mut part = json!({"type":"tool","callId":"call","state":{
                     "status":"completed","input":{"query":"image"},"output":"complete output"}});
                 part[field] = json!(full);
                 let original = part.clone();
-                let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
-                    message: json!({"id":"m","type":"assistant","content":[part]}) };
+                let entry = ArchivedMessage {
+                    sequence: 1,
+                    sample_revision: 1,
+                    captured_unix_ms: 1,
+                    message: json!({"id":"m","type":"assistant","content":[part]}),
+                };
                 let part = archived_tool(&entry, 0).unwrap();
                 let selection = ToolSelection::new(command, &entry, Some(0), part, false);
                 let rows = [TranscriptRow::Message(command, Arc::new(entry.clone()))];
@@ -42,19 +58,26 @@ fn mcp_tool_rows_show_readable_names_but_details_retain_the_full_identity() {
                         archived_tool_row(ui, part, command, &entry, Some(0), false);
                     });
                 });
-                let mut text = Vec::new();
-                for shape in &frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-                assert!(text.iter().any(|text| text == &format!("{name} image")), "{text:?}");
+                let text = crate::tests::frame_text(&frame);
+                assert!(
+                    text.iter().any(|text| text == &format!("{name} image")),
+                    "{text:?}"
+                );
                 assert!(!text.iter().any(|text| text.contains(server)), "{text:?}");
                 ctx.data_mut(|data| data.insert_temp(tool_dialog_id(), selection.clone()));
                 // egui first measures a new modal invisibly. Its repaint must
                 // produce the full, unshortened tool name on the next pass.
-                let draw = || ctx.run(egui::RawInput::default(), |ctx| show_tool_dialog(ctx, &rows, true));
+                let draw = || {
+                    ctx.run(egui::RawInput::default(), |ctx| {
+                        show_tool_dialog(ctx, &rows, true)
+                    })
+                };
                 let sizing = draw();
-                assert!(sizing.viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero());
+                assert!(sizing.viewport_output[&egui::ViewportId::ROOT]
+                    .repaint_delay
+                    .is_zero());
                 let frame = draw();
-                let mut text = Vec::new();
-                for shape in &frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+                let text = crate::tests::frame_text(&frame);
                 assert!(text.iter().any(|text| text.contains(&full)), "{text:?}");
                 assert_eq!(tool_name(part), full);
                 assert_eq!(part, &original);

@@ -13,7 +13,8 @@ fn commands() -> (RunnerCommand, RunnerCommand) {
     failed.id = CommandId::new();
     failed.state = CommandState::Failed;
     failed.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
-        root_command_id:source.id, previous_command_id:source.id,
+        root_command_id: source.id,
+        previous_command_id: source.id,
     });
     failed.result = Some(CommandOutput::Agent { agent: AgentProgress {
         session_id:failed.session_id(), message_id:agent_message_id(failed.id),
@@ -24,7 +25,8 @@ fn commands() -> (RunnerCommand, RunnerCommand) {
 }
 
 #[test]
-fn stateless_worker_session_lost_requires_the_exact_owned_terminal_receipt_and_reconciles_not_replays() {
+fn stateless_worker_session_lost_requires_the_exact_owned_terminal_receipt_and_reconciles_not_replays(
+) {
     let (mut failed, _) = commands();
     if let Some(CommandOutput::Agent { agent }) = &mut failed.result {
         agent.summary = WORKER_SESSION_LOST.into();
@@ -34,8 +36,12 @@ fn stateless_worker_session_lost_requires_the_exact_owned_terminal_receipt_and_r
         {"user":"Fix line wrapping","followup_prompts":["Review: both test commands failed to start"]},
         {"user":"Preserve all edits; no push or merge"}
     ]);
-    let prompt = reconciliation_prompt(&failed, &directions,
-        &serde_json::json!([{"title":"Choose the remaining option"}])).unwrap();
+    let prompt = reconciliation_prompt(
+        &failed,
+        &directions,
+        &serde_json::json!([{"title":"Choose the remaining option"}]),
+    )
+    .unwrap();
     assert!(prompt.contains("AFTER a prompt submission was attempted"));
     assert!(prompt.contains("Never repeat external actions"));
     assert!(prompt.contains("both test commands failed to start"));
@@ -43,7 +49,11 @@ fn stateless_worker_session_lost_requires_the_exact_owned_terminal_receipt_and_r
     assert!(prompt.contains("Choose the remaining option"));
     assert!(prompt.contains("Do not assume approval"));
     assert!(prompt.contains(&failed.agent_spec.as_ref().unwrap().prompt));
-    for state in [CommandState::Pending, CommandState::Accepted, CommandState::Succeeded] {
+    for state in [
+        CommandState::Pending,
+        CommandState::Accepted,
+        CommandState::Succeeded,
+    ] {
         let mut other = failed.clone();
         other.state = state;
         assert!(!lost_worker(&other));
@@ -56,13 +66,15 @@ fn stateless_worker_session_lost_requires_the_exact_owned_terminal_receipt_and_r
             1 => spec.manual_turn = true,
             2 => spec.discussion = true,
             3 => spec.read_only = true,
-            _ => if let Some(CommandOutput::Agent { agent }) = &mut other.result {
-                match field {
-                    4 => agent.session_id = "another-session".into(),
-                    5 => agent.message_id = "another-message".into(),
-                    _ => agent.summary.push_str("\nnot an exact receipt"),
+            _ => {
+                if let Some(CommandOutput::Agent { agent }) = &mut other.result {
+                    match field {
+                        4 => agent.session_id = "another-session".into(),
+                        5 => agent.message_id = "another-message".into(),
+                        _ => agent.summary.push_str("\nnot an exact receipt"),
+                    }
                 }
-            },
+            }
         }
         assert!(!lost_worker(&other));
     }
@@ -72,12 +84,20 @@ fn stateless_worker_session_lost_requires_the_exact_owned_terminal_receipt_and_r
 fn stateless_missing_context_restarts_only_an_unsent_followup_after_a_completed_turn() {
     let (failed, source) = commands();
     assert!(completed_source(&failed, &source));
-    for state in [CommandState::Pending, CommandState::Accepted, CommandState::Failed] {
+    for state in [
+        CommandState::Pending,
+        CommandState::Accepted,
+        CommandState::Failed,
+    ] {
         let mut source = source.clone();
         source.state = state;
         assert!(!completed_source(&failed, &source));
     }
-    for state in [CommandState::Pending, CommandState::Accepted, CommandState::Succeeded] {
+    for state in [
+        CommandState::Pending,
+        CommandState::Accepted,
+        CommandState::Succeeded,
+    ] {
         let mut failed = failed.clone();
         failed.state = state;
         assert!(!completed_source(&failed, &source));
@@ -86,7 +106,10 @@ fn stateless_missing_context_restarts_only_an_unsent_followup_after_a_completed_
     if let Some(CommandOutput::Agent { agent }) = &mut uncertain.result {
         agent.summary = "Continuation session missing; never recreate it".into();
     }
-    assert!(!completed_source(&uncertain, &source), "Missing session alone never authorizes replay");
+    assert!(
+        !completed_source(&uncertain, &source),
+        "Missing session alone never authorizes replay"
+    );
     let mut interrupted = source.clone();
     if let Some(CommandOutput::Agent { agent }) = &mut interrupted.result {
         agent.phase = AgentPhase::Interrupted;
@@ -104,13 +127,16 @@ fn stateless_missing_context_preserves_runner_workspace_ownership_and_worker_sco
             1 => other.stream_id = StreamId::new(),
             2 => other.ownership_epoch += 1,
             3 => other.workspace_spec.as_mut().unwrap().branch = "other".into(),
-            _ => other.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
-                root_command_id:CommandId::new(), previous_command_id:source.id,
-            }),
+            _ => {
+                other.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+                    root_command_id: CommandId::new(),
+                    previous_command_id: source.id,
+                })
+            }
         }
         assert!(!completed_source(&failed, &other));
     }
-    for role in ["reviewer","orchestrator",factory_protocol::directs::ROLE] {
+    for role in ["reviewer", "orchestrator", factory_protocol::directs::ROLE] {
         let mut other = failed.clone();
         other.agent_spec.as_mut().unwrap().role = role.into();
         assert!(!completed_source(&other, &source));

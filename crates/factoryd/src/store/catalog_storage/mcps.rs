@@ -1,39 +1,54 @@
 use super::*;
 
 pub(in super::super) fn load_local_mcp_catalog(db: &Connection) -> Result<LocalMcpCatalog> {
-    let rev = db.query_row(
-        "SELECT revision::text AS revision FROM local_mcp_catalog WHERE id=1",
-        [],
-        |r| Ok(Revision(num(r, "revision")?)),
-    ).optional()?;
+    let rev = db
+        .query_row(
+            "SELECT revision::text AS revision FROM local_mcp_catalog WHERE id=1",
+            [],
+            |r| Ok(Revision(num(r, "revision")?)),
+        )
+        .optional()?;
     let Some(revision) = rev else {
-        return Ok(LocalMcpCatalog { revision: Revision(0), entries: Vec::new() });
+        return Ok(LocalMcpCatalog {
+            revision: Revision(0),
+            entries: Vec::new(),
+        });
     };
-    let mut stmt = db.prepare("SELECT mcp_id,name,all_runners FROM local_mcp_entries ORDER BY position")?;
-    let mut entries = stmt.query_map([], |r| {
-        Ok(LocalMcp {
-            id: r.get(0)?,
-            name: r.get(1)?,
-            all_runners: r.get(2)?,
-            command: Vec::new(),
-            runners: Vec::new(),
-            excluded_runners: Vec::new(),
-        })
-    })?.collect::<pg::Result<Vec<_>>>()?;
+    let mut stmt =
+        db.prepare("SELECT mcp_id,name,all_runners FROM local_mcp_entries ORDER BY position")?;
+    let mut entries = stmt
+        .query_map([], |r| {
+            Ok(LocalMcp {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                all_runners: r.get(2)?,
+                command: Vec::new(),
+                runners: Vec::new(),
+                excluded_runners: Vec::new(),
+            })
+        })?
+        .collect::<pg::Result<Vec<_>>>()?;
     let mut idx = BTreeMap::new();
     for (i, e) in entries.iter().enumerate() {
         idx.insert(e.id.clone(), i);
     }
-    let mut stmt = db.prepare("SELECT mcp_id,argument FROM local_mcp_arguments ORDER BY mcp_id,position")?;
+    let mut stmt =
+        db.prepare("SELECT mcp_id,argument FROM local_mcp_arguments ORDER BY mcp_id,position")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
         let (mcp_id, arg) = row?;
         if let Some(&i) = idx.get(&mcp_id) {
             entries[i].command.push(arg);
         }
     }
-    let mut stmt = db.prepare("SELECT mcp_id,excluded,runner_id FROM local_mcp_runners ORDER BY mcp_id,excluded,position")?;
+    let mut stmt = db.prepare(
+        "SELECT mcp_id,excluded,runner_id FROM local_mcp_runners ORDER BY mcp_id,excluded,position",
+    )?;
     for row in stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, id::<RunnerId>(r, "runner_id")?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, bool>(1)?,
+            id::<RunnerId>(r, "runner_id")?,
+        ))
     })? {
         let (mcp_id, excluded, runner) = row?;
         if let Some(&i) = idx.get(&mcp_id) {
@@ -47,7 +62,10 @@ pub(in super::super) fn load_local_mcp_catalog(db: &Connection) -> Result<LocalM
     Ok(LocalMcpCatalog { revision, entries })
 }
 
-pub(in super::super) fn save_local_mcp_catalog(tx: &Transaction<'_>, c: &LocalMcpCatalog) -> Result<()> {
+pub(in super::super) fn save_local_mcp_catalog(
+    tx: &Transaction<'_>,
+    c: &LocalMcpCatalog,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO local_mcp_catalog(id,revision) VALUES(1,$1)
          ON CONFLICT(id) DO UPDATE SET revision=EXCLUDED.revision",
@@ -77,34 +95,60 @@ pub(in super::super) fn save_local_mcp_catalog(tx: &Transaction<'_>, c: &LocalMc
     Ok(())
 }
 
-pub(in super::super) fn load_project_mcps(db: &Connection, project_id: ProjectId) -> Result<ProjectLocalMcps> {
-    let rev = db.query_row(
-        "SELECT revision::text AS revision FROM project_local_mcps WHERE project_id=$1",
-        [project_id.to_string()],
-        |r| Ok(Revision(num(r, "revision")?)),
-    ).optional()?;
+pub(in super::super) fn load_project_mcps(
+    db: &Connection,
+    project_id: ProjectId,
+) -> Result<ProjectLocalMcps> {
+    let rev = db
+        .query_row(
+            "SELECT revision::text AS revision FROM project_local_mcps WHERE project_id=$1",
+            [project_id.to_string()],
+            |r| Ok(Revision(num(r, "revision")?)),
+        )
+        .optional()?;
     let Some(revision) = rev else {
-        return Ok(ProjectLocalMcps { revision: Revision(0), required: Vec::new(), optional: Vec::new() });
+        return Ok(ProjectLocalMcps {
+            revision: Revision(0),
+            required: Vec::new(),
+            optional: Vec::new(),
+        });
     };
     let mut required = Vec::new();
     let mut optional = Vec::new();
     let mut stmt = db.prepare(
         "SELECT required,mcp_id FROM project_mcp_grants WHERE project_id=$1 ORDER BY required DESC,position",
     )?;
-    for row in stmt.query_map([project_id.to_string()], |r| Ok((r.get::<_, bool>(0)?, r.get::<_, String>(1)?)))? {
+    for row in stmt.query_map([project_id.to_string()], |r| {
+        Ok((r.get::<_, bool>(0)?, r.get::<_, String>(1)?))
+    })? {
         let (req, mcp_id) = row?;
-        if req { required.push(mcp_id); } else { optional.push(mcp_id); }
+        if req {
+            required.push(mcp_id);
+        } else {
+            optional.push(mcp_id);
+        }
     }
-    Ok(ProjectLocalMcps { revision, required, optional })
+    Ok(ProjectLocalMcps {
+        revision,
+        required,
+        optional,
+    })
 }
 
-pub(in super::super) fn save_project_mcps(tx: &Transaction<'_>, project_id: ProjectId, s: &ProjectLocalMcps) -> Result<()> {
+pub(in super::super) fn save_project_mcps(
+    tx: &Transaction<'_>,
+    project_id: ProjectId,
+    s: &ProjectLocalMcps,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO project_local_mcps(project_id,revision) VALUES($1,$2)
          ON CONFLICT(project_id) DO UPDATE SET revision=EXCLUDED.revision",
         params![project_id.to_string(), s.revision.0],
     )?;
-    tx.execute("DELETE FROM project_mcp_grants WHERE project_id=$1", [project_id.to_string()])?;
+    tx.execute(
+        "DELETE FROM project_mcp_grants WHERE project_id=$1",
+        [project_id.to_string()],
+    )?;
     for (req, list) in [(true, &s.required), (false, &s.optional)] {
         for (pos, mcp_id) in list.iter().enumerate() {
             tx.execute(
@@ -116,13 +160,18 @@ pub(in super::super) fn save_project_mcps(tx: &Transaction<'_>, project_id: Proj
     Ok(())
 }
 
-pub(in super::super) fn load_task_mcps(db: &Connection, ticket_id: TicketId) -> Result<Option<(McpProfile, Vec<String>)>> {
+pub(in super::super) fn load_task_mcps(
+    db: &Connection,
+    ticket_id: TicketId,
+) -> Result<Option<(McpProfile, Vec<String>)>> {
     let exists: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM task_local_mcps WHERE ticket_id=$1)",
         [ticket_id.to_string()],
         |r| r.get(0),
     )?;
-    if !exists { return Ok(None); }
+    if !exists {
+        return Ok(None);
+    }
     let key = ticket_id.to_string();
     let mut stmt = db.prepare("SELECT position,mcp_id,name,all_runners FROM task_mcp_entries WHERE ticket_id=$1 ORDER BY position")?;
     let mut local = Vec::new();
@@ -145,29 +194,60 @@ pub(in super::super) fn load_task_mcps(db: &Connection, ticket_id: TicketId) -> 
         local.push(mcp);
     }
     let mut stmt = db.prepare("SELECT mcp_position,argument FROM task_mcp_arguments WHERE ticket_id=$1 ORDER BY mcp_position,position")?;
-    for row in stmt.query_map([&key], |r| Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?)))? {
+    for row in stmt.query_map([&key], |r| {
+        Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?))
+    })? {
         let (pos, arg) = row?;
-        if let Some(&i) = idx.get(&pos) { local[i].command.push(arg); }
+        if let Some(&i) = idx.get(&pos) {
+            local[i].command.push(arg);
+        }
     }
     let mut stmt = db.prepare("SELECT mcp_position,excluded,runner_id FROM task_mcp_runners WHERE ticket_id=$1 ORDER BY mcp_position,excluded,position")?;
-    for row in stmt.query_map([&key], |r| Ok((r.get::<_, usize>(0)?, r.get::<_, bool>(1)?, id::<RunnerId>(r, "runner_id")?)))? {
+    for row in stmt.query_map([&key], |r| {
+        Ok((
+            r.get::<_, usize>(0)?,
+            r.get::<_, bool>(1)?,
+            id::<RunnerId>(r, "runner_id")?,
+        ))
+    })? {
         let (pos, excluded, runner) = row?;
         if let Some(&i) = idx.get(&pos) {
-            if excluded { local[i].excluded_runners.push(runner); } else { local[i].runners.push(runner); }
+            if excluded {
+                local[i].excluded_runners.push(runner);
+            } else {
+                local[i].runners.push(runner);
+            }
         }
     }
     let mut stmt = db.prepare("SELECT mcp_id,name,revision::text AS revision FROM task_remote_mcps WHERE ticket_id=$1 ORDER BY position")?;
-    let remote = stmt.query_map([&key], |r| {
-        Ok(RemoteMcpRef { id: r.get(0)?, name: r.get(1)?, revision: Revision(num(r, "revision")?) })
-    })?.collect::<pg::Result<Vec<_>>>()?;
-    let mut stmt = db.prepare("SELECT mcp_id FROM task_optional_mcps WHERE ticket_id=$1 ORDER BY position")?;
-    let optional = stmt.query_map([&key], |r| r.get(0))?.collect::<pg::Result<Vec<_>>>()?;
+    let remote = stmt
+        .query_map([&key], |r| {
+            Ok(RemoteMcpRef {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                revision: Revision(num(r, "revision")?),
+            })
+        })?
+        .collect::<pg::Result<Vec<_>>>()?;
+    let mut stmt =
+        db.prepare("SELECT mcp_id FROM task_optional_mcps WHERE ticket_id=$1 ORDER BY position")?;
+    let optional = stmt
+        .query_map([&key], |r| r.get(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
     Ok(Some((McpProfile { local, remote }, optional)))
 }
 
-pub(in super::super) fn save_task_mcps(tx: &Transaction<'_>, ticket_id: TicketId, profile: &McpProfile, optional: &[String]) -> Result<()> {
+pub(in super::super) fn save_task_mcps(
+    tx: &Transaction<'_>,
+    ticket_id: TicketId,
+    profile: &McpProfile,
+    optional: &[String],
+) -> Result<()> {
     let key = ticket_id.to_string();
-    tx.execute("INSERT INTO task_local_mcps(ticket_id) VALUES($1) ON CONFLICT DO NOTHING", [&key])?;
+    tx.execute(
+        "INSERT INTO task_local_mcps(ticket_id) VALUES($1) ON CONFLICT DO NOTHING",
+        [&key],
+    )?;
     for table in ["task_mcp_entries", "task_remote_mcps", "task_optional_mcps"] {
         tx.execute(&format!("DELETE FROM {table} WHERE ticket_id=$1"), [&key])?;
     }
@@ -241,30 +321,58 @@ pub(in super::super) fn active_remote_mcps(db: &Connection) -> Result<Vec<Remote
     let mut stmt = db.prepare(&format!(
         "SELECT {REMOTE_MCP_COLS} FROM remote_mcps WHERE NOT deleted ORDER BY id NULLS FIRST"
     ))?;
-    Ok(stmt.query_map([], |r| Ok(remote_mcp_row(r)?.0))?.collect::<pg::Result<Vec<_>>>()?)
+    Ok(stmt
+        .query_map([], |r| Ok(remote_mcp_row(r)?.0))?
+        .collect::<pg::Result<Vec<_>>>()?)
 }
 
-pub(in super::super) fn load_remote_mcp(db: &Connection, id: &str) -> Result<Option<(RemoteMcp, Option<Vec<u8>>)>> {
-    Ok(db.query_row(
-        &format!("SELECT {REMOTE_MCP_COLS} FROM remote_mcps WHERE id=$1 AND NOT deleted"),
-        [id],
-        remote_mcp_row,
-    ).optional()?)
+pub(in super::super) fn load_remote_mcp(
+    db: &Connection,
+    id: &str,
+) -> Result<Option<(RemoteMcp, Option<Vec<u8>>)>> {
+    Ok(db
+        .query_row(
+            &format!("SELECT {REMOTE_MCP_COLS} FROM remote_mcps WHERE id=$1 AND NOT deleted"),
+            [id],
+            remote_mcp_row,
+        )
+        .optional()?)
 }
 
 pub(in super::super) fn remote_mcp_revision(db: &Connection, id: &str) -> Result<Option<u64>> {
-    Ok(db.query_row(
-        "SELECT revision::text AS revision FROM remote_mcps WHERE id=$1",
-        [id],
-        |r| num(r, "revision"),
-    ).optional()?)
+    Ok(db
+        .query_row(
+            "SELECT revision::text AS revision FROM remote_mcps WHERE id=$1",
+            [id],
+            |r| num(r, "revision"),
+        )
+        .optional()?)
 }
 
-pub(in super::super) fn save_remote_mcp_row(tx: &Transaction<'_>, meta: &RemoteMcp, sealed: Option<Vec<u8>>) -> Result<()> {
+pub(in super::super) fn save_remote_mcp_row(
+    tx: &Transaction<'_>,
+    meta: &RemoteMcp,
+    sealed: Option<Vec<u8>>,
+) -> Result<()> {
     let (kind, h_name, h_bearer, c_id, a_url, t_url, r_uri, scope) = match &meta.auth {
         RemoteMcpAuth::None => ("none", None, None, None, None, None, None, None),
-        RemoteMcpAuth::Header { name, bearer } => ("header", Some(name.clone()), Some(*bearer), None, None, None, None, None),
-        RemoteMcpAuth::OAuth { client_id, authorization_url, token_url, redirect_uri, scope } => (
+        RemoteMcpAuth::Header { name, bearer } => (
+            "header",
+            Some(name.clone()),
+            Some(*bearer),
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+        RemoteMcpAuth::OAuth {
+            client_id,
+            authorization_url,
+            token_url,
+            redirect_uri,
+            scope,
+        } => (
             "oauth",
             None,
             None,
@@ -305,7 +413,11 @@ pub(in super::super) fn save_remote_mcp_row(tx: &Transaction<'_>, meta: &RemoteM
     Ok(())
 }
 
-pub(in super::super) fn tombstone_remote_mcp(tx: &Transaction<'_>, id: &str, revision: Revision) -> Result<()> {
+pub(in super::super) fn tombstone_remote_mcp(
+    tx: &Transaction<'_>,
+    id: &str,
+    revision: Revision,
+) -> Result<()> {
     tx.execute(
         "UPDATE remote_mcps SET revision=$2,deleted=true,name=NULL,url=NULL,auth_kind=NULL,
             header_name=NULL,header_bearer=NULL,oauth_client_id=NULL,oauth_auth_url=NULL,

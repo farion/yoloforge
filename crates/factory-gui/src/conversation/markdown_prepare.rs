@@ -2,7 +2,9 @@
 //! remain live; immutable parse results are reused across animation frames.
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
-use super::{has_markdown_formatting, markdown_code_blocks, markdown_table, markdown_without_images};
+use super::{
+    has_markdown_formatting, markdown_code_blocks, markdown_table, markdown_without_images,
+};
 
 /// Harness envelopes are literal source, not Markdown or executable HTML.
 pub(super) fn literal_ranges(text: &str) -> Vec<Range<usize>> {
@@ -13,30 +15,52 @@ pub(super) fn literal_ranges(text: &str) -> Vec<Range<usize>> {
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
-        if start < covered { continue; }
+        if start < covered {
+            continue;
+        }
         let trimmed = line.trim_start();
         let marker = trimmed.as_bytes().first().copied().unwrap_or_default();
         let count = trimmed.bytes().take_while(|b| *b == marker).count();
         if matches!(marker, b'`' | b'~') && count >= 3 {
             match fence {
                 None => fence = Some((marker, count)),
-                Some((opening, length)) if opening == marker && count >= length
-                    && trimmed[count..].trim().is_empty() => fence = None,
+                Some((opening, length))
+                    if opening == marker
+                        && count >= length
+                        && trimmed[count..].trim().is_empty() =>
+                {
+                    fence = None
+                }
                 _ => {}
             }
             continue;
         }
-        if fence.is_some() { continue; }
-        let Some(element) = trimmed.strip_prefix('<') else { continue };
-        let length = element.bytes().take_while(|b| b.is_ascii_alphanumeric()
-            || matches!(b, b'_' | b'-' | b':')).count();
-        if length == 0 || !element.as_bytes()[0].is_ascii_alphabetic()
-            || !element[length..].starts_with(|c: char| c.is_whitespace() || c == '>') { continue; }
+        if fence.is_some() {
+            continue;
+        }
+        let Some(element) = trimmed.strip_prefix('<') else {
+            continue;
+        };
+        let length = element
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':'))
+            .count();
+        if length == 0
+            || !element.as_bytes()[0].is_ascii_alphabetic()
+            || !element[length..].starts_with(|c: char| c.is_whitespace() || c == '>')
+        {
+            continue;
+        }
         let name = &element[..length];
         let closing = format!("</{name}>");
-        let end = text[start..].find(&closing).map(|end| start + end + closing.len());
+        let end = text[start..]
+            .find(&closing)
+            .map(|end| start + end + closing.len());
         // Streamed harness envelopes must not flicker into Markdown.
-        let harness = matches!(name, "mcp_instructions" | "background-result" | "system-update");
+        let harness = matches!(
+            name,
+            "mcp_instructions" | "background-result" | "system-update"
+        );
         if let Some(end) = end.or_else(|| harness.then_some(text.len())) {
             ranges.push(start..end);
             covered = end;
@@ -69,21 +93,41 @@ pub(super) struct Prose {
 
 impl Prose {
     pub(super) fn new(text: &str, range: Range<usize>) -> Self {
-        let links = pulldown_cmark::Parser::new(text).filter_map(|event| match event {
-            pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. })
-                if factory_protocol::file_preview::is_local(&dest_url) || dest_url.starts_with("yoloforge:") =>
-                Some(dest_url.into_string()),
-            _ => None,
-        }).collect();
-        let max_word = text.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0);
-        let max_padded_line = text.lines().filter(|line| line.as_bytes().windows(8)
-            .any(|run| run == b"        ")).map(|line| line.chars().count()).max().unwrap_or(0);
-        Self { range, links, formatted: has_markdown_formatting(text, false), max_word, max_padded_line }
+        let links = pulldown_cmark::Parser::new(text)
+            .filter_map(|event| match event {
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. })
+                    if factory_protocol::file_preview::is_local(&dest_url)
+                        || dest_url.starts_with("yoloforge:") =>
+                {
+                    Some(dest_url.into_string())
+                }
+                _ => None,
+            })
+            .collect();
+        let max_word = text
+            .split_whitespace()
+            .map(|word| word.chars().count())
+            .max()
+            .unwrap_or(0);
+        let max_padded_line = text
+            .lines()
+            .filter(|line| line.as_bytes().windows(8).any(|run| run == b"        "))
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(0);
+        Self {
+            range,
+            links,
+            formatted: has_markdown_formatting(text, false),
+            max_word,
+            max_padded_line,
+        }
     }
 
     pub fn needs_plain_wrap(&self, ui: &egui::Ui) -> bool {
-        let cell = ui.fonts_mut(|fonts| fonts.glyph_width(
-            &egui::FontId::monospace(super::CLI_FONT_SIZE), 'M'));
+        let cell = ui.fonts_mut(|fonts| {
+            fonts.glyph_width(&egui::FontId::monospace(super::CLI_FONT_SIZE), 'M')
+        });
         let columns = ((ui.available_width() - 24.0) / cell.max(1.0)).max(1.0) as usize;
         self.max_word > columns || self.max_padded_line > columns
     }
@@ -111,20 +155,35 @@ struct Computer;
 impl egui::cache::ComputerMut<&str, Arc<Prepared>> for Computer {
     fn compute(&mut self, text: &str) -> Arc<Prepared> {
         let safe = markdown_without_images(text).into_owned();
-        let tables = markdown_table::parse(&safe).into_iter()
-            .map(|(range, table)| Block { range, content: Content::Table(table.into_owned()) });
-        let code = markdown_code_blocks(&safe).into_iter()
-            .map(|(range, (language, text))| Block { range, content: Content::Code(language, text) });
+        let tables = markdown_table::parse(&safe)
+            .into_iter()
+            .map(|(range, table)| Block {
+                range,
+                content: Content::Table(table.into_owned()),
+            });
+        let code = markdown_code_blocks(&safe)
+            .into_iter()
+            .map(|(range, (language, text))| Block {
+                range,
+                content: Content::Code(language, text),
+            });
         let mut blocks: Vec<_> = tables.chain(code).collect();
         blocks.sort_by_key(|block| block.range.start);
         let mut start = 0;
         let mut prose = Vec::with_capacity(blocks.len() + 1);
         for block in &blocks {
-            prose.push(Prose::new(&safe[start..block.range.start], start..block.range.start));
+            prose.push(Prose::new(
+                &safe[start..block.range.start],
+                start..block.range.start,
+            ));
             start = block.range.end;
         }
         prose.push(Prose::new(&safe[start..], start..safe.len()));
-        Arc::new(Prepared { safe, blocks, prose })
+        Arc::new(Prepared {
+            safe,
+            blocks,
+            prose,
+        })
     }
 }
 
@@ -138,7 +197,9 @@ pub(super) fn get(ctx: &egui::Context, text: &str) -> Arc<Prepared> {
 struct PromptComputer;
 
 impl egui::cache::ComputerMut<&str, bool> for PromptComputer {
-    fn compute(&mut self, text: &str) -> bool { has_markdown_formatting(text, true) }
+    fn compute(&mut self, text: &str) -> bool {
+        has_markdown_formatting(text, true)
+    }
 }
 
 pub(super) fn is_prompt(ctx: &egui::Context, text: &str) -> bool {

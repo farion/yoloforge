@@ -11,9 +11,17 @@ impl Backend {
             {
                 for path in paths {
                     let import = RequestId::new();
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().into();
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into();
                     s.send(Event::AttachmentPreparing(target, import, name));
-                    s.send(Event::AttachmentPrepared(target, import, load_attachment(&path)));
+                    s.send(Event::AttachmentPrepared(
+                        target,
+                        import,
+                        load_attachment(&path),
+                    ));
                 }
             }
         });
@@ -22,13 +30,20 @@ impl Backend {
     pub fn pick_question_images(&self, server: String, question: QuestionId) {
         let sender = self.sender();
         self.runtime.spawn_blocking(move || {
-            if let Some(paths) = rfd::FileDialog::new().set_title(crate::tr!("Bilder hinzufügen"))
-                .add_filter("PNG, JPEG, GIF, WebP", &["png", "jpg", "jpeg", "gif", "webp"]).pick_files()
+            if let Some(paths) = rfd::FileDialog::new()
+                .set_title(crate::tr!("Bilder hinzufügen"))
+                .add_filter(
+                    "PNG, JPEG, GIF, WebP",
+                    &["png", "jpg", "jpeg", "gif", "webp"],
+                )
+                .pick_files()
             {
                 for path in paths {
                     let image = load_attachment(&path).and_then(|attachment| match attachment {
                         InputAttachment::Image(image) => Ok(image),
-                        InputAttachment::File(_) => Err("PNG, JPEG, GIF oder WebP erforderlich".into()),
+                        InputAttachment::File(_) => {
+                            Err("PNG, JPEG, GIF oder WebP erforderlich".into())
+                        }
                     });
                     sender.send(Event::QuestionImage(server.clone(), question, image));
                 }
@@ -40,15 +55,29 @@ impl Backend {
         self.load_native_attachments(String::new(), AttachmentTarget::Prompt(target), paths);
     }
 
-    pub(crate) fn load_native_attachments(&self, server: String, target: AttachmentTarget, paths: Vec<PathBuf>) {
+    pub(crate) fn load_native_attachments(
+        &self,
+        server: String,
+        target: AttachmentTarget,
+        paths: Vec<PathBuf>,
+    ) {
         let s = self.sender();
-        let paths: Vec<_> = paths.into_iter().map(|path| {
-            let import = RequestId::new();
-            if let Some(event) = target.preparing(import, path.file_name().unwrap_or_default().to_string_lossy().into()) {
-                s.send(event);
-            }
-            (import, path)
-        }).collect();
+        let paths: Vec<_> = paths
+            .into_iter()
+            .map(|path| {
+                let import = RequestId::new();
+                if let Some(event) = target.preparing(
+                    import,
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into(),
+                ) {
+                    s.send(event);
+                }
+                (import, path)
+            })
+            .collect();
         self.runtime.spawn_blocking(move || {
             for (import, path) in paths {
                 s.send(target.prepared(server.clone(), import, load_attachment(&path)));
@@ -56,27 +85,52 @@ impl Backend {
         });
     }
 
-    pub(crate) fn attach_clipboard_image(&self, server: String, target: AttachmentTarget, name: &'static str, bytes: Vec<u8>) {
+    pub(crate) fn attach_clipboard_image(
+        &self,
+        server: String,
+        target: AttachmentTarget,
+        name: &'static str,
+        bytes: Vec<u8>,
+    ) {
         let s = self.sender();
         let import = RequestId::new();
-        if let Some(event) = target.preparing(import, name.into()) { s.send(event); }
+        if let Some(event) = target.preparing(import, name.into()) {
+            s.send(event);
+        }
         self.runtime.spawn_blocking(move || {
             s.send(target.prepared(server, import, clipboard_attachment(name, &bytes)));
         });
     }
 
-    pub(crate) fn save_log(&self, rows: Vec<crate::log_view::Row>, anonymized: bool,
-        source_name: impl Fn(crate::views::LogSource) -> String + Send + 'static) {
+    pub(crate) fn save_log(
+        &self,
+        rows: Vec<crate::log_view::Row>,
+        anonymized: bool,
+        source_name: impl Fn(crate::views::LogSource) -> String + Send + 'static,
+    ) {
         let sender = self.sender();
         self.runtime.spawn_blocking(move || {
-            let name = if anonymized { "yoloforge-log-anonymized.txt" } else { "yoloforge-log.txt" };
-            if let Some(path) = rfd::FileDialog::new().set_title(crate::tr!("Log exportieren"))
-                .set_file_name(name).save_file()
+            let name = if anonymized {
+                "yoloforge-log-anonymized.txt"
+            } else {
+                "yoloforge-log.txt"
+            };
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title(crate::tr!("Log exportieren"))
+                .set_file_name(name)
+                .save_file()
             {
                 let text = crate::log_view::export_text(&rows, anonymized, source_name);
-                sender.send(Event::Saved(crate::persistence::write_new(&path, text.as_bytes())
-                    .map(|()| path.display().to_string())
-                    .map_err(|error| crate::tr!("Log konnte nicht gespeichert werden: {error}", error = error.to_string()))));
+                sender.send(Event::Saved(
+                    crate::persistence::write_new(&path, text.as_bytes())
+                        .map(|()| path.display().to_string())
+                        .map_err(|error| {
+                            crate::tr!(
+                                "Log konnte nicht gespeichert werden: {error}",
+                                error = error.to_string()
+                            )
+                        }),
+                ));
             }
         });
     }
@@ -109,7 +163,9 @@ impl Backend {
                     .collect::<Vec<_>>();
                 let image =
                     image::RgbaImage::from_raw(pixels.size[0] as u32, pixels.size[1] as u32, bytes)
-                        .ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("Ungültiger Screenshot", )))?;
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("{}", crate::tr!("Ungültiger Screenshot",))
+                        })?;
                 let mut data = std::io::Cursor::new(Vec::new());
                 image::DynamicImage::ImageRgba8(image)
                     .write_to(&mut data, image::ImageFormat::Png)?;
@@ -120,18 +176,17 @@ impl Backend {
         });
     }
 
-    pub fn preview(
-        &self,
-        key: String,
-        image: PromptImage,
-        max_texture_side: usize,
-    ) {
+    pub fn preview(&self, key: String, image: PromptImage, max_texture_side: usize) {
         let s = self.sender();
         self.runtime.spawn_blocking(move || {
             let started = Instant::now();
             let bytes = crate::persistence::image_bytes(&image);
             let result = decode_thumbnail(bytes, max_texture_side);
-            s.send(Event::Preview(key, result.map_err(|e| e.to_string()), started.elapsed()));
+            s.send(Event::Preview(
+                key,
+                result.map_err(|e| e.to_string()),
+                started.elapsed(),
+            ));
         });
     }
 
@@ -147,11 +202,15 @@ impl Backend {
     }
 
     pub fn save_subagent_file(&self, root: CommandId, file: ArchiveBlob) {
-        let Some(client)=self.client.clone() else { return; };
-        let s=self.sender();
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let s = self.sender();
         self.spawn_connected(async move {
-            let result=crate::persistence::download_archive_bytes(&client,root,&file,&file.name,true).await;
-            s.send(Event::Saved(result.map_err(|e|e.to_string())));
+            let result =
+                crate::persistence::download_archive_bytes(&client, root, &file, &file.name, true)
+                    .await;
+            s.send(Event::Saved(result.map_err(|e| e.to_string())));
         });
     }
 
@@ -192,7 +251,10 @@ impl Backend {
         self.runtime.spawn_blocking(move || {
             use base64::Engine;
             let result = (|| -> anyhow::Result<String> {
-                anyhow::ensure!(data.len() <= 6 * 1024 * 1024, crate::tr!("Inline-Datei zu groß"));
+                anyhow::ensure!(
+                    data.len() <= 6 * 1024 * 1024,
+                    crate::tr!("Inline-Datei zu groß")
+                );
                 let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
                 if let Some(path) = rfd::FileDialog::new()
                     .set_file_name(
@@ -217,7 +279,9 @@ impl Backend {
         // Render/interaction tests must never start user services.
         #[cfg(test)]
         {
-            self.context().data_mut(|data| data.insert_temp(egui::Id::new("test-local-factory-started"), true));
+            self.context().data_mut(|data| {
+                data.insert_temp(egui::Id::new("test-local-factory-started"), true)
+            });
             return;
         }
         #[cfg(not(test))]
@@ -239,21 +303,33 @@ impl Backend {
         // Local process operations must finish even if the UI changes connections.
         sender.generation = u64::MAX;
         self.runtime.spawn(async move {
-            let report=match action {
-                crate::local_runners::Action::Restart {id}=>crate::local_runners::perform_restart(&server,id).await,
-                action=> {
-                    let Some(client)=client else {return;};
-                    crate::local_runners::perform(&client,&server,action).await
+            let report = match action {
+                crate::local_runners::Action::Restart { id } => {
+                    crate::local_runners::perform_restart(&server, id).await
+                }
+                action => {
+                    let Some(client) = client else {
+                        return;
+                    };
+                    crate::local_runners::perform(&client, &server, action).await
                 }
             };
-            let pending:Vec<_>=report.runners.iter().flatten().filter_map(|runner|
-                runner.startup_endpoint().map(|(since,endpoint)|(runner.id,since,endpoint))).collect();
+            let pending: Vec<_> = report
+                .runners
+                .iter()
+                .flatten()
+                .filter_map(|runner| {
+                    runner
+                        .startup_endpoint()
+                        .map(|(since, endpoint)| (runner.id, since, endpoint))
+                })
+                .collect();
             sender.send(Event::LocalRunners(report));
-            for (id,since,endpoint) in pending {
-                let sender=sender.clone();
+            for (id, since, endpoint) in pending {
+                let sender = sender.clone();
                 tokio::spawn(async move {
-                    if let Err(error)=endpoint.await_startup(UNREACHABLE_AFTER).await {
-                        sender.send(Event::RunnerStartupError(id,since,format!("{error:#}")));
+                    if let Err(error) = endpoint.await_startup(UNREACHABLE_AFTER).await {
+                        sender.send(Event::RunnerStartupError(id, since, format!("{error:#}")));
                     }
                 });
             }

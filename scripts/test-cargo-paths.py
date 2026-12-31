@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check Cargo path resolution without starting any Factory services."""
+
 import json
 import os
 from pathlib import Path
@@ -27,15 +28,19 @@ def fixture_temp_parents():
 def isolated_fixture_directory(parents):
     for candidate in parents:
         parent = candidate.resolve()
-        if any((ancestor / ".cargo" / name).is_file()
-               for ancestor in (parent, *parent.parents)
-               for name in ("config", "config.toml")):
+        if any(
+            (ancestor / ".cargo" / name).is_file()
+            for ancestor in (parent, *parent.parents)
+            for name in ("config", "config.toml")
+        ):
             continue
         try:
             return tempfile.TemporaryDirectory(prefix="cargo-paths-", dir=parent)
         except OSError:
             continue
-    raise RuntimeError("No writable temporary directory outside Cargo configuration trees; set TMPDIR to one.")
+    raise RuntimeError(
+        "No writable temporary directory outside Cargo configuration trees; set TMPDIR to one."
+    )
 
 
 class CargoPathsTests(unittest.TestCase):
@@ -46,12 +51,16 @@ class CargoPathsTests(unittest.TestCase):
         with patch("cargo_paths.subprocess.run") as run:
             run.return_value.stdout = json.dumps({"target_directory": "/shared/build files"})
             self.assertEqual(profile_dir(root=Path("/repo")), Path("/shared/build files/debug"))
-            self.assertEqual(profile_dir("release", Path("/repo")), Path("/shared/build files/release"))
+            self.assertEqual(
+                profile_dir("release", Path("/repo")), Path("/shared/build files/release")
+            )
             run.assert_called_once()
             self.assertEqual(run.call_args.kwargs["cwd"], Path("/repo"))
 
     def test_cargo_error_is_not_replaced_with_a_stale_local_binary(self):
-        with patch("cargo_paths.subprocess.run", side_effect=subprocess.CalledProcessError(1, "cargo")):
+        with patch(
+            "cargo_paths.subprocess.run", side_effect=subprocess.CalledProcessError(1, "cargo")
+        ):
             with self.assertRaises(subprocess.CalledProcessError):
                 target_dir()
 

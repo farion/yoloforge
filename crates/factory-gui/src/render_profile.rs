@@ -25,10 +25,19 @@ struct Point {
 }
 
 impl Point {
-    fn now() -> Self { Self { wall: Instant::now(), cpu: thread_cpu_time() } }
+    fn now() -> Self {
+        Self {
+            wall: Instant::now(),
+            cpu: thread_cpu_time(),
+        }
+    }
     fn elapsed(self) -> Timing {
-        Timing { wall: self.wall.elapsed(), cpu: thread_cpu_time().zip(self.cpu)
-            .map(|(now, then)| now.saturating_sub(then)) }
+        Timing {
+            wall: self.wall.elapsed(),
+            cpu: thread_cpu_time()
+                .zip(self.cpu)
+                .map(|(now, then)| now.saturating_sub(then)),
+        }
     }
 }
 
@@ -49,7 +58,10 @@ pub(crate) struct Span {
 impl Span {
     pub fn new(name: &'static str) -> Self {
         let enabled = ACTIVE.with(|active| active.borrow().is_some());
-        Self { name, start: enabled.then(Point::now) }
+        Self {
+            name,
+            start: enabled.then(Point::now),
+        }
     }
 }
 
@@ -58,7 +70,9 @@ impl Drop for Span {
         if let Some(start) = self.start.take() {
             let timing = start.elapsed();
             ACTIVE.with(|active| {
-                if let Some(rows) = active.borrow_mut().as_mut() { rows.push((self.name, timing)); }
+                if let Some(rows) = active.borrow_mut().as_mut() {
+                    rows.push((self.name, timing));
+                }
             });
         }
     }
@@ -75,14 +89,18 @@ impl Frame {
 
     pub fn finish_as(self, name: &'static str) -> Sample {
         let total = self.start.elapsed();
-        let mut rows = ACTIVE.with(|active| active.borrow_mut().take()).unwrap_or_default();
+        let mut rows = ACTIVE
+            .with(|active| active.borrow_mut().take())
+            .unwrap_or_default();
         rows.push((name, total));
         Sample(rows)
     }
 }
 
 impl Drop for Frame {
-    fn drop(&mut self) { ACTIVE.with(|active| *active.borrow_mut() = None); }
+    fn drop(&mut self) {
+        ACTIVE.with(|active| *active.borrow_mut() = None);
+    }
 }
 
 pub(crate) struct Sample(Vec<(&'static str, Timing)>);
@@ -157,7 +175,11 @@ impl Resources {
             textures: manager.num_allocated(),
             texture_bytes: manager.allocated().map(|(_, meta)| meta.bytes_used()).sum(),
             thumbnail_entries: app.previews.len(),
-            thumbnail_pending: app.previews.iter().filter(|(_, value)| value.is_none()).count(),
+            thumbnail_pending: app
+                .previews
+                .iter()
+                .filter(|(_, value)| value.is_none())
+                .count(),
             dimension_entries: app.preview_dimensions.len(),
         }
     }
@@ -173,13 +195,20 @@ pub(crate) struct Profiler {
 
 impl Profiler {
     pub fn next_flush(&self) -> Option<Instant> {
-        self.sender.as_ref().map(|_| self.deadline.min(self.since + Duration::from_secs(2)))
+        self.sender
+            .as_ref()
+            .map(|_| self.deadline.min(self.since + Duration::from_secs(2)))
     }
 
     fn open_request(directory: &std::path::Path) -> std::io::Result<Option<Self>> {
         let request = directory.join("render-profile.request");
-        if !request.is_file() { return Ok(None); }
-        let mut stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        if !request.is_file() {
+            return Ok(None);
+        }
+        let mut stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -190,7 +219,10 @@ impl Profiler {
         // A second capture can start in the same clock tick. Reserve a
         // distinct file without overwriting the first or stopping the watcher.
         let (file, path) = loop {
-            let path = directory.join(format!("render-profile-{}-{stamp}.jsonl", std::process::id()));
+            let path = directory.join(format!(
+                "render-profile-{}-{stamp}.jsonl",
+                std::process::id()
+            ));
             match options.open(&path) {
                 Ok(file) => break (file, path),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => stamp += 1,
@@ -198,42 +230,71 @@ impl Profiler {
             }
         };
         let (sender, receiver) = mpsc::sync_channel::<String>(8);
-        std::thread::Builder::new().name("render-profile-writer".into()).spawn(move || {
-            let mut writer = BufWriter::new(file);
-            for record in receiver {
-                let mut record: serde_json::Value = match serde_json::from_str(&record) {
-                    Ok(record) => record,
-                    Err(error) => { eprintln!("YoloForge render profile record: {error}"); break; }
-                };
-                if let Some((resident, virtual_bytes)) = factory_platform::resources::current_process_memory() {
-                    record["process_memory"] = serde_json::json!({
-                        "resident_bytes": resident, "virtual_bytes": virtual_bytes,
-                    });
+        std::thread::Builder::new()
+            .name("render-profile-writer".into())
+            .spawn(move || {
+                let mut writer = BufWriter::new(file);
+                for record in receiver {
+                    let mut record: serde_json::Value = match serde_json::from_str(&record) {
+                        Ok(record) => record,
+                        Err(error) => {
+                            eprintln!("YoloForge render profile record: {error}");
+                            break;
+                        }
+                    };
+                    if let Some((resident, virtual_bytes)) =
+                        factory_platform::resources::current_process_memory()
+                    {
+                        record["process_memory"] = serde_json::json!({
+                            "resident_bytes": resident, "virtual_bytes": virtual_bytes,
+                        });
+                    }
+                    if writeln!(writer, "{record}")
+                        .and_then(|_| writer.flush())
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
-                if writeln!(writer, "{record}").and_then(|_| writer.flush()).is_err() { break; }
-            }
-        })?;
+            })?;
         fs::remove_file(request)?;
         eprintln!("YoloForge render profile (20 seconds): {}", path.display());
         let now = Instant::now();
-        Ok(Some(Self { deadline: now + Duration::from_secs(20), since: now,
-            sender: Some(sender), windows: BTreeMap::new(), devices: BTreeMap::new() }))
+        Ok(Some(Self {
+            deadline: now + Duration::from_secs(20),
+            since: now,
+            sender: Some(sender),
+            windows: BTreeMap::new(),
+            devices: BTreeMap::new(),
+        }))
     }
 
     pub fn begin(&self) -> Option<Frame> {
-        if self.sender.is_none() || Instant::now() >= self.deadline { return None; }
+        if self.sender.is_none() || Instant::now() >= self.deadline {
+            return None;
+        }
         ACTIVE.with(|active| *active.borrow_mut() = Some(Vec::new()));
-        Some(Frame { start: Point::now() })
+        Some(Frame {
+            start: Point::now(),
+        })
     }
 
     pub fn event(&mut self, id: u32, kind: &'static str) {
-        if self.sender.is_none() || Instant::now() >= self.deadline { return; }
+        if self.sender.is_none() || Instant::now() >= self.deadline {
+            return;
+        }
         let window = self.windows.entry(id).or_default();
-        if kind == "wake" { window.wake_events += 1; } else { window.input_events += 1; }
+        if kind == "wake" {
+            window.wake_events += 1;
+        } else {
+            window.input_events += 1;
+        }
         *window.event_kinds.entry(kind).or_default() += 1;
     }
 
-    pub fn has_device(&self, id: u32) -> bool { self.devices.contains_key(&id) }
+    pub fn has_device(&self, id: u32) -> bool {
+        self.devices.contains_key(&id)
+    }
 
     pub fn device(&mut self, id: u32, device: serde_json::Value) {
         self.devices.insert(id, device);
@@ -253,33 +314,59 @@ impl Profiler {
         self.windows.entry(id).or_default().resources = resources;
     }
 
-    pub fn record(&mut self, id: u32, view: &str, sample: Sample,
-        shapes: usize, immediate: bool, causes: Vec<egui::RepaintCause>) {
+    pub fn record(
+        &mut self,
+        id: u32,
+        view: &str,
+        sample: Sample,
+        shapes: usize,
+        immediate: bool,
+        causes: Vec<egui::RepaintCause>,
+    ) {
         let window = self.windows.entry(id).or_default();
         window.frames += 1;
         window.immediate_frames += u64::from(immediate);
         window.shapes += shapes as u64;
         *window.views.entry(view.into()).or_default() += 1;
-        for (stage, timing) in sample.0 { window.stages.entry(stage).or_default().add(timing); }
-        for cause in causes { *window.causes.entry(format!("{cause:?}")).or_default() += 1; }
+        for (stage, timing) in sample.0 {
+            window.stages.entry(stage).or_default().add(timing);
+        }
+        for cause in causes {
+            *window.causes.entry(format!("{cause:?}")).or_default() += 1;
+        }
     }
 
     pub fn record_input(&mut self, id: u32, sample: Sample) {
         let window = self.windows.entry(id).or_default();
-        for (stage, timing) in sample.0 { window.stages.entry(stage).or_default().add(timing); }
+        for (stage, timing) in sample.0 {
+            window.stages.entry(stage).or_default().add(timing);
+        }
     }
 
     pub fn flush(&mut self, now: Instant) {
-        if self.sender.is_none() || now.duration_since(self.since) < Duration::from_secs(2) && now < self.deadline {
+        if self.sender.is_none()
+            || now.duration_since(self.since) < Duration::from_secs(2) && now < self.deadline
+        {
             return;
         }
         let elapsed = now.duration_since(self.since).as_secs_f64();
         for (id, window) in std::mem::take(&mut self.windows) {
-            let stages: BTreeMap<_, _> = window.stages.iter().map(|(name, total)| (*name, total.json())).collect();
-            let cpu_percent = ["frame.total", "background.total", "input.total", "event.poll", "event.wait"].iter()
-                .filter_map(|stage| window.stages.get(stage).and_then(|total| total.cpu))
-                .reduce(|total, cpu| total + cpu)
-                .map(|cpu| cpu.as_secs_f64() / elapsed * 100.0);
+            let stages: BTreeMap<_, _> = window
+                .stages
+                .iter()
+                .map(|(name, total)| (*name, total.json()))
+                .collect();
+            let cpu_percent = [
+                "frame.total",
+                "background.total",
+                "input.total",
+                "event.poll",
+                "event.wait",
+            ]
+            .iter()
+            .filter_map(|stage| window.stages.get(stage).and_then(|total| total.cpu))
+            .reduce(|total, cpu| total + cpu)
+            .map(|cpu| cpu.as_secs_f64() / elapsed * 100.0);
             let record = serde_json::json!({
                 "window": id, "interval_s": elapsed, "frames": window.frames,
                 "fps": window.frames as f64 / elapsed, "cpu_percent": cpu_percent,

@@ -74,8 +74,11 @@ pub fn validate_files(files: &[PromptFile]) -> Result<(), &'static str> {
         }
         let expected = PromptFile::from_bytes(file.name.clone(), &bytes)?;
         // Older persisted tasks classified videos as opaque binaries.
-        if expected != *file && !(file.mime == "application/octet-stream" && expected.mime.starts_with("video/")
-            && expected.data == file.data) {
+        if expected != *file
+            && !(file.mime == "application/octet-stream"
+                && expected.mime.starts_with("video/")
+                && expected.data == file.data)
+        {
             return Err("Dateityp oder Kodierung stimmt nicht");
         }
     }

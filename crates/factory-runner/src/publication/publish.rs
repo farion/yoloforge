@@ -1,21 +1,39 @@
 use super::*;
 
-pub(crate) fn integration_candidate(j: &Journal, r: &Record, args: &Args) -> Result<IntegrationCandidate> {
-    if let Some(base)=project_merger_base(&r.command) {
-        let expected=execution_workspace(j,r,args,false)?;
-        let path=Path::new(&expected.path);
-        ensure!(git(path,&["status","--porcelain","--untracked-files=normal"])?.is_empty(),"{MERGER_UNCOMMITTED_RESULT}");
-        git(path,&["merge-base","--is-ancestor",base,"HEAD"])?;
-        return Ok(IntegrationCandidate { repository: workspace::common_dir(path)?,
-            oid: git(path,&["rev-parse","HEAD"])?, resolution_base: None });
+pub(crate) fn integration_candidate(
+    j: &Journal,
+    r: &Record,
+    args: &Args,
+) -> Result<IntegrationCandidate> {
+    if let Some(base) = project_merger_base(&r.command) {
+        let expected = execution_workspace(j, r, args, false)?;
+        let path = Path::new(&expected.path);
+        ensure!(
+            git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty(),
+            "{MERGER_UNCOMMITTED_RESULT}"
+        );
+        git(path, &["merge-base", "--is-ancestor", base, "HEAD"])?;
+        return Ok(IntegrationCandidate {
+            repository: workspace::common_dir(path)?,
+            oid: git(path, &["rev-parse", "HEAD"])?,
+            resolution_base: None,
+        });
     }
     if let Some((_, base, source)) = personal_merger(&r.command) {
         let expected = execution_workspace(j, r, args, false)?;
         let path = Path::new(&expected.path);
-        ensure!(git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty(), "{MERGER_UNCOMMITTED_RESULT}");
-        for parent in [base, source] { git(path, &["merge-base", "--is-ancestor", parent, "HEAD"])?; }
-        return Ok(IntegrationCandidate { repository: workspace::common_dir(path)?,
-            oid: git(path, &["rev-parse", "HEAD"])?, resolution_base: Some(base.to_owned()) });
+        ensure!(
+            git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty(),
+            "{MERGER_UNCOMMITTED_RESULT}"
+        );
+        for parent in [base, source] {
+            git(path, &["merge-base", "--is-ancestor", parent, "HEAD"])?;
+        }
+        return Ok(IntegrationCandidate {
+            repository: workspace::common_dir(path)?,
+            oid: git(path, &["rev-parse", "HEAD"])?,
+            resolution_base: Some(base.to_owned()),
+        });
     }
     let (plan, base) = if let Some(source) = direct_merge_source(&r.command) {
         (source_plan(j, r, source)?, None)
@@ -26,30 +44,60 @@ pub(crate) fn integration_candidate(j: &Journal, r: &Record, args: &Args) -> Res
         let expected = execution_workspace(j, r, args, false)?;
         let plan = source_plan(j, r, parent)?;
         let oid = git(Path::new(&expected.path), &["rev-parse", "HEAD"])?;
-        return Ok(IntegrationCandidate { repository: plan.repository, oid,
-            resolution_base: Some(base) });
+        return Ok(IntegrationCandidate {
+            repository: plan.repository,
+            oid,
+            resolution_base: Some(base),
+        });
     };
     let snapshot = plan.snapshot.context("Missing reviewed snapshot")?;
     let source = direct_merge_source(&r.command).context("Missing reviewed source")?;
     let reference = format!("refs/yoloforge/publication-snapshots/{source}");
-    ensure!(git(&plan.repository, &["rev-parse", &reference])? == snapshot, "Reviewed snapshot changed");
-    Ok(IntegrationCandidate { repository: plan.repository, oid: snapshot,
-        resolution_base: base })
+    ensure!(
+        git(&plan.repository, &["rev-parse", &reference])? == snapshot,
+        "Reviewed snapshot changed"
+    );
+    Ok(IntegrationCandidate {
+        repository: plan.repository,
+        oid: snapshot,
+        resolution_base: base,
+    })
 }
 
 pub(crate) fn publish_approved(j: &Journal, r: &Record, args: &Args) -> Result<()> {
-    let source = direct_merge_source(&r.command)
-        .context("Invalid publication source")?;
+    let source = direct_merge_source(&r.command).context("Invalid publication source")?;
     let plan = source_plan(j, r, source)?;
-    let snapshot = plan.snapshot.as_ref().context("Missing reviewed snapshot")?;
+    let snapshot = plan
+        .snapshot
+        .as_ref()
+        .context("Missing reviewed snapshot")?;
     let reference = format!("refs/yoloforge/publication-snapshots/{source}");
-    ensure!(git(&plan.repository, &["rev-parse", &reference])? == *snapshot, "Reviewed snapshot changed");
-    let managed = r.command.workspace_spec.as_ref().and_then(|s| s.setup.as_ref())
+    ensure!(
+        git(&plan.repository, &["rev-parse", &reference])? == *snapshot,
+        "Reviewed snapshot changed"
+    );
+    let managed = r
+        .command
+        .workspace_spec
+        .as_ref()
+        .and_then(|s| s.setup.as_ref())
         .is_some_and(|setup| managed_repository(&setup.repository_source));
-    let destination = if managed { &plan.repository } else { &plan.target };
+    let destination = if managed {
+        &plan.repository
+    } else {
+        &plan.target
+    };
     let branch = format!("refs/heads/{}", plan.branch);
-    if git(destination, &["merge-base", "--is-ancestor", snapshot, &branch]).is_ok()
-        && git(&plan.repository, &["merge-base", "--is-ancestor", snapshot, &branch]).is_ok()
+    if git(
+        destination,
+        &["merge-base", "--is-ancestor", snapshot, &branch],
+    )
+    .is_ok()
+        && git(
+            &plan.repository,
+            &["merge-base", "--is-ancestor", snapshot, &branch],
+        )
+        .is_ok()
     {
         let commit = git(destination, &["rev-parse", "--verify", &branch])?;
         let mut confirmed = plan;
@@ -63,9 +111,17 @@ pub(crate) fn publish_approved(j: &Journal, r: &Record, args: &Args) -> Result<(
     Ok(())
 }
 
-pub(super) fn snapshot_workspace(j: &Journal, r: &Record, args: &Args, prepare_only: bool) -> Result<Workspace> {
+pub(super) fn snapshot_workspace(
+    j: &Journal,
+    r: &Record,
+    args: &Args,
+    prepare_only: bool,
+) -> Result<Workspace> {
     let workspace = if prepare_only && is_implementer(&r.command) {
-        let root = args.workspace_root.as_deref().context("Workspace root missing")?;
+        let root = args
+            .workspace_root
+            .as_deref()
+            .context("Workspace root missing")?;
         workspace::existing_for_snapshot(j, &r.command, args.repositories.as_deref(), root)
     } else {
         execution_workspace(j, r, args, false)
@@ -73,9 +129,17 @@ pub(super) fn snapshot_workspace(j: &Journal, r: &Record, args: &Args, prepare_o
     workspace.context("Ausführungs-Worktree konnte nicht geprüft werden")
 }
 
-pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_only: bool) -> Result<Option<PathBuf>> {
-    ensure!(!factory_protocol::directs::is_chat(&r.command),
-        "Chats have no automatic Git review, snapshot or publication");
+pub(super) fn publish_or_prepare(
+    j: &Journal,
+    r: &Record,
+    args: &Args,
+    summary: &str,
+    prepare_only: bool,
+) -> Result<Option<PathBuf>> {
+    ensure!(
+        !factory_protocol::directs::is_chat(&r.command),
+        "Chats have no automatic Git review, snapshot or publication"
+    );
     // Publication already journaled may be recovering after it advanced the
     // target. In that case the existing plan is the durable proof.
     let already_planned: bool = j.has_publication(r.command.id)?;
@@ -105,10 +169,14 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
     let repository = workspace::repository(j, spec, args.repositories.as_deref(), root)?;
     // The requested repository is pinned by the runner workspace binding.
     // The review snapshot needs no access to the destination index or HEAD.
-    let target = if prepare_only { source.to_path_buf() } else {
+    let target = if prepare_only {
+        source.to_path_buf()
+    } else {
         let target = fs::canonicalize(source).context("Projektordner fehlt")?;
-        ensure!(fs::canonicalize(git(&target, &["rev-parse", "--show-toplevel"])?)? == target,
-            "Projektordner ist kein eigenstaendiges Repository");
+        ensure!(
+            fs::canonicalize(git(&target, &["rev-parse", "--show-toplevel"])?)? == target,
+            "Projektordner ist kein eigenstaendiges Repository"
+        );
         target
     };
     let reviewed = is_approved_publication(&r.command) || reviewed_merger(&r.command);
@@ -126,14 +194,35 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
         }
         plan
     } else {
-        ensure!(!is_approved_publication(&r.command), "Missing reviewed publication plan");
+        ensure!(
+            !is_approved_publication(&r.command),
+            "Missing reviewed publication plan"
+        );
         let workspace = snapshot_workspace(j, r, args, prepare_only)?;
-        let base = crate::checkpoint::publication_base(&repository,root,spec.checkpoint.as_ref(),workspace.base_commit)?;
-        let current = if prepare_only { base.clone() } else if reviewed {
-            git(&target, &["rev-parse", "--verify", &format!("refs/heads/{}", spec.base_branch)])?
-        } else { git(&target, &["rev-parse", "HEAD"])? };
+        let base = crate::checkpoint::publication_base(
+            &repository,
+            root,
+            spec.checkpoint.as_ref(),
+            workspace.base_commit,
+        )?;
+        let current = if prepare_only {
+            base.clone()
+        } else if reviewed {
+            git(
+                &target,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    &format!("refs/heads/{}", spec.base_branch),
+                ],
+            )?
+        } else {
+            git(&target, &["rev-parse", "HEAD"])?
+        };
         check_merger_target(j, r, &current, None)?;
-        let parent = if merger_parent(r)?.is_some() { current.clone() } else {
+        let parent = if merger_parent(r)?.is_some() {
+            current.clone()
+        } else {
             previous_implementation(j, r, false)?.unwrap_or(base)
         };
         if !prepare_only && !reviewed {
@@ -158,10 +247,13 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
                 .any(|line| line.starts_with("160000 ")),
             "Verschachtelte Repositories/Submodule werden nicht automatisch uebernommen"
         );
-        let tree = git_env(work, &["write-tree"], &env).context("Snapshot-Baum konnte nicht gespeichert werden")?;
+        let tree = git_env(work, &["write-tree"], &env)
+            .context("Snapshot-Baum konnte nicht gespeichert werden")?;
         if spec.target_git.is_some() {
-            ensure!(tree != git(work, &["rev-parse", &format!("{parent}^{{tree}}")])?,
-                "Arbeitsbereich enthält keine Änderungen für die angeforderte Übernahme");
+            ensure!(
+                tree != git(work, &["rev-parse", &format!("{parent}^{{tree}}")])?,
+                "Arbeitsbereich enthält keine Änderungen für die angeforderte Übernahme"
+            );
         }
         let head = git(work, &["rev-parse", "HEAD"])?;
         // A targeted follow-up may have merged the observed target into its
@@ -173,24 +265,31 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
         }
         let mut commit_args = vec!["commit-tree", tree.as_str()];
         commit_args.extend(parents);
-        let requested_message = spec.target_git.as_ref().and_then(|plan| plan.commit_message.clone());
-        let message = if let Some(message) = requested_message.or_else(|| summary_commit_message(summary)) {
-            message
-        } else {
-            let changes = git(work, &["diff", "--stat", &parent, &tree, "--"])?;
-            if changes.is_empty() {
-                "Record task result".into()
+        let requested_message = spec
+            .target_git
+            .as_ref()
+            .and_then(|plan| plan.commit_message.clone());
+        let message =
+            if let Some(message) = requested_message.or_else(|| summary_commit_message(summary)) {
+                message
             } else {
-                format!("Update project files\n\n{changes}")
-            }
-        };
+                let changes = git(work, &["diff", "--stat", &parent, &tree, "--"])?;
+                if changes.is_empty() {
+                    "Record task result".into()
+                } else {
+                    format!("Update project files\n\n{changes}")
+                }
+            };
         let message = intent_commit_message(&message, r.command.intent_key.as_deref());
         commit_args.extend(["-m", message.as_str()]);
         // Taking custody of a reviewed candidate must not depend on the
         // target checkout's branch, index, or configured Git author.
-        let commit = if prepare_only || reviewed { managed_commit(work, &commit_args) }
-            else { commit_tree(&target, work, &commit_args) }
-            .context("Snapshot-Commit konnte nicht erstellt werden")?;
+        let commit = if prepare_only || reviewed {
+            managed_commit(work, &commit_args)
+        } else {
+            commit_tree(&target, work, &commit_args)
+        }
+        .context("Snapshot-Commit konnte nicht erstellt werden")?;
         let plan = Plan {
             snapshot: Some(commit.clone()),
             merger_target: None,
@@ -232,15 +331,27 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
         if prepare_only {
             return Ok(Some(target));
         }
-        let current = if reviewed { git(&target, &["rev-parse", "--verify", &format!("refs/heads/{}", plan.branch)])? }
-            else { git(&target, &["rev-parse", "HEAD"])? };
+        let current = if reviewed {
+            git(
+                &target,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    &format!("refs/heads/{}", plan.branch),
+                ],
+            )?
+        } else {
+            git(&target, &["rev-parse", "HEAD"])?
+        };
         check_merger_target(j, r, &current, Some(&plan.commit))?;
         if current != plan.parent && current != plan.commit {
             ensure!(
                 plan.commit == *snapshot,
                 "Projektstand nach gepinnter Zusammenfuehrung geaendert; Ergebnis erhalten"
             );
-            if !reviewed { target_at(&target, &plan.branch, &current)?; }
+            if !reviewed {
+                target_at(&target, &plan.branch, &current)?;
+            }
             git(
                 &repository,
                 &[
@@ -268,9 +379,20 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
             let message = git(&repository, &["show", "-s", "--format=%B", snapshot])?;
             let message = intent_commit_message(&message, r.command.intent_key.as_deref());
             let args = [
-                "commit-tree", tree, "-p", &current, "-p", snapshot, "-m", &message,
+                "commit-tree",
+                tree,
+                "-p",
+                &current,
+                "-p",
+                snapshot,
+                "-m",
+                &message,
             ];
-            let commit = if reviewed { managed_commit(&repository, &args) } else { commit_tree(&target, &repository, &args) }?;
+            let commit = if reviewed {
+                managed_commit(&repository, &args)
+            } else {
+                commit_tree(&target, &repository, &args)
+            }?;
             plan.parent = current;
             plan.commit = commit;
             save(j, r.command.id, &plan)?;
@@ -294,7 +416,14 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
     } else {
         ensure!(existing == plan.commit, "Publication ref changed");
     }
-    promote_reviewed_checkout(j, r.command.id, &mut plan, &reference, spec.target_git.is_some(), reviewed)?;
+    promote_reviewed_checkout(
+        j,
+        r.command.id,
+        &mut plan,
+        &reference,
+        spec.target_git.is_some(),
+        reviewed,
+    )?;
     plan.published = true;
     save(j, r.command.id, &plan)?;
     Ok(Some(target))

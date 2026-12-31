@@ -2,66 +2,85 @@ use super::*;
 
 #[derive(serde::Deserialize)]
 struct CloudSettings {
-    project_id:String,
-    client_email:String,
+    project_id: String,
+    client_email: String,
 }
 
 pub(super) struct Dialog {
-    alias:String,
-    name:String,
-    server:String,
-    open:bool,
-    settings:Load<CloudSettings>,
-    initialized:bool,
-    enabled:bool,
-    project:String,
-    account_json:String,
-    save:Option<u64>,
+    alias: String,
+    name: String,
+    server: String,
+    open: bool,
+    settings: Load<CloudSettings>,
+    initialized: bool,
+    enabled: bool,
+    project: String,
+    account_json: String,
+    save: Option<u64>,
 }
 
 impl Dialog {
-    pub(super) fn open(dialog:&mut Option<Self>,alias:&str,name:&str,server:&str) {
-        if let Some(dialog)=dialog.as_mut().filter(|d|d.alias==alias && d.server==server) {
-            dialog.open=true;
+    pub(super) fn open(dialog: &mut Option<Self>, alias: &str, name: &str, server: &str) {
+        if let Some(dialog) = dialog
+            .as_mut()
+            .filter(|d| d.alias == alias && d.server == server)
+        {
+            dialog.open = true;
         } else {
-            *dialog=Some(Self {alias:alias.into(),name:name.into(),server:server.into(),open:true,settings:Load::default(),
-                initialized:false,enabled:false,project:String::new(),account_json:String::new(),save:None});
+            *dialog = Some(Self {
+                alias: alias.into(),
+                name: name.into(),
+                server: server.into(),
+                open: true,
+                settings: Load::default(),
+                initialized: false,
+                enabled: false,
+                project: String::new(),
+                account_json: String::new(),
+                save: None,
+            });
         }
     }
 
-    fn path(&self) -> String { format!("/v1/model-settings/accesses/{}/cloud-usage",self.alias) }
+    fn path(&self) -> String {
+        format!("/v1/model-settings/accesses/{}/cloud-usage", self.alias)
+    }
 
-    pub(super) fn show(&mut self,ctx:&egui::Context,app:&mut App) {
-        if self.server!=app.server {
-            self.open=false;
+    pub(super) fn show(&mut self, ctx: &egui::Context, app: &mut App) {
+        if self.server != app.server {
+            self.open = false;
             self.account_json.clear();
             return;
         }
-        if let Some(result)=self.save.and_then(|id|app.responses.remove(&id)) {
-            self.save=None;
+        if let Some(result) = self.save.and_then(|id| app.responses.remove(&id)) {
+            self.save = None;
             match result {
-                Ok(value) if value["saved"]==true => {
+                Ok(value) if value["saved"] == true => {
                     self.account_json.clear();
-                    self.initialized=false;
-                    self.settings=Load::default();
-                    crate::ai_providers::invalidate(app,&self.alias);
+                    self.initialized = false;
+                    self.settings = Load::default();
+                    crate::ai_providers::invalidate(app, &self.alias);
                     app.notice_success(crate::tr!("Gemini-Kontingentanzeige gespeichert."));
                 }
-                Ok(_)=>app.notice_error(crate::tr!("Cloud-Einstellungen konnten nicht gespeichert werden.")),
-                Err(error)=>app.notice_error(error.message),
+                Ok(_) => app.notice_error(crate::tr!(
+                    "Cloud-Einstellungen konnten nicht gespeichert werden."
+                )),
+                Err(error) => app.notice_error(error.message),
             }
         }
-        if !self.open {return;}
-        self.settings.load(app,&self.path());
+        if !self.open {
+            return;
+        }
+        self.settings.load(app, &self.path());
         if !self.initialized {
-            if let Some(settings)=&self.settings.value {
-                self.project=settings.project_id.clone();
-                self.enabled=!self.project.is_empty();
-                self.initialized=true;
+            if let Some(settings) = &self.settings.value {
+                self.project = settings.project_id.clone();
+                self.enabled = !self.project.is_empty();
+                self.initialized = true;
             }
         }
-        let pending=self.save.is_some();
-        let mut close=false;
+        let pending = self.save.is_some();
+        let mut close = false;
         let response=egui::Modal::new(egui::Id::new("gemini-cloud-usage"))
             .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
             .show(ctx,|ui| {
@@ -167,70 +186,127 @@ impl Dialog {
                 #[cfg(test)]
                 ctx.data_mut(|d|d.insert_temp(egui::Id::new("test-cloud-dialog"),ui.min_rect()));
             });
-        if close || response.should_close() {self.open=false;}
+        if close || response.should_close() {
+            self.open = false;
+        }
     }
 
     fn console_url(&self) -> String {
-        project_url("https://console.cloud.google.com/iam-admin/serviceaccounts",self.project.trim())
+        project_url(
+            "https://console.cloud.google.com/iam-admin/serviceaccounts",
+            self.project.trim(),
+        )
     }
 
     fn api_url(&self) -> String {
-        project_url("https://console.cloud.google.com/apis/library/monitoring.googleapis.com",self.project.trim())
+        project_url(
+            "https://console.cloud.google.com/apis/library/monitoring.googleapis.com",
+            self.project.trim(),
+        )
     }
 
-    fn show_status(&self,ui:&mut egui::Ui,app:&App) {
+    fn show_status(&self, ui: &mut egui::Ui, app: &App) {
         use factory_protocol::provider_usage::UsageIssue;
         ui.add_space(8.0);
         ui.strong(crate::tr!("Google-Cloud-Abfrage"));
-        let saved=self.settings.value.as_ref().is_some_and(|s|s.project_id==self.project.trim() && !s.project_id.is_empty());
+        let saved = self
+            .settings
+            .value
+            .as_ref()
+            .is_some_and(|s| s.project_id == self.project.trim() && !s.project_id.is_empty());
         if !self.account_json.trim().is_empty() || !saved {
-            ui.colored_label(crate::app::BLUE,crate::tr!("Änderungen noch nicht gespeichert. Speichern startet die Hintergrundabfrage."));
+            ui.colored_label(
+                crate::app::BLUE,
+                crate::tr!(
+                    "Änderungen noch nicht gespeichert. Speichern startet die Hintergrundabfrage."
+                ),
+            );
         } else if !app.online {
-            ui.colored_label(RED,crate::tr!("Keine Verbindung zur Factory."));
-        } else if let Some(error)=crate::ai_providers::query_error(app) {
-            ui.colored_label(RED,error);
-        } else if let Some(sample)=crate::ai_providers::sample(app,&self.alias) {
-            if let Some(issue)=sample.issue {
-                let color=match issue {
-                    UsageIssue::CloudMetricsUnavailable|UsageIssue::NotReported=>crate::app::AMBER,
-                    UsageIssue::CloudConfigurationRequired=>crate::app::BLUE,
-                    _=>RED,
+            ui.colored_label(RED, crate::tr!("Keine Verbindung zur Factory."));
+        } else if let Some(error) = crate::ai_providers::query_error(app) {
+            ui.colored_label(RED, error);
+        } else if let Some(sample) = crate::ai_providers::sample(app, &self.alias) {
+            if let Some(issue) = sample.issue {
+                let color = match issue {
+                    UsageIssue::CloudMetricsUnavailable | UsageIssue::NotReported => {
+                        crate::app::AMBER
+                    }
+                    UsageIssue::CloudConfigurationRequired => crate::app::BLUE,
+                    _ => RED,
                 };
-                ui.colored_label(color,crate::ai_providers::issue_text(issue,"google"));
-                if matches!(issue,UsageIssue::CloudBillingRequired|UsageIssue::CloudMetricsUnavailable) {
-                    let link=ui.hyperlink_to(crate::tr!("Kontingente in Google AI Studio ansehen"),"https://aistudio.google.com/rate-limit");
-                    design::action_tooltip(ui,link,None);
+                ui.colored_label(color, crate::ai_providers::issue_text(issue, "google"));
+                if matches!(
+                    issue,
+                    UsageIssue::CloudBillingRequired | UsageIssue::CloudMetricsUnavailable
+                ) {
+                    let link = ui.hyperlink_to(
+                        crate::tr!("Kontingente in Google AI Studio ansehen"),
+                        "https://aistudio.google.com/rate-limit",
+                    );
+                    design::action_tooltip(ui, link, None);
                 }
-            } else if let Some(remaining)=sample.remaining_percent(now()) {
-                ui.colored_label(crate::app::GREEN,crate::tr!("Messwerte empfangen: {:.0} % im knappsten gemeldeten Kontingent.",remaining));
+            } else if let Some(remaining) = sample.remaining_percent(now()) {
+                ui.colored_label(
+                    crate::app::GREEN,
+                    crate::tr!(
+                        "Messwerte empfangen: {:.0} % im knappsten gemeldeten Kontingent.",
+                        remaining
+                    ),
+                );
             } else {
-                ui.colored_label(crate::app::BLUE,crate::tr!("Wartet auf das Ergebnis der Google-Cloud-Hintergrundabfrage."));
+                ui.colored_label(
+                    crate::app::BLUE,
+                    crate::tr!("Wartet auf das Ergebnis der Google-Cloud-Hintergrundabfrage."),
+                );
             }
-            if let Some(checked)=sample.checked_unix_ms {
-                ui.label(egui::RichText::new(crate::tr!("Aktualisiert: {}",crate::ai_providers::timestamp(checked))).color(MUTED));
+            if let Some(checked) = sample.checked_unix_ms {
+                ui.label(
+                    egui::RichText::new(crate::tr!(
+                        "Aktualisiert: {}",
+                        crate::ai_providers::timestamp(checked)
+                    ))
+                    .color(MUTED),
+                );
             }
         } else {
-            ui.colored_label(crate::app::BLUE,crate::tr!("Wartet auf das Ergebnis der Google-Cloud-Hintergrundabfrage."));
+            ui.colored_label(
+                crate::app::BLUE,
+                crate::tr!("Wartet auf das Ergebnis der Google-Cloud-Hintergrundabfrage."),
+            );
         }
     }
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
-fn account_project(email:&str) -> Option<&str> {
-    email.rsplit_once('@')?.1.strip_suffix(".iam.gserviceaccount.com").filter(|p|valid_project(p))
+fn account_project(email: &str) -> Option<&str> {
+    email
+        .rsplit_once('@')?
+        .1
+        .strip_suffix(".iam.gserviceaccount.com")
+        .filter(|p| valid_project(p))
 }
 
-fn valid_project(project:&str) -> bool {
-    (6..=30).contains(&project.len()) && project.starts_with(|c:char|c.is_ascii_lowercase())
-        && project.ends_with(|c:char|c.is_ascii_alphanumeric())
-        && project.bytes().all(|b|b.is_ascii_lowercase() || b.is_ascii_digit() || b==b'-')
+fn valid_project(project: &str) -> bool {
+    (6..=30).contains(&project.len())
+        && project.starts_with(|c: char| c.is_ascii_lowercase())
+        && project.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && project
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn project_url(base:&str,project:&str) -> String {
-    if valid_project(project) {format!("{base}?project={project}")} else {base.into()}
+fn project_url(base: &str, project: &str) -> String {
+    if valid_project(project) {
+        format!("{base}?project={project}")
+    } else {
+        base.into()
+    }
 }
 
 #[cfg(test)]

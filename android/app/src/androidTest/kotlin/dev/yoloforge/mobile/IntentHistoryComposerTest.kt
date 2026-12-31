@@ -17,18 +17,37 @@ import org.junit.Test
 
 class IntentHistoryComposerTest {
     @get:Rule val compose = createComposeRule()
-    private fun label(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
 
-    @Test fun phaseChangesRetainAnEditableDraftAndLockOnlySubmission() {
+    private fun label(id: Int) =
+        InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
+
+    @Test
+    fun phaseChangesRetainAnEditableDraftAndLockOnlySubmission() {
         val mode = mutableStateOf(IntentHistoryPolicy.Mode.SUPPLEMENT)
         val text = ComposerTextState("Original draft")
         val sent = mutableListOf<String>()
         compose.setContent {
             YoloTheme {
-                val blocked = if (mode.value == IntentHistoryPolicy.Mode.LOCKED) "Review läuft" else null
-                val state = IntentHistoryPolicy.composer(ComposerUiState(deliveryMenu = true), mode.value, blocked)
+                val blocked =
+                    if (mode.value == IntentHistoryPolicy.Mode.LOCKED) "Review läuft" else null
+                val state =
+                    IntentHistoryPolicy.composer(
+                        ComposerUiState(deliveryMenu = true),
+                        mode.value,
+                        blocked,
+                    )
                 Column {
-                    ComposerBody(text.field, state, remember { FocusRequester() }, 0, {}, { sent.add(it) }, {}, {}, {})
+                    ComposerBody(
+                        text.field,
+                        state,
+                        remember { FocusRequester() },
+                        0,
+                        {},
+                        { sent.add(it) },
+                        {},
+                        {},
+                        {},
+                    )
                     ComposerActions(state, { sent.add(it) }, {})
                 }
             }
@@ -41,7 +60,9 @@ class IntentHistoryComposerTest {
             mode.value = IntentHistoryPolicy.Mode.LOCKED
         }
         compose.onNodeWithContentDescription("Prompt senden").assertIsNotEnabled()
-        compose.onNodeWithContentDescription(label(R.string.prompt_delivery_action)).assertDoesNotExist()
+        compose
+            .onNodeWithContentDescription(label(R.string.prompt_delivery_action))
+            .assertDoesNotExist()
         input.performTextReplacement("Editable during review")
         compose.runOnIdle {
             assertEquals("Editable during review", text.text())
@@ -54,12 +75,20 @@ class IntentHistoryComposerTest {
         }
     }
 
-    @Test fun implementationOffersOnlyNextStepAndExplicitImmediateInterruption() {
+    @Test
+    fun implementationOffersOnlyNextStepAndExplicitImmediateInterruption() {
         val sent = mutableListOf<String>()
         compose.setContent {
             YoloTheme {
-                ComposerActions(IntentHistoryPolicy.composer(ComposerUiState(deliveryMenu = true),
-                    IntentHistoryPolicy.Mode.INTERJECT, null), { sent.add(it) }, {})
+                ComposerActions(
+                    IntentHistoryPolicy.composer(
+                        ComposerUiState(deliveryMenu = true),
+                        IntentHistoryPolicy.Mode.INTERJECT,
+                        null,
+                    ),
+                    { sent.add(it) },
+                    {},
+                )
             }
         }
         compose.onNodeWithText("Reinrufen").performClick()

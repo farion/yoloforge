@@ -18,8 +18,12 @@ import androidx.compose.ui.unit.sp
 /** Match the transcript's body typography and font scaling, without selectable blank text. */
 @Composable
 internal fun transcriptLineHeight(): Dp {
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-        platformStyle = PlatformTextStyle(includeFontPadding = false))
+    val style =
+        TextStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = 14.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
     val height = rememberTextMeasurer().measure("M", style).size.height
     return with(LocalDensity.current) { height.toDp() }
 }
@@ -34,7 +38,12 @@ internal fun TranscriptBox(
 ) {
     val line = transcriptLineHeight()
     Column(Modifier.fillMaxWidth().testTag("$tag-spacing").padding(vertical = line)) {
-        Column(Modifier.fillMaxWidth().testTag(tag).then(modifier)
-            .padding(horizontal = horizontal, vertical = line), content = content)
+        Column(
+            Modifier.fillMaxWidth()
+                .testTag(tag)
+                .then(modifier)
+                .padding(horizontal = horizontal, vertical = line),
+            content = content,
+        )
     }
 }

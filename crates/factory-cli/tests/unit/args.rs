@@ -14,8 +14,12 @@ fn current_cli_name_and_defaults_are_preserved() {
 #[test]
 fn snapshot_remains_a_current_cli_option() {
     let args = Args::try_parse_from([
-        "yoloforge", "--server", "http://127.0.0.1:7433", "--snapshot",
-    ]).unwrap();
+        "yoloforge",
+        "--server",
+        "http://127.0.0.1:7433",
+        "--snapshot",
+    ])
+    .unwrap();
     assert_eq!(args.server, "http://127.0.0.1:7433");
     assert!(args.snapshot);
     assert!(args.command.is_none());
@@ -24,12 +28,21 @@ fn snapshot_remains_a_current_cli_option() {
 #[test]
 fn current_project_commands_keep_global_pagination_and_server_options() {
     let args = Args::try_parse_from([
-        "yoloforge", "project", "list",
-        "--server", "http://127.0.0.1:7433", "--before", "cursor",
-    ]).unwrap();
+        "yoloforge",
+        "project",
+        "list",
+        "--server",
+        "http://127.0.0.1:7433",
+        "--before",
+        "cursor",
+    ])
+    .unwrap();
     assert_eq!(args.server, "http://127.0.0.1:7433");
     assert_eq!(args.before.as_deref(), Some("cursor"));
-    assert!(matches!(args.command, Some(commands::Command::Project {
-        command: commands::ProjectCommand::List,
-    })));
+    assert!(matches!(
+        args.command,
+        Some(commands::Command::Project {
+            command: commands::ProjectCommand::List,
+        })
+    ));
 }

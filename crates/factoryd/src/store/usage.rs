@@ -2,49 +2,89 @@ use super::*;
 
 fn database_error(error: pg::Error) -> StoreError {
     let detail = match &error {
-        pg::Error::Driver(error) => error.as_db_error()
-            .map(|error| error.message().to_owned()).unwrap_or_else(|| error.to_string()),
+        pg::Error::Driver(error) => error
+            .as_db_error()
+            .map(|error| error.message().to_owned())
+            .unwrap_or_else(|| error.to_string()),
         other => other.to_string(),
     };
-    StoreError::UsageEvaluation(format!("Project usage database evaluation failed: {detail}"))
+    StoreError::UsageEvaluation(format!(
+        "Project usage database evaluation failed: {detail}"
+    ))
 }
 
 fn token_counter(value: Option<String>) -> Result<u64> {
-    value.ok_or_else(|| StoreError::UsageEvaluation("Archived token counter is NULL despite tokens_present".into()))?
-        .parse().map_err(|error| StoreError::UsageEvaluation(format!("Invalid archived token counter: {error}")))
+    value
+        .ok_or_else(|| {
+            StoreError::UsageEvaluation(
+                "Archived token counter is NULL despite tokens_present".into(),
+            )
+        })?
+        .parse()
+        .map_err(|error| {
+            StoreError::UsageEvaluation(format!("Invalid archived token counter: {error}"))
+        })
 }
 
 #[derive(Default)]
 struct UsageAccumulator {
-    groups: std::collections::BTreeMap<(String,Option<String>,Option<String>),UsageGroup>,
+    groups: std::collections::BTreeMap<(String, Option<String>, Option<String>), UsageGroup>,
     first_observed_unix_ms: Option<u64>,
 }
 
 impl UsageAccumulator {
-    fn observe(&mut self, key: (String,Option<String>,Option<String>), completed: bool,
-        tokens: Option<TokenUsage>, created: Option<i64>, cost: Option<f64>) -> Result<()> {
-        let group=self.groups.entry(key.clone()).or_insert_with(||UsageGroup {
-            role:key.0,provider_id:key.1,model_id:key.2,..Default::default()
-        });
-        group.assistant_messages+=1;
-        if !completed {group.unfinished_messages+=1;}
-        if let Some(tokens)=tokens {
-            if let Some(created)=created.and_then(|ms|u64::try_from(ms).ok()) {
-                self.first_observed_unix_ms=Some(self.first_observed_unix_ms.map_or(created,|first|first.min(created)));
+    fn observe(
+        &mut self,
+        key: (String, Option<String>, Option<String>),
+        completed: bool,
+        tokens: Option<TokenUsage>,
+        created: Option<i64>,
+        cost: Option<f64>,
+    ) -> Result<()> {
+        let group = self
+            .groups
+            .entry(key.clone())
+            .or_insert_with(|| UsageGroup {
+                role: key.0,
+                provider_id: key.1,
+                model_id: key.2,
+                ..Default::default()
+            });
+        group.assistant_messages += 1;
+        if !completed {
+            group.unfinished_messages += 1;
+        }
+        if let Some(tokens) = tokens {
+            if let Some(created) = created.and_then(|ms| u64::try_from(ms).ok()) {
+                self.first_observed_unix_ms = Some(
+                    self.first_observed_unix_ms
+                        .map_or(created, |first| first.min(created)),
+                );
             }
-            for (total,value) in [(&mut group.tokens.input,tokens.input),(&mut group.tokens.output,tokens.output),
-                (&mut group.tokens.reasoning,tokens.reasoning),(&mut group.tokens.cache.read,tokens.cache.read),
-                (&mut group.tokens.cache.write,tokens.cache.write)] {
-                *total=total.checked_add(value).ok_or_else(||
-                    StoreError::UsageEvaluation("Usage token total overflow".into()))?;
+            for (total, value) in [
+                (&mut group.tokens.input, tokens.input),
+                (&mut group.tokens.output, tokens.output),
+                (&mut group.tokens.reasoning, tokens.reasoning),
+                (&mut group.tokens.cache.read, tokens.cache.read),
+                (&mut group.tokens.cache.write, tokens.cache.write),
+            ] {
+                *total = total.checked_add(value).ok_or_else(|| {
+                    StoreError::UsageEvaluation("Usage token total overflow".into())
+                })?;
             }
-        } else {group.messages_missing_tokens+=1;}
-        if let Some(cost)=cost.filter(|v|v.is_finite()&&*v>=0.0) {
-            group.reported_cost_usd+=cost;
+        } else {
+            group.messages_missing_tokens += 1;
+        }
+        if let Some(cost) = cost.filter(|v| v.is_finite() && *v >= 0.0) {
+            group.reported_cost_usd += cost;
             if !group.reported_cost_usd.is_finite() {
-                return Err(StoreError::UsageEvaluation("Usage cost total overflow".into()));
+                return Err(StoreError::UsageEvaluation(
+                    "Usage cost total overflow".into(),
+                ));
             }
-        } else {group.messages_missing_cost+=1;}
+        } else {
+            group.messages_missing_cost += 1;
+        }
         Ok(())
     }
 }
@@ -60,11 +100,13 @@ impl Store {
 }
 
 pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<ProjectUsage> {
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
-        [project.to_string()],
-        |r| r.get(0),
-    ).map_err(database_error)?;
+    let exists: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
+            [project.to_string()],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
     if !exists {
         return Err(StoreError::NotFound);
     }
@@ -95,15 +137,27 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
             SELECT role,provider,model,tokens_present,tokens_input,tokens_output,tokens_reasoning,
                 tokens_cache_read,tokens_cache_write,cost,completed,created
             FROM samples WHERE rank=1 AND message_type='assistant'")).map_err(database_error)?;
-    let mut rows = stmt.query_stream([project.to_string()]).map_err(database_error)?;
+    let mut rows = stmt
+        .query_stream([project.to_string()])
+        .map_err(database_error)?;
     let mut usage = UsageAccumulator::default();
     while let Some(row) = rows.next().map_err(database_error)? {
         let key = (
             row.get::<_, String>(0).map_err(database_error)?,
-            row.get::<_, Option<Vec<u8>>>(1).map_err(database_error)?.map(String::from_utf8).transpose()
-                .map_err(|error|StoreError::UsageEvaluation(format!("Invalid archived provider ID: {error}")))?,
-            row.get::<_, Option<Vec<u8>>>(2).map_err(database_error)?.map(String::from_utf8).transpose()
-                .map_err(|error|StoreError::UsageEvaluation(format!("Invalid archived model ID: {error}")))?,
+            row.get::<_, Option<Vec<u8>>>(1)
+                .map_err(database_error)?
+                .map(String::from_utf8)
+                .transpose()
+                .map_err(|error| {
+                    StoreError::UsageEvaluation(format!("Invalid archived provider ID: {error}"))
+                })?,
+            row.get::<_, Option<Vec<u8>>>(2)
+                .map_err(database_error)?
+                .map(String::from_utf8)
+                .transpose()
+                .map_err(|error| {
+                    StoreError::UsageEvaluation(format!("Invalid archived model ID: {error}"))
+                })?,
         );
         let tokens_present = row.get::<_, bool>(3).map_err(database_error)?;
         let parse_tok = |idx: usize| -> Result<u64> {
@@ -122,9 +176,13 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
         } else {
             None
         };
-        usage.observe(key,row.get::<_,bool>(10).map_err(database_error)?,tokens,
-            row.get::<_,Option<i64>>(11).map_err(database_error)?,
-            row.get::<_,Option<f64>>(9).map_err(database_error)?)?;
+        usage.observe(
+            key,
+            row.get::<_, bool>(10).map_err(database_error)?,
+            tokens,
+            row.get::<_, Option<i64>>(11).map_err(database_error)?,
+            row.get::<_, Option<f64>>(9).map_err(database_error)?,
+        )?;
     }
     Ok(ProjectUsage { token_budget:Some(super::token_budgets::load_with_error(tx,project,database_error)?),project_id:project,
             groups:usage.groups.into_values().collect(), first_observed_unix_ms:usage.first_observed_unix_ms,

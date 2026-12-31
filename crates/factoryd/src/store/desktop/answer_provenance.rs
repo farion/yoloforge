@@ -7,9 +7,16 @@ use serde_json::Value;
 const ANSWER_AGENT: &str = "factory_answer_agent";
 const ANSWER_REASON: &str = "factory_answer_reason";
 
-fn agent_name(answer_request: Option<&str>, evaluation_request: &str, outcome: &str, role: &str) -> Option<&'static str> {
-    if answer_request != Some(evaluation_request) || evaluation_request.is_empty()
-        || !outcome.starts_with("answer queued: ") {
+fn agent_name(
+    answer_request: Option<&str>,
+    evaluation_request: &str,
+    outcome: &str,
+    role: &str,
+) -> Option<&'static str> {
+    if answer_request != Some(evaluation_request)
+        || evaluation_request.is_empty()
+        || !outcome.starts_with("answer queued: ")
+    {
         return None;
     }
     match role {
@@ -20,38 +27,72 @@ fn agent_name(answer_request: Option<&str>, evaluation_request: &str, outcome: &
 }
 
 fn parts_mut(message: &mut Value) -> Option<&mut Vec<Value>> {
-    let key=if message["content"].is_array() {"content"} else {"parts"};
+    let key = if message["content"].is_array() {
+        "content"
+    } else {
+        "parts"
+    };
     message.get_mut(key)?.as_array_mut()
 }
 
-pub(super) fn project(messages: &mut BTreeMap<u64,Value>, authors: &BTreeMap<(String,String),(String,String)>) {
+pub(super) fn project(
+    messages: &mut BTreeMap<u64, Value>,
+    authors: &BTreeMap<(String, String), (String, String)>,
+) {
     for message in messages.values_mut() {
-        let Some(id)=message["id"].as_str().map(str::to_owned) else {continue;};
-        let Some(parts)=parts_mut(message) else {continue;};
+        let Some(id) = message["id"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        let Some(parts) = parts_mut(message) else {
+            continue;
+        };
         for part in parts {
-            if part["name"].as_str().or_else(||part["tool"].as_str())!=Some("question") {continue;}
-            let author=["id","callID"].iter().filter_map(|key|part[*key].as_str())
-                .find_map(|call|authors.get(&(id.clone(),call.to_owned())));
-            if let Some((author,reason))=author {
-                part[ANSWER_AGENT]=Value::String(author.clone());
-                part[ANSWER_REASON]=Value::String(reason.clone());
+            if part["name"].as_str().or_else(|| part["tool"].as_str()) != Some("question") {
+                continue;
+            }
+            let author = ["id", "callID"]
+                .iter()
+                .filter_map(|key| part[*key].as_str())
+                .find_map(|call| authors.get(&(id.clone(), call.to_owned())));
+            if let Some((author, reason)) = author {
+                part[ANSWER_AGENT] = Value::String(author.clone());
+                part[ANSWER_REASON] = Value::String(reason.clone());
             }
         }
     }
 }
 
-pub(super) fn attach(db: &Connection, sources: &[String], messages: &mut BTreeMap<u64,Value>) -> Result<()> {
-    let ids=messages.values().filter(|message| {
-        message["content"].as_array().or_else(||message["parts"].as_array()).is_some_and(|parts|
-            parts.iter().any(|part|part["name"].as_str().or_else(||part["tool"].as_str())==Some("question")))
-    }).filter_map(|message|message["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
-    project(messages,&authors(db,sources,ids)?);
+pub(super) fn attach(
+    db: &Connection,
+    sources: &[String],
+    messages: &mut BTreeMap<u64, Value>,
+) -> Result<()> {
+    let ids = messages
+        .values()
+        .filter(|message| {
+            message["content"]
+                .as_array()
+                .or_else(|| message["parts"].as_array())
+                .is_some_and(|parts| {
+                    parts.iter().any(|part| {
+                        part["name"].as_str().or_else(|| part["tool"].as_str()) == Some("question")
+                    })
+                })
+        })
+        .filter_map(|message| message["id"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    project(messages, &authors(db, sources, ids)?);
     Ok(())
 }
 
-pub(super) fn authors(db:&Connection,sources:&[String],ids:Vec<String>)
-    ->Result<BTreeMap<(String,String),(String,String)>> {
-    if ids.is_empty() {return Ok(BTreeMap::new());}
+pub(super) fn authors(
+    db: &Connection,
+    sources: &[String],
+    ids: Vec<String>,
+) -> Result<BTreeMap<(String, String), (String, String)>> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     // Native message/call identities survive continuation ownership changes.
     // Scope the join to the selected projects, not the current archive owner.
     let rows=db.prepare("SELECT
@@ -70,10 +111,16 @@ pub(super) fn authors(db:&Connection,sources:&[String],ids:Vec<String>)
         .query_map(params![ids,sources.to_vec()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
             r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
-    let mut authors=BTreeMap::new();
-    for (message,call,answer,request,outcome,role) in rows {
-        if let Some(name)=agent_name(answer.as_deref(),&request,&outcome,&role) {
-            authors.insert((message,call),(name.to_owned(),outcome["answer queued: ".len()..].to_owned()));
+    let mut authors = BTreeMap::new();
+    for (message, call, answer, request, outcome, role) in rows {
+        if let Some(name) = agent_name(answer.as_deref(), &request, &outcome, &role) {
+            authors.insert(
+                (message, call),
+                (
+                    name.to_owned(),
+                    outcome["answer queued: ".len()..].to_owned(),
+                ),
+            );
         }
     }
     Ok(authors)

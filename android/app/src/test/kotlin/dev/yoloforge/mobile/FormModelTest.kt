@@ -6,11 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FormModelTest {
-    private fun model(schema: String, draft: JSONObject? = null) = FormModel(JSONArray(schema), draft)
+    private fun model(schema: String, draft: JSONObject? = null) =
+        FormModel(JSONArray(schema), draft)
 
     @Test
     fun numericDraftsKeepRawStringsAndAnswersRetainTypedNumbersAndBooleansAcrossRestore() {
-        val schema = """[{"key":"count","type":"integer","default":3},{"key":"ratio","type":"number","default":1.5},{"key":"enabled","type":"boolean","default":true}]"""
+        val schema =
+            """[{"key":"count","type":"integer","default":3},{"key":"ratio","type":"number","default":1.5},{"key":"enabled","type":"boolean","default":true}]"""
         val form = model(schema)
         assertEquals("3", form.draft().getString("count"))
         assertEquals("1.5", form.draft().getString("ratio"))
@@ -28,12 +30,15 @@ class FormModelTest {
 
     @Test
     fun conditionalVisibilityAndAnswersUseTypedValuesWithoutErasingHiddenDrafts() {
-        val form = model("""[
+        val form =
+            model(
+                """[
             {"key":"count","type":"integer","default":3},
             {"key":"conditional","type":"string","required":true,"when":[{"key":"count","op":"eq","value":9}]},
             {"key":"retained","type":"string","default":"kept","when":[{"key":"count","op":"neq","value":9}]},
             {"key":"metadata","type":"string","hidden":true,"default":"server-owned"}
-        ]""")
+        ]"""
+            )
         assertFalse(form.state.value.single { it.key == "conditional" }.visible)
         assertFalse(form.answer().has("conditional"))
         assertEquals("server-owned", form.answer().getString("metadata"))
@@ -49,22 +54,31 @@ class FormModelTest {
 
     @Test
     fun multiselectPreservesOptionOrderAndDeduplicatesCustomNewlineValues() {
-        val form = model("""[{"key":"features","type":"multiselect","required":true,"custom":true,
+        val form =
+            model(
+                """[{"key":"features","type":"multiselect","required":true,"custom":true,
             "options":[{"value":"mouse","label":"Maussteuerung"},{"value":"mouse","label":"Duplikat"},{"value":"keys","label":"Tasten"}],
-            "default":["mouse","own"]}]""")
+            "default":["mouse","own"]}]"""
+            )
         assertTrue(form.state.value.single().options[0].selected)
         assertFalse(form.state.value.single().options[1].selected)
         form.select("features", 1)
         form.select("features", 2)
         form.text("features", "own\r\nmouse\nsecond\nown\n")
-        assertEquals("""["mouse","keys","own","second"]""", form.answer().getJSONArray("features").toString())
+        assertEquals(
+            """["mouse","keys","own","second"]""",
+            form.answer().getJSONArray("features").toString(),
+        )
         assertEquals(form.answer().toString(), form.draft().toString())
     }
 
     @Test
     fun pickersRetainRawSchemaValueTypesAndNumericEqualityChoosesTheLastMatchingOption() {
-        val form = model("""[{"key":"selection","type":"string","default":2,
-            "options":[{"value":1,"label":"One"},{"value":2.0,"label":"Two"},{"value":2,"label":"Duplicate Two"}]}]""")
+        val form =
+            model(
+                """[{"key":"selection","type":"string","default":2,
+            "options":[{"value":1,"label":"One"},{"value":2.0,"label":"Two"},{"value":2,"label":"Duplicate Two"}]}]"""
+            )
         assertTrue(form.state.value.single().options[2].selected)
         assertEquals(2, form.answer().getInt("selection"))
         assertTrue(form.draft().get("selection") is Number)
@@ -74,7 +88,10 @@ class FormModelTest {
 
     @Test
     fun suggestionsChangeOnlyTheRawFieldAndDoNotCoerceStringAnswers() {
-        val form = model("""[{"key":"name","type":"string","custom":true,"options":[{"value":42,"label":"Answer","description":"Details"}]}]""")
+        val form =
+            model(
+                """[{"key":"name","type":"string","custom":true,"options":[{"value":42,"label":"Answer","description":"Details"}]}]"""
+            )
         assertEquals("Answer — Details", form.state.value.single().options.single().label)
         form.select("name", 0)
         assertEquals("42", form.answer().getString("name"))
@@ -82,11 +99,14 @@ class FormModelTest {
 
     @Test
     fun validationKeepsUnicodeCodePointLengthNumericBoundsAndSelectionLimits() {
-        val form = model("""[
+        val form =
+            model(
+                """[
             {"key":"name","type":"string","required":true,"minLength":1,"maxLength":1},
             {"key":"number","type":"number","minimum":-2,"maximum":2},
             {"key":"choices","type":"multiselect","required":true,"maxItems":1,"custom":true}
-        ]""")
+        ]"""
+            )
         form.text("name", "😀")
         form.text("number", "1.25")
         form.text("choices", "one")
@@ -113,9 +133,15 @@ class FormModelTest {
 
     @Test
     fun malformedAndUnsupportedSchemaNeverProducesAPartiallyUsableForm() {
-        failure("Doppelter Feldschluessel") { model("""[{"key":"a","type":"string"},{"key":"a","type":"number"}]""") }
-        failure("Feldtyp object bitte in OpenCode beantworten") { model("""[{"key":"a","type":"object"}]""") }
-        failure("Unbekannte Formularbedingung") { model("""[{"key":"a","type":"string","when":[{"key":"b","op":"gt","value":1}]}]""") }
+        failure("Doppelter Feldschluessel") {
+            model("""[{"key":"a","type":"string"},{"key":"a","type":"number"}]""")
+        }
+        failure("Feldtyp object bitte in OpenCode beantworten") {
+            model("""[{"key":"a","type":"object"}]""")
+        }
+        failure("Unbekannte Formularbedingung") {
+            model("""[{"key":"a","type":"string","when":[{"key":"b","op":"gt","value":1}]}]""")
+        }
         val many = JSONArray()
         repeat(65) { many.put(JSONObject().put("key", "field$it").put("type", "string")) }
         failure("Zu viele Formularfelder") { FormModel(many, null) }

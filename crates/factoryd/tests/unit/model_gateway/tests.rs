@@ -1,8 +1,6 @@
 use super::*;
 use factory_core::{RequestId, Revision};
-use factory_protocol::models::{
-    FactoryModelSettings, ModelAccess, RoleModels, SetFactoryModels,
-};
+use factory_protocol::models::{FactoryModelSettings, ModelAccess, RoleModels, SetFactoryModels};
 
 #[tokio::test]
 async fn opencode_free_access_uses_the_native_catalog_without_a_credential() {
@@ -14,26 +12,78 @@ async fn opencode_free_access_uses_the_native_catalog_without_a_credential() {
     store.enable_model_settings().unwrap();
     let key = "factory-model-gateway-test-key-only";
     let admin = "factory-admin-test-key-at-least-thirty-two";
-    let gateway = Gateway::managed(central, "test-password-at-least-thirty-two".into(), key.into()).unwrap();
+    let gateway = Gateway::managed(
+        central,
+        "test-password-at-least-thirty-two".into(),
+        key.into(),
+    )
+    .unwrap();
     let (base, factory_task) = serve(crate::router_with_model_gateway(
-        admin, store.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)), Some(gateway),
-    )).await;
+        admin,
+        store.clone(),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        Some(gateway),
+    ))
+    .await;
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let add = |token| client.post(format!("{base}/v1/model-settings/opencode-free")).bearer_auth(token)
-        .header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string()).json(&json!({"name":"OpenCode Free"})).send();
+    let add = |token| {
+        client
+            .post(format!("{base}/v1/model-settings/opencode-free"))
+            .bearer_auth(token)
+            .header(
+                factory_protocol::VERSION_HEADER,
+                factory_protocol::PROTOCOL_VERSION.to_string(),
+            )
+            .json(&json!({"name":"OpenCode Free"}))
+            .send()
+    };
     assert_eq!(add(key).await.unwrap().status(), StatusCode::UNAUTHORIZED);
-    let added: Value = add(admin).await.unwrap().error_for_status().unwrap().json().await.unwrap();
-    assert_eq!(added["automatic_default"], json!({"access_id":"opencode","model_id":"big-pickle"}));
+    let added: Value = add(admin)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        added["automatic_default"],
+        json!({"access_id":"opencode","model_id":"big-pickle"})
+    );
     assert!(store.model_binding(OPENCODE_FREE_ACCESS).unwrap().is_none());
-    let accesses: Vec<ModelAccess> = client.get(format!("{base}/v1/model-gateway/catalog"))
-        .bearer_auth(key).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let accesses: Vec<ModelAccess> = client
+        .get(format!("{base}/v1/model-gateway/catalog"))
+        .bearer_auth(key)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(accesses[0].id, OPENCODE_FREE_ACCESS);
     assert_eq!(accesses[0].models, ["big-pickle"]);
-    let status: Value = client.get(format!("{base}/v1/model-settings/accesses/opencode/status"))
-        .bearer_auth(admin).header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
-        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let status: Value = client
+        .get(format!("{base}/v1/model-settings/accesses/opencode/status"))
+        .bearer_auth(admin)
+        .header(
+            factory_protocol::VERSION_HEADER,
+            factory_protocol::PROTOCOL_VERSION.to_string(),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(status["state"], "ready");
-    assert_eq!(store.remove_model_access(OPENCODE_FREE_ACCESS).unwrap().1, None);
+    assert_eq!(
+        store.remove_model_access(OPENCODE_FREE_ACCESS).unwrap().1,
+        None
+    );
     factory_task.abort();
     central_task.abort();
 }
@@ -91,36 +141,106 @@ async fn copilot_device_login_binds_the_account_and_relays_its_native_protocol()
     store.enable_model_settings().unwrap();
     let key = "factory-model-gateway-test-key-only";
     let admin = "factory-admin-test-key-at-least-thirty-two";
-    let mut gateway = Gateway::managed(mock.clone(), "test-password-at-least-thirty-two".into(), key.into()).unwrap();
+    let mut gateway = Gateway::managed(
+        mock.clone(),
+        "test-password-at-least-thirty-two".into(),
+        key.into(),
+    )
+    .unwrap();
     Arc::get_mut(&mut gateway.0).unwrap().copilot_test_upstream = Some(mock);
     let (base, factory_task) = serve(crate::router_with_model_gateway(
-        admin, store.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)), Some(gateway),
-    )).await;
+        admin,
+        store.clone(),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        Some(gateway),
+    ))
+    .await;
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let alias = format!("{COPILOT_ACCESS_PREFIX}{}", RequestId::new());
     let oauth = format!("{base}/v1/model-settings/accesses/{alias}/github-copilot/oauth");
-    let start = client.post(format!("{oauth}/start")).bearer_auth(admin)
-        .header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string()).json(&json!({"name":"Copilot test"}))
-        .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    let start = client
+        .post(format!("{oauth}/start"))
+        .bearer_auth(admin)
+        .header(
+            factory_protocol::VERSION_HEADER,
+            factory_protocol::PROTOCOL_VERSION.to_string(),
+        )
+        .json(&json!({"name":"Copilot test"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
     assert_eq!(start["url"], "https://github.com/login/device");
-    let done = client.post(format!("{oauth}/complete")).bearer_auth(admin)
-        .header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string()).json(&json!({"attempt_id":start["attemptID"]}))
-        .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    let done = client
+        .post(format!("{oauth}/complete"))
+        .bearer_auth(admin)
+        .header(
+            factory_protocol::VERSION_HEADER,
+            factory_protocol::PROTOCOL_VERSION.to_string(),
+        )
+        .json(&json!({"attempt_id":start["attemptID"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
     assert_eq!(done["connected"], true);
-    assert_eq!(store.factory_models().unwrap().accesses[0].transports["gpt-5"], ModelTransport::Responses);
-    let infer = |path| client.post(format!("{base}/v1/model-gateway/{alias}/{path}"))
-        .bearer_auth(key).json(&json!({"model":"gpt-5","input":[],"store":true})).send();
-    assert_eq!(infer("chat/completions").await.unwrap().status(), StatusCode::FORBIDDEN);
-    assert_eq!(infer("responses").await.unwrap().text().await.unwrap(), "data: copilot\n\n");
-    let remove = |token| client.delete(format!("{base}/v1/model-settings/accesses/{alias}"))
-        .bearer_auth(token).header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string()).send();
-    assert_eq!(remove(key).await.unwrap().status(), StatusCode::UNAUTHORIZED);
-    let removed = remove(admin).await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    assert_eq!(
+        store.factory_models().unwrap().accesses[0].transports["gpt-5"],
+        ModelTransport::Responses
+    );
+    let infer = |path| {
+        client
+            .post(format!("{base}/v1/model-gateway/{alias}/{path}"))
+            .bearer_auth(key)
+            .json(&json!({"model":"gpt-5","input":[],"store":true}))
+            .send()
+    };
+    assert_eq!(
+        infer("chat/completions").await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        infer("responses").await.unwrap().text().await.unwrap(),
+        "data: copilot\n\n"
+    );
+    let remove = |token| {
+        client
+            .delete(format!("{base}/v1/model-settings/accesses/{alias}"))
+            .bearer_auth(token)
+            .header(
+                factory_protocol::VERSION_HEADER,
+                factory_protocol::PROTOCOL_VERSION.to_string(),
+            )
+            .send()
+    };
+    assert_eq!(
+        remove(key).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let removed = remove(admin)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
     assert_eq!(removed["credential_removed"], true);
     assert!(store.model_binding(&alias).unwrap().is_none());
     let settings = store.factory_models().unwrap();
     assert!(settings.accesses.is_empty() && settings.default_model.is_none());
-    assert_eq!(infer("responses").await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        infer("responses").await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
     factory_task.abort();
     upstream_task.abort();
 }
@@ -130,21 +250,46 @@ async fn runner_model_access_is_revocable_and_does_not_accept_control_credential
     use factory_core::{DeviceRole, RunnerId};
     use factory_protocol::CreateDevice;
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
-    let gateway = Gateway::managed("http://127.0.0.1:1".into(), "p".repeat(40), "k".repeat(40)).unwrap();
+    let gateway =
+        Gateway::managed("http://127.0.0.1:1".into(), "p".repeat(40), "k".repeat(40)).unwrap();
     let headers = |token: &str| {
         let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
         headers
     };
-    assert!(gateway.allows_runner(&headers(&"k".repeat(40)), &store).await);
-    assert!(!gateway.allows_runner(&headers(&"x".repeat(40)), &store).await);
+    assert!(
+        gateway
+            .allows_runner(&headers(&"k".repeat(40)), &store)
+            .await
+    );
+    assert!(
+        !gateway
+            .allows_runner(&headers(&"x".repeat(40)), &store)
+            .await
+    );
     for role in [DeviceRole::Admin, DeviceRole::Operator, DeviceRole::Runner] {
-        let credential = store.create_device(CreateDevice {
-            name: "Test".into(), role, runner_id: (role == DeviceRole::Runner).then(RunnerId::new),
-        }).unwrap();
-        assert_eq!(gateway.allows_runner(&headers(&credential.token), &store).await, role == DeviceRole::Runner);
+        let credential = store
+            .create_device(CreateDevice {
+                name: "Test".into(),
+                role,
+                runner_id: (role == DeviceRole::Runner).then(RunnerId::new),
+            })
+            .unwrap();
+        assert_eq!(
+            gateway
+                .allows_runner(&headers(&credential.token), &store)
+                .await,
+            role == DeviceRole::Runner
+        );
         store.revoke_device(credential.device.id).unwrap();
-        assert!(!gateway.allows_runner(&headers(&credential.token), &store).await);
+        assert!(
+            !gateway
+                .allows_runner(&headers(&credential.token), &store)
+                .await
+        );
     }
 }
 
@@ -291,13 +436,15 @@ async fn factory_auth_is_central_and_independent_accesses_stream_without_account
     store
         .set_factory_models(SetFactoryModels {
             request_id: RequestId::new(),
-            settings: FactoryModelSettings { reasoning: Default::default(),
+            settings: FactoryModelSettings {
+                reasoning: Default::default(),
                 revision: Revision(0),
                 default_model: None,
                 roles: RoleModels::default(),
                 accesses: ["factory-work", "factory-private"]
                     .into_iter()
-                    .map(|name| ModelAccess { details: Default::default(),
+                    .map(|name| ModelAccess {
+                        details: Default::default(),
                         id: name.into(),
                         name: name.into(),
                         models: vec!["test-model".into()],
@@ -341,7 +488,10 @@ async fn factory_auth_is_central_and_independent_accesses_stream_without_account
     let control = |path: &str, bearer: &str| {
         http.post(format!("{factory}{path}"))
             .bearer_auth(bearer)
-            .header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+            .header(
+                factory_protocol::VERSION_HEADER,
+                factory_protocol::PROTOCOL_VERSION.to_string(),
+            )
     };
     for (alias, id) in [("factory-work", "1"), ("factory-private", "2")] {
         let oath = format!("/v1/model-settings/accesses/{alias}/openai/oauth");
@@ -473,14 +623,32 @@ async fn factory_auth_is_central_and_independent_accesses_stream_without_account
     // The original HTTP response body was not consumed. Read the exact
     // receipt without invoking the upstream completion again.
     let attempt = begun["attemptID"].as_str().unwrap();
-    let receipt: Value = http.get(format!("{factory}{path}/complete/{attempt}"))
-        .bearer_auth(admin).header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
-        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let receipt: Value = http
+        .get(format!("{factory}{path}/complete/{attempt}"))
+        .bearer_auth(admin)
+        .header(
+            factory_protocol::VERSION_HEADER,
+            factory_protocol::PROTOCOL_VERSION.to_string(),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(receipt["access_id"], alias);
     assert_eq!(receipt["attempt_id"], attempt);
     assert_eq!(receipt["outcome"]["connected"], true);
     let reopened = Store::open_test(&dir.path().join("factory.state")).unwrap();
-    assert_eq!(reopened.oauth_completion(&alias, attempt).unwrap().flatten(), Some(receipt["outcome"].clone()));
+    assert_eq!(
+        reopened
+            .oauth_completion(&alias, attempt)
+            .unwrap()
+            .flatten(),
+        Some(receipt["outcome"].clone())
+    );
     assert!(!reopened.begin_oauth_completion(&alias, attempt).unwrap());
     let saved = store
         .factory_models()

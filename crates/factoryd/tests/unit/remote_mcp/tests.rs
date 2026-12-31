@@ -1,17 +1,23 @@
 #[test]
 fn stateless_factory_mcp_tokens_survive_restart_but_remain_command_scoped() {
-    let temp=tempfile::tempdir().unwrap();
-    let path=temp.path().join("mcp-key");
-    let first=Gateway::open(&path,false).unwrap();
-    let second=Gateway::open(&path,true).unwrap();
-    let actor=store::factory_merger::actor();
-    let registration=RegistrationId(actor.0);
-    let one=path_for(actor,CommandId::new(),"docs");
-    let two=path_for(actor,CommandId::new(),"docs");
-    assert_eq!(first.token(&one,registration),second.token(&one,registration));
-    assert_ne!(first.token(&one,registration),second.token(&two,registration));
-    let runner=RegistrationId::new();
-    assert_ne!(first.token(&one,runner),second.token(&one,runner));
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("mcp-key");
+    let first = Gateway::open(&path, false).unwrap();
+    let second = Gateway::open(&path, true).unwrap();
+    let actor = store::factory_merger::actor();
+    let registration = RegistrationId(actor.0);
+    let one = path_for(actor, CommandId::new(), "docs");
+    let two = path_for(actor, CommandId::new(), "docs");
+    assert_eq!(
+        first.token(&one, registration),
+        second.token(&one, registration)
+    );
+    assert_ne!(
+        first.token(&one, registration),
+        second.token(&two, registration)
+    );
+    let runner = RegistrationId::new();
+    assert_ne!(first.token(&one, runner), second.token(&one, runner));
 }
 
 use super::*;
@@ -183,12 +189,24 @@ async fn forwarding_replaces_proxy_authorization_and_filters_headers_and_redirec
         HeaderValue::from_static("session-a"),
     );
     let response = forward(
-        &gateway, &meta(), sealed.clone(), client.clone(), url.clone(), Method::POST,
-        headers.clone(), Bytes::from_static(b"forbidden"),
-    ).await;
+        &gateway,
+        &meta(),
+        sealed.clone(),
+        client.clone(),
+        url.clone(),
+        Method::POST,
+        headers.clone(),
+        Bytes::from_static(b"forbidden"),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    let body = axum::body::to_bytes(response.into_body(), 256).await.unwrap();
-    assert_eq!(body, "Remote-MCP: Der externe MCP-Server hat den Zugriff verweigert.");
+    let body = axum::body::to_bytes(response.into_body(), 256)
+        .await
+        .unwrap();
+    assert_eq!(
+        body,
+        "Remote-MCP: Der externe MCP-Server hat den Zugriff verweigert."
+    );
     let response = forward(
         &gateway,
         &meta(),
@@ -243,7 +261,10 @@ async fn gui_key_save_does_not_return_the_key_and_rotation_requires_the_revision
         client
             .request(method, format!("{base}{path}"))
             .bearer_auth("fixture-admin-token")
-            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+            .header(
+                VERSION_HEADER,
+                factory_protocol::PROTOCOL_VERSION.to_string(),
+            )
     };
     let path = "/v1/mcp/remote/docs";
     let body = |rev, url, key| {
@@ -272,9 +293,7 @@ async fn gui_key_save_does_not_return_the_key_and_rotation_requires_the_revision
         .await
         .unwrap();
     assert!(
-        choices.contains("Docs")
-            && !choices.contains("example.invalid")
-            && !choices.contains(KEY)
+        choices.contains("Docs") && !choices.contains("example.invalid") && !choices.contains(KEY)
     );
     let response = request(Method::PUT, path)
         .json(&body(1, "https://other.example.invalid/mcp", None))

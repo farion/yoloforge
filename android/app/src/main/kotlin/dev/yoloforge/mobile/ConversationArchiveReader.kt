@@ -1,7 +1,5 @@
 package dev.yoloforge.mobile
 
-import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 import dev.yoloforge.mobile.ConversationArchiveTransport.Window
 import dev.yoloforge.mobile.ConversationArchiveTransport.checkCancelled
 import dev.yoloforge.mobile.ConversationArchiveTransport.delta
@@ -12,9 +10,14 @@ import dev.yoloforge.mobile.ConversationArchiveTransport.latest
 import dev.yoloforge.mobile.ConversationArchiveTransport.messages
 import dev.yoloforge.mobile.ConversationHistory.Message
 import dev.yoloforge.mobile.ConversationHistory.Page
+import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
 
 /** Mutable archive cursors are confined to the serial read lane, not the screen. */
-internal class ConversationArchiveReader(readPrompts: Boolean, private val unified: Boolean = false) {
+internal class ConversationArchiveReader(
+    readPrompts: Boolean = false,
+    private val unified: Boolean = false,
+) {
     private val promptDetails = if (readPrompts) ConversationPromptDetails() else null
     // The serial reader writes windows; the UI also reads final-scan completion.
     private val cache = ConcurrentHashMap<String, Window>()
@@ -31,9 +34,13 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
         if (id !in sources) return
         val changes = messages(id, archive)
         cache.compute(id) { _, previous ->
-            Window(maxOf(previous?.sequence ?: 0, archive.optLong("next_after")), previous?.before ?: 0,
-                archive.optJSONObject("status")?.optBoolean("final_scan_complete") ?: (previous?.complete == true),
-                ConversationHistory.orderedWindow(listOf(previous?.messages.orEmpty(), changes)))
+            Window(
+                maxOf(previous?.sequence ?: 0, archive.optLong("next_after")),
+                previous?.before ?: 0,
+                archive.optJSONObject("status")?.optBoolean("final_scan_complete")
+                    ?: (previous?.complete == true),
+                ConversationHistory.orderedWindow(listOf(previous?.messages.orEmpty(), changes)),
+            )
         }
         emptyWindowExcerpts.remove(id)
         if (liveSource == id) liveTail = emptyList()
@@ -41,16 +48,27 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
 
     private fun merge(id: String, window: Window) {
         cache.compute(id) { _, pushed ->
-            if (pushed == null) window else Window(maxOf(window.sequence, pushed.sequence), window.before,
-                window.complete || pushed.complete,
-                ConversationHistory.orderedWindow(listOf(window.messages, pushed.messages)))
+            if (pushed == null) window
+            else
+                Window(
+                    maxOf(window.sequence, pushed.sequence),
+                    window.before,
+                    window.complete || pushed.complete,
+                    ConversationHistory.orderedWindow(listOf(window.messages, pushed.messages)),
+                )
         }
     }
 
     fun finalScanComplete(source: String): Boolean = cache[source]?.complete == true
+
     fun loadedSources(): Set<String> = cache.keys.toSet()
 
-    fun document(client: Api, sources: List<String>, archives: JSONObject, commands: List<JSONObject>): Page {
+    fun document(
+        client: Api,
+        sources: List<String>,
+        archives: JSONObject,
+        commands: List<JSONObject>,
+    ): Page {
         this.sources = sources.toList()
         promptDetails?.remember(commands)
         for (id in sources) {
@@ -58,9 +76,15 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
             check(archive.optLong("next_before") == 0L && !archive.optBoolean("more_newer")) {
                 "Incomplete Intent document"
             }
-            merge(id, Window(archive.getLong("next_after"), 0,
-                archive.optJSONObject("status")?.optBoolean("final_scan_complete") == true,
-                messages(id, archive)))
+            merge(
+                id,
+                Window(
+                    archive.getLong("next_after"),
+                    0,
+                    archive.optJSONObject("status")?.optBoolean("final_scan_complete") == true,
+                    messages(id, archive),
+                ),
+            )
             emptyWindowExcerpts.remove(id)
         }
         liveTail = emptyList()
@@ -73,7 +97,13 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
         return page(client, true)
     }
 
-    fun read(client: Api, sources: List<String>, force: Boolean, active: String, multiRun: Boolean): Page {
+    fun read(
+        client: Api,
+        sources: List<String>,
+        force: Boolean,
+        active: String,
+        multiRun: Boolean = false,
+    ): Page {
         this.sources = sources.toList()
         if (liveSource != active && liveSource !in sources) liveTail = emptyList()
         var failure: Exception? = null
@@ -85,16 +115,21 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
             val previous = cache[id]
             try {
                 when {
-                    previous == null -> if (unified || needRecent || multiRun && additionalRuns-- > 0) remember(client, id, latest(client, id))
-                    force || !previous.complete -> remember(
-                        client, id,
-                        when {
-                            force && emptyArchive(previous) -> latest(client, id)
-                            previous.sequence < 0 -> excerpt(client, id)
-                            else -> delta(client, id, previous)
-                        },
-                    )
-                    emptyArchive(previous) && !emptyWindowExcerpts.containsKey(id) -> remember(client, id, previous)
+                    previous == null ->
+                        if (unified || needRecent || multiRun && additionalRuns-- > 0)
+                            remember(client, id, latest(client, id))
+                    force || !previous.complete ->
+                        remember(
+                            client,
+                            id,
+                            when {
+                                force && emptyArchive(previous) -> latest(client, id)
+                                previous.sequence < 0 -> excerpt(client, id)
+                                else -> delta(client, id, previous)
+                            },
+                        )
+                    emptyArchive(previous) && !emptyWindowExcerpts.containsKey(id) ->
+                        remember(client, id, previous)
                 }
             } catch (cancelled: InterruptedException) {
                 throw cancelled
@@ -103,11 +138,15 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
                 failure = error
             }
             val window = cache[id]
-            if (window != null && (visibleMessages(id, window).isNotEmpty() || window.before > 0)) needRecent = false
+            if (window != null && (visibleMessages(id, window).isNotEmpty() || window.before > 0))
+                needRecent = false
         }
         val current = cache[active]
-        if (active.isNotEmpty() && active in sources &&
-            (current == null || !current.complete && current.sequence >= 0 && !emptyArchive(current))
+        if (
+            active.isNotEmpty() &&
+                active in sources &&
+                (current == null ||
+                    !current.complete && current.sequence >= 0 && !emptyArchive(current))
         ) {
             checkCancelled()
             try {
@@ -133,12 +172,13 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
     private fun remember(client: Api, id: String, window: Window) {
         merge(id, window)
         if (cache[id]?.let(::emptyArchive) == true) {
-            val sample = try {
-                excerpt(client, id).messages
-            } catch (failure: Api.HttpFailure) {
-                if (failure.status != 404) throw failure
-                emptyList()
-            }
+            val sample =
+                try {
+                    excerpt(client, id).messages
+                } catch (failure: Api.HttpFailure) {
+                    if (failure.status != 404) throw failure
+                    emptyList()
+                }
             val previous = emptyWindowExcerpts[id]
             if (previous == null || !sameExcerpt(sample, previous)) emptyWindowExcerpts[id] = sample
         } else {
@@ -146,7 +186,8 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
         }
     }
 
-    private fun visibleMessages(id: String, window: Window): List<Message> = emptyWindowExcerpts[id] ?: window.messages
+    private fun visibleMessages(id: String, window: Window): List<Message> =
+        emptyWindowExcerpts[id] ?: window.messages
 
     fun older(client: Api): Page {
         val target = olderTarget() ?: return page(client, false)
@@ -158,11 +199,18 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
             val previous = requireNotNull(cache[id])
             val reply = client.request("GET", "${endpoint(id)}&before=$before", null)
             val next = reply.optLong("next_before")
-            check(next >= 0 && (next == 0L || next != before)) { "Conversation cursor did not advance" }
-            cache[id] = Window(
-                previous.sequence, next, previous.complete,
-                ConversationHistory.orderedWindow(listOf(messages(id, reply), previous.messages)),
-            )
+            check(next >= 0 && (next == 0L || next != before)) {
+                "Conversation cursor did not advance"
+            }
+            cache[id] =
+                Window(
+                    previous.sequence,
+                    next,
+                    previous.complete,
+                    ConversationHistory.orderedWindow(
+                        listOf(messages(id, reply), previous.messages)
+                    ),
+                )
         }
         return page(client, false)
     }
@@ -185,16 +233,19 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
 
     private fun page(client: Api, readSucceeded: Boolean): Page {
         val page = cachedPage(readSucceeded)
-        prompts = promptDetails?.read(client, sources, page.messages()) ?: emptyMap()
+        prompts = promptDetails?.read(client, sources, page.messages) ?: emptyMap()
         ready = true
-        return Page(page.messages(), page.hasOlder(), page.confirmedEmpty(), prompts)
+        return Page(page.messages, page.hasOlder, page.confirmedEmpty, prompts)
     }
 
     private fun cachedPage(readSucceeded: Boolean): Page {
         // Excerpts have native page order but no archive order key/revision.
         // Merge their live suffix by identity instead of sorting their local
         // array offsets together with authoritative archive positions.
-        val batches = sources.mapNotNull { id -> cache[id]?.takeIf { !emptyWindowExcerpts.containsKey(id) }?.messages }
+        val batches =
+            sources.mapNotNull { id ->
+                cache[id]?.takeIf { !emptyWindowExcerpts.containsKey(id) }?.messages
+            }
         val rows = ConversationHistory.ordered(batches)
         for (id in sources) emptyWindowExcerpts[id]?.let { mergeSample(rows, it) }
         if (liveTail.isNotEmpty() && liveSource in sources) {
@@ -202,32 +253,52 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
         }
         val hasOlder = olderTarget() != null
         return Page(
-            rows, hasOlder, readSucceeded && sources.isNotEmpty() && !hasOlder && rows.isEmpty(),
+            rows,
+            hasOlder,
+            readSucceeded && sources.isNotEmpty() && !hasOlder && rows.isEmpty(),
             prompts,
         )
     }
 
     private fun mergeSample(rows: MutableList<Message>, sample: List<Message>) {
-        val ids = rows.mapIndexed { index, row -> row.value().optString("id") to index }.toMap()
+        val ids = rows.mapIndexed { index, row -> row.value.optString("id") to index }.toMap()
         var start = sample.size
-        while (start > 0 && sample[start - 1].value().optString("id") !in ids) start--
+        while (start > 0 && sample[start - 1].value.optString("id") !in ids) start--
         if (start > 0) {
             val newer = sample[start - 1]
-            val index = requireNotNull(ids[newer.value().optString("id")])
+            val index = requireNotNull(ids[newer.value.optString("id")])
             val row = rows[index]
-            if (ConversationOrdering.extendsPlainAssistantText(row.value(), newer.value())) {
-                rows[index] = Message(row.source(), newer.value(), row.sequence(), row.position(), row.capturedMs(), row.positionRevision())
+            if (ConversationOrdering.extendsPlainAssistantText(row.value, newer.value)) {
+                rows[index] =
+                    Message(
+                        row.source,
+                        newer.value,
+                        row.sequence,
+                        row.position,
+                        row.capturedMs,
+                        row.positionRevision,
+                    )
             }
         }
-        var position = rows.lastOrNull()?.position() ?: -1
+        var position = rows.lastOrNull()?.position ?: -1
         for (row in sample.subList(start, sample.size)) {
             if (position < Long.MAX_VALUE) position++
             // Provisional presentation slots follow the shared native anchor.
             // They never enter the archive cache or serve as paging cursors.
-            rows.add(Message(row.source(), row.value(), row.sequence(), position, row.capturedMs(), row.positionRevision()))
+            rows.add(
+                Message(
+                    row.source,
+                    row.value,
+                    row.sequence,
+                    position,
+                    row.capturedMs,
+                    row.positionRevision,
+                )
+            )
         }
     }
 
     private fun sameExcerpt(left: List<Message>, right: List<Message>): Boolean =
-        left.size == right.size && left.indices.all { left[it].value().toString() == right[it].value().toString() }
+        left.size == right.size &&
+            left.indices.all { left[it].value.toString() == right[it].value.toString() }
 }

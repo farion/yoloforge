@@ -57,7 +57,13 @@ impl ProjectSection {
             Self::Limits => "Limits",
             Self::Supervisor => "Supervisor",
             Self::Devices => crate::tr!("Geräte und Zugänge"),
-            Self::Language => if crate::i18n::is_german() { "Sprache" } else { crate::tr!("Language") },
+            Self::Language => {
+                if crate::i18n::is_german() {
+                    "Sprache"
+                } else {
+                    crate::tr!("Language")
+                }
+            }
         }
     }
 }
@@ -97,19 +103,32 @@ pub(crate) struct StoredSave {
     batch: SaveBatch,
 }
 impl StoredSave {
-    pub fn request(&self) -> u64 { self.batch.current.1 }
+    pub fn request(&self) -> u64 {
+        self.batch.current.1
+    }
 }
 
 pub(crate) fn saved_pane_draft<T: serde::de::DeserializeOwned>(app: &App, path: &str) -> Option<T> {
-    let draft = app.settings.form_drafts.iter().find(|d| d.server == app.server && d.method == "PUT" && d.path == path)?;
+    let draft = app
+        .settings
+        .form_drafts
+        .iter()
+        .find(|d| d.server == app.server && d.method == "PUT" && d.path == path)?;
     serde_json::from_value(draft.body.clone()).ok()
 }
 
 pub(crate) fn advance_background(app: &mut App) {
     let batches = app.settings.project_saves.clone();
-    for save in batches.into_iter().filter(|save| save.server == app.server).collect::<Vec<_>>() {
+    for save in batches
+        .into_iter()
+        .filter(|save| save.server == app.server)
+        .collect::<Vec<_>>()
+    {
         let id = save.request();
-        if matches!(&app.dialog, Some(Dialog::ProjectSettings(settings)) if settings.owns_request(id)) { continue; }
+        if matches!(&app.dialog, Some(Dialog::ProjectSettings(settings)) if settings.owns_request(id))
+        {
+            continue;
+        }
         let mut settings = ProjectSettings::new(save.project);
         settings.batch = Some(save.batch);
         if app.responses.contains_key(&id) {
@@ -118,8 +137,16 @@ pub(crate) fn advance_background(app: &mut App) {
             // A receipt may have been removed from the transport journal just before
             // shutdown. Reconstruct the exact immutable operation, not a fresh save.
             let write = &settings.batch.as_ref().unwrap().current.0;
-            let request = crate::persistence::PendingWrite { import_existing: false, local_copy_path: None, id, server: save.server, label: write.label.clone(),
-                method: write.method.clone(), path: write.path.clone(), body: write.body.clone() };
+            let request = crate::persistence::PendingWrite {
+                import_existing: false,
+                local_copy_path: None,
+                id,
+                server: save.server,
+                label: write.label.clone(),
+                method: write.method.clone(),
+                path: write.path.clone(),
+                body: write.body.clone(),
+            };
             app.settings.pending.push(request);
             app.settings_dirty = true;
             app.retry(id);
@@ -151,114 +178,140 @@ impl ProjectSettings {
     }
     pub fn persist(&self, app: &mut App) {
         for pane in self.panes.values().flatten() {
-            if matches!(pane, Dialog::Form(form) if form.settings_baseline.is_some() && !form.settings_dirty()) {
+            if matches!(pane, Dialog::Form(form) if form.settings_baseline.is_some() && !form.settings_dirty())
+            {
                 continue;
             }
             pane.persist_drafts(app);
         }
     }
     pub fn title(&self, app: &App) -> String {
-        let Some(id) = self.project else { return crate::tr!("Factory-Einstellungen").into(); };
-        app.snapshot.as_ref()
+        let Some(id) = self.project else {
+            return crate::tr!("Factory-Einstellungen").into();
+        };
+        app.snapshot
+            .as_ref()
             .and_then(|s| s.projects.iter().find(|p| p.id == id))
-            .map_or_else(|| crate::tr!("Projekteinstellungen").into(), |p| crate::tr!("Projekteinstellungen - {}", p.name))
+            .map_or_else(
+                || crate::tr!("Projekteinstellungen").into(),
+                |p| crate::tr!("Projekteinstellungen - {}", p.name),
+            )
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
-        let Some(project) = self.project else { return self.show_factory_dialog(ui, app, height); };
-        if self.advance(app, project) {
-            return true;
-        }
-        let footer_gap = design::SETTINGS_FOOTER_HEIGHT + 24.0;
-        let bottom = ui.cursor().top() + height;
-        let view_height = (height - footer_gap).max(24.0);
-        let running = self.batch.is_some() || app.settings.project_saves.iter().any(|save| save.server == app.server && save.project == project);
-         let view_close = design::action_scope(ui, design::saving(running)
-             .or(self.batch.is_some().then_some(crate::tr!("Die App gleicht die Zustellung automatisch ab.")))
-             .or(self.confirmation_open().then_some(crate::tr!("Schließe zuerst die Bestätigung ab."))), |ui| {
-            ui.set_max_height(view_height);
-            self.show_mode(ui, app, view_height, false)
-        }).inner;
-        // Paint the divider without consuming another layout row.
-        ui.add_space(4.0);
-        ui.painter().hline(ui.available_rect_before_wrap().x_range(), ui.cursor().top(),
-            egui::Stroke::new(1.0_f32, design::SEPARATOR_COLOR));
-        if self.selected == ProjectSection::Values {
-             return self.values_footer(ui, bottom, running) && self.request_close(app);
-        }
-        let dirty = self.has_changes(app, project);
-        let pending = self.has_pending(app, project);
-        let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
-            let save = design::settings_save_button(ui, design::offline(app.online).or(design::saving(running))
-                .or((!dirty && !pending).then_some(crate::tr!("Keine Änderungen zum Speichern."))));
-            let cancel = design::button(ui, egui::Button::new(crate::tr!("Abbrechen")), design::saving(running));
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::new("test-project-settings-cancel"), cancel.rect);
-                d.insert_temp(egui::Id::new("test-project-footer-bottom"), bottom);
-            });
-            (save.clicked(), cancel.clicked())
-        });
-        if save {
-            self.start_save(app, project);
-        }
-        (cancel || view_close) && self.request_close(app)
-    }
-
-    fn show_factory_dialog(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
+        let project = self.project;
+        let saving = if let Some(project) = project {
+            if self.advance(app, project) {
+                return true;
+            }
+            self.batch.is_some()
+                || app
+                    .settings
+                    .project_saves
+                    .iter()
+                    .any(|save| save.server == app.server && save.project == project)
+        } else {
+            app.language_save.is_some() || crate::model_settings::factory_defaults_saving(app)
+        };
         let bottom = ui.cursor().top() + height;
         let view_height = (height - design::SETTINGS_FOOTER_HEIGHT - 24.0).max(24.0);
-        let saving = app.language_save.is_some() || crate::model_settings::factory_defaults_saving(app);
-         let view_close = design::action_scope(ui, design::saving(saving)
-             .or(self.confirmation_open().then_some(crate::tr!("Schließe zuerst die Bestätigung ab."))), |ui| {
-            ui.set_max_height(view_height);
-            self.show_mode(ui, app, view_height, false)
-        }).inner;
+        let view_close = design::action_scope(
+            ui,
+            design::saving(saving).or(self
+                .confirmation_open()
+                .then_some(crate::tr!("Schließe zuerst die Bestätigung ab."))),
+            |ui| {
+                ui.set_max_height(view_height);
+                self.show_mode(ui, app, view_height, false)
+            },
+        )
+        .inner;
+        // Paint the divider without consuming another layout row.
         ui.add_space(4.0);
-        ui.painter().hline(ui.available_rect_before_wrap().x_range(), ui.cursor().top(),
-            egui::Stroke::new(1.0_f32, design::SEPARATOR_COLOR));
+        ui.painter().hline(
+            ui.available_rect_before_wrap().x_range(),
+            ui.cursor().top(),
+            egui::Stroke::new(1.0_f32, design::SEPARATOR_COLOR),
+        );
         if self.selected == ProjectSection::Values {
-             return self.values_footer(ui, bottom, saving);
+            return self.values_footer(ui, bottom, saving)
+                && (project.is_none() || self.request_close(app));
         }
-        let language = self.language_draft.filter(|language| *language != app.settings.language);
+        let language = self
+            .language_draft
+            .filter(|language| *language != app.settings.language);
+        let blocked = if let Some(project) = project {
+            let dirty = self.has_changes(app, project);
+            let pending = self.has_pending(app, project);
+            design::offline(app.online)
+                .or(design::saving(saving))
+                .or((!dirty && !pending).then_some(crate::tr!("Keine Änderungen zum Speichern.")))
+        } else {
+            let can_save =
+                language.is_some() || crate::model_settings::factory_defaults_can_save(app);
+            design::saving(saving).or_else(|| {
+                if can_save {
+                    None
+                } else {
+                    design::offline(app.online).or(Some(crate::tr!(
+                        "Keine speicherbaren Änderungen vorhanden."
+                    )))
+                }
+            })
+        };
         let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
-            let can_save = language.is_some() || crate::model_settings::factory_defaults_can_save(app);
-            let blocked = if can_save { None } else {
-                design::offline(app.online).or(Some(crate::tr!("Keine speicherbaren Änderungen vorhanden.")))
-            };
-            let save = design::settings_save_button(ui, design::saving(saving).or(blocked));
-            let cancel = design::button(ui, egui::Button::new(crate::tr!("Abbrechen")), design::saving(saving));
+            let save = design::settings_save_button(ui, blocked);
+            let cancel = design::button(
+                ui,
+                egui::Button::new(crate::tr!("Abbrechen")),
+                design::saving(saving),
+            );
             #[cfg(test)]
             ui.ctx().data_mut(|data| {
-                data.insert_temp(egui::Id::new("test-factory-settings-cancel"), cancel.rect);
-                data.insert_temp(egui::Id::new("test-factory-settings-footer-bottom"), bottom);
+                let (cancel_id, bottom_id) = if project.is_some() {
+                    ("test-project-settings-cancel", "test-project-footer-bottom")
+                } else {
+                    (
+                        "test-factory-settings-cancel",
+                        "test-factory-settings-footer-bottom",
+                    )
+                };
+                data.insert_temp(egui::Id::new(cancel_id), cancel.rect);
+                data.insert_temp(egui::Id::new(bottom_id), bottom);
             });
             (save.clicked(), cancel.clicked())
         });
         if save {
-            crate::model_settings::save_factory_defaults(app);
-            if let Some(language) = language {
-                let mut settings = app.settings.clone();
-                settings.language = language;
-                app.language_save = Some((language, app.backend.persist_confirmed(settings)));
+            if let Some(project) = project {
+                self.start_save(app, project);
+            } else {
+                crate::model_settings::save_factory_defaults(app);
+                if let Some(language) = language {
+                    let mut settings = app.settings.clone();
+                    settings.language = language;
+                    app.language_save = Some((language, app.backend.persist_confirmed(settings)));
+                }
             }
         }
-         cancel || view_close
-     }
+        (cancel || view_close) && (project.is_none() || self.request_close(app))
+    }
 
     fn values_footer(&self, ui: &mut egui::Ui, bottom: f32, saving: bool) -> bool {
         design::settings_footer(ui, bottom, |ui| {
-            let blocked = design::saving(saving)
-                .or(self.confirmation_open().then_some(crate::tr!("Schließe zuerst die Bestätigung ab.")));
+            let blocked = design::saving(saving).or(self
+                .confirmation_open()
+                .then_some(crate::tr!("Schließe zuerst die Bestätigung ab.")));
             design::button(ui, egui::Button::new(crate::tr!("Schließen")), blocked).clicked()
         })
     }
 
     pub(crate) fn owns_request(&self, id: u64) -> bool {
-        self.batch.as_ref().is_some_and(|batch| batch.current.1 == id)
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| batch.current.1 == id)
     }
 
-     pub(crate) fn confirmation_open(&self) -> bool {
-         self.confirm_close || self.values.dialog_open()
+    pub(crate) fn confirmation_open(&self) -> bool {
+        self.confirm_close || self.values.dialog_open()
     }
 
     fn show_mode(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, embedded: bool) -> bool {
@@ -453,25 +506,35 @@ impl ProjectSettings {
         let draft = self.language_draft.get_or_insert(app.settings.language);
         let saving = app.language_save.is_some();
         let content_height = (bottom - ui.cursor().top()).max(0.0);
-        egui::ScrollArea::vertical().id_salt("language-settings-content").max_height(content_height)
+        egui::ScrollArea::vertical()
+            .id_salt("language-settings-content")
+            .max_height(content_height)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 design::section_heading(ui, crate::tr!("Language"));
                 ui.add_enabled_ui(!saving, |ui| {
-                        let _combo = egui::ComboBox::from_id_salt("ui-language")
-                            .selected_text(draft.label())
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                for language in Language::ALL {
-                                    let _option = ui.selectable_value(draft, language, language.label());
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d| d.insert_temp(
-                                        egui::Id::new(("test-language-option", language.label())), _option.rect));
-                                }
-                            });
-                        let _combo = design::action_tooltip(ui, _combo.response, design::saving(saving));
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-language-combo"), _combo.rect));
+                    let _combo = egui::ComboBox::from_id_salt("ui-language")
+                        .selected_text(draft.label())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for language in Language::ALL {
+                                let _option =
+                                    ui.selectable_value(draft, language, language.label());
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(
+                                        egui::Id::new(("test-language-option", language.label())),
+                                        _option.rect,
+                                    )
+                                });
+                            }
+                        });
+                    let _combo =
+                        design::action_tooltip(ui, _combo.response, design::saving(saving));
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("test-language-combo"), _combo.rect)
+                    });
                 });
                 ui.add_space(design::SETTINGS_FIELD_GAP);
                 ui.label(crate::tr!("This setting applies only to this device."));
@@ -480,14 +543,19 @@ impl ProjectSettings {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_settings/support/impl_ProjectSettings.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/project_settings/support/impl_ProjectSettings.rs"
+));
 
 fn settings_write(project: ProjectId, method: &str, path: &str) -> bool {
     let base = format!("/v1/projects/{project}");
     match (method, path.strip_prefix(&base)) {
         ("PATCH", Some("")) => true,
         ("POST", Some("/session-limit")) => true,
-        ("PUT", Some("/supervisor" | "/token-budget" | "/models" | "/skills" | "/mcp/local")) => true,
+        ("PUT", Some("/supervisor" | "/token-budget" | "/models" | "/skills" | "/mcp/local")) => {
+            true
+        }
         _ => false,
     }
 }
@@ -498,21 +566,31 @@ fn valid_limit(value: &Value) -> bool {
 
 fn send_write(app: &mut App, write: &Write) -> u64 {
     if let Some(id) = write.retry {
-        if !app.in_flight.contains(&id) && app.responses.get(&id).is_none_or(|result| result.is_err()) {
+        if !app.in_flight.contains(&id)
+            && app.responses.get(&id).is_none_or(|result| result.is_err())
+        {
             app.responses.remove(&id);
             app.retry(id);
         }
         id
     } else {
-        app.write(&write.label, &write.method, write.path.clone(), write.body.clone())
+        app.write(
+            &write.label,
+            &write.method,
+            write.path.clone(),
+            write.body.clone(),
+        )
     }
 }
 
 fn content(app: &mut App, id: Option<ProjectId>, section: ProjectSection) -> Option<Dialog> {
     if id.is_none() {
-        let mut result=match section {
-             ProjectSection::Devices=>{app.read(crate::tr!("Geräte und Zugänge"),"/v1/devices".into());app.dialog.take()},
-            _=>None,
+        let mut result = match section {
+            ProjectSection::Devices => {
+                app.read(crate::tr!("Geräte und Zugänge"), "/v1/devices".into());
+                app.dialog.take()
+            }
+            _ => None,
         };
         restore_form(app, &mut result);
         return result;
@@ -533,9 +611,15 @@ fn content(app: &mut App, id: Option<ProjectId>, section: ProjectSection) -> Opt
         ProjectSection::General => app.project_editor(Some(&p)),
         #[cfg(test)]
         ProjectSection::Mirrors => {
-            let local = app.local_runners.iter().find(|runner| runner.visible(&app.server));
+            let local = app
+                .local_runners
+                .iter()
+                .find(|runner| runner.visible(&app.server));
             let runner = local.map(|runner| runner.id).unwrap_or_else(RunnerId::new);
-            let mirror = p.mirrors.get(&runner).map_or("", |mirror| mirror.path.as_str());
+            let mirror = p
+                .mirrors
+                .get(&runner)
+                .map_or("", |mirror| mirror.path.as_str());
             app.dialog = Some(Dialog::form(
                 crate::tr!("Lokale Spiegelkopie"),
                 &crate::tr!("Jeder Desktop kann einen eigenen Checkout des bestätigten Factory-Projektstands erhalten."),
@@ -581,8 +665,9 @@ fn retire_runner_drafts(app: &mut App, project: &Project) {
         draft.server == app.server && draft.path == path && draft.method == "PATCH"
     };
     let before = drafts.len();
-    drafts.retain(|d| !(for_project(d) && d.body.get("name").is_none()
-        && d.body.get("runner_mapping").is_some()));
+    drafts.retain(|d| {
+        !(for_project(d) && d.body.get("name").is_none() && d.body.get("runner_mapping").is_some())
+    });
     let mut changed = drafts.len() != before;
     for draft in drafts.iter_mut().filter(|d| for_project(d)) {
         if let Some(body) = draft.body.as_object_mut() {
@@ -602,7 +687,10 @@ pub(crate) fn restore_form(app: &App, result: &mut Option<Dialog>) {
                 && form.matches_body(&d.body)
         }) {
             if form.path.ends_with("/supervisor") && form.settings_baseline.is_some() {
-                if let Some(seconds) = draft.body["interval_seconds"].as_u64().filter(|seconds| (30..=86400).contains(seconds)) {
+                if let Some(seconds) = draft.body["interval_seconds"]
+                    .as_u64()
+                    .filter(|seconds| (30..=86400).contains(seconds))
+                {
                     form.body["interval_seconds"] = json!(seconds);
                 }
             } else {
@@ -622,4 +710,3 @@ mod tests;
 
 #[path = "project_settings/save_batch.rs"]
 mod save_batch;
-

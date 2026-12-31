@@ -15,7 +15,14 @@ fn runner_paths_accept_both_platforms_independently_of_the_validator_host() {
 
 #[test]
 fn runner_paths_reject_relative_and_drive_relative_commands() {
-    for path in ["", "uvx", "./uvx", "../bin/uvx", r"C:bin\uvx.exe", r"\bin\uvx.exe"] {
+    for path in [
+        "",
+        "uvx",
+        "./uvx",
+        "../bin/uvx",
+        r"C:bin\uvx.exe",
+        r"\bin\uvx.exe",
+    ] {
         assert!(!absolute_runner_path(path), "{path}");
     }
 }

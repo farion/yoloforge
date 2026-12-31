@@ -23,10 +23,23 @@ pub struct Job {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Preview {
-    Text { content: String },
-    Image { name: String, mime: String, data: String },
-    File { name: String, bytes: u64 },
-    Download { data: String, bytes: u64, version: String },
+    Text {
+        content: String,
+    },
+    Image {
+        name: String,
+        mime: String,
+        data: String,
+    },
+    File {
+        name: String,
+        bytes: u64,
+    },
+    Download {
+        data: String,
+        bytes: u64,
+        version: String,
+    },
     RunnerUnavailable,
     WorkspaceUnavailable,
     FileUnavailable,
@@ -63,4 +76,7 @@ pub fn is_local(target: &str) -> bool {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_preview/support/classifies_only_local_destinations.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/file_preview/support/classifies_only_local_destinations.rs"
+));

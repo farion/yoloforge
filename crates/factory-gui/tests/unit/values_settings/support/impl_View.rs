@@ -1,5 +1,5 @@
 impl View {
-#[cfg(test)]
+    #[cfg(test)]
     pub(crate) fn test_catalog(project: ProjectId) -> Self {
         Self {
             catalog: Some(Catalog {

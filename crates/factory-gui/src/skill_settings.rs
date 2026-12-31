@@ -144,8 +144,14 @@ pub(crate) fn discard_project_draft(app: &mut App, project: ProjectId) {
     }
 }
 
-pub(crate) fn confirm_project_save(app: &mut App, project: ProjectId, value: serde_json::Value) -> bool {
-    let Ok(saved) = serde_json::from_value(value) else { return false; };
+pub(crate) fn confirm_project_save(
+    app: &mut App,
+    project: ProjectId,
+    value: serde_json::Value,
+) -> bool {
+    let Ok(saved) = serde_json::from_value(value) else {
+        return false;
+    };
     app.skill_settings.entry(project).or_default().saved = Some(saved);
     discard_project_draft(app, project);
     true
@@ -165,7 +171,9 @@ impl Pane {
                 Some(settings) => {
                     self.draft = settings.repo_skills.clone();
                     self.factory = settings.factory_skills.clone();
-                    if let Some(draft) = crate::project_settings::saved_pane_draft::<SetProjectSkills>(app, &path) {
+                    if let Some(draft) =
+                        crate::project_settings::saved_pane_draft::<SetProjectSkills>(app, &path)
+                    {
                         self.draft = draft.repo_skills;
                         self.factory = draft.factory_skills;
                     }
@@ -190,8 +198,12 @@ impl Pane {
             if self.load.is_some() {
                 crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
             } else if self.load_failed
-                && design::button(ui, egui::Button::new(crate::tr!("Erneut laden")), design::offline(app.online))
-                    .clicked()
+                && design::button(
+                    ui,
+                    egui::Button::new(crate::tr!("Erneut laden")),
+                    design::offline(app.online),
+                )
+                .clicked()
             {
                 self.load_failed = false;
             }
@@ -201,7 +213,8 @@ impl Pane {
             .access
             .as_ref()
             .is_none_or(|access| access.role == DeviceRole::Admin);
-        let blocked = design::offline(app.online).or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
+        let blocked = design::offline(app.online)
+            .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
         let source = app
             .snapshot
             .as_ref()

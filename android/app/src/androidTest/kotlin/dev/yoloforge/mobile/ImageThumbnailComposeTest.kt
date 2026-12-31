@@ -29,10 +29,15 @@ class ImageThumbnailComposeTest {
 
     @Test
     fun thumbnailFitsTheWholeBitmapAndOnlyTheNamedActionOpensThePreview() {
-        val bitmap = Bitmap.createBitmap(100, 50, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+        val bitmap =
+            Bitmap.createBitmap(100, 50, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.RED)
+            }
         var previews = 0
         compose.setContent {
-            Box(Modifier.size(80.dp)) { YoloTheme { ImageThumbnailScreen("Original name", bitmap) { previews++ } } }
+            Box(Modifier.size(80.dp)) {
+                YoloTheme { ImageThumbnailScreen("Original name", bitmap) { previews++ } }
+            }
         }
         val image = compose.onNodeWithContentDescription("Bild vergrößern: Original name")
         image.assertIsDisplayed()
@@ -53,17 +58,33 @@ class ImageThumbnailComposeTest {
         lateinit var parent: LinearLayout
         lateinit var image: ImageThumbnailView
         compose.setContent {
-            AndroidView(factory = { context ->
-                LinearLayout(context).apply {
-                    parent = this
-                    image = ImageThumbnailView(context, "Archive", Callable {
-                        reads.incrementAndGet()
-                        check(release.await(5, TimeUnit.SECONDS)) { "Test byte source was not released" }
-                        bytes
-                    }, Runnable {})
-                    addView(image, LinearLayout.LayoutParams(FactoryStyle.dp(context, 80), FactoryStyle.dp(context, 80)))
+            AndroidView(
+                factory = { context ->
+                    LinearLayout(context).apply {
+                        parent = this
+                        image =
+                            ImageThumbnailView(
+                                context,
+                                "Archive",
+                                Callable {
+                                    reads.incrementAndGet()
+                                    check(release.await(5, TimeUnit.SECONDS)) {
+                                        "Test byte source was not released"
+                                    }
+                                    bytes
+                                },
+                                {},
+                            )
+                        addView(
+                            image,
+                            LinearLayout.LayoutParams(
+                                FactoryStyle.dp(context, 80),
+                                FactoryStyle.dp(context, 80),
+                            ),
+                        )
+                    }
                 }
-            })
+            )
         }
         try {
             compose.waitUntil(5_000) { reads.get() == 1 }
@@ -99,16 +120,30 @@ class ImageThumbnailComposeTest {
         lateinit var parent: LinearLayout
         lateinit var image: ImageThumbnailView
         compose.setContent {
-            AndroidView(factory = { context ->
-                LinearLayout(context).apply {
-                    parent = this
-                    image = ImageThumbnailView(context, "Unavailable archive", Callable {
-                        reads.incrementAndGet()
-                        throw IOException("Original thumbnail failure")
-                    }, Runnable { previews.incrementAndGet() })
-                    addView(image, LinearLayout.LayoutParams(FactoryStyle.dp(context, 80), FactoryStyle.dp(context, 80)))
+            AndroidView(
+                factory = { context ->
+                    LinearLayout(context).apply {
+                        parent = this
+                        image =
+                            ImageThumbnailView(
+                                context,
+                                "Unavailable archive",
+                                Callable {
+                                    reads.incrementAndGet()
+                                    throw IOException("Original thumbnail failure")
+                                },
+                                { previews.incrementAndGet() },
+                            )
+                        addView(
+                            image,
+                            LinearLayout.LayoutParams(
+                                FactoryStyle.dp(context, 80),
+                                FactoryStyle.dp(context, 80),
+                            ),
+                        )
+                    }
                 }
-            })
+            )
         }
         compose.waitUntil(5_000) { reads.get() == 1 }
         compose.onNodeWithContentDescription("Bild vergrößern: Unavailable archive").performClick()
@@ -116,15 +151,24 @@ class ImageThumbnailComposeTest {
             parent.removeView(image)
             parent.addView(image)
         }
-        compose.onNodeWithContentDescription("Bild vergrößern: Unavailable archive").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(1, reads.get()); assertEquals(1, previews.get()) }
+        compose
+            .onNodeWithContentDescription("Bild vergrößern: Unavailable archive")
+            .assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, reads.get())
+            assertEquals(1, previews.get())
+        }
     }
 
     @Test
     fun decoderRejectsMalformedDataButSamplesLargeBoundsAndKeepsTheAspectRatio() {
         assertNull(ThumbnailDecoder.decode(byteArrayOf(1, 2, 3), 80))
         val large = requireNotNull(ThumbnailDecoder.decode(png(16384, 1), 80))
-        try { assertTrue(large.width <= 160) } finally { large.recycle() }
+        try {
+            assertTrue(large.width <= 160)
+        } finally {
+            large.recycle()
+        }
         val decoded = requireNotNull(ThumbnailDecoder.decode(png(640, 320), 80))
         try {
             assertEquals(160, decoded.width)

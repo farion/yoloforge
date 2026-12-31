@@ -1,6 +1,10 @@
 #[tokio::test]
 async fn claude_catalog_uses_the_registered_opencode_server() {
-    use axum::{http::{HeaderMap, StatusCode}, routing::get, Json, Router};
+    use axum::{
+        http::{HeaderMap, StatusCode},
+        routing::get,
+        Json, Router,
+    };
     let server = Router::new().route("/api/model", get(|headers: HeaderMap| async move {
         if headers.get("authorization").and_then(|value| value.to_str().ok())
             != Some("Basic b3BlbmNvZGU6Y2F0YWxvZy10ZXN0") {

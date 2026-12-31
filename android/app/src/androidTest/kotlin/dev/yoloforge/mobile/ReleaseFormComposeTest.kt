@@ -14,21 +14,32 @@ import org.junit.Test
 class ReleaseFormComposeTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun renderedControlsKeepNullBooleansRunnerChoiceAndLastTextUntilExplicitValidatedSubmission() {
-        val form = ReleaseFormState(listOf(
-            JSONObject("""{"key":"title","label":"Titel","kind":"text","required":true}"""),
-            JSONObject("""{"key":"flag","label":"Flag","kind":"checkbox"}"""),
-            JSONObject("""{"key":"number","label":"Anzahl","kind":"number","default":2}""")),
-            listOf(JSONObject("""{"id":"one","name":"One"}"""), JSONObject("""{"id":"two","name":"Two"}""")),
-            true, "two")
+    @Test
+    fun renderedControlsKeepNullBooleansRunnerChoiceAndLastTextUntilExplicitValidatedSubmission() {
+        val form =
+            ReleaseFormState(
+                listOf(
+                    JSONObject("""{"key":"title","label":"Titel","kind":"text","required":true}"""),
+                    JSONObject("""{"key":"flag","label":"Flag","kind":"checkbox"}"""),
+                    JSONObject("""{"key":"number","label":"Anzahl","kind":"number","default":2}"""),
+                ),
+                listOf(
+                    JSONObject("""{"id":"one","name":"One"}"""),
+                    JSONObject("""{"id":"two","name":"Two"}"""),
+                ),
+                true,
+                "two",
+            )
         val submissions = ArrayList<JSONObject>()
         compose.setContent {
-            YoloTheme { Column {
-                ReleaseFormScreen(form)
-                CollectionAction("Release starten") {
-                    form.values()?.let { submissions.add(it.put("runner", form.runnerId())) }
+            YoloTheme {
+                Column {
+                    ReleaseFormScreen(form)
+                    CollectionAction("Release starten") {
+                        form.values()?.let { submissions.add(it.put("runner", form.runnerId())) }
+                    }
                 }
-            } }
+            }
         }
         compose.runOnIdle {
             assertTrue(submissions.isEmpty())

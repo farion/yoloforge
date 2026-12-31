@@ -5,19 +5,34 @@ impl App {
         if let Some(target) = self.clipboard_image_target() {
             return Some(crate::backend::AttachmentTarget::Prompt(target));
         }
-        if !self.online || self.dialog.is_some() || self.image_preview.is_some() { return None; }
+        if !self.online || self.dialog.is_some() || self.image_preview.is_some() {
+            return None;
+        }
         let (root, question) = self.question_attachment_target?;
-        let index=self.active_tab.checked_sub(1)?;
+        let index = self.active_tab.checked_sub(1)?;
         let tab = self.tabs.get(index)?;
-        let current=self.snapshot.as_ref()?.questions.iter().find(|q|q.id==question && crate::model::needs_answer(q))?;
-        let visible=if crate::intent_history_view::enabled(self,index) {
-            tab.intent_history.commands.get(&current.command_id).map(RunnerCommand::session_root)
-                .or_else(||tab.intent.map(|intent|CommandId(intent.0)))?
-        } else {tab.direct_id.unwrap_or(tab.root)};
+        let current = self
+            .snapshot
+            .as_ref()?
+            .questions
+            .iter()
+            .find(|q| q.id == question && crate::model::needs_answer(q))?;
+        let visible = if crate::intent_history_view::enabled(self, index) {
+            tab.intent_history
+                .commands
+                .get(&current.command_id)
+                .map(RunnerCommand::session_root)
+                .or_else(|| tab.intent.map(|intent| CommandId(intent.0)))?
+        } else {
+            tab.direct_id.unwrap_or(tab.root)
+        };
         if root != visible
-            || self.settings.pending.iter().any(|r| r.server == self.server
-                && r.path == format!("/v1/questions/{question}/answer"))
-        { return None; }
+            || self.settings.pending.iter().any(|r| {
+                r.server == self.server && r.path == format!("/v1/questions/{question}/answer")
+            })
+        {
+            return None;
+        }
         Some(crate::backend::AttachmentTarget::Question(question))
     }
 
@@ -30,7 +45,13 @@ impl App {
         self.persist_window_drafts();
         self.remember_workspace(reopen);
         if let Err(error) = self.backend.flush(self.settings.clone()) {
-            eprintln!("{}", crate::tr!("YoloForge: Desktop-Settings beim Beenden: {error:#}", error = error));
+            eprintln!(
+                "{}",
+                crate::tr!(
+                    "YoloForge: Desktop-Settings beim Beenden: {error:#}",
+                    error = error
+                )
+            );
         }
     }
 
@@ -38,7 +59,9 @@ impl App {
     /// explicit user actions, not to the lifetime of a native window.
     pub(crate) fn persist_window_drafts(&mut self) {
         self.remember_workspace(true);
-        for (_, composer) in std::mem::take(&mut self.session_prompts) { composer.persist(self); }
+        for (_, composer) in std::mem::take(&mut self.session_prompts) {
+            composer.persist(self);
+        }
         if let Some(settings) = self.factory_settings.take() {
             settings.persist(self);
         }
@@ -52,29 +75,46 @@ impl App {
             return None;
         }
         let tab = match &self.dialog {
-            Some(Dialog::Task(task)) if !task.read_only && task.request.is_none() => return Some(task.id),
+            Some(Dialog::Task(task)) if !task.read_only && task.request.is_none() => {
+                return Some(task.id)
+            }
             Some(_) => None,
-            None => self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index)),
+            None => self
+                .active_tab
+                .checked_sub(1)
+                .and_then(|index| self.tabs.get(index)),
         }?;
         // The rendered composer already accounts for the current phase, questions,
         // session capabilities, and completed Intent follow-ups.
         let (root, target) = self.session_attachment_target?;
-        let visible = tab.intent.filter(|_| self.active_tab.checked_sub(1)
-            .is_some_and(|index| crate::intent_history_view::enabled(self, index)))
-            .map(|intent| CommandId(intent.0)).unwrap_or(tab.direct_id.unwrap_or(tab.root));
-        if !self.online || root != visible { return None; }
-        self.session_prompts.get(&root)
+        let visible = tab
+            .intent
+            .filter(|_| {
+                self.active_tab
+                    .checked_sub(1)
+                    .is_some_and(|index| crate::intent_history_view::enabled(self, index))
+            })
+            .map(|intent| CommandId(intent.0))
+            .unwrap_or(tab.direct_id.unwrap_or(tab.root));
+        if !self.online || root != visible {
+            return None;
+        }
+        self.session_prompts
+            .get(&root)
             .filter(|composer| composer.id == target && composer.request.is_none())
             .map(|composer| composer.id)
     }
 
     pub(crate) fn poll_language_save(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let result = self.language_save.as_ref().and_then(|(_, rx)| match rx.try_recv() {
-            Ok(result) => Some(result.is_ok()),
-            Err(TryRecvError::Disconnected) => Some(false),
-            Err(TryRecvError::Empty) => None,
-        });
+        let result = self
+            .language_save
+            .as_ref()
+            .and_then(|(_, rx)| match rx.try_recv() {
+                Ok(result) => Some(result.is_ok()),
+                Err(TryRecvError::Disconnected) => Some(false),
+                Err(TryRecvError::Empty) => None,
+            });
         if let Some(saved) = result {
             let (language, _) = self.language_save.take().unwrap();
             if saved {
@@ -90,13 +130,25 @@ impl App {
     }
 
     pub(crate) fn window_title(&self) -> Cow<'static, str> {
-        let tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index));
-        let caption = tab.and_then(|tab| self.snapshot.as_deref().and_then(|s| tab.intent_title(s))
-            .or_else(|| tab.intent_caption.clone()))
+        let tab = self
+            .active_tab
+            .checked_sub(1)
+            .and_then(|index| self.tabs.get(index));
+        let caption = tab
+            .and_then(|tab| {
+                self.snapshot
+                    .as_deref()
+                    .and_then(|s| tab.intent_title(s))
+                    .or_else(|| tab.intent_caption.clone())
+            })
             .unwrap_or_else(|| WINDOW_TITLE.to_owned());
-        self.settings.project.and_then(|id| self.available_projects().iter().find(|p| p.id == id))
-            .map_or_else(|| Cow::Owned(caption.clone()),
-                |project| Cow::Owned(format!("{} — {caption}", project.name)))
+        self.settings
+            .project
+            .and_then(|id| self.available_projects().iter().find(|p| p.id == id))
+            .map_or_else(
+                || Cow::Owned(caption.clone()),
+                |project| Cow::Owned(format!("{} — {caption}", project.name)),
+            )
     }
 
     pub(crate) fn schedule_tick(&mut self, at: Instant) {
@@ -104,20 +156,53 @@ impl App {
     }
 
     pub(crate) fn next_update(&self, visible: bool) -> Option<Instant> {
-        let exit = self.exit_after_ms.and_then(|ms| self.started.checked_add(Duration::from_millis(ms)));
+        let exit = self
+            .exit_after_ms
+            .and_then(|ms| self.started.checked_add(Duration::from_millis(ms)));
         let screenshot = (visible && self.screenshot.is_some() && !self.screenshot_requested)
             .then(|| self.started + Duration::from_secs(3));
-        let diagnostics = (self.online && self.active_tab == 0 && self.page() == Page::Diagnostics
-            && !self.events_loading).then_some(self.next_events_poll);
-        let retry = self.tabs.iter().filter(|tab| self.online && self.snapshot.is_some() && !tab.awaiting_session)
-            .filter_map(|tab| tab.archive_retry).min();
-        let delivery = self.settings.pending.iter()
-            .filter(|r| self.online && r.server == self.server && !self.in_flight.contains(&r.id)
-                && crate::backend::journal_reconcilable(&r.method, &r.path, &r.body))
-            .filter_map(|r| self.delivery_retry_after.get(&r.id).copied()).min();
-        let toast = self.notices.iter().filter(|_| visible).map(|t| t.1 + Duration::from_secs(12)).min();
-        [self.next_tick, self.settings_dirty.then_some(self.next_save), exit, screenshot,
-            diagnostics, retry, delivery, toast].into_iter().flatten().min()
+        let diagnostics = (self.online
+            && self.active_tab == 0
+            && self.page() == Page::Diagnostics
+            && !self.events_loading)
+            .then_some(self.next_events_poll);
+        let retry = self
+            .tabs
+            .iter()
+            .filter(|tab| self.online && self.snapshot.is_some() && !tab.awaiting_session)
+            .filter_map(|tab| tab.archive_retry)
+            .min();
+        let delivery = self
+            .settings
+            .pending
+            .iter()
+            .filter(|r| {
+                self.online
+                    && r.server == self.server
+                    && !self.in_flight.contains(&r.id)
+                    && crate::backend::journal_reconcilable(&r.method, &r.path, &r.body)
+            })
+            .filter_map(|r| self.delivery_retry_after.get(&r.id).copied())
+            .min();
+        let toast = self
+            .notices
+            .iter()
+            .filter(|_| visible)
+            .map(|t| t.1 + Duration::from_secs(12))
+            .min();
+        [
+            self.next_tick,
+            self.settings_dirty.then_some(self.next_save),
+            exit,
+            screenshot,
+            diagnostics,
+            retry,
+            delivery,
+            toast,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// State progression is independent of native visibility. In particular,
@@ -126,10 +211,15 @@ impl App {
         self.next_tick = None;
         crate::directs::leave_unused_chat(self);
         crate::i18n::set_language(self.settings.language);
-        if self.local_copy_generation!=self.backend.generation {
-            self.local_copy_generation=self.backend.generation;
+        if self.local_copy_generation != self.backend.generation {
+            self.local_copy_generation = self.backend.generation;
             self.local_copy_status.clear();
-            for project in self.local_copy_error_toasts.keys().copied().collect::<Vec<_>>() {
+            for project in self
+                .local_copy_error_toasts
+                .keys()
+                .copied()
+                .collect::<Vec<_>>()
+            {
                 self.clear_local_copy_error(project);
             }
         }
@@ -144,9 +234,12 @@ impl App {
         crate::project_merger_view::tick(self);
         self.load_active_workspace_context();
         self.poll_intent_phases();
-        if self.snapshot.as_ref().is_some_and(|s|crate::model::server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY)) {
+        if self.snapshot.as_ref().is_some_and(|s| {
+            crate::model::server_supports(s, factory_protocol::project_sync::TARGETS_CAPABILITY)
+        }) {
             crate::project_sync_view::migrate_local_copy(self);
-            self.backend.configure_local_copies(&self.server,&self.settings.local_copies);
+            self.backend
+                .configure_local_copies(&self.server, &self.settings.local_copies);
         }
         // Delivery recovery must not depend on snapshot events: a timed-out
         // write may produce no event at all, especially on a quiet Factory.
@@ -154,16 +247,20 @@ impl App {
         crate::model_settings::tick(self);
         if let Some(snapshot) = &self.snapshot {
             for tab in &mut self.tabs {
-                if tab.merger {continue;}
+                if tab.merger {
+                    continue;
+                }
                 if let Some(caption) = tab.intent_title(snapshot) {
                     tab.intent_caption = Some(caption);
                 }
                 if let Some(direct) = snapshot.directs.iter().find(|direct| match tab.direct_id {
                     Some(id) => direct.id == id,
-                    None => tab.intent.is_none() && tab.project == direct.project_id
-                        && direct.root_command_id == Some(tab.root),
-                })
-                {
+                    None => {
+                        tab.intent.is_none()
+                            && tab.project == direct.project_id
+                            && direct.root_command_id == Some(tab.root)
+                    }
+                }) {
                     tab.direct_id = Some(direct.id);
                     tab.root = direct.root_command_id.unwrap_or(direct.id);
                     tab.title = crate::directs::title(snapshot, direct);
@@ -201,7 +298,8 @@ impl App {
             self.settings_dirty = false;
             self.next_save = Instant::now() + Duration::from_millis(500);
         }
-        self.notices.retain(|toast| toast.1.elapsed() < Duration::from_secs(12));
+        self.notices
+            .retain(|toast| toast.1.elapsed() < Duration::from_secs(12));
         crate::directs::leave_unused_chat(self);
     }
 
@@ -232,19 +330,18 @@ impl App {
         let _overlays = crate::render_profile::Span::new("app.overlays");
         self.handle_file_drop(ctx);
         self.draw_dialog(ctx);
-        crate::statistics::show(ctx,self);
-        if self.dialog.is_none() && self.image_preview.is_none() { crate::releases::show_dialog(ctx, self); }
+        crate::statistics::show(ctx, self);
         if self.dialog.is_none() && self.image_preview.is_none() {
-            crate::project_merger_view::load_intent_validation_log(ctx,self);
-            crate::project_merger_view::load_git_log(ctx,self);
-            crate::project_merger_view::show_script_dialog(ctx,self);
+            crate::releases::show_dialog(ctx, self);
+        }
+        if self.dialog.is_none() && self.image_preview.is_none() {
+            crate::project_merger_view::load_intent_validation_log(ctx, self);
+            crate::project_merger_view::load_git_log(ctx, self);
+            crate::project_merger_view::show_script_dialog(ctx, self);
             crate::conversation::show_transcript_dialog(ctx);
             crate::conversation::show_file_preview(ctx, self);
         }
-        crate::design::file_drop_overlay(
-            ctx,
-            self.native_attachment_target().is_some(),
-        );
+        crate::design::file_drop_overlay(ctx, self.native_attachment_target().is_some());
         self.persist_view_state();
         self.draw_toasts(ctx);
         if self.screenshot.is_some()
@@ -323,7 +420,7 @@ pub(crate) fn configure_style(ctx: &egui::Context) {
         widget.bg_stroke = egui::Stroke::NONE;
         widget.expansion = 0.0;
     }
-    let divider = egui::Stroke::new(1.0_f32,crate::design::SEPARATOR_COLOR);
+    let divider = egui::Stroke::new(1.0_f32, crate::design::SEPARATOR_COLOR);
     style.visuals.widgets.noninteractive.bg_stroke = divider;
     style.visuals.window_stroke = divider;
     style.visuals.override_text_color = Some(Color32::from_rgb(231, 234, 240));

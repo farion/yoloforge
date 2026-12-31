@@ -55,7 +55,12 @@ pub fn implementer_prompt(prompt: &str, profile: &crate::ExecutionProfile, git: 
             details.push_str(&format!("\n{label}: {value}"));
         }
     }
-    embedded_prompt!("implementer/worktree.md", prompt = prompt, profile = details, git = git)
+    embedded_prompt!(
+        "implementer/worktree.md",
+        prompt = prompt,
+        profile = details,
+        git = git
+    )
 }
 
 /// Select the handoff policy before submission, rather than asking the agent
@@ -66,7 +71,10 @@ pub fn implementer_handoff(manual_turn: bool) -> String {
     } else {
         embedded_prompt!("implementer/factory-handoff.md")
     };
-    format!("{policy}\n{}", embedded_prompt!("implementer/handoff-result.md"))
+    format!(
+        "{policy}\n{}",
+        embedded_prompt!("implementer/handoff-result.md")
+    )
 }
 
 #[cfg(test)]

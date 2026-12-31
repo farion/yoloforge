@@ -4,6 +4,7 @@
 Example: python3 docs/api/import-opencode.py /tmp/opencode/export.json \
              --source 'OpenCode 2.4.1 instance export' --date 2026-12-04
 """
+
 import argparse
 import json
 from pathlib import Path
@@ -12,14 +13,21 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
-    parser.add_argument("--source", required=True, help="URL or provenance of the export; no secrets")
+    parser.add_argument(
+        "--source", required=True, help="URL or provenance of the export; no secrets"
+    )
     parser.add_argument("--date", required=True, help="Retrieval date (YYYY-MM-DD)")
     args = parser.parse_args()
     doc = json.loads(args.input.read_text())
     if not doc.get("openapi", "").startswith("3.1.") or not doc.get("paths"):
         raise SystemExit("Expected an OpenAPI 3.1 document with paths")
     doc["x-yoloforge-source"] = {"source": args.source, "retrieved": args.date}
-    doc["servers"] = [{"url": "http://127.0.0.1:4096", "description": "OpenCode loopback; replace with the registered instance URL"}]
+    doc["servers"] = [
+        {
+            "url": "http://127.0.0.1:4096",
+            "description": "OpenCode loopback; replace with the registered instance URL",
+        }
+    ]
     # Upstream has duplicate top-level tag declarations. Keep the first of each
     # name so validators accept the document; route tags are unchanged.
     seen = set()
@@ -31,7 +39,8 @@ def main():
     if tags:
         doc["tags"] = tags
     doc.setdefault("components", {}).setdefault("securitySchemes", {})["OpenCodeBasic"] = {
-        "type": "http", "scheme": "basic",
+        "type": "http",
+        "scheme": "basic",
         "description": "Managed instance: username opencode, private instance password. Server authentication is outside the upstream route contract.",
     }
     doc["security"] = [{"OpenCodeBasic": []}]

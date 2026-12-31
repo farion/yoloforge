@@ -176,7 +176,10 @@ fn legacy_schema_requires_external_import() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute_batch("CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES(1)").unwrap();
+    db.execute_batch(
+        "CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES(1)",
+    )
+    .unwrap();
     assert!(Store::open_test(&path).is_err());
 }
 
@@ -397,14 +400,21 @@ fn agent_profile_is_snapshotted_unknown_keeps_stream_reserved_and_success_requir
         ..progress.clone()
     };
     let observed = store
-        .observe_agent(runner, cmd.id, ObserveAgent {
-            ownership_epoch: 1,
-            progress: finalizing.clone(),
-        })
+        .observe_agent(
+            runner,
+            cmd.id,
+            ObserveAgent {
+                ownership_epoch: 1,
+                progress: finalizing.clone(),
+            },
+        )
         .unwrap();
     assert_eq!(observed.state, CommandState::Accepted);
     assert_eq!(observed.agent_progress, Some(finalizing));
-    assert_eq!(store.snapshot().unwrap().streams[0].status, StreamState::Running);
+    assert_eq!(
+        store.snapshot().unwrap().streams[0].status,
+        StreamState::Running
+    );
     assert_eq!(store.pending(runner).unwrap()[0].id, cmd.id);
 
     let final_progress = AgentProgress {

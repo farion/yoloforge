@@ -18,16 +18,32 @@ import org.junit.Test
 class LoginComposeTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun lastEditIsSubmittedOnlyByAnExplicitClickAndRetryNoticesDoNotSubmitAgain() {
+    @Test
+    fun lastEditIsSubmittedOnlyByAnExplicitClickAndRetryNoticesDoNotSubmitAgain() {
         val form = LoginFormState("https://factory.example")
         val requests = ArrayList<String>()
         var cancellations = 0
         compose.setContent {
-            YoloTheme { LoginScreen(form, {
-                form.request()?.let { requests.add(it.secret); form.active = true }
-            }, { cancellations++; form.active = false; form.notice = LoginNotice() }) }
+            YoloTheme {
+                LoginScreen(
+                    form,
+                    {
+                        form.request()?.let {
+                            requests.add(it.secret)
+                            form.active = true
+                        }
+                    },
+                    {
+                        cancellations++
+                        form.active = false
+                        form.notice = LoginNotice()
+                    },
+                )
+            }
         }
-        compose.onNodeWithContentDescription("Zugangsschlüssel").performTextReplacement("latest-key")
+        compose
+            .onNodeWithContentDescription("Zugangsschlüssel")
+            .performTextReplacement("latest-key")
         compose.onNodeWithContentDescription("Zugangsschlüssel").performImeAction()
         compose.runOnIdle { assertTrue(requests.isEmpty()) }
         compose.onNodeWithText("Anmelden").performClick()
@@ -40,23 +56,44 @@ class LoginComposeTest {
         compose.onNodeWithText("Wiederholung geplant").assertExists()
         compose.onNodeWithText("Abbrechen").performClick()
         compose.onNodeWithText("Anmelden").assertIsEnabled()
-        compose.runOnIdle { assertEquals(1, cancellations); assertEquals(1, requests.size) }
+        compose.runOnIdle {
+            assertEquals(1, cancellations)
+            assertEquals(1, requests.size)
+        }
     }
 
-    @Test fun secretsAreMaskedAndValidationErrorsDoNotCauseImplicitActions() {
+    @Test
+    fun secretsAreMaskedAndValidationErrorsDoNotCauseImplicitActions() {
         val form = LoginFormState()
         var submits = 0
-        compose.setContent { YoloTheme { LoginScreen(form, { submits++; form.request() }, {}) } }
+        compose.setContent {
+            YoloTheme {
+                LoginScreen(
+                    form,
+                    {
+                        submits++
+                        form.request()
+                    },
+                    {},
+                )
+            }
+        }
         compose.onNodeWithText("Anmelden").performClick()
         compose.onNodeWithText("Factory-Adresse eingeben").assertExists()
-        compose.onNodeWithContentDescription("Factory-Adresse (HTTPS)").performTextReplacement("https://factory.example")
-        compose.onNodeWithContentDescription("Zugangsschlüssel").performTextReplacement("private-key")
-        compose.onNodeWithContentDescription("Zugangsschlüssel")
+        compose
+            .onNodeWithContentDescription("Factory-Adresse (HTTPS)")
+            .performTextReplacement("https://factory.example")
+        compose
+            .onNodeWithContentDescription("Zugangsschlüssel")
+            .performTextReplacement("private-key")
+        compose
+            .onNodeWithContentDescription("Zugangsschlüssel")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
         compose.runOnIdle { assertEquals(1, submits) }
     }
 
-    @Test fun remoteLoginShowsCredentialsDirectlyWithoutFactoryModeSelection() {
+    @Test
+    fun remoteLoginShowsCredentialsDirectlyWithoutFactoryModeSelection() {
         val form = LoginFormState("https://factory.example")
         var submits = 0
         compose.setContent { YoloTheme { LoginScreen(form, { submits++ }, {}) } }

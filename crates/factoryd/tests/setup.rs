@@ -2,7 +2,6 @@ use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::Store;
 
-
 #[test]
 fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
     let dir = tempfile::tempdir().unwrap();
@@ -26,13 +25,16 @@ fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
             runner_id: RunnerId::new(),
             repository_path: "/repo".into(),
             service_registration: "".into(),
-            harness: Some(serde_json::json!({"mcp":{"servers":{}},"instructions":["AGENTS.md","原始\u{0}路径","AGENTS.md"]})),
+            harness: Some(
+                serde_json::json!({"mcp":{"servers":{}},"instructions":["AGENTS.md","原始\u{0}路径","AGENTS.md"]}),
+            ),
         },
     };
     // Unknown server variants must not be hidden in a generic document.
     let mut unsupported = b.clone();
     unsupported.request_id = RequestId::new();
-    unsupported.setup.harness = Some(serde_json::json!({"mcp":{"servers":{"unknown":{"native":true}}}}));
+    unsupported.setup.harness =
+        Some(serde_json::json!({"mcp":{"servers":{"unknown":{"native":true}}}}));
     assert!(matches!(s.setup_project(unsupported),Err(factoryd::store::StoreError::Invalid(
         "Unsupported harness field or MCP server; add a typed harness adapter before saving or migrating"))));
     assert!(s.snapshot().unwrap().projects.is_empty());
@@ -40,10 +42,11 @@ fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
     db.execute_batch("CREATE FUNCTION setup_failure_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE TRIGGER setup_failure BEFORE INSERT ON commands FOR EACH ROW EXECUTE FUNCTION setup_failure_fn();").unwrap();
     assert!(s.setup_project(b.clone()).is_err());
     assert!(s.snapshot().unwrap().projects.is_empty());
-    db.execute_batch("DROP TRIGGER setup_failure ON commands").unwrap();
+    db.execute_batch("DROP TRIGGER setup_failure ON commands")
+        .unwrap();
     let first = s.setup_project(b.clone()).unwrap();
     assert_eq!(first.project.max_sessions, 2);
-    assert_eq!(first.project.key,"WIZ");
+    assert_eq!(first.project.key, "WIZ");
     assert_eq!(
         first
             .command
@@ -62,8 +65,22 @@ fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
     let replay = s.setup_project(b.clone()).unwrap();
     assert_eq!(first.project.id, replay.project.id);
     assert_eq!(first.command.id, replay.command.id);
-    assert_eq!(replay.command.workspace_spec.as_ref().unwrap().setup.as_ref().unwrap().harness,b.setup.harness);
-    assert_eq!(replay.project.setup.as_ref().unwrap().harness,b.setup.harness);
+    assert_eq!(
+        replay
+            .command
+            .workspace_spec
+            .as_ref()
+            .unwrap()
+            .setup
+            .as_ref()
+            .unwrap()
+            .harness,
+        b.setup.harness
+    );
+    assert_eq!(
+        replay.project.setup.as_ref().unwrap().harness,
+        b.setup.harness
+    );
     let mut update = b.clone();
     update.request_id = RequestId::new();
     update.project_id = Some(first.project.id);
@@ -140,17 +157,45 @@ fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
         )
         .unwrap();
     assert_eq!(next.workspace_spec.unwrap().setup, Some(b.setup.clone()));
-    for harness in [None,Some(serde_json::json!({})),Some(serde_json::json!({"instructions":[]})),
-        Some(serde_json::json!({"mcp":{}})),Some(serde_json::json!({"mcp":{"servers":{}}}))] {
-        let mut body=b.clone();
-        body.key=None;
-        body.request_id=RequestId::new();
-        body.setup.harness=harness.clone();
-        let result=s.setup_project(body).unwrap();
-        let snapshot=s.snapshot().unwrap();
-        assert_eq!(snapshot.projects.iter().find(|p|p.id==result.project.id)
-            .unwrap().setup.as_ref().unwrap().harness,harness);
-        assert_eq!(snapshot.commands.iter().find(|c|c.id==result.command.id)
-            .unwrap().workspace_spec.as_ref().unwrap().setup.as_ref().unwrap().harness,harness);
+    for harness in [
+        None,
+        Some(serde_json::json!({})),
+        Some(serde_json::json!({"instructions":[]})),
+        Some(serde_json::json!({"mcp":{}})),
+        Some(serde_json::json!({"mcp":{"servers":{}}})),
+    ] {
+        let mut body = b.clone();
+        body.key = None;
+        body.request_id = RequestId::new();
+        body.setup.harness = harness.clone();
+        let result = s.setup_project(body).unwrap();
+        let snapshot = s.snapshot().unwrap();
+        assert_eq!(
+            snapshot
+                .projects
+                .iter()
+                .find(|p| p.id == result.project.id)
+                .unwrap()
+                .setup
+                .as_ref()
+                .unwrap()
+                .harness,
+            harness
+        );
+        assert_eq!(
+            snapshot
+                .commands
+                .iter()
+                .find(|c| c.id == result.command.id)
+                .unwrap()
+                .workspace_spec
+                .as_ref()
+                .unwrap()
+                .setup
+                .as_ref()
+                .unwrap()
+                .harness,
+            harness
+        );
     }
 }

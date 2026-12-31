@@ -1,23 +1,34 @@
 //! Checkpoint inputs and pinned context are relational, not serialized context
 //! documents hidden in a text column. JSON is assembled only at the API boundary.
+use super::relational::{integer as number, parsed as id, text};
 use super::*;
 
 type Context = CheckpointContext;
 
 fn context(raw: &str) -> anyhow::Result<Context> {
-    let value:serde_json::Value=serde_json::from_str(raw)?;
-    if let Some(predecessor)=value.get("predecessor_checkpoint").filter(|v|!v.is_null()) {
-        fields(predecessor,&["command_id","commit","bundle_sha256","bundle_bytes"])?;
+    let value: serde_json::Value = serde_json::from_str(raw)?;
+    if let Some(predecessor) = value.get("predecessor_checkpoint").filter(|v| !v.is_null()) {
+        fields(
+            predecessor,
+            &["command_id", "commit", "bundle_sha256", "bundle_bytes"],
+        )?;
     }
-    let result:Context=serde_json::from_value(value)?;
-    anyhow::ensure!(serde_json::to_value(&result)?.to_string()==raw,
-        "Checkpoint context has an unmodeled encoding; refusing to alter the original context");
+    let result: Context = serde_json::from_value(value)?;
+    anyhow::ensure!(
+        serde_json::to_value(&result)?.to_string() == raw,
+        "Checkpoint context has an unmodeled encoding; refusing to alter the original context"
+    );
     Ok(result)
 }
 
-fn fields(value: &serde_json::Value,allowed: &[&str]) -> anyhow::Result<()> {
-    let object=value.as_object().ok_or_else(||anyhow::anyhow!("Expected checkpoint object"))?;
-    anyhow::ensure!(object.keys().all(|key|allowed.contains(&key.as_str())),"Unmodeled checkpoint attribute; migration would lose data");
+fn fields(value: &serde_json::Value, allowed: &[&str]) -> anyhow::Result<()> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("Expected checkpoint object"))?;
+    anyhow::ensure!(
+        object.keys().all(|key| allowed.contains(&key.as_str())),
+        "Unmodeled checkpoint attribute; migration would lose data"
+    );
     Ok(())
 }
 
@@ -26,67 +37,127 @@ const COLUMNS: &str = "command_id,committed_only,origin_runner,origin_repository
     predecessor_bytes::text AS predecessor_bytes,toolchain,start_command,test_command,provider_id,model_id,
     context_tokenizer,knowledge_tokens::text AS knowledge_tokens,knowledge_utf8,archives_may_be_incomplete,reasoning_variant";
 
-fn id<T: std::str::FromStr>(row: &pg::Row,column: &str) -> pg::Result<T> {
-    row.get::<_,String>(column)?.parse().map_err(|_|pg::Error::Conversion)
-}
-
-fn number(row: &pg::Row,column: &str) -> pg::Result<u64> {
-    id(row,column)
-}
-
-fn text(row: &pg::Row,column: &str) -> pg::Result<String> {
-    String::from_utf8(row.get(column)?).map_err(|_|pg::Error::Conversion)
-}
-
-pub(super) fn load(db: &Connection,command: CommandId) -> Result<Option<CheckpointSpec>> {
-    let selected=db.query_row(&format!("SELECT {COLUMNS} FROM checkpoints WHERE command_id=$1"),[command.to_string()],|row| {
-        let predecessor=row.get::<_,Option<String>>("predecessor_command")?.map(|command|Ok::<_,pg::Error>(CheckpointImport {
-            command_id:command.parse().map_err(|_|pg::Error::Conversion)?,commit:row.get("predecessor_commit")?,
-            bundle_sha256:row.get("predecessor_sha256")?,bundle_bytes:number(row,"predecessor_bytes")?,
-        })).transpose()?;
-        let planning=row.get::<_,Option<String>>("context_tokenizer")?.map(|name|Ok::<_,pg::Error>(ContextPlanning {
-            tokenizer:match name.as_str() {
-                "cl100k_base"=>ContextTokenizer::Cl100kBase,"o200k_base"=>ContextTokenizer::O200kBase,
-                "p50k_base"=>ContextTokenizer::P50kBase,_=>return Err(pg::Error::Conversion),
+pub(super) fn load(db: &Connection, command: CommandId) -> Result<Option<CheckpointSpec>> {
+    let selected = db
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM checkpoints WHERE command_id=$1"),
+            [command.to_string()],
+            |row| {
+                let predecessor = row
+                    .get::<_, Option<String>>("predecessor_command")?
+                    .map(|command| {
+                        Ok::<_, pg::Error>(CheckpointImport {
+                            command_id: command.parse().map_err(|_| pg::Error::Conversion)?,
+                            commit: row.get("predecessor_commit")?,
+                            bundle_sha256: row.get("predecessor_sha256")?,
+                            bundle_bytes: number(row, "predecessor_bytes")?,
+                        })
+                    })
+                    .transpose()?;
+                let planning = row
+                    .get::<_, Option<String>>("context_tokenizer")?
+                    .map(|name| {
+                        Ok::<_, pg::Error>(ContextPlanning {
+                            tokenizer: match name.as_str() {
+                                "cl100k_base" => ContextTokenizer::Cl100kBase,
+                                "o200k_base" => ContextTokenizer::O200kBase,
+                                "p50k_base" => ContextTokenizer::P50kBase,
+                                _ => return Err(pg::Error::Conversion),
+                            },
+                            knowledge_tokens: number(row, "knowledge_tokens")?
+                                .try_into()
+                                .map_err(|_| pg::Error::Conversion)?,
+                        })
+                    })
+                    .transpose()?;
+                let origin = row
+                    .get::<_, Option<String>>("origin_runner")?
+                    .map(|runner| {
+                        Ok::<_, pg::Error>(ProjectCheckpointOrigin {
+                            runner_id: runner.parse().map_err(|_| pg::Error::Conversion)?,
+                            repository: row.get("origin_repository")?,
+                            repository_path: row.get("origin_path")?,
+                            base_branch: row.get("origin_base_branch")?,
+                        })
+                    })
+                    .transpose()?;
+                Ok((
+                    row.get::<_, bool>("committed_only")?,
+                    origin,
+                    Context {
+                        project_id: id(row, "project_id")?,
+                        stream_id: id(row, "stream_id")?,
+                        goal: text(row, "goal_utf8")?,
+                        ticket_ids: Vec::new(),
+                        branch: row.get("branch")?,
+                        predecessor_checkpoint: predecessor,
+                        profile: ExecutionProfile {
+                            toolchain: row.get("toolchain")?,
+                            start_command: row.get("start_command")?,
+                            test_command: row.get("test_command")?,
+                            provider_id: row.get("provider_id")?,
+                            model_id: row.get("model_id")?,
+                            context_planning: planning,
+                            reasoning_variant: row.get("reasoning_variant")?,
+                        },
+                        knowledge: text(row, "knowledge_utf8")?,
+                        archives_may_be_incomplete: row.get("archives_may_be_incomplete")?,
+                    },
+                ))
             },
-            knowledge_tokens:number(row,"knowledge_tokens")?.try_into().map_err(|_|pg::Error::Conversion)?,
-        })).transpose()?;
-        let origin=row.get::<_,Option<String>>("origin_runner")?.map(|runner|Ok::<_,pg::Error>(ProjectCheckpointOrigin {
-            runner_id:runner.parse().map_err(|_|pg::Error::Conversion)?,repository:row.get("origin_repository")?,
-            repository_path:row.get("origin_path")?,base_branch:row.get("origin_base_branch")?,
-        })).transpose()?;
-        Ok((row.get::<_,bool>("committed_only")?,origin,Context {
-            project_id:id(row,"project_id")?,stream_id:id(row,"stream_id")?,goal:text(row,"goal_utf8")?,
-            ticket_ids:Vec::new(),branch:row.get("branch")?,predecessor_checkpoint:predecessor,
-            profile:ExecutionProfile {toolchain:row.get("toolchain")?,start_command:row.get("start_command")?,
-                test_command:row.get("test_command")?,provider_id:row.get("provider_id")?,model_id:row.get("model_id")?,
-                context_planning:planning,reasoning_variant:row.get("reasoning_variant")?},
-            knowledge:text(row,"knowledge_utf8")?,archives_may_be_incomplete:row.get("archives_may_be_incomplete")?,
-        }))
-    }).optional()?;
-    let Some((committed_only,project_result,mut context))=selected else {return Ok(None);};
-    let mut statement=db.prepare("SELECT source_id FROM checkpoint_source_commands WHERE command_id=$1 ORDER BY position")?;
-    let source_commands=statement.query_map([command.to_string()],|row|id(row,"source_id"))?.collect::<pg::Result<Vec<_>>>()?;
-    let mut statement=db.prepare("SELECT ticket_id FROM checkpoint_context_tickets WHERE command_id=$1 ORDER BY position")?;
-    context.ticket_ids=statement.query_map([command.to_string()],|row|id(row,"ticket_id"))?.collect::<pg::Result<Vec<_>>>()?;
-    let mut statement=db.prepare("SELECT container_id,started_at,daemon_id,observed_ms::text AS observed_ms
-        FROM checkpoint_removal_proofs WHERE command_id=$1 ORDER BY position")?;
-    let stopped_runtimes=statement.query_map([command.to_string()],|row|Ok(RemovalProof {
-        runtime:RuntimeRef {container_id:row.get("container_id")?,started_at:row.get("started_at")?},
-        daemon_id:row.get("daemon_id")?,observed_unix_ms:number(row,"observed_ms")?,
-    }))?.collect::<pg::Result<Vec<_>>>()?;
-    Ok(Some(CheckpointSpec {command_id:command,committed_only,project_result,source_commands,stopped_runtimes,
-        context:serde_json::to_value(context)?.to_string()}))
+        )
+        .optional()?;
+    let Some((committed_only, project_result, mut context)) = selected else {
+        return Ok(None);
+    };
+    let mut statement = db.prepare(
+        "SELECT source_id FROM checkpoint_source_commands WHERE command_id=$1 ORDER BY position",
+    )?;
+    let source_commands = statement
+        .query_map([command.to_string()], |row| id(row, "source_id"))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    let mut statement = db.prepare(
+        "SELECT ticket_id FROM checkpoint_context_tickets WHERE command_id=$1 ORDER BY position",
+    )?;
+    context.ticket_ids = statement
+        .query_map([command.to_string()], |row| id(row, "ticket_id"))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    let mut statement = db.prepare(
+        "SELECT container_id,started_at,daemon_id,observed_ms::text AS observed_ms
+        FROM checkpoint_removal_proofs WHERE command_id=$1 ORDER BY position",
+    )?;
+    let stopped_runtimes = statement
+        .query_map([command.to_string()], |row| {
+            Ok(RemovalProof {
+                runtime: RuntimeRef {
+                    container_id: row.get("container_id")?,
+                    started_at: row.get("started_at")?,
+                },
+                daemon_id: row.get("daemon_id")?,
+                observed_unix_ms: number(row, "observed_ms")?,
+            })
+        })?
+        .collect::<pg::Result<Vec<_>>>()?;
+    Ok(Some(CheckpointSpec {
+        command_id: command,
+        committed_only,
+        project_result,
+        source_commands,
+        stopped_runtimes,
+        context: serde_json::to_value(context)?.to_string(),
+    }))
 }
 
-pub(super) fn save(tx: &Transaction<'_>,value: &CheckpointSpec) -> Result<()> {
+pub(super) fn save(tx: &Transaction<'_>, value: &CheckpointSpec) -> Result<()> {
     let context=context(&value.context).map_err(|_|StoreError::Invalid(
         "Checkpoint context needs complete typed modeling; serialized document storage is not authorized"))?;
-    let origin=value.project_result.as_ref();
-    let predecessor=context.predecessor_checkpoint.as_ref();
-    let planning=context.profile.context_planning.as_ref();
-    let tokenizer=planning.map(|p|match p.tokenizer {
-        ContextTokenizer::Cl100kBase=>"cl100k_base",ContextTokenizer::O200kBase=>"o200k_base",ContextTokenizer::P50kBase=>"p50k_base",
+    let origin = value.project_result.as_ref();
+    let predecessor = context.predecessor_checkpoint.as_ref();
+    let planning = context.profile.context_planning.as_ref();
+    let tokenizer = planning.map(|p| match p.tokenizer {
+        ContextTokenizer::Cl100kBase => "cl100k_base",
+        ContextTokenizer::O200kBase => "o200k_base",
+        ContextTokenizer::P50kBase => "p50k_base",
     });
     tx.execute("INSERT INTO checkpoints(command_id,committed_only,origin_runner,origin_repository,origin_path,origin_base_branch,
         project_id,stream_id,goal_utf8,branch,predecessor_command,predecessor_commit,predecessor_sha256,predecessor_bytes,
@@ -109,26 +180,37 @@ pub(super) fn save(tx: &Transaction<'_>,value: &CheckpointSpec) -> Result<()> {
             context.profile.toolchain,context.profile.start_command,context.profile.test_command,
             context.profile.provider_id,context.profile.model_id,tokenizer,planning.map(|p|p.knowledge_tokens),
             context.knowledge.as_bytes(),context.archives_may_be_incomplete])?;
-    tx.execute("UPDATE checkpoints SET reasoning_variant=$2 WHERE command_id=$1",
-        params![value.command_id.to_string(),context.profile.reasoning_variant])?;
-    for table in ["checkpoint_source_commands","checkpoint_context_tickets","checkpoint_removal_proofs"] {
-        tx.execute(&format!("DELETE FROM {table} WHERE command_id=$1"),[value.command_id.to_string()])?;
+    tx.execute(
+        "UPDATE checkpoints SET reasoning_variant=$2 WHERE command_id=$1",
+        params![
+            value.command_id.to_string(),
+            context.profile.reasoning_variant
+        ],
+    )?;
+    for table in [
+        "checkpoint_source_commands",
+        "checkpoint_context_tickets",
+        "checkpoint_removal_proofs",
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE command_id=$1"),
+            [value.command_id.to_string()],
+        )?;
     }
-    for (position,id) in value.source_commands.iter().enumerate() {
+    for (position, id) in value.source_commands.iter().enumerate() {
         tx.execute("INSERT INTO checkpoint_source_commands(command_id,position,source_id) VALUES($1,$2,$3)",
             params![value.command_id.to_string(),position,id.to_string()])?;
     }
-    for (position,id) in context.ticket_ids.iter().enumerate() {
+    for (position, id) in context.ticket_ids.iter().enumerate() {
         tx.execute("INSERT INTO checkpoint_context_tickets(command_id,position,ticket_id) VALUES($1,$2,$3)",
             params![value.command_id.to_string(),position,id.to_string()])?;
     }
-    for (position,proof) in value.stopped_runtimes.iter().enumerate() {
+    for (position, proof) in value.stopped_runtimes.iter().enumerate() {
         tx.execute("INSERT INTO checkpoint_removal_proofs(command_id,position,container_id,started_at,daemon_id,observed_ms)
             VALUES($1,$2,$3,$4,$5,$6)",params![value.command_id.to_string(),position,proof.runtime.container_id,
                 proof.runtime.started_at,proof.daemon_id,proof.observed_unix_ms])?;
     }
     Ok(())
 }
-
 
 // Activated only with the complete central Command conversion.

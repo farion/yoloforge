@@ -20,32 +20,54 @@ class TranscriptNativeProjectionTest {
 
     @Test
     fun emptyPartsRequireExactlyTwoFieldsAndNeverCoerceWrongTypes() {
-        assertTrue(TranscriptNativeProjection.emptyTextPart(JSONObject("""{"type":"text","text":""}""")))
-        for (source in listOf(
-            """{"type":"text"}""", """{"type":"text","text":null}""", """{"type":"text","text":0}""",
-            """{"type":"text","text":"","future":"Preserve me"}""", """{"type":"reasoning","text":""}""",
-        )) assertFalse(source, TranscriptNativeProjection.emptyTextPart(JSONObject(source)))
+        assertTrue(
+            TranscriptNativeProjection.emptyTextPart(JSONObject("""{"type":"text","text":""}"""))
+        )
+        for (source in
+            listOf(
+                """{"type":"text"}""",
+                """{"type":"text","text":null}""",
+                """{"type":"text","text":0}""",
+                """{"type":"text","text":"","future":"Preserve me"}""",
+                """{"type":"reasoning","text":""}""",
+            )) assertFalse(source, TranscriptNativeProjection.emptyTextPart(JSONObject(source)))
         assertFalse(TranscriptNativeProjection.emptyTextPart(null))
     }
 
     @Test
     fun plainAssistantTextRetainsJavaTrimAndRejectsToolOrUnknownParts() {
-        val message = JSONObject().put("text", "\u2003 Original ")
-            .put("parts", JSONArray().put(JSONObject().put("type", "text").put("text", " Second \u2003")))
-        assertEquals("\u2003 Original \n Second \u2003", TranscriptNativeProjection.plainAssistantText(message))
+        val message =
+            JSONObject()
+                .put("text", "\u2003 Original ")
+                .put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("type", "text").put("text", " Second \u2003")),
+                )
+        assertEquals(
+            "\u2003 Original \n Second \u2003",
+            TranscriptNativeProjection.plainAssistantText(message),
+        )
         message.getJSONArray("parts").put(JSONObject().put("type", "tool").put("name", "read"))
         assertEquals("", TranscriptNativeProjection.plainAssistantText(message))
     }
 
     @Test
     fun turnCompletionDoesNotTreatToolCallCompletionOrRetryAsAnEndedTurn() {
-        for (source in listOf(
-            """{"type":"assistant","finish":"tool-calls","time":{"completed":2}}""",
-            """{"type":"assistant","retry":{"attempt":1}}""",
-            """{"type":"assistant","text":"done","time":{"created":2,"completed":1}}""",
-            """{"type":"user","finish":"stop","time":{"completed":2}}""",
-        )) assertFalse(source, TranscriptNativeProjection.activityTurnComplete(JSONObject(source)))
-        assertTrue(TranscriptNativeProjection.activityTurnComplete(JSONObject("""{"type":"idle","outcome":"interrupted"}""")))
+        for (source in
+            listOf(
+                """{"type":"assistant","finish":"tool-calls","time":{"completed":2}}""",
+                """{"type":"assistant","retry":{"attempt":1}}""",
+                """{"type":"assistant","text":"done","time":{"created":2,"completed":1}}""",
+                """{"type":"user","finish":"stop","time":{"completed":2}}""",
+            )) assertFalse(
+            source,
+            TranscriptNativeProjection.activityTurnComplete(JSONObject(source)),
+        )
+        assertTrue(
+            TranscriptNativeProjection.activityTurnComplete(
+                JSONObject("""{"type":"idle","outcome":"interrupted"}""")
+            )
+        )
     }
 
     @Test
@@ -56,9 +78,14 @@ class TranscriptNativeProjectionTest {
         assertEquals(" bash ", TranscriptToolHeading.name(part))
         assertFalse(TranscriptToolHeading.shell(TranscriptToolHeading.name(part)))
         part.put("name", "read").put("state", JSONObject().put("status", "completed"))
-        val heading = TranscriptToolHeading.project(part, JSONObject().put("path", 42).put("description", " Original "), { "label" })
-        assertEquals("description", heading.argumentKey())
-        assertEquals("$ read  Original ", heading.text())
-        assertFalse(heading.showRawInput())
+        val heading =
+            TranscriptToolHeading.project(
+                part,
+                JSONObject().put("path", 42).put("description", " Original "),
+                { "label" },
+            )
+        assertEquals("description", heading.argumentKey)
+        assertEquals("$ read  Original ", heading.text)
+        assertFalse(heading.showRawInput)
     }
 }

@@ -13,12 +13,13 @@ class ProjectAutomationListContractTest {
         val empty: List<ProjectAutomation.TimelineEntry> = emptyList()
         assertTrue(tasks.update(view, empty, emptyList()).isEmpty())
 
-        val entry = ProjectAutomation.TimelineEntry(
-            "git_operations",
-            JSONObject().put("sequence", 1),
-            1L,
-            "git/1"
-        )
+        val entry =
+            ProjectAutomation.TimelineEntry(
+                "git_operations",
+                JSONObject().put("sequence", 1),
+                1L,
+                "git/1",
+            )
         val entries: List<ProjectAutomation.TimelineEntry> = listOf(entry)
         val result = tasks.update(view, entries, emptyList())
 

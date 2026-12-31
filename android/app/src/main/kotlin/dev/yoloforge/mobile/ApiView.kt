@@ -6,21 +6,38 @@ import org.json.JSONObject
 /** One loaded API view: list metadata is not a full intent or part of snapshot context. */
 internal class ApiView(val response: JSONObject, query: JSONObject) {
     val query = JSONObject(query, query.keys().asSequence().toList().toTypedArray())
-    val snapshot: JSONObject get() = response.getJSONObject("snapshot")
+    val snapshot: JSONObject
+        get() = response.getJSONObject("snapshot")
+
     // Loaded only by the existing explicit detail read, never synthesized from rows.
     var fullIntent: JSONObject? = null
         set(value) {
-            val row = value?.let { detail -> IntentFlow.records(rows).firstOrNull {
-                it.optString("id") == detail.optString("id") && it.optLong("revision") == detail.optLong("revision")
-            } }
-            if (row?.has("keep_active") == true) value.put("keep_active", row.getBoolean("keep_active"))
+            val row =
+                value?.let { detail ->
+                    IntentFlow.records(rows).firstOrNull {
+                        it.optString("id") == detail.optString("id") &&
+                            it.optLong("revision") == detail.optLong("revision")
+                    }
+                }
+            if (row?.has("keep_active") == true)
+                value.put("keep_active", row.getBoolean("keep_active"))
             field = value
         }
-    val rows: JSONArray? get() = response.optJSONArray("rows")
-    val navigation: JSONObject? get() = response.optJSONObject("navigation")
-    val projectPicker: JSONObject? get() = response.optJSONObject("project_picker")
-    val next: JSONObject? get() = response.optJSONObject("next")
-    val nextSequence: Long? get() = if (response.isNull("next_sequence")) null else response.getLong("next_sequence")
+
+    val rows: JSONArray?
+        get() = response.optJSONArray("rows")
+
+    val navigation: JSONObject?
+        get() = response.optJSONObject("navigation")
+
+    val projectPicker: JSONObject?
+        get() = response.optJSONObject("project_picker")
+
+    val next: JSONObject?
+        get() = response.optJSONObject("next")
+
+    val nextSequence: Long?
+        get() = if (response.isNull("next_sequence")) null else response.getLong("next_sequence")
 
     fun flow() = IntentFlow(snapshot, this)
 
@@ -29,14 +46,18 @@ internal class ApiView(val response: JSONObject, query: JSONObject) {
         val entries = rows ?: return
         val id = row.optString("id")
         val detail = fullIntent
-        if (detail?.optString("id") == id && detail.optLong("revision") > row.optLong("revision")) return
+        if (detail?.optString("id") == id && detail.optLong("revision") > row.optLong("revision"))
+            return
         for (i in 0 until entries.length()) {
             val current = entries.getJSONObject(i)
             if (current.optString("id") != id) continue
             if (current.optLong("revision") > row.optLong("revision")) return
             entries.put(i, row)
-            if (fullIntent?.optString("id") == id &&
-                requireNotNull(fullIntent).optLong("revision") < row.optLong("revision")) fullIntent = null
+            if (
+                fullIntent?.optString("id") == id &&
+                    requireNotNull(fullIntent).optLong("revision") < row.optLong("revision")
+            )
+                fullIntent = null
             return
         }
     }

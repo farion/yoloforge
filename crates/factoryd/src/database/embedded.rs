@@ -155,8 +155,12 @@ impl Server {
         drop(listener);
         // Keep pg_ctl output separate: cmd.exe owns the server log handle on
         // Windows, so reopening it for controller output can hit sharing locks.
-        run(&mut start, &server.control_log, START_TIMEOUT + Duration::from_secs(5))
-            .map_err(|error| log_error(error, &server.log))?;
+        run(
+            &mut start,
+            &server.control_log,
+            START_TIMEOUT + Duration::from_secs(5),
+        )
+        .map_err(|error| log_error(error, &server.log))?;
         let url = format!("postgresql://postgres:{password}@127.0.0.1:{port}/postgres?sslmode=disable&connect_timeout=2");
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
@@ -173,7 +177,10 @@ impl Server {
                 return Ok((url, Arc::new(server)));
             }
             if Instant::now() >= deadline {
-                return Err(log_error("Local PostgreSQL did not become ready", &server.log));
+                return Err(log_error(
+                    "Local PostgreSQL did not become ready",
+                    &server.log,
+                ));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -182,7 +189,9 @@ impl Server {
 
 #[cfg(windows)]
 fn postgres_windows_directory(path: &Path) -> Result<PathBuf> {
-    let text = path.to_str().ok_or_else(|| fail("PostgreSQL requires a Unicode directory path"))?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| fail("PostgreSQL requires a Unicode directory path"))?;
     if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
         Ok(PathBuf::from(format!(r"\\{unc}")))
     } else if let Some(drive) = text.strip_prefix(r"\\?\") {
@@ -296,8 +305,12 @@ fn log_error(message: impl std::fmt::Display, log: &Path) -> Error {
         let mut bytes = Vec::new();
         file.take(8192).read_to_end(&mut bytes)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
-    })().unwrap_or_else(|error| format!("Cannot read PostgreSQL log: {error}"));
-    fail(format!("{message}; see {}\nPostgreSQL log (last 8192 bytes):\n{tail}", log.display()))
+    })()
+    .unwrap_or_else(|error| format!("Cannot read PostgreSQL log: {error}"));
+    fail(format!(
+        "{message}; see {}\nPostgreSQL log (last 8192 bytes):\n{tail}",
+        log.display()
+    ))
 }
 
 fn run_status(
@@ -324,7 +337,10 @@ fn run_status(
 fn run(command: &mut Command, log: &Path, timeout: Duration) -> Result<()> {
     let status = run_status(command, log, timeout)?;
     if !status.success() {
-        return Err(log_error(format!("PostgreSQL command failed ({status})"), log));
+        return Err(log_error(
+            format!("PostgreSQL command failed ({status})"),
+            log,
+        ));
     }
     Ok(())
 }

@@ -19,7 +19,6 @@ fn stateless_release_report_receipts_only_match_the_same_update() {
     assert!(migration.contains("last_report_id text COLLATE \"C\""));
 }
 
-
 #[test]
 fn releases_allow_project_work_and_never_redispatch() {
     let dir = tempfile::tempdir().unwrap();
@@ -42,7 +41,10 @@ fn releases_allow_project_work_and_never_redispatch() {
         manifest: Manifest::default(),
     };
     let candidate = AvailableRunner {
-        checks:factory_protocol::project_checks::Observation { commit: "b".repeat(40), validation: None },
+        checks: factory_protocol::project_checks::Observation {
+            commit: "b".repeat(40),
+            validation: None,
+        },
         id: runner,
         name: "test runner".into(),
         agent_ready: true,
@@ -64,11 +66,9 @@ fn releases_allow_project_work_and_never_redispatch() {
         },
         ..candidate.clone()
     };
-    assert!(
-        store
-            .start_release(project.id, &start(), vec![(registration, stale)])
-            .is_err()
-    );
+    assert!(store
+        .start_release(project.id, &start(), vec![(registration, stale)])
+        .is_err());
     assert!(store.start_release(project.id, &start(), vec![]).is_err());
     let agent = store
         .release_agent(project.id, vec![candidate.clone()])
@@ -83,14 +83,15 @@ fn releases_allow_project_work_and_never_redispatch() {
         .start_release(project.id, &request, candidates())
         .unwrap();
     assert_eq!(dispatch.unwrap().1.run.id, run.id);
-    assert_eq!(store.active_release_runners().unwrap(), [(runner, registration)].into());
-    assert!(
-        store
-            .start_release(project.id, &request, vec![])
-            .unwrap()
-            .1
-            .is_none()
+    assert_eq!(
+        store.active_release_runners().unwrap(),
+        [(runner, registration)].into()
     );
+    assert!(store
+        .start_release(project.id, &request, vec![])
+        .unwrap()
+        .1
+        .is_none());
     assert!(matches!(
         store.start_release(project.id, &start(), candidates()),
         Err(StoreError::WorkConflict)
@@ -135,25 +136,53 @@ fn releases_allow_project_work_and_never_redispatch() {
     };
     assert_eq!(update(first.clone()), Directive::Continue);
     assert_eq!(update(first.clone()), Directive::Continue);
-    assert!(store.update_release(runner, registration, run.id, Update {
-        checkout: Some(("c".repeat(40), true)), ..first.clone()
-    }).is_err(), "a receipt must not bypass the commit pin");
-    assert!(store.update_release(runner, registration, run.id, Update {
-        finish: Some(Status::Cancelled), ..first.clone()
-    }).is_err(), "a receipt must not bypass cancellation admission");
+    assert!(
+        store
+            .update_release(
+                runner,
+                registration,
+                run.id,
+                Update {
+                    checkout: Some(("c".repeat(40), true)),
+                    ..first.clone()
+                }
+            )
+            .is_err(),
+        "a receipt must not bypass the commit pin"
+    );
+    assert!(
+        store
+            .update_release(
+                runner,
+                registration,
+                run.id,
+                Update {
+                    finish: Some(Status::Cancelled),
+                    ..first.clone()
+                }
+            )
+            .is_err(),
+        "a receipt must not bypass cancellation admission"
+    );
     assert_eq!(
         store.release_detail(project.id, run.id).unwrap().log,
         "first\n"
     );
     store.cancel_release(project.id, run.id).unwrap();
     assert_eq!(update(first), Directive::Cancel);
-    assert_eq!(store.release_detail(project.id, run.id).unwrap().log, "first\n");
+    assert_eq!(
+        store.release_detail(project.id, run.id).unwrap().log,
+        "first\n"
+    );
     let stopping = store.release_detail(project.id, run.id).unwrap().release;
     assert_eq!(stopping.status, Status::Running);
     assert!(stopping.cancel_requested);
     assert!(store.release_overview(project.id, vec![]).unwrap().history[0].cancel_requested);
     assert_eq!(update(Update::default()), Directive::Cancel);
-    assert_eq!(store.active_release_runners().unwrap(), [(runner, registration)].into());
+    assert_eq!(
+        store.active_release_runners().unwrap(),
+        [(runner, registration)].into()
+    );
     update(Update {
         finish: Some(Status::Cancelled),
         ..Default::default()
@@ -168,13 +197,23 @@ fn releases_allow_project_work_and_never_redispatch() {
         .unwrap();
     assert_ne!(retry.id, run.id);
     store.cancel_release(project.id, retry.id).unwrap();
-    store.update_release(runner, registration, retry.id, Update {
-        finish: Some(Status::Succeeded), ..Default::default()
-    }).unwrap();
+    store
+        .update_release(
+            runner,
+            registration,
+            retry.id,
+            Update {
+                finish: Some(Status::Succeeded),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let completed = store.release_detail(project.id, retry.id).unwrap().release;
     assert_eq!(completed.status, Status::Succeeded);
     assert!(!completed.cancel_requested);
-    let (retry, _) = store.start_release(project.id, &start(), candidates()).unwrap();
+    let (retry, _) = store
+        .start_release(project.id, &start(), candidates())
+        .unwrap();
     store
         .0
         .get()
@@ -200,7 +239,9 @@ fn releases_allow_project_work_and_never_redispatch() {
     );
     // The workspace command queued during the first release is still
     // pending; it does not reserve this release's publication destination.
-    assert!(store.start_release(project.id, &start(), candidates()).is_ok());
+    assert!(store
+        .start_release(project.id, &start(), candidates())
+        .is_ok());
 }
 
 #[test]
@@ -247,7 +288,7 @@ fn release_agent_reopens_after(reopen_reason: &str) {
         .release_agent(
             project.id,
             vec![AvailableRunner {
-                checks:Default::default(),
+                checks: Default::default(),
                 id: runner,
                 name: "Runner".into(),
                 agent_ready: true,
@@ -305,7 +346,8 @@ fn release_agent_reopens_after(reopen_reason: &str) {
     };
     let next = || store.pending(runner).unwrap().pop().unwrap();
     prompt(
-        Some(DirectSelection { reasoning: Default::default(),
+        Some(DirectSelection {
+            reasoning: Default::default(),
             runner_id: runner,
             model: None,
             optional_mcps: None,
@@ -337,18 +379,40 @@ fn release_agent_reopens_after(reopen_reason: &str) {
     ack(&first);
     // A first turn rejected before workspace/session creation has no archive
     // either. The next explicit prompt must not remain pinned to that dead root.
-    complete(&first, agent_result(&first, AgentPhase::Failed, WORKSPACE_IDENTITY_FAILURE));
+    complete(
+        &first,
+        agent_result(&first, AgentPhase::Failed, WORKSPACE_IDENTITY_FAILURE),
+    );
     prompt(None, "Configure releases");
     let retry_prepare = next();
     assert_eq!(retry_prepare.kind, CommandKind::PrepareWorkspace);
     ack(&retry_prepare);
-    complete(&retry_prepare, CommandOutput::Workspace { workspace: Workspace {
-        path: first.workspace_spec.as_ref().unwrap().setup.as_ref().unwrap().repository_path.clone(),
-        branch: AGENT_WORKSPACE.into(), base_commit: "a".repeat(40),
-    } });
+    complete(
+        &retry_prepare,
+        CommandOutput::Workspace {
+            workspace: Workspace {
+                path: first
+                    .workspace_spec
+                    .as_ref()
+                    .unwrap()
+                    .setup
+                    .as_ref()
+                    .unwrap()
+                    .repository_path
+                    .clone(),
+                branch: AGENT_WORKSPACE.into(),
+                base_commit: "a".repeat(40),
+            },
+        },
+    );
     let replacement = next();
     assert_ne!(replacement.session_id(), first.session_id());
-    assert!(replacement.agent_spec.as_ref().unwrap().prompt.ends_with("\n\nUser request:\nConfigure releases"));
+    assert!(replacement
+        .agent_spec
+        .as_ref()
+        .unwrap()
+        .prompt
+        .ends_with("\n\nUser request:\nConfigure releases"));
     let first = replacement;
     ack(&first);
     store
@@ -376,33 +440,99 @@ fn release_agent_reopens_after(reopen_reason: &str) {
             params![first.id.to_string(), "a".repeat(40)])?;
         super::directs::advance_queued(tx)
     }).unwrap();
-    for (index, failure) in [CONTINUATION_NOT_SENT, WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE, AGENT_CHECKOUT_UNAVAILABLE].into_iter().enumerate() {
-        if index != 0 { prompt(None, "Refine the script"); }
+    for (index, failure) in [
+        CONTINUATION_NOT_SENT,
+        WORKSPACE_IDENTITY_FAILURE,
+        WORKSPACE_SCRATCH_WRITE_FAILURE,
+        AGENT_CHECKOUT_UNAVAILABLE,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index != 0 {
+            prompt(None, "Refine the script");
+        }
         let continuation = next();
         assert_eq!(continuation.session_id(), first.session_id());
-        assert!(continuation.agent_spec.as_ref().unwrap().prompt.ends_with("\n\nUser request:\nRefine the script"));
-        assert_eq!(continuation.agent_spec.as_ref().unwrap().user_prompt.as_deref(),Some("Refine the script"));
-        assert_eq!(continuation.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+        assert!(continuation
+            .agent_spec
+            .as_ref()
+            .unwrap()
+            .prompt
+            .ends_with("\n\nUser request:\nRefine the script"));
+        assert_eq!(
+            continuation
+                .agent_spec
+                .as_ref()
+                .unwrap()
+                .user_prompt
+                .as_deref(),
+            Some("Refine the script")
+        );
+        assert_eq!(
+            continuation
+                .agent_spec
+                .as_ref()
+                .unwrap()
+                .continuation
+                .as_ref()
+                .unwrap()
+                .previous_command_id,
+            first.id
+        );
         ack(&continuation);
         // Deliberately no archive: these turns never reached OpenCode.
-        complete(&continuation, agent_result(&continuation, AgentPhase::Failed, failure));
+        complete(
+            &continuation,
+            agent_result(&continuation, AgentPhase::Failed, failure),
+        );
     }
     let corrected_path = dir.path().join("corrected").to_str().unwrap().to_owned();
     if reopen_reason == AGENT_LOCATION_CHANGED {
         // Simulate a corrected runner binding after preparation while retaining
         // the old workspace receipt and native session history.
-        store.mutate(RequestId::new(), "fixture.correct_binding", &project.id, |tx| {
-            let mut current = super::project(tx, project.id)?;
-            current.runner_bindings.get_mut(&runner).unwrap().repository_path = corrected_path.clone();
-            super::relational::save_project(tx,&current)?;
-            Ok(())
-        }).unwrap();
+        store
+            .mutate(
+                RequestId::new(),
+                "fixture.correct_binding",
+                &project.id,
+                |tx| {
+                    let mut current = super::project(tx, project.id)?;
+                    current
+                        .runner_bindings
+                        .get_mut(&runner)
+                        .unwrap()
+                        .repository_path = corrected_path.clone();
+                    super::relational::save_project(tx, &current)?;
+                    Ok(())
+                },
+            )
+            .unwrap();
     }
     prompt(None, "Refine the script");
     let continuation = next();
     assert_eq!(continuation.session_id(), first.session_id());
-    assert_eq!(continuation.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
-    let path = |c: &RunnerCommand| c.workspace_spec.as_ref().unwrap().setup.as_ref().unwrap().repository_path.clone();
+    assert_eq!(
+        continuation
+            .agent_spec
+            .as_ref()
+            .unwrap()
+            .continuation
+            .as_ref()
+            .unwrap()
+            .previous_command_id,
+        first.id
+    );
+    let path = |c: &RunnerCommand| {
+        c.workspace_spec
+            .as_ref()
+            .unwrap()
+            .setup
+            .as_ref()
+            .unwrap()
+            .repository_path
+            .clone()
+    };
     if reopen_reason == AGENT_LOCATION_CHANGED {
         assert_ne!(path(&first), corrected_path);
         assert_eq!(path(&continuation), corrected_path);
@@ -416,7 +546,9 @@ fn release_agent_reopens_after(reopen_reason: &str) {
     assert_ne!(replacement.session_id(), first.session_id());
     assert_eq!(path(&replacement), path(&continuation));
     let spec = replacement.agent_spec.as_ref().unwrap();
-    assert!(spec.prompt.ends_with("\n\nUser request:\nRefine the script"));
+    assert!(spec
+        .prompt
+        .ends_with("\n\nUser request:\nRefine the script"));
     assert_eq!(spec.user_prompt.as_deref(), Some("Refine the script"));
     assert_eq!(
         store.release_agent(project.id, vec![]).unwrap().id,
@@ -426,6 +558,16 @@ fn release_agent_reopens_after(reopen_reason: &str) {
     // An ordinary failure is NOT proof that a prompt was unsent. Without
     // its archive, another prompt must remain fenced rather than replayed.
     ack(&replacement);
-    complete(&replacement, agent_result(&replacement, AgentPhase::Failed, "Prompt delivery uncertain"));
-    assert_eq!(prompt(None, "Do not blindly replay").current_command_id, Some(replacement.id));
+    complete(
+        &replacement,
+        agent_result(
+            &replacement,
+            AgentPhase::Failed,
+            "Prompt delivery uncertain",
+        ),
+    );
+    assert_eq!(
+        prompt(None, "Do not blindly replay").current_command_id,
+        Some(replacement.id)
+    );
 }

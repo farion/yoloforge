@@ -1,26 +1,54 @@
 use super::*;
 
-pub(super) fn configure_claude_agent(config: &mut Value, directory: Option<&Path>, local: bool) -> Result<()> {
+pub(super) fn configure_claude_agent(
+    config: &mut Value,
+    directory: Option<&Path>,
+    local: bool,
+) -> Result<()> {
     use factory_protocol::models::CLAUDE_AGENT_ACCESS;
-    ensure!(directory.is_none_or(|path| local && path.is_absolute()),
-        "Claude Agent requires an absolute config directory on a local Runner");
-    let config = config.as_object_mut().context("OpenCode config must be an object")?;
-    let rules = config.entry("policies").or_insert_with(|| serde_json::json!([]))
-        .as_array_mut().context("Runner policies must be an array")?;
+    ensure!(
+        directory.is_none_or(|path| local && path.is_absolute()),
+        "Claude Agent requires an absolute config directory on a local Runner"
+    );
+    let config = config
+        .as_object_mut()
+        .context("OpenCode config must be an object")?;
+    let rules = config
+        .entry("policies")
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()
+        .context("Runner policies must be an array")?;
     let effect = if directory.is_some() { "allow" } else { "deny" };
     for action in ["provider.use", "integration.connect", "integration.use"] {
-        let resource = if action == "integration.use" { "claude-agent#*" } else { CLAUDE_AGENT_ACCESS };
+        let resource = if action == "integration.use" {
+            "claude-agent#*"
+        } else {
+            CLAUDE_AGENT_ACCESS
+        };
         rules.push(serde_json::json!({"action":action,"resource":resource,"effect":effect}));
     }
     if let Some(directory) = directory {
-        config.entry("providers").or_insert_with(|| serde_json::json!({}))
-            .as_object_mut().context("Runner providers must be an object")?
-            .insert(CLAUDE_AGENT_ACCESS.into(), serde_json::json!({"settings":{"configDir":directory}}));
+        config
+            .entry("providers")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .context("Runner providers must be an object")?
+            .insert(
+                CLAUDE_AGENT_ACCESS.into(),
+                serde_json::json!({"settings":{"configDir":directory}}),
+            );
     }
     Ok(())
 }
 
-pub(super) async fn write_config(settings: &Settings, output: &Path, factory_url: &str, local: bool, rtk: &Path, no_intents: bool) -> Result<()> {
+pub(super) async fn write_config(
+    settings: &Settings,
+    output: &Path,
+    factory_url: &str,
+    local: bool,
+    rtk: &Path,
+    no_intents: bool,
+) -> Result<()> {
     ensure!(
         settings
             .config
@@ -36,22 +64,44 @@ pub(super) async fn write_config(settings: &Settings, output: &Path, factory_url
         .unwrap_or_else(|| b"{}".to_vec());
     let mut content = parse_jsonc(&raw).context("Ungültige Runner-OpenCode-Konfiguration")?;
     if let Some(key_file) = &settings.model_key_file {
-        ensure!(key_file.is_absolute(), "Model key file path must be absolute");
+        ensure!(
+            key_file.is_absolute(),
+            "Model key file path must be absolute"
+        );
         add_gateway_config(factory_url, key_file, &mut content).await?;
         let key = fs::read_to_string(key_file)?;
-        factory_opencode::native_access::configure_client(&mut content,
+        factory_opencode::native_access::configure_client(
+            &mut content,
             output.parent().context("Missing configuration directory")?,
-            factory_url,key.trim_end_matches(['\n','\r']))?;
+            factory_url,
+            key.trim_end_matches(['\n', '\r']),
+        )?;
     }
-    configure_claude_agent(&mut content, settings.claude_agent_config_dir.as_deref(), local)?;
-    let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-direct-intents"))?;
+    configure_claude_agent(
+        &mut content,
+        settings.claude_agent_config_dir.as_deref(),
+        local,
+    )?;
+    let plugin = owned_dir(
+        &output
+            .parent()
+            .context("Missing configuration directory")?
+            .join("yoloforge-direct-intents"),
+    )?;
     owned_dir(&plugin.join("knowledge-grants"))?;
     owned_dir(&plugin.join("values-grants"))?;
     let script = direct_intent_plugin(no_intents);
     for (name, bytes) in [
-        ("package.json", br#"{"name":"yoloforge-direct-intents","type":"module","exports":"./index.js"}"#.as_slice()),
+        (
+            "package.json",
+            br#"{"name":"yoloforge-direct-intents","type":"module","exports":"./index.js"}"#
+                .as_slice(),
+        ),
         ("index.js", script.as_bytes()),
-        ("project-knowledge.js", factory_opencode::PROJECT_KNOWLEDGE_PLUGIN),
+        (
+            "project-knowledge.js",
+            factory_opencode::PROJECT_KNOWLEDGE_PLUGIN,
+        ),
     ] {
         let file = plugin.join(name);
         if !fs::read(&file).is_ok_and(|content| content == bytes) {
@@ -61,12 +111,23 @@ pub(super) async fn write_config(settings: &Settings, output: &Path, factory_url
     if content["plugins"].is_null() {
         content["plugins"] = serde_json::json!([]);
     }
-    content["plugins"].as_array_mut().context("Managed OpenCode plugins must be an array")?
+    content["plugins"]
+        .as_array_mut()
+        .context("Managed OpenCode plugins must be an array")?
         .push(serde_json::json!(plugin));
-    let cache_plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-build-cache"))?;
+    let cache_plugin = owned_dir(
+        &output
+            .parent()
+            .context("Missing configuration directory")?
+            .join("yoloforge-build-cache"),
+    )?;
     owned_dir(&cache_plugin.join("worktrees"))?;
     for (name, bytes) in [
-        ("package.json", br#"{"name":"yoloforge-build-cache","type":"module","exports":"./index.js"}"#.as_slice()),
+        (
+            "package.json",
+            br#"{"name":"yoloforge-build-cache","type":"module","exports":"./index.js"}"#
+                .as_slice(),
+        ),
         ("index.js", include_bytes!("../build_cache.js").as_slice()),
     ] {
         let file = cache_plugin.join(name);
@@ -74,8 +135,15 @@ pub(super) async fn write_config(settings: &Settings, output: &Path, factory_url
             replace_private(&file, bytes)?;
         }
     }
-    content["plugins"].as_array_mut().unwrap().push(serde_json::json!(cache_plugin));
-    factory_opencode::token_saving::configure_runner(&mut content, output.parent().context("Missing configuration directory")?, rtk)?;
+    content["plugins"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!(cache_plugin));
+    factory_opencode::token_saving::configure_runner(
+        &mut content,
+        output.parent().context("Missing configuration directory")?,
+        rtk,
+    )?;
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {
         return Ok(());
@@ -83,31 +151,55 @@ pub(super) async fn write_config(settings: &Settings, output: &Path, factory_url
     replace_private(output, &content)
 }
 
-pub(super) fn build_cache_path(root: &Path, runner: factory_core::RunnerId, project: factory_core::ProjectId) -> Result<PathBuf> {
+pub(super) fn build_cache_path(
+    root: &Path,
+    runner: factory_core::RunnerId,
+    project: factory_core::ProjectId,
+) -> Result<PathBuf> {
     // Desktop runners already have a private UUID directory. Keep the cache
     // beside even legacy workspaces there, outside any Git checkout.
-    let base = root.parent().filter(|parent| {
-        parent.file_name() == Some(std::ffi::OsStr::new(&runner.to_string()))
-            && (root.ends_with("w") || root.ends_with(format!("workspaces-{runner}")))
-    }).unwrap_or(root);
+    let base = root
+        .parent()
+        .filter(|parent| {
+            parent.file_name() == Some(std::ffi::OsStr::new(&runner.to_string()))
+                && (root.ends_with("w") || root.ends_with(format!("workspaces-{runner}")))
+        })
+        .unwrap_or(root);
     let key = Sha256::digest(format!("{runner}/{project}").as_bytes());
-    Ok(crate::paths::group(base,".build-cache").join(crate::paths::name(base,&format!("{key:x}")[..32])?))
+    Ok(crate::paths::group(base, ".build-cache")
+        .join(crate::paths::name(base, &format!("{key:x}")[..32])?))
 }
 
-pub(crate) fn register_build_cache(args: &crate::Args, project: factory_core::ProjectId, worktree: &Path) -> Result<()> {
-    if args.managed_opencode.is_none() { return Ok(()); }
-    let root = args.workspace_root.as_deref().context("Missing runner workspace root")?;
+pub(crate) fn register_build_cache(
+    args: &crate::Args,
+    project: factory_core::ProjectId,
+    worktree: &Path,
+) -> Result<()> {
+    if args.managed_opencode.is_none() {
+        return Ok(());
+    }
+    let root = args
+        .workspace_root
+        .as_deref()
+        .context("Missing runner workspace root")?;
     let path = build_cache_path(root, args.id, project)?;
     owned_dir(path.parent().context("Missing cache parent")?)?;
     let cache = owned_dir(&path)?;
-    let registration = args.opencode_registration.as_deref().context("Missing managed OpenCode registration")?;
-    let entries = registration.parent().context("Missing managed runtime directory")?
+    let registration = args
+        .opencode_registration
+        .as_deref()
+        .context("Missing managed OpenCode registration")?;
+    let entries = registration
+        .parent()
+        .context("Missing managed runtime directory")?
         .join("config/opencode/yoloforge-build-cache/worktrees");
     let worktree = worktree.canonicalize()?;
     let worktree = crate::workspace::git_path(&worktree)?;
     let key = format!("{:x}", Sha256::digest(worktree.as_bytes()));
     let file = entries.join(format!("{key}.json"));
-    let bytes = serde_json::to_vec(&serde_json::json!({"worktree": worktree, "cache": crate::workspace::git_path(&cache)?}))?;
+    let bytes = serde_json::to_vec(
+        &serde_json::json!({"worktree": worktree, "cache": crate::workspace::git_path(&cache)?}),
+    )?;
     if fs::read(&file).ok().as_deref() != Some(&bytes) {
         replace_private(&file, &bytes)?;
     }
@@ -116,40 +208,64 @@ pub(crate) fn register_build_cache(args: &crate::Args, project: factory_core::Pr
 
 pub(super) fn direct_intent_plugin(no_intents: bool) -> String {
     // JSON string literals keep prompt edits from changing the JavaScript code.
-    let handoff = serde_json::json!(factory_core::embedded_prompt!("shared/factory-handoff-tool.md"));
+    let handoff = serde_json::json!(factory_core::embedded_prompt!(
+        "shared/factory-handoff-tool.md"
+    ));
     let handoff_action = serde_json::json!(factory_core::FACTORY_HANDOFF_ACTION);
-    let direct_system = serde_json::json!(factory_core::embedded_prompt!("shared/direct-system.md"));
+    let direct_system =
+        serde_json::json!(factory_core::embedded_prompt!("shared/direct-system.md"));
     let factory_context = serde_json::json!(factory_core::prompts::FACTORY_CONTEXT_SYSTEM);
     let build_guidance = serde_json::json!(if no_intents {
         factory_core::embedded_prompt!("shared/no-intents-chat.md")
-    } else { "" });
+    } else {
+        ""
+    });
     let source = include_str!("../direct_intent_tool.js");
     format!("const FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\nconst FACTORY_DIRECT_SYSTEM = {direct_system}\nconst FACTORY_CONTEXT_SYSTEM = {factory_context}\nconst FACTORY_CHAT_BUILD_GUIDANCE = {build_guidance}\n\n{source}")
 }
 
 pub(crate) async fn sync_project_knowledge(
-    args: &crate::Args, factory: &factory_protocol::client::FactoryClient,
-    registration: factory_core::RegistrationId, command: &factory_core::RunnerCommand,
+    args: &crate::Args,
+    factory: &factory_protocol::client::FactoryClient,
+    registration: factory_core::RegistrationId,
+    command: &factory_core::RunnerCommand,
 ) -> Result<()> {
-    let registration_path = args.opencode_registration.as_deref().context("Missing managed OpenCode registration")?;
-    let dir = registration_path.parent().context("Missing managed runtime directory")?
+    let registration_path = args
+        .opencode_registration
+        .as_deref()
+        .context("Missing managed OpenCode registration")?;
+    let dir = registration_path
+        .parent()
+        .context("Missing managed runtime directory")?
         .join("config/opencode/yoloforge-direct-intents/knowledge-grants");
     let file = dir.join(format!("{}.json", command.session_id()));
     let command_id = command.id.to_string();
     let registration_id = registration.to_string();
-    let current = fs::read(&file).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let current = fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     if current.is_some_and(|v| v["command"] == command_id && v["registration"] == registration_id) {
         return Ok(());
     }
-    let grant = match factory.project_knowledge_grant(command.runner_id, registration, command.id).await {
+    let grant = match factory
+        .project_knowledge_grant(command.runner_id, registration, command.id)
+        .await
+    {
         Ok(grant) => grant,
         // Mixed-version Runner/Factory: an old Factory has no grant endpoint.
-        Err(factory_protocol::client::ClientError::Http { status, .. }) if status == reqwest::StatusCode::NOT_FOUND => None,
+        Err(factory_protocol::client::ClientError::Http { status, .. })
+            if status == reqwest::StatusCode::NOT_FOUND =>
+        {
+            None
+        }
         Err(error) => return Err(error.into()),
     };
     let value = match grant {
         Some(grant) => {
-            ensure!(grant.session_root == command.session_root(), "Factory knowledge grant has the wrong session root");
+            ensure!(
+                grant.session_root == command.session_root(),
+                "Factory knowledge grant has the wrong session root"
+            );
             serde_json::json!({"command":command_id,"registration":registration_id,"token":grant.token,
                 "endpoint":format!("{}/project-knowledge-runtime/{}/{}", factory.base_url(), command.runner_id, command.id)})
         }
@@ -158,41 +274,91 @@ pub(crate) async fn sync_project_knowledge(
     replace_private(&file, &serde_json::to_vec(&value)?)
 }
 
-pub(crate) async fn sync_values_grant(args: &crate::Args, factory: &factory_protocol::client::FactoryClient,
-    registration: factory_core::RegistrationId, command: &factory_core::RunnerCommand) -> Result<()> {
-    let path = args.opencode_registration.as_deref().context("Missing managed OpenCode registration")?;
-    let dir = path.parent().context("Missing managed runtime directory")?
+pub(crate) async fn sync_values_grant(
+    args: &crate::Args,
+    factory: &factory_protocol::client::FactoryClient,
+    registration: factory_core::RegistrationId,
+    command: &factory_core::RunnerCommand,
+) -> Result<()> {
+    let path = args
+        .opencode_registration
+        .as_deref()
+        .context("Missing managed OpenCode registration")?;
+    let dir = path
+        .parent()
+        .context("Missing managed runtime directory")?
         .join("config/opencode/yoloforge-direct-intents/values-grants");
-    let file = dir.join(format!("{}.json",command.session_id()));
+    let file = dir.join(format!("{}.json", command.session_id()));
     let command_id = command.id.to_string();
     let registration_id = registration.to_string();
-    let current = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    let analysis = command.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::directs::ROLE);
-    if current.as_ref().is_some_and(|v| cached_values_grant_matches(v, &command_id, &registration_id, analysis)) { return Ok(()); }
-    let grant = match factory.values_grant(command.runner_id,registration,command.id).await {
+    let current = fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let analysis = command
+        .agent_spec
+        .as_ref()
+        .is_some_and(|spec| spec.role == factory_protocol::directs::ROLE);
+    if current
+        .as_ref()
+        .is_some_and(|v| cached_values_grant_matches(v, &command_id, &registration_id, analysis))
+    {
+        return Ok(());
+    }
+    let grant = match factory
+        .values_grant(command.runner_id, registration, command.id)
+        .await
+    {
         Ok(grant) => grant,
-        Err(factory_protocol::client::ClientError::Http { status, .. }) if status == reqwest::StatusCode::NOT_FOUND => None,
+        Err(factory_protocol::client::ClientError::Http { status, .. })
+            if status == reqwest::StatusCode::NOT_FOUND =>
+        {
+            None
+        }
         Err(error) => return Err(error.into()),
     };
-    let mut value = serde_json::json!({"command":command_id,"registration":registration_id,"analysis":false});
+    let mut value =
+        serde_json::json!({"command":command_id,"registration":registration_id,"analysis":false});
     if let Some(grant) = grant {
-        ensure!(grant.session_root == command.session_root(), "Factory values grant has the wrong session root");
+        ensure!(
+            grant.session_root == command.session_root(),
+            "Factory values grant has the wrong session root"
+        );
         value["token"] = serde_json::json!(grant.token);
         value["publish"] = serde_json::json!(grant.publish);
         value["analysis"] = serde_json::json!(grant.analysis);
-        value["endpoint"] = serde_json::json!(format!("{}/values-runtime/{}/{}",factory.base_url(),command.runner_id,command.id));
+        value["endpoint"] = serde_json::json!(format!(
+            "{}/values-runtime/{}/{}",
+            factory.base_url(),
+            command.runner_id,
+            command.id
+        ));
     }
-    replace_private(&file,&serde_json::to_vec(&value)?)
+    replace_private(&file, &serde_json::to_vec(&value)?)
 }
 
-pub(super) fn cached_values_grant_matches(value: &Value, command: &str, registration: &str, analysis: bool) -> bool {
-    value["command"] == command && value["registration"] == registration
+pub(super) fn cached_values_grant_matches(
+    value: &Value,
+    command: &str,
+    registration: &str,
+    analysis: bool,
+) -> bool {
+    value["command"] == command
+        && value["registration"] == registration
         && value["analysis"].as_bool() == Some(analysis)
-        && (!analysis || value["token"].as_str().is_some_and(|token| !token.is_empty())
-            && value["endpoint"].as_str().is_some_and(|endpoint| !endpoint.is_empty()))
+        && (!analysis
+            || value["token"]
+                .as_str()
+                .is_some_and(|token| !token.is_empty())
+                && value["endpoint"]
+                    .as_str()
+                    .is_some_and(|endpoint| !endpoint.is_empty()))
 }
 
-pub(super) async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Value) -> Result<()> {
+pub(super) async fn add_gateway_config(
+    factory_url: &str,
+    key_file: &Path,
+    config: &mut Value,
+) -> Result<()> {
     use factory_protocol::models::{ModelAccess, OPENCODE_FREE_ACCESS};
     let url = reqwest::Url::parse(factory_url)?;
     ensure!(
@@ -264,9 +430,15 @@ pub(super) async fn add_gateway_config(factory_url: &str, key_file: &Path, confi
             "Invalid Factory provider alias"
         );
         if factory_opencode::native_access::integration(&access.id).is_some() {
-            rules_list.push(serde_json::json!({"action":"provider.use","resource":access.id,"effect":"allow"}));
-            let provider = factory_opencode::native_access::provider_for_access(&access.id,&access.name,access.models);
-            providers.insert(access.id,provider);
+            rules_list.push(
+                serde_json::json!({"action":"provider.use","resource":access.id,"effect":"allow"}),
+            );
+            let provider = factory_opencode::native_access::provider_for_access(
+                &access.id,
+                &access.name,
+                access.models,
+            );
+            providers.insert(access.id, provider);
             continue;
         }
         let models = access
@@ -284,7 +456,9 @@ pub(super) async fn add_gateway_config(factory_url: &str, key_file: &Path, confi
         rules_list
             .push(serde_json::json!({"action":"provider.use","resource":alias,"effect":"allow"}));
         let package = factory_protocol::models::KeyModelProvider::from_access_id(&alias)
-            .map_or("@opencode/ai/providers/openai-compatible/responses", |p| p.runtime_package());
+            .map_or("@opencode/ai/providers/openai-compatible/responses", |p| {
+                p.runtime_package()
+            });
         let value = serde_json::json!({
             "name": access.name,
             "package":package,
@@ -295,7 +469,9 @@ pub(super) async fn add_gateway_config(factory_url: &str, key_file: &Path, confi
     }
     config.insert("providers".into(), Value::Object(providers));
     config.insert("policies".into(), rules);
-    let permissions = config.entry("permissions").or_insert_with(|| serde_json::json!([]));
+    let permissions = config
+        .entry("permissions")
+        .or_insert_with(|| serde_json::json!([]));
     if let Some(rules) = permissions.as_array_mut() {
         rules.push(serde_json::json!({"action":"skill","resource":format!("{}*",factory_core::FACTORY_SKILL_PREFIX),"effect":"deny"}));
     }

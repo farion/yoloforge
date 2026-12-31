@@ -497,9 +497,7 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
         ),
         Command::Question {
             command: QuestionCommand::List { command },
-        } => {
-            print(&client.list_questions(command,before).await?)
-        }
+        } => print(&client.list_questions(command, before).await?),
         Command::Question {
             command:
                 QuestionCommand::Answer {
@@ -548,7 +546,8 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
                     &UpdateProfile {
                         request_id: request(request_id),
                         expected_revision: Revision(expected_revision),
-                        profile: ExecutionProfile { reasoning_variant: None,
+                        profile: ExecutionProfile {
+                            reasoning_variant: None,
                             context_planning: context_tokenizer
                                 .map(|tokenizer| {
                                     Ok::<_, anyhow::Error>(ContextPlanning {
@@ -614,9 +613,7 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
         ),
         Command::Stream {
             command: StreamCommand::List { project },
-        } => {
-            print(&client.list_streams(project,before).await?)
-        }
+        } => print(&client.list_streams(project, before).await?),
         Command::Stream {
             command:
                 StreamCommand::Create {
@@ -657,9 +654,7 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
                 )
                 .await?,
         ),
-        Command::Commands { stream } => {
-            print(&client.list_commands(stream,before).await?)
-        }
+        Command::Commands { stream } => print(&client.list_commands(stream, before).await?),
         Command::Project {
             command: ProjectCommand::List,
         } => print(&client.list_projects(before).await?),
@@ -685,9 +680,7 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
         ),
         Command::Ticket {
             command: TicketCommand::List { project },
-        } => {
-            print(&client.list_tickets(project,before).await?)
-        }
+        } => print(&client.list_tickets(project, before).await?),
         Command::Ticket {
             command:
                 TicketCommand::Create {

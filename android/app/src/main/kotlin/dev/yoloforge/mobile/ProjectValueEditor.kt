@@ -3,8 +3,14 @@ package dev.yoloforge.mobile
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class ValueGrant(val label: String, val ids: List<String>, val activeIds: List<String>) {
-    val selected: Boolean get() = activeIds.isNotEmpty()
+internal data class ValueGrant(
+    val label: String,
+    val ids: List<String>,
+    val activeIds: List<String>,
+) {
+    val selected: Boolean
+        get() = activeIds.isNotEmpty()
+
     fun toggle(checked: Boolean): ValueGrant = copy(activeIds = if (checked) ids else emptyList())
 }
 
@@ -14,9 +20,13 @@ internal object ValueGrantChoices {
         val groups = LinkedHashMap<String, MutableList<String>>()
         for (index in 0 until (options?.length() ?: 0)) {
             val id = options!!.optString(index)
-            groups.getOrPut(if (agents) IntentFlow.valueAgentName(id) else id) { ArrayList() }.add(id)
+            groups
+                .getOrPut(if (agents) IntentFlow.valueAgentName(id) else id) { ArrayList() }
+                .add(id)
         }
-        return groups.map { (label, ids) -> ValueGrant(label, ids.toList(), ids.filter(selected::contains)) }
+        return groups.map { (label, ids) ->
+            ValueGrant(label, ids.toList(), ids.filter(selected::contains))
+        }
     }
 
     fun selected(choices: List<ValueGrant>): JSONArray =
@@ -32,15 +42,38 @@ internal class ProjectValueEditor(data: JSONObject, entry: JSONObject?, val kind
     var description = entry?.optString("description") ?: ""
     var value = if (secret) "" else entry?.optString("value") ?: ""
     var replace = false
-    var agents = ValueGrantChoices.from(data.optJSONArray("agents"), entry?.optJSONObject("grants")?.optJSONArray("agents"), true)
-    var workflows = ValueGrantChoices.from(data.optJSONArray("workflows"), entry?.optJSONObject("grants")?.optJSONArray("workflows"), false)
-    val sendValue: Boolean get() = !secret || create || replace
+    var agents =
+        ValueGrantChoices.from(
+            data.optJSONArray("agents"),
+            entry?.optJSONObject("grants")?.optJSONArray("agents"),
+            true,
+        )
+    var workflows =
+        ValueGrantChoices.from(
+            data.optJSONArray("workflows"),
+            entry?.optJSONObject("grants")?.optJSONArray("workflows"),
+            false,
+        )
+    val sendValue: Boolean
+        get() = !secret || create || replace
+
     fun validate(): Map<String, String> = buildMap {
-        if (!key.matches(Regex("[A-Z][A-Z0-9_]{0,63}"))) put("key", "Mit A–Z beginnen; nur Großbuchstaben, Ziffern und _ (max. 64 Zeichen).")
+        if (!key.matches(Regex("[A-Z][A-Z0-9_]{0,63}")))
+            put("key", "Mit A–Z beginnen; nur Großbuchstaben, Ziffern und _ (max. 64 Zeichen).")
         if (TextPolicy.trim(description).isEmpty()) put("description", "Beschreibung fehlt.")
         if (secret && sendValue && value.isEmpty()) put("value", "Secret fehlt.")
     }
-    fun body(): JSONObject = JSONObject().put("key", key).put("kind", kind).put("description", description)
-        .put("grants", JSONObject().put("agents", ValueGrantChoices.selected(agents)).put("workflows", ValueGrantChoices.selected(workflows)))
-        .also { if (sendValue) it.put("value", value) }
+
+    fun body(): JSONObject =
+        JSONObject()
+            .put("key", key)
+            .put("kind", kind)
+            .put("description", description)
+            .put(
+                "grants",
+                JSONObject()
+                    .put("agents", ValueGrantChoices.selected(agents))
+                    .put("workflows", ValueGrantChoices.selected(workflows)),
+            )
+            .also { if (sendValue) it.put("value", value) }
 }

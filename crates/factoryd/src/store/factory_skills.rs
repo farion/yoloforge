@@ -16,7 +16,9 @@ mod tests;
 impl Store {
     pub fn factory_skill_catalog(&self) -> Result<Vec<FactorySkillSummary>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         super::catalog_storage::factory_skill_catalog(&db)
     }
 
@@ -61,15 +63,19 @@ impl Store {
         skill: FactorySkillRef,
     ) -> Result<FactorySkillBundle> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let pair: Option<(String,String)> = db.query_row(
             "SELECT c.id, s.id FROM commands c JOIN streams s ON s.id=c.stream_id
              JOIN active_projects p ON p.id=s.project_id WHERE c.id=$1 AND c.runner_id=$2 AND c.state='accepted'",
             params![id.to_string(),runner.to_string()], |row| Ok((row.get(0)?,row.get(1)?)),
         ).optional()?;
         let (command, stream) = pair.ok_or(StoreError::NotFound)?;
-        let command = super::command_storage::load(&db, command.parse().map_err(|_| StoreError::Internal)?)?;
-        let stream=super::relational::load_stream(&db,stream.parse().map_err(|_|StoreError::Internal)?)?;
+        let command =
+            super::command_storage::load(&db, command.parse().map_err(|_| StoreError::Internal)?)?;
+        let stream =
+            super::relational::load_stream(&db, stream.parse().map_err(|_| StoreError::Internal)?)?;
         if command.ownership_epoch != stream.ownership_epoch
             || stream.runner_id != runner
             || command

@@ -9,15 +9,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,8 +46,13 @@ internal fun ComposerAttachments(
 ) {
     Column(Modifier.fillMaxWidth()) {
         if (images.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                items(images, key = { it.id }) { image -> ComposerThumbnail(image, transferring) { preview(image.id) } }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
+            ) {
+                items(images, key = { it.id }) { image ->
+                    ComposerThumbnail(image, transferring) { preview(image.id) }
+                }
             }
         }
         for (file in files) {
@@ -64,19 +69,32 @@ internal fun ComposerAttachments(
 @Composable
 private fun ComposerThumbnail(image: ComposerAttachment, transferring: Boolean, open: () -> Unit) {
     val size = with(LocalDensity.current) { 80.dp.roundToPx() }
-    val loaded by produceState<Pair<Boolean, Bitmap?>>(false to null, image.data, size) {
-        value = true to withContext(Dispatchers.Default) { decodeComposerThumbnail(image.data, size) }
-    }
+    val loaded by
+        produceState<Pair<Boolean, Bitmap?>>(false to null, image.data, size) {
+            value =
+                true to
+                    withContext(Dispatchers.Default) { decodeComposerThumbnail(image.data, size) }
+        }
     val bitmap = loaded.second
-    val modifier = Modifier.size(80.dp).background(Color(FactoryStyle.CELL)).clickable(onClick = open).padding(4.dp)
+    val modifier =
+        Modifier.size(80.dp)
+            .background(Color(FactoryStyle.CELL))
+            .clickable(onClick = open)
+            .padding(4.dp)
     val description = "Bild vergrößern: ${image.name}"
-    val loadingDescription = stringResource(if (transferring) R.string.prompt_transferring else R.string.image_loading)
+    val loadingDescription =
+        stringResource(if (transferring) R.string.prompt_transferring else R.string.image_loading)
     Box(modifier) {
-        if (bitmap == null) Icon(painterResource(R.drawable.ic_paperclip), description, Modifier.fillMaxSize())
+        if (bitmap == null)
+            Icon(painterResource(R.drawable.ic_paperclip), description, Modifier.fillMaxSize())
         else Image(bitmap.asImageBitmap(), description, Modifier.fillMaxSize())
-        if (!loaded.first || transferring) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-            .semantics { contentDescription = loadingDescription },
-            color = Color(FactoryStyle.BLUE))
+        if (!loaded.first || transferring)
+            LinearProgressIndicator(
+                Modifier.fillMaxWidth().align(Alignment.BottomCenter).semantics {
+                    contentDescription = loadingDescription
+                },
+                color = Color(FactoryStyle.BLUE),
+            )
     }
 }
 

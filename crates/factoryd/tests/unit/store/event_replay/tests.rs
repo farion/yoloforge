@@ -3,3 +3,4 @@ include!("tests/stateless_runner_connection_has_a_closed_boolean_contract.rs");
 include!("tests/stateless_chat_admin_history.rs");
 include!("tests/stateless_archive_stream_revision.rs");
 include!("tests/stateless_interrupt_session.rs");
+include!("tests/historical_storage.rs");

@@ -5,7 +5,8 @@ fn pinned_attachment_can_be_removed_with_its_x() {
     for _ in 0..3 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                remove = attachment_tile(ui, "notizen.txt", "text/plain", None, |ui| ui.label("txt"));
+                remove =
+                    attachment_tile(ui, "notizen.txt", "text/plain", None, |ui| ui.label("txt"));
             });
         });
     }
@@ -36,7 +37,8 @@ fn pinned_attachment_can_be_removed_with_its_x() {
         },
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                remove = attachment_tile(ui, "notizen.txt", "text/plain", None, |ui| ui.label("txt"));
+                remove =
+                    attachment_tile(ui, "notizen.txt", "text/plain", None, |ui| ui.label("txt"));
             });
         },
     );
@@ -57,14 +59,21 @@ fn peon_prompt_placeholder_is_stable_gray_italic_and_never_becomes_input() {
         });
         let hint = hint.unwrap();
         assert!(peon_prompt_hints().contains(&hint));
-        if let Some(previous) = previous { assert_eq!(hint, previous); }
+        if let Some(previous) = previous {
+            assert_eq!(hint, previous);
+        }
         previous = Some(hint);
         fn find(shape: &egui::epaint::Shape, hint: &str) -> bool {
             match shape {
-                egui::epaint::Shape::Text(text) if text.galley.job.text == hint =>
-                    text.galley.job.sections.iter().all(|section|
-                        section.format.italics && section.format.color == Color32::from_rgb(116, 124, 138)),
-                egui::epaint::Shape::Vec(children) => children.iter().any(|child| find(child, hint)),
+                egui::epaint::Shape::Text(text) if text.galley.job.text == hint => {
+                    text.galley.job.sections.iter().all(|section| {
+                        section.format.italics
+                            && section.format.color == Color32::from_rgb(116, 124, 138)
+                    })
+                }
+                egui::epaint::Shape::Vec(children) => {
+                    children.iter().any(|child| find(child, hint))
+                }
                 _ => false,
             }
         }
@@ -82,38 +91,73 @@ fn prompt_select_all_copies_and_replaces_the_entire_multiline_text() {
         let original = "Erste Zeile\nGrüße 界\nLetzte Zeile";
         let mut text = original.to_owned();
         let mut draw = |events| {
-            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let response = match kind {
-                        0 => task_prompt_with_history(ui, &mut text, 3, &[]).0,
-                        1 => task_prompt_with_history(ui, &mut text, 3, &["Älterer Prompt"]).0,
-                        2 => answer_prompt(ui, &mut text, 3, None).0,
-                        _ => task_prompt_read_only(ui, &text, 3),
-                    };
-                    response.request_focus();
-                });
-            });
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response = match kind {
+                            0 => task_prompt_with_history(ui, &mut text, 3, &[]).0,
+                            1 => task_prompt_with_history(ui, &mut text, 3, &["Älterer Prompt"]).0,
+                            2 => answer_prompt(ui, &mut text, 3, None).0,
+                            _ => task_prompt_read_only(ui, &text, 3),
+                        };
+                        response.request_focus();
+                    });
+                },
+            );
             (output, text.clone())
         };
         draw(vec![]);
-        let id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
-        for selection in [CCursorRange::one(CCursor::new(17)),
-            CCursorRange::two(CCursor::new(3), CCursor::new(17))]
-        {
+        let id = ctx
+            .data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id")))
+            .unwrap();
+        for selection in [
+            CCursorRange::one(CCursor::new(17)),
+            CCursorRange::two(CCursor::new(3), CCursor::new(17)),
+        ] {
             let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
             state.cursor.set_char_range(Some(selection));
             state.store(&ctx, id);
             let (_, value) = draw(vec![egui::Event::Key {
-                key: egui::Key::A, physical_key: None, pressed: true, repeat: false,
-                modifiers: egui::Modifiers { ctrl: true, command: true, ..Default::default() },
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers {
+                    ctrl: true,
+                    command: true,
+                    ..Default::default()
+                },
             }]);
             assert_eq!(value, original);
-            let range = egui::TextEdit::load_state(&ctx, id).unwrap().cursor.char_range().unwrap();
-            assert_eq!(range.primary.index.min(range.secondary.index), 0, "prompt kind {kind}");
-            assert_eq!(range.primary.index.max(range.secondary.index), original.chars().count(), "prompt kind {kind}");
+            let range = egui::TextEdit::load_state(&ctx, id)
+                .unwrap()
+                .cursor
+                .char_range()
+                .unwrap();
+            assert_eq!(
+                range.primary.index.min(range.secondary.index),
+                0,
+                "prompt kind {kind}"
+            );
+            assert_eq!(
+                range.primary.index.max(range.secondary.index),
+                original.chars().count(),
+                "prompt kind {kind}"
+            );
             let (output, _) = draw(vec![egui::Event::Copy]);
-            assert!(output.platform_output.commands.iter().any(|command| matches!(command,
-                egui::OutputCommand::CopyText(value) if value == original)), "prompt kind {kind}");
+            assert!(
+                output
+                    .platform_output
+                    .commands
+                    .iter()
+                    .any(|command| matches!(command,
+                egui::OutputCommand::CopyText(value) if value == original)),
+                "prompt kind {kind}"
+            );
         }
         let (_, value) = draw(vec![egui::Event::Text("Ersetzt".into())]);
         assert_eq!(value, if kind == 3 { original } else { "Ersetzt" });
@@ -126,23 +170,45 @@ fn prompt_ctrl_c_copies_selection_without_clearing_an_unselected_draft() {
     let ctx = egui::Context::default();
     let original = "Keep this draft";
     let mut text = original.to_owned();
-    let mut draw = |events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let (response, submit) = task_prompt_with_history(ui, &mut text, 3, &[]);
-            response.request_focus();
-            assert!(!submit);
-            assert_eq!(text, original);
-        });
-    });
+    let mut draw = |events| {
+        ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (response, submit) = task_prompt_with_history(ui, &mut text, 3, &[]);
+                    response.request_focus();
+                    assert!(!submit);
+                    assert_eq!(text, original);
+                });
+            },
+        )
+    };
     draw(vec![]);
-    let id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
-    let copy = || vec![egui::Event::Key { key: egui::Key::C, physical_key: None,
-        pressed: true, repeat: false, modifiers: egui::Modifiers::CTRL }, egui::Event::Copy];
+    let id = ctx
+        .data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id")))
+        .unwrap();
+    let copy = || {
+        vec![
+            egui::Event::Key {
+                key: egui::Key::C,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            },
+            egui::Event::Copy,
+        ]
+    };
     let output = draw(copy());
     assert!(!output.platform_output.commands.iter().any(|c| matches!(c,
         egui::OutputCommand::CopyText(text) if !text.is_empty())));
     let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
-    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(4))));
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(4))));
     state.store(&ctx, id);
     let output = draw(copy());
     assert!(output.platform_output.commands.iter().any(|c| matches!(c,
@@ -155,18 +221,34 @@ fn prompt_arrows_move_between_rows_before_recalling_history_or_restoring_the_dra
     let draft = "Entwürfe\nzweite Zeile";
     let mut text = draft.to_owned();
     let mut draw = |key: Option<egui::Key>| {
-        let events = key.into_iter().map(|key| egui::Event::Key {
-            key, physical_key: None, pressed: true, repeat: false,
-            modifiers: if key == egui::Key::C { egui::Modifiers::CTRL } else { egui::Modifiers::NONE },
-        }).collect();
-        let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let (response, submit) = task_prompt_with_history(ui, &mut text, 3,
-                    &["old prompt", "new\nprompt"]);
-                response.request_focus();
-                assert!(!submit);
-            });
-        });
+        let events = key
+            .into_iter()
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: if key == egui::Key::C {
+                    egui::Modifiers::CTRL
+                } else {
+                    egui::Modifiers::NONE
+                },
+            })
+            .collect();
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (response, submit) =
+                        task_prompt_with_history(ui, &mut text, 3, &["old prompt", "new\nprompt"]);
+                    response.request_focus();
+                    assert!(!submit);
+                });
+            },
+        );
         text.clone()
     };
     draw(None::<egui::Key>);
@@ -187,21 +269,28 @@ fn prompt_up_moves_through_soft_wrapped_rows_before_recalling_history() {
     let draft = "word word word word word word";
     let mut text = draft.to_owned();
     let mut draw = |up| {
-        let events = if up { vec![egui::Event::Key {
-            key: egui::Key::ArrowUp, physical_key: None, pressed: true, repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        }] } else { Vec::new() };
-        let _ = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 400.0))),
-            events, ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let (response, submit) = task_prompt_with_history(ui, &mut text, 3, &["older"]);
-                response.request_focus();
-                assert!(!submit);
-                assert_eq!(response.changed(), text != draft);
-            });
-        });
+        let events = if up {
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        } else {
+            Vec::new()
+        };
+        let _ = ctx.run(
+            crate::tests::frame_input(egui::vec2(200.0, 400.0), events),
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (response, submit) = task_prompt_with_history(ui, &mut text, 3, &["older"]);
+                    response.request_focus();
+                    assert!(!submit);
+                    assert_eq!(response.changed(), text != draft);
+                });
+            },
+        );
         text.clone()
     };
     assert_eq!(draw(false), draft);
@@ -225,8 +314,7 @@ fn task_prompt_has_opencode_surface_accent_and_monospace_editor() {
             }
             egui::epaint::Shape::Text(text) if text.galley.job.text == "Arbeitsauftrag" => {
                 *editor |= text.galley.job.sections.iter().all(|s| {
-                    s.format.font_id
-                        == egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE)
+                    s.format.font_id == egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE)
                 })
             }
             egui::epaint::Shape::Vec(shapes) => {
@@ -277,17 +365,25 @@ fn all_navigation_rows_use_the_same_geometry_even_with_badges() {
         (3, crate::app::AMBER, "1234"),
     ] {
         let row = rects[index];
-        let pill = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::epaint::Shape::Rect(rect) if rect.fill == pill_fill(color) => Some(rect.rect),
-            _ => None,
-        }).expect("Count has a tinted pill background");
+        let pill = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Rect(rect) if rect.fill == pill_fill(color) => Some(rect.rect),
+                _ => None,
+            })
+            .expect("Count has a tinted pill background");
         assert!(row.contains_rect(pill));
         assert_eq!(pill.height(), 22.0);
         assert_eq!(row.right() - pill.right(), 14.0);
-        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::epaint::Shape::Text(text) if text.galley.job.text == digits => Some(text),
-            _ => None,
-        }).expect("Count stays visible in its pill");
+        let text = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) if text.galley.job.text == digits => Some(text),
+                _ => None,
+            })
+            .expect("Count stays visible in its pill");
         let ink = text.galley.mesh_bounds.translate(text.pos.to_vec2());
         assert!(ink.center().distance(pill.center()) < 1.0);
     }
@@ -327,12 +423,16 @@ fn input_placeholders_are_muted_and_italic_without_styling_entered_text() {
         });
     });
     let format = |expected: &str| {
-        output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::epaint::Shape::Text(text) if text.galley.job.text == expected => {
-                Some(&text.galley.job.sections[0].format)
-            }
-            _ => None,
-        }).unwrap()
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) if text.galley.job.text == expected => {
+                    Some(&text.galley.job.sections[0].format)
+                }
+                _ => None,
+            })
+            .unwrap()
     };
     let hint = format("Platzhalter");
     let input = format("Eingabe");

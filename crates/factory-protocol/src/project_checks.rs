@@ -59,7 +59,8 @@ impl Handoff {
     /// even when older records mention the Engineer.
     pub fn belongs_to_engineer(&self) -> bool {
         self.reason == HandoffReason::EngineerRelease
-            && self.release.is_some() && self.integration.is_none()
+            && self.release.is_some()
+            && self.integration.is_none()
     }
 }
 
@@ -106,7 +107,9 @@ impl Update {
         match self.exit_code {
             None if self.script_error => Err("A script error requires an exit status"),
             None => Ok("running"),
-            Some(0) if self.script_error => Err("A successful validation cannot report a script error"),
+            Some(0) if self.script_error => {
+                Err("A successful validation cannot report a script error")
+            }
             Some(0) => Ok("succeeded"),
             Some(_) if self.script_error => Ok("script_error"),
             Some(_) => Ok("failed"),
@@ -121,7 +124,9 @@ pub struct Publish {
 }
 
 pub fn release_request(text: &str) -> Option<crate::releases::Values> {
-    let line = text.lines().find_map(|line| line.strip_prefix(RELEASE_REQUEST))?;
+    let line = text
+        .lines()
+        .find_map(|line| line.strip_prefix(RELEASE_REQUEST))?;
     serde_json::from_str(line).ok()
 }
 

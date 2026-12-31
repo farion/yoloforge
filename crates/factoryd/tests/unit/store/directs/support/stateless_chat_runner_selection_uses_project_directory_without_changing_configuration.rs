@@ -12,12 +12,24 @@ fn stateless_chat_runner_selection_uses_project_directory_without_changing_confi
     let local = logic::chat_workspace(&project);
     assert!(local.setup.is_none());
     assert_eq!(logic::chat_workspace(&project), local);
-    assert_eq!(serde_json::to_value(&project).unwrap(), before, "selection must not rewrite the source anchor");
+    assert_eq!(
+        serde_json::to_value(&project).unwrap(),
+        before,
+        "selection must not rewrite the source anchor"
+    );
     project.runner_bindings.clear();
     assert_eq!(logic::chat_workspace(&project), local);
-    project.mirrors.insert(server, ProjectMirror { path: "/server/personal-project".into() });
-    assert_eq!(logic::chat_workspace(&project), local,
-        "Personal checkout mappings never affect Chat admission or execution");
+    project.mirrors.insert(
+        server,
+        ProjectMirror {
+            path: "/server/personal-project".into(),
+        },
+    );
+    assert_eq!(
+        logic::chat_workspace(&project),
+        local,
+        "Personal checkout mappings never affect Chat admission or execution"
+    );
     assert!(validate_chat_runner(true).is_ok());
     assert!(validate_chat_runner(false).is_err());
 }

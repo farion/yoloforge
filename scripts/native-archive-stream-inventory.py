@@ -4,6 +4,7 @@
 Streams node identities/keys/types, never leaf values. A separate query supplies
 only tool names. No files or database objects are created on the host.
 """
+
 import collections
 import re
 import subprocess
@@ -11,12 +12,16 @@ import subprocess
 
 def query(sql):
     command = [
-        "docker", "exec", "-i", "yoloforge-postgres-1", "sh", "-c",
+        "docker",
+        "exec",
+        "-i",
+        "yoloforge-postgres-1",
+        "sh",
+        "-c",
         'PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=300000" '
         'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
     ]
-    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               text=True)
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     process.stdin.write("COPY (" + sql + ") TO STDOUT WITH (FORMAT text);\n")
     process.stdin.close()
     return process
@@ -78,10 +83,12 @@ def aggregate(seq, message):
                 continue
             parent, key, index, kind = message[current]
             path, tool = resolved[parent]
-            segment = "[]" if index is not None else (
-                key if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", key) else "<map-key>")
-            resolved[current] = (path + ("." if path else "") + segment,
-                                 names.get(current, tool))
+            segment = (
+                "[]"
+                if index is not None
+                else (key if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", key) else "<map-key>")
+            )
+            resolved[current] = (path + ("." if path else "") + segment, names.get(current, tool))
         return resolved[node_id]
 
     for node_id, (_, _, _, kind) in message.items():
@@ -101,7 +108,8 @@ for seq, node_id, parent, key, index, kind in rows(nodes_process):
     nodes[int(node_id)] = (
         None if parent == r"\N" else int(parent),
         "" if key == r"\N" else bytes.fromhex(key).decode("utf-8"),
-        None if index == r"\N" else int(index), kind,
+        None if index == r"\N" else int(index),
+        kind,
     )
 if sequence is not None:
     aggregate(sequence, nodes)

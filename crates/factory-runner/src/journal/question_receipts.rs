@@ -118,25 +118,46 @@ struct Scalar {
 
 impl Scalar {
     fn text(value: String) -> Self {
-        Self { kind: "text", text: Some(value), ..Self::default() }
+        Self {
+            kind: "text",
+            text: Some(value),
+            ..Self::default()
+        }
     }
     fn boolean(value: bool) -> Self {
-        Self { kind: "boolean", boolean: Some(i64::from(value)), ..Self::default() }
+        Self {
+            kind: "boolean",
+            boolean: Some(i64::from(value)),
+            ..Self::default()
+        }
     }
     fn selections() -> Self {
-        Self { kind: "selections", ..Self::default() }
+        Self {
+            kind: "selections",
+            ..Self::default()
+        }
     }
     fn number(value: &serde_json::Number) -> Result<Self> {
         if let Some(signed) = value.as_i64() {
-            return Ok(Self { kind: "signed", signed: Some(signed), ..Self::default() });
+            return Ok(Self {
+                kind: "signed",
+                signed: Some(signed),
+                ..Self::default()
+            });
         }
         if let Some(unsigned) = value.as_u64() {
-            return Ok(Self { kind: "unsigned", unsigned: Some(unsigned.to_string()), ..Self::default() });
+            return Ok(Self {
+                kind: "unsigned",
+                unsigned: Some(unsigned.to_string()),
+                ..Self::default()
+            });
         }
         Ok(Self {
             kind: "real",
             real: Some(value.as_f64().context("Unsupported journal number")?),
-            negative_zero: value.as_f64().is_some_and(|v| v == 0.0 && v.is_sign_negative()),
+            negative_zero: value
+                .as_f64()
+                .is_some_and(|v| v == 0.0 && v.is_sign_negative()),
             ..Self::default()
         })
     }
@@ -149,7 +170,10 @@ fn restored_real(row: &Row<'_>, prefix: &str) -> Result<Option<f64>> {
     let real: Option<f64> = row.get(format!("{prefix}_real").as_str())?;
     let negative: bool = row.get(format!("{prefix}_negative_zero").as_str())?;
     if negative {
-        ensure!(real == Some(0.0), "Negative-zero marker requires a zero real value");
+        ensure!(
+            real == Some(0.0),
+            "Negative-zero marker requires a zero real value"
+        );
         Ok(Some(-0.0))
     } else {
         Ok(real)
@@ -218,7 +242,9 @@ fn decode_native_value(
         selections.is_empty(),
         "Scalar question value carries selection rows; restore the original journal"
     );
-    Ok(serde_json::from_value(scalar_value(kind, text, boolean, signed, unsigned, real)?)?)
+    Ok(serde_json::from_value(scalar_value(
+        kind, text, boolean, signed, unsigned, real,
+    )?)?)
 }
 
 fn decode_native_number(
@@ -229,7 +255,9 @@ fn decode_native_number(
     unsigned: Option<String>,
     real: Option<f64>,
 ) -> Result<NativeFormNumber> {
-    Ok(serde_json::from_value(scalar_value(kind, text, boolean, signed, unsigned, real)?)?)
+    Ok(serde_json::from_value(scalar_value(
+        kind, text, boolean, signed, unsigned, real,
+    )?)?)
 }
 
 fn field_kind(kind: &NativeFormFieldKind) -> &'static str {
@@ -251,7 +279,9 @@ fn parse_field_kind(raw: &str) -> Result<NativeFormFieldKind> {
         "boolean" => NativeFormFieldKind::Boolean,
         "multiselect" => NativeFormFieldKind::Multiselect,
         "external" => NativeFormFieldKind::External,
-        other => bail!("Unsupported native form field type {other:?}; restore the original journal"),
+        other => {
+            bail!("Unsupported native form field type {other:?}; restore the original journal")
+        }
     })
 }
 
@@ -359,12 +389,12 @@ struct StoredReply {
 #[path = "../../tests/unit/journal/question_receipts/tests.rs"]
 mod tests;
 
-#[path = "question_receipts/write.rs"]
-mod write;
 #[path = "question_receipts/read.rs"]
 mod read;
-pub(super) use write::save;
+#[path = "question_receipts/write.rs"]
+mod write;
 pub(super) use read::load;
 use read::load_payloads;
-use read::load_snapshot;
 use read::load_replies;
+use read::load_snapshot;
+pub(super) use write::save;

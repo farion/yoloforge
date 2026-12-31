@@ -128,10 +128,12 @@ fn litellm_rejects_upstream_overrides_from_runners() {
 }
 #[test]
 fn opencode_console_lists_only_paid_tool_capable_chat_models_by_price() {
-    let model = |id, kind, tools, input, output| json!({
-        "id":id,"type":kind,"capabilities":{"tools":{"supported":tools}},
-        "cost":{"text":{"input":{"price":input},"output":{"price":output}}}
-    });
+    let model = |id, kind, tools, input, output| {
+        json!({
+            "id":id,"type":kind,"capabilities":{"tools":{"supported":tools}},
+            "cost":{"text":{"input":{"price":input},"output":{"price":output}}}
+        })
+    };
     let payload = json!({
         "opencode":{"models":{
             "a-expensive":model("a-expensive","chat",true,10.0,20.0),
@@ -144,5 +146,8 @@ fn opencode_console_lists_only_paid_tool_capable_chat_models_by_price() {
         }},
         "opencode-go":{"models":{"subscriber":model("subscriber","chat",true,0.1,0.2)}}
     });
-    assert_eq!(model_ids(Provider::OpenCodeConsole, &payload), ["z-cheap", "a-expensive"]);
+    assert_eq!(
+        model_ids(Provider::OpenCodeConsole, &payload),
+        ["z-cheap", "a-expensive"]
+    );
 }

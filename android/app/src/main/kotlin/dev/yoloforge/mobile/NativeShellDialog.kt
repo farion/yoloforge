@@ -12,17 +12,23 @@ internal class NativeShellDialog(context: Context, initial: JSONObject) :
     private var shellRevision = 0L
     private var current = initial
     private var failure: String? = null
-    init { refresh(initial) }
+
+    init {
+        refresh(initial)
+    }
+
     fun refresh(shell: JSONObject) {
         if (shell.optString("id") != shellId || shell.optLong("revision") < shellRevision) return
         current = shell
         failure = null
         render()
     }
+
     fun failed(message: String) {
         failure = message
         render()
     }
+
     private fun render() {
         val shell = current
         val version = shell.toString() + failure.orEmpty()
@@ -30,10 +36,23 @@ internal class NativeShellDialog(context: Context, initial: JSONObject) :
         shellRevision = shell.optLong("revision")
         rendered = version
         val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(TranscriptPanelView.plain(context, shell.optString("command"), FactoryStyle.TEXT, true))
-        content.addView(TranscriptPanelView.plain(context, "Status: ${shell.optString("status")}", FactoryStyle.MUTED, true))
-        failure?.let { content.addView(TranscriptPanelView.plain(context, it, FactoryStyle.RED, true)) }
-        content.addView(TranscriptPanelView.plain(context, shell.optString("output"), FactoryStyle.TEXT, true))
+        content.addView(
+            TranscriptPanelView.plain(context, shell.optString("command"), FactoryStyle.TEXT, true)
+        )
+        content.addView(
+            TranscriptPanelView.plain(
+                context,
+                "Status: ${shell.optString("status")}",
+                FactoryStyle.MUTED,
+                true,
+            )
+        )
+        failure?.let {
+            content.addView(TranscriptPanelView.plain(context, it, FactoryStyle.RED, true))
+        }
+        content.addView(
+            TranscriptPanelView.plain(context, shell.optString("output"), FactoryStyle.TEXT, true)
+        )
         replaceContent(content, atEnd())
     }
 }

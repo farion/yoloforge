@@ -80,9 +80,11 @@ impl Form {
     fn show(&mut self, ui: &mut egui::Ui, catalog: &Catalog, factory: bool) {
         let mut key = |ui: &mut egui::Ui| {
             design::settings_field(ui, crate::tr!("Key"), |ui| {
-                ui.add(design::singleline(&mut self.input.key)
-                    .hint_text(design::input_hint("DEPLOY_URL"))
-                    .desired_width(f32::INFINITY))
+                ui.add(
+                    design::singleline(&mut self.input.key)
+                        .hint_text(design::input_hint("DEPLOY_URL"))
+                        .desired_width(f32::INFINITY),
+                )
             })
         };
         let mut description = |ui: &mut egui::Ui| {
@@ -142,7 +144,10 @@ impl Form {
             grant_group(
                 ui,
                 crate::tr!("Projekte"),
-                catalog.projects.iter().map(|p| (p.name.as_str(), vec![p.id])),
+                catalog
+                    .projects
+                    .iter()
+                    .map(|p| (p.name.as_str(), vec![p.id])),
                 &mut self.input.grants.projects,
             );
         }
@@ -198,8 +203,6 @@ fn base_path(project: Option<ProjectId>) -> String {
 }
 
 impl View {
-    
-
     pub(crate) fn dialog_open(&self) -> bool {
         self.dialog.is_some()
     }
@@ -295,38 +298,90 @@ impl View {
                         (Kind::Secret, "Secrets"),
                     ] {
                         values_section_header(ui, title, |ui| {
-                            let add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Hinzufügen"), None);
+                            let add = design::icon_button(
+                                ui,
+                                egui_phosphor::regular::PLUS,
+                                crate::tr!("Hinzufügen"),
+                                None,
+                            );
                             #[cfg(test)]
                             if kind == Kind::Value {
-                                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-values-add"), add.rect));
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(egui::Id::new("test-values-add"), add.rect)
+                                });
                             }
                             if add.clicked() {
                                 self.dialog = Some(Dialog::Edit(Form::new(kind)));
                             }
                         });
-                        values_row(ui, [crate::tr!("Key"), crate::tr!("Wert"), crate::tr!("Beschreibung")], true, false, false, |_| {});
-                        for (index, entry) in catalog.entries.iter()
-                            .filter(|e| e.metadata.input.kind == kind).enumerate()
+                        values_row(
+                            ui,
+                            [
+                                crate::tr!("Key"),
+                                crate::tr!("Wert"),
+                                crate::tr!("Beschreibung"),
+                            ],
+                            true,
+                            false,
+                            false,
+                            |_| {},
+                        );
+                        for (index, entry) in catalog
+                            .entries
+                            .iter()
+                            .filter(|e| e.metadata.input.kind == kind)
+                            .enumerate()
                         {
-                            let value = if kind == Kind::Secret { crate::tr!("Gespeichert (verdeckt)") }
-                                else { entry.value.as_deref().unwrap_or_default() };
+                            let value = if kind == Kind::Secret {
+                                crate::tr!("Gespeichert (verdeckt)")
+                            } else {
+                                entry.value.as_deref().unwrap_or_default()
+                            };
                             ui.push_id((title, &entry.metadata.input.key), |ui| {
-                                values_row(ui, [&entry.metadata.input.key, value, &entry.metadata.description],
-                                    false, index % 2 == 0, entry.shadows_factory, |ui| {
-                                    let edit = design::icon_button(ui, egui_phosphor::regular::PENCIL_SIMPLE, crate::tr!("Bearbeiten"), None);
-                                    let delete = design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Löschen"), None);
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|data| {
-                                        data.insert_temp(egui::Id::new("test-values-edit"), edit.rect);
-                                        data.insert_temp(egui::Id::new("test-values-delete"), delete.rect);
-                                    });
-                                    if edit.clicked() {
-                                        self.dialog = Some(Dialog::Edit(Form::edit(entry)));
-                                    }
-                                    if delete.clicked() {
-                                        self.dialog = Some(Dialog::Delete(entry.metadata.input.key.clone()));
-                                    }
-                                });
+                                values_row(
+                                    ui,
+                                    [
+                                        &entry.metadata.input.key,
+                                        value,
+                                        &entry.metadata.description,
+                                    ],
+                                    false,
+                                    index % 2 == 0,
+                                    entry.shadows_factory,
+                                    |ui| {
+                                        let edit = design::icon_button(
+                                            ui,
+                                            egui_phosphor::regular::PENCIL_SIMPLE,
+                                            crate::tr!("Bearbeiten"),
+                                            None,
+                                        );
+                                        let delete = design::icon_button(
+                                            ui,
+                                            egui_phosphor::regular::TRASH,
+                                            crate::tr!("Löschen"),
+                                            None,
+                                        );
+                                        #[cfg(test)]
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(
+                                                egui::Id::new("test-values-edit"),
+                                                edit.rect,
+                                            );
+                                            data.insert_temp(
+                                                egui::Id::new("test-values-delete"),
+                                                delete.rect,
+                                            );
+                                        });
+                                        if edit.clicked() {
+                                            self.dialog = Some(Dialog::Edit(Form::edit(entry)));
+                                        }
+                                        if delete.clicked() {
+                                            self.dialog = Some(Dialog::Delete(
+                                                entry.metadata.input.key.clone(),
+                                            ));
+                                        }
+                                    },
+                                );
                             });
                         }
                         ui.separator();
@@ -335,22 +390,23 @@ impl View {
         });
     }
 
-    pub(crate) fn overlay(
-        &mut self,
-        ctx: &egui::Context,
-        app: &App,
-        project: Option<ProjectId>,
-    ) {
-        let (Some(dialog), Some(catalog)) = (&mut self.dialog, &self.catalog) else { return };
+    pub(crate) fn overlay(&mut self, ctx: &egui::Context, app: &App, project: Option<ProjectId>) {
+        let (Some(dialog), Some(catalog)) = (&mut self.dialog, &self.catalog) else {
+            return;
+        };
         let saving = design::saving(self.pending.is_some());
-        let blocked = saving.or(design::offline(app.online)).or(self.interrupted
-            .then_some(crate::tr!("Liste neu laden")));
+        let blocked = saving
+            .or(design::offline(app.online))
+            .or(self.interrupted.then_some(crate::tr!("Liste neu laden")));
         let size = design::dialog_content_size(ctx.content_rect().size());
         let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
         let id = egui::Id::new((project, "values-dialog", self.discard));
         let viewport = ctx.content_rect().shrink(design::DIALOG_OUTER_GAP);
-        let modal = egui::Modal::new(id).frame(frame)
-            .area(egui::Modal::default_area(id).constrain_to(viewport).default_size(viewport.size()));
+        let modal = egui::Modal::new(id).frame(frame).area(
+            egui::Modal::default_area(id)
+                .constrain_to(viewport)
+                .default_size(viewport.size()),
+        );
         if self.discard {
             let response = modal.show(ctx, |ui| {
                 ui.set_width(size.x.min(440.0));
@@ -395,31 +451,49 @@ impl View {
                     }
                     ui.add_enabled_ui(saving.is_none(), |ui| match dialog {
                         Dialog::Edit(form) => form.show(ui, catalog, project.is_none()),
-                        Dialog::Delete(key) => { ui.label(egui::RichText::new(key.as_str()).monospace()); }
+                        Dialog::Delete(key) => {
+                            ui.label(egui::RichText::new(key.as_str()).monospace());
+                        }
                     });
                 });
             #[cfg(test)]
-            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-values-scroll"),
-                (_body.inner_rect, _body.content_size)));
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::new("test-values-scroll"),
+                    (_body.inner_rect, _body.content_size),
+                )
+            });
             ui.separator();
             design::dialog_footer(ui, |ui| {
                 let base = base_path(project);
                 let request = match dialog {
-                    Dialog::Delete(key) => design::button(ui, egui::Button::new(crate::tr!("Löschen")), blocked)
-                        .clicked().then(|| ("DELETE", format!("{base}/{key}"), Value::Null)),
-                    Dialog::Edit(form) => design::settings_save_button(ui, blocked.or(form.validation_error()))
-                        .clicked().then(|| {
-                            let (method, path) = match &form.old {
-                                Some(key) => ("PUT", format!("{base}/{key}")),
-                                None => ("POST", base),
-                            };
-                            (method, path, json!(&form.input))
-                        }),
+                    Dialog::Delete(key) => {
+                        design::button(ui, egui::Button::new(crate::tr!("Löschen")), blocked)
+                            .clicked()
+                            .then(|| ("DELETE", format!("{base}/{key}"), Value::Null))
+                    }
+                    Dialog::Edit(form) => {
+                        design::settings_save_button(ui, blocked.or(form.validation_error()))
+                            .clicked()
+                            .then(|| {
+                                let (method, path) = match &form.old {
+                                    Some(key) => ("PUT", format!("{base}/{key}")),
+                                    None => ("POST", base),
+                                };
+                                (method, path, json!(&form.input))
+                            })
+                    }
                 };
-                let cancel_label = if self.interrupted { crate::tr!("Liste neu laden") } else { crate::tr!("Abbrechen") };
+                let cancel_label = if self.interrupted {
+                    crate::tr!("Liste neu laden")
+                } else {
+                    crate::tr!("Abbrechen")
+                };
                 let cancel = design::button(ui, egui::Button::new(cancel_label), saving);
                 #[cfg(test)]
-                ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-values-cancel"), cancel.rect));
+                ctx.data_mut(|data| {
+                    data.insert_temp(egui::Id::new("test-values-cancel"), cancel.rect)
+                });
                 if saving.is_some() {
                     ui.spinner();
                 }
@@ -430,7 +504,9 @@ impl View {
             ctx.request_discard("Values dialog grew past its viewport margin");
         }
         #[cfg(test)]
-        ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-values-dialog"), response.response.rect));
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::new("test-values-dialog"), response.response.rect)
+        });
         let (request, cancel, close) = response.inner;
         if let Some((method, path, body)) = request {
             self.request(app, method, path, body);
@@ -452,16 +528,15 @@ impl View {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/values_settings/support/impl_View.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/values_settings/support/impl_View.rs"
+));
 
 /// Shared full-width geometry for Factory and project values, including the header.
 const VALUES_TABLE_PADDING: f32 = 8.0;
 
-fn values_section_header(
-    ui: &mut egui::Ui,
-    title: &str,
-    action: impl FnOnce(&mut egui::Ui),
-) {
+fn values_section_header(ui: &mut egui::Ui, title: &str, action: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         design::section_heading(ui, title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -480,14 +555,19 @@ fn values_row(
     actions: impl FnOnce(&mut egui::Ui),
 ) {
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), design::LIST_ROW_HEIGHT), egui::Sense::hover(),
+        egui::vec2(ui.available_width(), design::LIST_ROW_HEIGHT),
+        egui::Sense::hover(),
     );
     if heading || striped {
-        ui.painter().rect_filled(rect, 0.0, if heading {
-            design::SEPARATOR_COLOR
-        } else {
-            ui.visuals().faint_bg_color
-        });
+        ui.painter().rect_filled(
+            rect,
+            0.0,
+            if heading {
+                design::SEPARATOR_COLOR
+            } else {
+                ui.visuals().faint_bg_color
+            },
+        );
     }
     let padding = VALUES_TABLE_PADDING;
     let action_width = 2.0 * design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
@@ -495,25 +575,57 @@ fn values_row(
     let widths = [text_width * 0.30, text_width * 0.27, text_width * 0.43];
     let mut left = rect.left() + padding;
     for (index, (text, width)) in cells.into_iter().zip(widths).enumerate() {
-        let cell = egui::Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(width, rect.height()));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(cell).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-            let display = text.replace(['\r', '\n'], " ");
-            let mut rich = egui::RichText::new(display);
-            if heading { rich = rich.strong(); }
-            else if index == 0 { rich = rich.monospace(); }
-            let response = ui.add(egui::Label::new(rich).truncate().halign(egui::Align::LEFT));
-            if index == 0 && shadows_factory {
-                design::InfoTooltip::new(text, "")
-                    .section(crate::tr!("Gültigkeit"), crate::tr!("Überschreibt Factory-Eintrag")).show(response);
-            } else { response.on_hover_text(text); }
-        });
+        let cell = egui::Rect::from_min_size(
+            egui::pos2(left, rect.top()),
+            egui::vec2(width, rect.height()),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(cell)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                let display = text.replace(['\r', '\n'], " ");
+                let mut rich = egui::RichText::new(display);
+                if heading {
+                    rich = rich.strong();
+                } else if index == 0 {
+                    rich = rich.monospace();
+                }
+                let response = ui.add(egui::Label::new(rich).truncate().halign(egui::Align::LEFT));
+                if index == 0 && shadows_factory {
+                    design::InfoTooltip::new(text, "")
+                        .section(
+                            crate::tr!("Gültigkeit"),
+                            crate::tr!("Überschreibt Factory-Eintrag"),
+                        )
+                        .show(response);
+                } else {
+                    response.on_hover_text(text);
+                }
+            },
+        );
         left += width + padding;
     }
-    let actions_rect = egui::Rect::from_min_max(egui::pos2(left, rect.top()), rect.right_bottom() - egui::vec2(padding, 0.0));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(actions_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), actions);
+    let actions_rect = egui::Rect::from_min_max(
+        egui::pos2(left, rect.top()),
+        rect.right_bottom() - egui::vec2(padding, 0.0),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(actions_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        actions,
+    );
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
-        data.insert_temp(egui::Id::new(if heading { "test-values-header" } else { "test-values-row" }), rect);
+        data.insert_temp(
+            egui::Id::new(if heading {
+                "test-values-header"
+            } else {
+                "test-values-row"
+            }),
+            rect,
+        );
     });
 }
 

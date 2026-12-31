@@ -107,14 +107,20 @@ pub const INTENT_CONTINUED_AFTER_FAILURE_NOTE: &str =
 pub fn task_routing_level(note: &str) -> TaskHistoryLevel {
     if note == INTENT_CONTINUED_AFTER_FAILURE_NOTE {
         TaskHistoryLevel::Info
-    } else if note.contains("fehlgeschlagen") || note.contains("fehlt ein Modell") || note.contains("Projektmodell fehlt")
-        || note.contains("blockiert") || note.contains("nicht mehr verfuegbar")
+    } else if note.contains("fehlgeschlagen")
+        || note.contains("fehlt ein Modell")
+        || note.contains("Projektmodell fehlt")
+        || note.contains("blockiert")
+        || note.contains("nicht mehr verfuegbar")
     {
         TaskHistoryLevel::Error
-    } else if note.starts_with("Orchestrator wartet:") || note.starts_with("Orchestrator: Intent verworfen.") || note.contains("abgebrochen")
+    } else if note.starts_with("Orchestrator wartet:")
+        || note.starts_with("Orchestrator: Intent verworfen.")
+        || note.contains("abgebrochen")
         || note.starts_with("Orchestrator kann noch nicht starten")
         || note.starts_with("Wartet auf ")
-        || note.starts_with("Fortsetzung wartet") || note.starts_with("Session wartet")
+        || note.starts_with("Fortsetzung wartet")
+        || note.starts_with("Session wartet")
     {
         TaskHistoryLevel::Warning
     } else {
@@ -123,7 +129,10 @@ pub fn task_routing_level(note: &str) -> TaskHistoryLevel {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/desktop/support/continuing_a_failed_intent_is_informational.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/desktop/support/continuing_a_failed_intent_is_informational.rs"
+));
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AccessView {
     pub role: DeviceRole,

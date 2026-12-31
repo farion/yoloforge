@@ -6,17 +6,26 @@ fn stateless_v1_before_archive_questions_restores_login_drafts_and_local_copies(
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("desktop.json");
     let server = "https://factory.example";
-    let credential = save_connection_token_in(&dir.path().join("credentials"), server, "test-secret").unwrap();
+    let credential =
+        save_connection_token_in(&dir.path().join("credentials"), server, "test-secret").unwrap();
     let profile = RememberedFactory {
-        local: Some(false), server: server.into(), credential_file: credential.clone(),
+        local: Some(false),
+        server: server.into(),
+        credential_file: credential.clone(),
     };
     write_remembered_factory(dir.path(), &RememberedConnection::Connected(profile)).unwrap();
     let connection = dir.path().join("last-factory.json");
     let login = fs::read(&connection).unwrap();
     let mut settings = format::load_settings_in(dir.path()).unwrap();
-    settings.pending_chat_prompts.insert(42, "keep my draft".into());
-    settings.local_copies.push(LocalCopy {server:server.into(),project:ProjectId::new(),
-        path:r"C:\Repos\YoloForge".into(),import_existing:false});
+    settings
+        .pending_chat_prompts
+        .insert(42, "keep my draft".into());
+    settings.local_copies.push(LocalCopy {
+        server: server.into(),
+        project: ProjectId::new(),
+        path: r"C:\Repos\YoloForge".into(),
+        import_existing: false,
+    });
     format::save_settings_in(dir.path(), &settings).unwrap();
     let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let fields = old["data"].as_object_mut().unwrap();
@@ -25,16 +34,26 @@ fn stateless_v1_before_archive_questions_restores_login_drafts_and_local_copies(
     let original = serde_json::to_vec(&old).unwrap();
     fs::write(&path, &original).unwrap();
     let mut loaded = format::load_settings_in(dir.path()).unwrap();
-    assert_eq!(loaded.credential_for(&loaded.startup_server(String::new())), Some(&credential));
+    assert_eq!(
+        loaded.credential_for(&loaded.startup_server(String::new())),
+        Some(&credential)
+    );
     assert!(loaded.dismissed_chat_archive_questions.is_empty());
     assert_eq!(fs::read(&path).unwrap(), original);
     let dismissed = (server.to_owned(), CommandId::new());
-    loaded.dismissed_chat_archive_questions.insert(dismissed.clone());
+    loaded
+        .dismissed_chat_archive_questions
+        .insert(dismissed.clone());
     format::save_settings_in(dir.path(), &loaded).unwrap();
     let restarted = format::load_settings_in(dir.path()).unwrap();
-    assert!(restarted.dismissed_chat_archive_questions.contains(&dismissed));
+    assert!(restarted
+        .dismissed_chat_archive_questions
+        .contains(&dismissed));
     assert_eq!(restarted.credential_for(server), Some(&credential));
-    assert_eq!(restarted.pending_chat_prompts, settings.pending_chat_prompts);
+    assert_eq!(
+        restarted.pending_chat_prompts,
+        settings.pending_chat_prompts
+    );
     assert_eq!(restarted.local_copies, settings.local_copies);
     assert_eq!(fs::read(connection).unwrap(), login);
     old["data"]["dismissed_chat_archive_questions"] = json!(false);
@@ -45,7 +64,10 @@ fn stateless_v1_before_archive_questions_restores_login_drafts_and_local_copies(
 
 fn legacy() -> Value {
     let mut value = serde_json::to_value(Settings::default()).unwrap();
-    value.as_object_mut().unwrap().remove("bridge_retired_delivery");
+    value
+        .as_object_mut()
+        .unwrap()
+        .remove("bridge_retired_delivery");
     value
 }
 
@@ -130,23 +152,40 @@ fn bridge_preserves_drafts_settings_and_delivery_history_without_replaying() {
     assert_eq!(retired["pending"][0]["body"]["prompt"], "Do not restart");
     assert_eq!(retired["pending_chat_prompts"]["12"], "Saved prompt");
     assert_eq!(retired["offline_sync_requests"][0]["request"], 12);
-    assert_eq!(retired["project_saves"][0]["batch"]["current"][0]["body"]["history"][0]["native_option"], "preserve");
-    assert_eq!(retired["project_saves"][0]["batch"]["remaining"][0]["retry"], 12);
-    assert_eq!(retired["merger_submissions"][0]["prompt"], "Historical merger prompt");
+    assert_eq!(
+        retired["project_saves"][0]["batch"]["current"][0]["body"]["history"][0]["native_option"],
+        "preserve"
+    );
+    assert_eq!(
+        retired["project_saves"][0]["batch"]["remaining"][0]["retry"],
+        12
+    );
+    assert_eq!(
+        retired["merger_submissions"][0]["prompt"],
+        "Historical merger prompt"
+    );
     let migrated = fs::read(&path).unwrap();
     let disk: Value = serde_json::from_slice(&migrated).unwrap();
     assert_eq!(disk["format"], "yoloforge-desktop");
     assert_eq!(disk["version"], 1);
     assert!(disk["data"].get("server").is_none());
     assert!(disk["data"].get("credential_file").is_none());
-    let connection: Value = serde_json::from_slice(
-        &fs::read(directory.path().join("last-factory.json")).unwrap()).unwrap();
+    let connection: Value =
+        serde_json::from_slice(&fs::read(directory.path().join("last-factory.json")).unwrap())
+            .unwrap();
     assert_eq!(connection["format"], "yoloforge-connection");
     assert_eq!(connection["data"]["server"], "https://factory.example");
     let reopened = format::load_settings_in(directory.path()).unwrap();
     assert!(reopened.pending.is_empty());
-    assert_eq!(reopened.bridge_retired_delivery, settings.bridge_retired_delivery);
-    assert_eq!(fs::read(path).unwrap(), migrated, "no repeat migration on normal reads");
+    assert_eq!(
+        reopened.bridge_retired_delivery,
+        settings.bridge_retired_delivery
+    );
+    assert_eq!(
+        fs::read(path).unwrap(),
+        migrated,
+        "no repeat migration on normal reads"
+    );
 }
 
 #[test]
@@ -154,7 +193,8 @@ fn v1_session_prompt_without_reasoning_restores_factory_and_survives_exit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("desktop.json");
     let profile = RememberedFactory {
-        local: Some(false), server: "https://factory.example".into(),
+        local: Some(false),
+        server: "https://factory.example".into(),
         credential_file: dir.path().join("remote.token"),
     };
     let connection = RememberedConnection::Connected(profile.clone());
@@ -166,7 +206,8 @@ fn v1_session_prompt_without_reasoning_restores_factory_and_survives_exit() {
             "server": profile.server, "project": ProjectId::new(), "revision": 7,
             "prompt": "Keep this draft", "images": [], "files": [],
             "base": {"content":"original","model_known":false}
-        })).unwrap(),
+        }))
+        .unwrap(),
     });
     format::save_settings_in(dir.path(), &settings).unwrap();
     let expected: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -178,12 +219,24 @@ fn v1_session_prompt_without_reasoning_restores_factory_and_survives_exit() {
 
     let restored = format::load_settings_in(dir.path()).unwrap();
     assert_eq!(restored.startup_server(String::new()), profile.server);
-    assert_eq!(restored.credential_for(&profile.server), Some(&profile.credential_file));
-    assert_eq!(restored.session_prompts[0].draft.reasoning, Reasoning::Inherit);
+    assert_eq!(
+        restored.credential_for(&profile.server),
+        Some(&profile.credential_file)
+    );
+    assert_eq!(
+        restored.session_prompts[0].draft.reasoning,
+        Reasoning::Inherit
+    );
     write_remembered_factory(dir.path(), &connection).unwrap();
     format::save_settings_in(dir.path(), &restored).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(), expected);
-    assert_eq!(format::load_settings_in(dir.path()).unwrap().server, profile.server);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
+        expected
+    );
+    assert_eq!(
+        format::load_settings_in(dir.path()).unwrap().server,
+        profile.server
+    );
 }
 
 #[test]
@@ -198,12 +251,19 @@ fn current_local_settings_are_fenced_before_load_and_overwrite() {
         bad["version"] = version;
         fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
         let before = fs::read(&path).unwrap();
-        assert!(format::load_settings_in(directory.path()).err().unwrap().to_string().contains("version"));
+        assert!(format::load_settings_in(directory.path())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("version"));
         assert!(format::save_settings_in(directory.path(), &settings).is_err());
         assert_eq!(fs::read(&path).unwrap(), before);
     }
     let mut missing = fresh.clone();
-    missing["data"].as_object_mut().unwrap().remove("task_drafts");
+    missing["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("task_drafts");
     fs::write(&path, serde_json::to_vec(&missing).unwrap()).unwrap();
     assert!(format::load_settings_in(directory.path()).is_err());
     assert!(format::save_settings_in(directory.path(), &settings).is_err());
@@ -226,7 +286,11 @@ fn bridge_rejects_unknown_nested_data_and_unrecognized_shapes_before_writing() {
         "server":"https://factory.example", "project":ProjectId::new(),
         "path":"/project", "unrecognized_history":{"text":"preserve"}
     }]);
-    for value in [json!([]), nested, json!({"format":"unknown","version":1,"data":{}})] {
+    for value in [
+        json!([]),
+        nested,
+        json!({"format":"unknown","version":1,"data":{}}),
+    ] {
         let original = serde_json::to_vec(&value).unwrap();
         fs::write(&path, &original).unwrap();
         assert!(format::load_settings_in(directory.path()).is_err());
@@ -244,7 +308,10 @@ fn bridge_normalizes_known_missing_142_fields_but_current_reader_never_defaults_
     assert!(imported.task_keep_open);
     assert_eq!(imported.page, crate::model::Page::Tasks);
     let mut current: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    current["data"].as_object_mut().unwrap().remove("task_keep_open");
+    current["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("task_keep_open");
     fs::write(&path, serde_json::to_vec(&current).unwrap()).unwrap();
     assert!(format::load_settings_in(directory.path()).is_err());
 }
@@ -253,22 +320,35 @@ fn bridge_normalizes_known_missing_142_fields_but_current_reader_never_defaults_
 fn connection_bridge_is_one_time_explicit_and_version_fenced() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("last-factory.json");
-    fs::write(&path, serde_json::to_vec(&json!({
-        "server":LOCAL_FACTORY_URL, "credential_file":"/private/token"
-    })).unwrap()).unwrap();
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "server":LOCAL_FACTORY_URL, "credential_file":"/private/token"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let connection = read_remembered_factory(directory.path()).unwrap().unwrap();
-    let RememberedConnection::Connected(profile) = &connection else { panic!("connection") };
+    let RememberedConnection::Connected(profile) = &connection else {
+        panic!("connection")
+    };
     assert_eq!(profile.local, Some(true));
     assert!(profile.starts_local());
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(read_remembered_factory(directory.path()).unwrap(), Some(connection));
+    assert_eq!(
+        read_remembered_factory(directory.path()).unwrap(),
+        Some(connection)
+    );
     assert_eq!(fs::read(&path).unwrap(), bytes);
     let mut bad: Value = serde_json::from_slice(&bytes).unwrap();
     bad["version"] = json!(99);
     fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
     let bytes = fs::read(&path).unwrap();
     assert!(read_remembered_factory(directory.path()).is_err());
-    assert!(write_remembered_factory(directory.path(), &RememberedConnection::Disconnected(())).is_err());
+    assert!(
+        write_remembered_factory(directory.path(), &RememberedConnection::Disconnected(()))
+            .is_err()
+    );
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
 
@@ -293,7 +373,11 @@ fn explicit_disconnect_wins_import_and_current_settings_have_no_credential_fallb
     let mut value = legacy();
     value["server"] = json!(LOCAL_FACTORY_URL);
     value["credential_file"] = json!("/private/old-token");
-    fs::write(directory.path().join("desktop.json"), serde_json::to_vec(&value).unwrap()).unwrap();
+    fs::write(
+        directory.path().join("desktop.json"),
+        serde_json::to_vec(&value).unwrap(),
+    )
+    .unwrap();
     let settings = format::load_settings_in(directory.path()).unwrap();
     assert!(settings.server.is_empty());
     assert!(settings.credential_file.is_none());
@@ -320,11 +404,15 @@ fn stateless_failed_startup_cannot_overwrite_settings_after_file_becomes_readabl
     let dir = tempfile::tempdir().unwrap();
     let mut original = format::load_settings_in(dir.path()).unwrap();
     original.task_keep_open = true;
-    original.pending_chat_prompts.insert(42, "Entwurf 🦀\n".repeat(100_000));
+    original
+        .pending_chat_prompts
+        .insert(42, "Entwurf 🦀\n".repeat(100_000));
     format::save_settings_in(dir.path(), &original).unwrap();
     let path = dir.path().join("desktop.json");
     let before = fs::read(&path).unwrap();
-    let failed = Err(anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied)));
+    let failed = Err(anyhow::Error::from(std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied,
+    )));
     let fallback = Settings::from_startup(&failed);
     assert!(format::save_settings_in(dir.path(), &fallback.clone()).is_err());
     assert_eq!(fs::read(&path).unwrap(), before);
@@ -339,18 +427,27 @@ fn stateless_v1_cached_projects_accept_new_defaults_without_losing_desktop_data(
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("desktop.json");
     let mut settings = format::load_settings_in(dir.path()).unwrap();
-    settings.pending_chat_prompts.insert(7, "keep my draft".into());
+    settings
+        .pending_chat_prompts
+        .insert(7, "keep my draft".into());
     let project = ProjectId::new();
-    settings.local_copies.push(LocalCopy {server:"https://factory.example".into(),project,
-        path:r"C:\Repos\YoloForge".into(),import_existing:false});
+    settings.local_copies.push(LocalCopy {
+        server: "https://factory.example".into(),
+        project,
+        path: r"C:\Repos\YoloForge".into(),
+        import_existing: false,
+    });
     settings.cached_projects = serde_json::from_value(json!([{"server":"https://factory.example","projects":[
         {"id":project,"revision":1,"name":"Old","repository":"factory:managed","base_branch":"main","created_unix_ms":1},
         {"id":ProjectId::new(),"revision":2,"name":"New","repository":"factory:managed","base_branch":"main","created_unix_ms":2,"cross_project_logs":true}
     ]}])).unwrap();
     format::save_settings_in(dir.path(), &settings).unwrap();
-    let mut doc:Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let old = &mut doc["data"]["cached_projects"][0]["projects"][0];
-    assert_eq!(old.as_object_mut().unwrap().remove("cross_project_logs"),Some(json!(false)));
+    assert_eq!(
+        old.as_object_mut().unwrap().remove("cross_project_logs"),
+        Some(json!(false))
+    );
     let original = serde_json::to_vec(&doc).unwrap();
     fs::write(&path, &original).unwrap();
     let mut loaded = format::load_settings_in(dir.path()).unwrap();
@@ -362,9 +459,16 @@ fn stateless_v1_cached_projects_accept_new_defaults_without_losing_desktop_data(
     let restarted = format::load_settings_in(dir.path()).unwrap();
     assert!(restarted.task_keep_open);
     assert_eq!(restarted.local_copies, settings.local_copies);
-    assert_eq!(restarted.pending_chat_prompts, settings.pending_chat_prompts);
+    assert_eq!(
+        restarted.pending_chat_prompts,
+        settings.pending_chat_prompts
+    );
     assert!(restarted.cached_projects[0].projects[1].cross_project_logs);
-    for (field, invalid) in [("cross_project_logs",json!("false")),("future_field",json!(true)),("id",Value::Null)] {
+    for (field, invalid) in [
+        ("cross_project_logs", json!("false")),
+        ("future_field", json!(true)),
+        ("id", Value::Null),
+    ] {
         let mut bad = doc.clone();
         bad["data"]["cached_projects"][0]["projects"][0][field] = invalid;
         let bytes = serde_json::to_vec(&bad).unwrap();
@@ -376,7 +480,7 @@ fn stateless_v1_cached_projects_accept_new_defaults_without_losing_desktop_data(
 }
 
 #[test]
-fn failed_startup_defaults_cannot_overwrite_rejected_data_from_a_background_writer() {
+fn writable_defaults_cannot_overwrite_rejected_data() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("desktop.json");
     for rejected in [
@@ -384,39 +488,51 @@ fn failed_startup_defaults_cannot_overwrite_rejected_data_from_a_background_writ
         br#"{"unknown_history":[{"text":"do not discard"}]}"#.as_slice(),
     ] {
         fs::write(&path, rejected).unwrap();
-        // App::new_impl deliberately keeps a usable UI after a load error.
-        // Its fallback must never become a writable replacement installation.
-        let fallback = format::load_settings_in(directory.path()).unwrap_or_default();
-        let directory = directory.path().to_path_buf();
-        let result = std::thread::spawn(move || {
-            format::save_settings_in(&directory, &fallback)
-        }).join().unwrap();
-        assert!(result.is_err());
+        // A fresh writable Settings must not replace a rejected document either.
+        assert!(format::save_settings_in(directory.path(), &Settings::default()).is_err());
         assert_eq!(fs::read(&path).unwrap(), rejected);
     }
-    // Keep the real queued/confirmed writer on the guarded persistence boundary.
-    let caller = include_str!("../../../src/backend/connection.rs");
-    assert!(caller.contains("crate::persistence::save_settings(&write.settings)"));
-    let boundary = include_str!("../../../src/persistence.rs");
-    assert!(boundary.contains("format::save_settings_in(&data_dir()?, settings)"));
 }
 
 #[test]
 fn rejected_settings_stop_startup_before_remembered_connection_or_automatic_restore() {
-    let caller = include_str!("../../../src/app/connection.rs");
-    assert!(caller.contains("let settings_load_failed = loaded.is_err();"));
-    assert!(caller.contains("if settings_load_failed || cfg!(test) || source.is_some()"));
-    let stop = caller.find("if settings_load_failed {\n            return app;\n        }").unwrap();
-    let project_window = caller.find("if let Some((source, project)) = source {").unwrap();
-    assert!(project_window < stop, "valid source windows remain usable");
-    for automatic_start in [
-        "crate::local_runners::load()", "app.resume_local_factory(",
-        "app.connect_with_credential(server, token, credential_file)",
-    ] {
-        assert!(stop < caller.find(automatic_start).unwrap(), "{automatic_start}");
-    }
-    let construction = &caller[..stop];
-    assert!(construction.contains("error: loaded\n                .err()"));
+    use crate::app::App;
+
+    let source = crate::tests::fixture();
+    STARTUP_DIR.with(|dir| dir.set(tempfile::tempdir().unwrap()).unwrap());
+    let directory = data_dir().unwrap();
+    let path = directory.join("desktop.json");
+    let rejected = br#"{"format":"yoloforge-desktop","version":2,"data":{}}"#;
+    save_remembered_factory(&RememberedFactory {
+        local: Some(false),
+        server: "https://remembered.invalid".into(),
+        credential_file: directory.join("token"),
+    })
+    .unwrap();
+    assert_eq!(
+        load_settings().unwrap().server,
+        "https://remembered.invalid"
+    );
+    fs::write(&path, rejected).unwrap();
+    let reason = "unsupported yoloforge-desktop version: 2";
+    let app = App::new(&egui::Context::default(), String::new(), None, None);
+    assert!(app.error.as_ref().unwrap().contains(reason));
+    assert!(app.server.is_empty());
+    assert!(app.settings.credential_file.is_none());
+    assert!(app.local_runners.is_empty());
+    assert!(app.local_startup.is_none());
+    assert!(!app.connecting && !app.online);
+    assert!(app.dialog.is_none());
+
+    let error = app.backend.flush(app.settings.clone()).unwrap_err();
+    assert!(format!("{error:#}").contains(reason), "{error:#}");
+    assert_eq!(fs::read(path).unwrap(), rejected);
+
+    let project = source.settings.project.unwrap();
+    let window = App::project_window(&egui::Context::default(), &source, project);
+    assert_eq!(window.settings.project, Some(project));
+    assert_eq!(window.server, source.server);
+    assert!(window.error.is_none());
 }
 
 #[test]
@@ -434,15 +550,24 @@ fn omitted_project_fields_are_import_only_and_current_documents_must_be_canonica
     assert_eq!(imported.cached_projects[0].projects[0].name, "Project");
     let canonical: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     for (field, empty) in [
-        ("logo", Value::Null), ("runner_mapping", Value::Null), ("setup", Value::Null),
-        ("key", json!("")), ("runner_bindings", json!({})), ("mirrors", json!({})),
+        ("logo", Value::Null),
+        ("runner_mapping", Value::Null),
+        ("setup", Value::Null),
+        ("key", json!("")),
+        ("runner_bindings", json!({})),
+        ("mirrors", json!({})),
     ] {
-        assert!(canonical["data"]["cached_projects"][0]["projects"][0].get(field).is_none());
+        assert!(canonical["data"]["cached_projects"][0]["projects"][0]
+            .get(field)
+            .is_none());
         let mut noncanonical = canonical.clone();
         noncanonical["data"]["cached_projects"][0]["projects"][0][field] = empty;
         let original = serde_json::to_vec(&noncanonical).unwrap();
         fs::write(&path, &original).unwrap();
-        let error = format::load_settings_in(directory.path()).err().unwrap().to_string();
+        let error = format::load_settings_in(directory.path())
+            .err()
+            .unwrap()
+            .to_string();
         assert!(error.contains(field), "{error}");
         assert!(format::save_settings_in(directory.path(), &imported).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
@@ -468,15 +593,29 @@ fn historical_operations_are_raw_inert_documents_not_current_request_dtos() {
         "request_id":RequestId::new(), "expected_revision":1,
         "name":null, "repository":null, "base_branch":null, "runner_mapping":"automatic"
     });
-    assert!(serde_json::from_value::<factory_protocol::CreateProject>(create.clone())
-        .unwrap_err().to_string().contains("runner_mapping"));
-    assert!(serde_json::from_value::<factory_protocol::UpdateProject>(update.clone())
-        .unwrap_err().to_string().contains("runner_mapping"));
+    assert!(
+        serde_json::from_value::<factory_protocol::CreateProject>(create.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("runner_mapping")
+    );
+    assert!(
+        serde_json::from_value::<factory_protocol::UpdateProject>(update.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("runner_mapping")
+    );
     let mut current_create = create.clone();
-    current_create.as_object_mut().unwrap().remove("runner_mapping");
+    current_create
+        .as_object_mut()
+        .unwrap()
+        .remove("runner_mapping");
     assert!(serde_json::from_value::<factory_protocol::CreateProject>(current_create).is_ok());
     let mut current_update = update.clone();
-    current_update.as_object_mut().unwrap().remove("runner_mapping");
+    current_update
+        .as_object_mut()
+        .unwrap()
+        .remove("runner_mapping");
     assert!(serde_json::from_value::<factory_protocol::UpdateProject>(current_update).is_ok());
     old["pending"] = json!([{
         "id":12, "server":"https://factory.example", "method":"POST", "path":"/v1/projects",
@@ -502,14 +641,20 @@ fn historical_operations_are_raw_inert_documents_not_current_request_dtos() {
     assert!(imported.merger_submissions.is_empty());
     let history = imported.bridge_retired_delivery.as_ref().unwrap();
     for field in ["pending", "project_saves", "merger_submissions"] {
-        assert_eq!(history[field], old[field], "{field}: preserve original JSON without DTO projection");
+        assert_eq!(
+            history[field], old[field],
+            "{field}: preserve original JSON without DTO projection"
+        );
     }
     format::save_settings_in(directory.path(), &imported).unwrap();
     let reopened = format::load_settings_in(directory.path()).unwrap();
     assert!(reopened.pending.is_empty());
     assert!(reopened.project_saves.is_empty());
     assert!(reopened.merger_submissions.is_empty());
-    assert_eq!(reopened.bridge_retired_delivery, imported.bridge_retired_delivery);
+    assert_eq!(
+        reopened.bridge_retired_delivery,
+        imported.bridge_retired_delivery
+    );
 }
 
 #[test]
@@ -521,12 +666,20 @@ fn bridge_preserves_retired_global_knowledge_preference_without_runtime_fallback
         old["task_include_project_knowledge"] = json!(preference);
         fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
         let imported = format::load_settings_in(directory.path()).unwrap();
-        assert_eq!(imported.bridge_retired_delivery.as_ref().unwrap()
-            ["retired_preferences"]["task_include_project_knowledge"], preference);
+        assert_eq!(
+            imported.bridge_retired_delivery.as_ref().unwrap()["retired_preferences"]
+                ["task_include_project_knowledge"],
+            preference
+        );
         let current: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert!(current["data"].get("task_include_project_knowledge").is_none());
+        assert!(current["data"]
+            .get("task_include_project_knowledge")
+            .is_none());
         let reopened = format::load_settings_in(directory.path()).unwrap();
-        assert_eq!(reopened.bridge_retired_delivery, imported.bridge_retired_delivery);
+        assert_eq!(
+            reopened.bridge_retired_delivery,
+            imported.bridge_retired_delivery
+        );
         let mut invalid_current = current;
         invalid_current["data"]["task_include_project_knowledge"] = json!(preference);
         let original = serde_json::to_vec(&invalid_current).unwrap();

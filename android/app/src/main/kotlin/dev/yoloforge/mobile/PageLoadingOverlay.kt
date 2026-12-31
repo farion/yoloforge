@@ -17,9 +17,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import java.util.IdentityHashMap
 
-/** Placement/input boundary: navigation stays usable while dependent header actions wait for data. */
+/**
+ * Placement/input boundary: navigation stays usable while dependent header actions wait for data.
+ */
 @SuppressLint("ViewConstructor")
-internal class PageLoadingOverlay @JvmOverloads constructor(
+internal class PageLoadingOverlay(
     private val frame: FrameLayout,
     private val surface: View,
     private val header: View,
@@ -27,19 +29,33 @@ internal class PageLoadingOverlay @JvmOverloads constructor(
     kind: ContentSkeleton.Kind? = null,
 ) : FrameLayout(frame.context) {
     private val enabled = IdentityHashMap<View, Boolean>()
-    private val composed = java.util.Collections.newSetFromMap(IdentityHashMap<NavigationActionView, Boolean>())
+    private val composed =
+        java.util.Collections.newSetFromMap(IdentityHashMap<NavigationActionView, Boolean>())
     private var reason = "Die Ansicht wird gerade geladen."
-    private val availability = ViewTreeObserver.OnPreDrawListener { disable(header); true }
+    private val availability =
+        ViewTreeObserver.OnPreDrawListener {
+            disable(header)
+            true
+        }
 
     init {
         disable(header)
         setBackgroundColor(if (kind == null) 0x99000000.toInt() else FactoryStyle.PANEL)
         isClickable = true
         if (kind == null) {
-            addView(ComposeView(context).apply {
-                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-                setContent { YoloTheme { LoadingOverlayProgress() } }
-            }, LayoutParams(FactoryStyle.dp(context, 40), FactoryStyle.dp(context, 40), Gravity.CENTER))
+            addView(
+                ComposeView(context).apply {
+                    setViewCompositionStrategy(
+                        ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+                    )
+                    setContent { YoloTheme { LoadingOverlayProgress() } }
+                },
+                LayoutParams(
+                    FactoryStyle.dp(context, 40),
+                    FactoryStyle.dp(context, 40),
+                    Gravity.CENTER,
+                ),
+            )
         } else addView(ContentSkeleton(context, kind), LayoutParams(-1, -1))
         frame.addView(this, LayoutParams(-1, -1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         header.viewTreeObserver.addOnPreDrawListener(availability)
@@ -56,7 +72,8 @@ internal class PageLoadingOverlay @JvmOverloads constructor(
             enabled.putIfAbsent(view, view.isEnabled)
             view.isEnabled = false
         }
-        if (view is ViewGroup) for (index in 0 until view.childCount) disable(view.getChildAt(index))
+        if (view is ViewGroup)
+            for (index in 0 until view.childCount) disable(view.getChildAt(index))
     }
 
     fun reason(value: String?) {
@@ -77,7 +94,8 @@ internal class PageLoadingOverlay @JvmOverloads constructor(
     }
 
     fun dismiss() {
-        if (header.viewTreeObserver.isAlive) header.viewTreeObserver.removeOnPreDrawListener(availability)
+        if (header.viewTreeObserver.isAlive)
+            header.viewTreeObserver.removeOnPreDrawListener(availability)
         frame.removeView(this)
         enabled.forEach { (view, wasEnabled) -> view.isEnabled = wasEnabled }
         enabled.clear()
@@ -90,7 +108,10 @@ internal class PageLoadingOverlay @JvmOverloads constructor(
         return true
     }
 
-    override fun performClick(): Boolean { super.performClick(); return true }
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
 }
 
 @Composable

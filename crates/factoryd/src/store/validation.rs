@@ -40,27 +40,41 @@ Für Nacharbeit:
 no_change_reason und followup jeweils maximal 4000 UTF-8-Bytes."#;
 
 fn reviewer_prompt(evidence: &serde_json::Value) -> String {
-    format!("{DEFECT_POLICY}\n{CURRENT_GOAL_POLICY}\n{REVIEW_INSTRUCTIONS}\n\nEvidence:\n{evidence}")
+    format!(
+        "{DEFECT_POLICY}\n{CURRENT_GOAL_POLICY}\n{REVIEW_INSTRUCTIONS}\n\nEvidence:\n{evidence}"
+    )
 }
 
 fn current_review(reviewer: &RunnerCommand) -> bool {
-    reviewer.agent_spec.as_ref().is_some_and(|spec|
+    reviewer.agent_spec.as_ref().is_some_and(|spec| {
         spec.prompt.lines().next() == Some(DEFECT_POLICY)
-            && spec.prompt.lines().nth(1) == Some(CURRENT_GOAL_POLICY))
+            && spec.prompt.lines().nth(1) == Some(CURRENT_GOAL_POLICY)
+    })
 }
 
 /// Read only conversational input, not old reviewer/assistant suggestions. This
 /// survives automatic rework turns, which are not manual_session_turns.
-pub(super) fn user_directions(tx: &Connection, source: &RunnerCommand) -> Result<serde_json::Value> {
+pub(super) fn user_directions(
+    tx: &Connection,
+    source: &RunnerCommand,
+) -> Result<serde_json::Value> {
     user_directions_inner(tx, source, false)
 }
 
-pub(super) fn recovery_user_directions(tx: &Connection, source: &RunnerCommand) -> Result<serde_json::Value> {
+pub(super) fn recovery_user_directions(
+    tx: &Connection,
+    source: &RunnerCommand,
+) -> Result<serde_json::Value> {
     user_directions_inner(tx, source, true)
 }
 
-fn user_directions_inner(tx: &Connection, source: &RunnerCommand, recovery: bool) -> Result<serde_json::Value> {
-    let commands = super::command_storage::select(tx,
+fn user_directions_inner(
+    tx: &Connection,
+    source: &RunnerCommand,
+    recovery: bool,
+) -> Result<serde_json::Value> {
+    let commands = super::command_storage::select(
+        tx,
         "SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
          WHERE c.stream_id=$1 AND c.rowid<=(SELECT rowid FROM commands WHERE id=$2)
            AND a.role IN ('','implementer') AND NOT a.read_only
@@ -68,16 +82,28 @@ fn user_directions_inner(tx: &Connection, source: &RunnerCommand, recovery: bool
              OR EXISTS(SELECT 1 FROM session_prompt_queue p WHERE p.command_id=c.id)
              OR EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state='answered'))
          ORDER BY c.rowid,c.id",
-        params![source.stream_id.to_string(), source.id.to_string()])?;
+        params![source.stream_id.to_string(), source.id.to_string()],
+    )?;
     let mut directions = Vec::new();
     for command in commands {
-        let questions = super::structured_storage::query_questions(tx,
-            &format!("SELECT {} FROM questions q WHERE q.command_id=$1 AND q.state='answered'
-                ORDER BY q.rowid,q.id", super::structured_storage::QUESTION_HEADER_COLS),
-            [command.id.to_string()])?;
-        let answers = questions.into_iter().filter(|q| !q.is_factory_handoff())
-            .map(|q| serde_json::json!({"question": q.external.payload, "answer": q.answer})).collect::<Vec<_>>();
-        let prompt = command.agent_spec.as_ref().map(|spec| spec.user_prompt.as_deref().unwrap_or(&spec.prompt));
+        let questions = super::structured_storage::query_questions(
+            tx,
+            &format!(
+                "SELECT {} FROM questions q WHERE q.command_id=$1 AND q.state='answered'
+                ORDER BY q.rowid,q.id",
+                super::structured_storage::QUESTION_HEADER_COLS
+            ),
+            [command.id.to_string()],
+        )?;
+        let answers = questions
+            .into_iter()
+            .filter(|q| !q.is_factory_handoff())
+            .map(|q| serde_json::json!({"question": q.external.payload, "answer": q.answer}))
+            .collect::<Vec<_>>();
+        let prompt = command
+            .agent_spec
+            .as_ref()
+            .map(|spec| spec.user_prompt.as_deref().unwrap_or(&spec.prompt));
         let followups = if recovery {
             super::session_prompt_queue::recovery_directions(tx, &command.id.to_string())?
         } else {
@@ -85,14 +111,18 @@ fn user_directions_inner(tx: &Connection, source: &RunnerCommand, recovery: bool
         };
         directions.push(direction(prompt, followups, answers));
     }
-    let requirements=super::intent_inputs::requirements(tx,source.id)?;
-    if requirements.as_array().is_some_and(|r|!r.is_empty()) {
+    let requirements = super::intent_inputs::requirements(tx, source.id)?;
+    if requirements.as_array().is_some_and(|r| !r.is_empty()) {
         directions.push(serde_json::json!({"intent_requirements":requirements}));
     }
     Ok(serde_json::Value::Array(directions))
 }
 
-fn direction(prompt: Option<&str>, followups: Vec<String>, answers: Vec<serde_json::Value>) -> serde_json::Value {
+fn direction(
+    prompt: Option<&str>,
+    followups: Vec<String>,
+    answers: Vec<serde_json::Value>,
+) -> serde_json::Value {
     serde_json::json!({"user":prompt, "followup_prompts":followups, "answered_questions":answers})
 }
 
@@ -111,9 +141,16 @@ fn recover_exhausted(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
         .query_map([project.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
     for (ticket, reviewer) in rows {
-        let mut ticket = super::relational::load_ticket(tx, ticket.parse().map_err(|_| StoreError::Internal)?)?;
-        let reviewer = super::command_storage::load(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
-        retry_review(tx, &mut ticket, &reviewer, "Die früheren Reviewversuche wurden beendet.")?;
+        let mut ticket =
+            super::relational::load_ticket(tx, ticket.parse().map_err(|_| StoreError::Internal)?)?;
+        let reviewer =
+            super::command_storage::load(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
+        retry_review(
+            tx,
+            &mut ticket,
+            &reviewer,
+            "Die früheren Reviewversuche wurden beendet.",
+        )?;
     }
     Ok(())
 }
@@ -133,8 +170,12 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/suppo
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviewer_prompt_preserves_evidence_separately_from_instructions.rs"));
 
-fn enqueue_error_state(token_limit:bool)->TicketState {
-    if token_limit {TicketState::ValidationTokenLimit} else {TicketState::ValidationBlocked}
+fn enqueue_error_state(token_limit: bool) -> TicketState {
+    if token_limit {
+        TicketState::ValidationTokenLimit
+    } else {
+        TicketState::ValidationBlocked
+    }
 }
 
 #[cfg(test)]
@@ -170,21 +211,39 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
                           AND h.expires_ms>$2)
            AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id)",
     )?;
-    let rows = stmt.query_map(params![project.to_string(), super::super::unix_ms()],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+    let rows = stmt
+        .query_map(params![project.to_string(), super::super::unix_ms()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
         .collect::<pg::Result<Vec<_>>>()?;
-    let ids=rows.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-    let cmd_ids=rows.iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
-    let sources=super::command_storage::for_ids(tx,&cmd_ids)?;
-    for (source,mut ticket) in sources.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
+    let ids = rows
+        .iter()
+        .map(|(id, _)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<TicketId>>>()?;
+    let cmd_ids = rows
+        .iter()
+        .map(|(_, id)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<CommandId>>>()?;
+    let sources = super::command_storage::for_ids(tx, &cmd_ids)?;
+    for (source, mut ticket) in sources
+        .into_iter()
+        .zip(super::relational::tickets_for_ids(tx, &ids)?)
+    {
         if !legacy_dirty_checkout(&source) {
             continue;
         }
         let owner = super::work::stream(tx, source.stream_id)?;
-        if owner.runner_id == source.runner_id && owner.ownership_epoch == source.ownership_epoch
+        if owner.runner_id == source.runner_id
+            && owner.ownership_epoch == source.ownership_epoch
             && !super::sessions::closed(tx, source.session_root())?
         {
-            transition(tx, &mut ticket, TicketState::Validating, "validation.pending", None)?;
+            transition(
+                tx,
+                &mut ticket,
+                TicketState::Validating,
+                "validation.pending",
+                None,
+            )?;
         }
     }
     let blocked = {
@@ -197,23 +256,49 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
                              AND e.command_id=v.reviewer_id)
               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.ticket_id=t.id)")?;
-        let rows = stmt.query_map([project.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map([project.to_string()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
         rows.collect::<pg::Result<Vec<_>>>()?
     };
-    let ids=blocked.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-    for ((_,reviewer),mut ticket) in blocked.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
-        let reviewer = super::command_storage::load(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
-        retry_review(tx, &mut ticket, &reviewer, "Der Reviewer hat keine gültige Entscheidung geliefert.")?;
+    let ids = blocked
+        .iter()
+        .map(|(id, _)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<TicketId>>>()?;
+    for ((_, reviewer), mut ticket) in blocked
+        .into_iter()
+        .zip(super::relational::tickets_for_ids(tx, &ids)?)
+    {
+        let reviewer =
+            super::command_storage::load(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
+        retry_review(
+            tx,
+            &mut ticket,
+            &reviewer,
+            "Der Reviewer hat keine gültige Entscheidung geliefert.",
+        )?;
     }
     Ok(())
 }
 
 pub(super) fn defer_publication(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Result<()> {
-    if command.kind == CommandKind::RunAgent && !command.requires_target_git() && command.workspace_spec.as_ref()
-        .and_then(|w| w.setup.as_ref()).is_some_and(|setup| setup.repository_path.is_empty()
-            && (managed_repository(&setup.repository_source) || super::work::absolute_runner_path(&setup.repository_source)))
+    if command.kind == CommandKind::RunAgent
+        && !command.requires_target_git()
+        && command
+            .workspace_spec
+            .as_ref()
+            .and_then(|w| w.setup.as_ref())
+            .is_some_and(|setup| {
+                setup.repository_path.is_empty()
+                    && (managed_repository(&setup.repository_source)
+                        || super::work::absolute_runner_path(&setup.repository_source))
+            })
     {
-        command.agent_spec.as_mut().ok_or(StoreError::Internal)?.defer_publication = true;
+        command
+            .agent_spec
+            .as_mut()
+            .ok_or(StoreError::Internal)?
+            .defer_publication = true;
         super::work::save_command(tx, command, "pending")?;
     }
     Ok(())
@@ -222,9 +307,14 @@ pub(super) fn defer_publication(tx: &Transaction<'_>, command: &mut RunnerComman
 fn parse_decision(text: &str, require_finding: bool) -> Option<Decision> {
     let decision: Decision = serde_json::from_str(text.trim()).ok()?;
     match &decision {
-        Decision::Rework { problem, evidence, .. } if require_finding
+        Decision::Rework {
+            problem, evidence, ..
+        } if require_finding
             && !(problem.as_deref().is_some_and(valid_followup)
-                && evidence.as_deref().is_some_and(valid_followup)) => None,
+                && evidence.as_deref().is_some_and(valid_followup)) =>
+        {
+            None
+        }
         _ => Some(decision),
     }
 }
@@ -243,8 +333,10 @@ pub(super) fn response(command: &RunnerCommand) -> Option<&str> {
 
 fn unchanged_git_tree(report: &str) -> bool {
     let mut lines = report.lines();
-    matches!(lines.next(), Some(PUBLICATION_CONFIRMED_PREFIX | PUBLICATION_PREPARED_PREFIX))
-        && lines.next() == Some(NO_GIT_CHANGES_MARKER)
+    matches!(
+        lines.next(),
+        Some(PUBLICATION_CONFIRMED_PREFIX | PUBLICATION_PREPARED_PREFIX)
+    ) && lines.next() == Some(NO_GIT_CHANGES_MARKER)
 }
 
 pub(super) fn awaiting(tx: &Transaction<'_>, stream: StreamId) -> Result<bool> {
@@ -253,17 +345,24 @@ pub(super) fn awaiting(tx: &Transaction<'_>, stream: StreamId) -> Result<bool> {
           WHERE r.stream_id=$1 AND t.execution_command=r.agent_id
             AND (factory_intent_lifecycle(t.status) IN ('validating','rework_queued')
                  OR t.status IN ('snapshot_retry','integration_retry','integration_agent_merge')))",
-        params![stream.to_string()], |r| r.get(0),
+        params![stream.to_string()],
+        |r| r.get(0),
     )?)
 }
 
 /// Repair the old Runner's snapshot-as-success result before any review
 /// decision is used. Recovery reuses the existing session and worktree.
-fn resume_incomplete(tx: &Transaction<'_>, ticket: &mut Ticket, source: &RunnerCommand) -> Result<bool> {
-    if !is_implementer(source) || !matches!(&source.result,
+fn resume_incomplete(
+    tx: &Transaction<'_>,
+    ticket: &mut Ticket,
+    source: &RunnerCommand,
+) -> Result<bool> {
+    if !is_implementer(source)
+        || !matches!(&source.result,
         Some(CommandOutput::Agent { agent }) if matches!(agent.phase,
             AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted)
-                && interrupted_review_snapshot(&agent.summary)) {
+                && interrupted_review_snapshot(&agent.summary))
+    {
         return Ok(false);
     }
     let mut source = source.clone();
@@ -274,19 +373,33 @@ fn resume_incomplete(tx: &Transaction<'_>, ticket: &mut Ticket, source: &RunnerC
     }
     super::command_storage::save_result(tx, &source)?;
     event(tx, "command.updated", source.id.to_string(), &source)?;
-    tx.execute("UPDATE validations SET retired=1 WHERE source_id=$1", [source.id.to_string()])?;
+    tx.execute(
+        "UPDATE validations SET retired=1 WHERE source_id=$1",
+        [source.id.to_string()],
+    )?;
     for step in ["review", "rework", "integration"] {
         super::delivery::clear(tx, ticket.id, step)?;
     }
-    transition(tx, ticket, TicketState::RecoveryQueued, "validation.implementation_interrupted", None)?;
-    ticket.routing_note = "Implementierung unterbrochen; wird mit erhaltenem Arbeitsstand automatisch fortgesetzt.".into();
+    transition(
+        tx,
+        ticket,
+        TicketState::RecoveryQueued,
+        "validation.implementation_interrupted",
+        None,
+    )?;
+    ticket.routing_note =
+        "Implementierung unterbrochen; wird mit erhaltenem Arbeitsstand automatisch fortgesetzt."
+            .into();
     super::scheduler::save_ticket(tx, ticket)?;
     Ok(true)
 }
 
 /// Recover previously approved intermediate reports as well as reports still
 /// waiting for Review. This runs in the scheduler, never in a view request.
-pub(super) fn recover_interrupted_snapshots(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
+pub(super) fn recover_interrupted_snapshots(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<()> {
     let rows = tx.prepare(
         "SELECT t.id,c.id FROM tickets t JOIN commands c ON c.id=t.execution_command
          JOIN command_results cr ON cr.command_id=c.id
@@ -305,18 +418,28 @@ pub(super) fn recover_interrupted_snapshots(tx: &Transaction<'_>, project: Proje
             |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
     for (ticket, source) in rows {
-        let mut ticket = super::relational::load_ticket(tx, ticket.parse().map_err(|_|StoreError::Internal)?)?;
-        let source = super::command_storage::load(tx, source.parse().map_err(|_|StoreError::Internal)?)?;
+        let mut ticket =
+            super::relational::load_ticket(tx, ticket.parse().map_err(|_| StoreError::Internal)?)?;
+        let source =
+            super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
         resume_incomplete(tx, &mut ticket, &source)?;
     }
     Ok(())
 }
 
 pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
-    if !super::intent_inputs::review_ready(tx,command.id)? {return Ok(());}
-    if !implementation_complete(command) || super::manual_sessions::held(tx, command.stream_id)? || command.kind != CommandKind::RunAgent
-        || command.agent_spec.as_ref().is_none_or(|spec| spec.read_only
-            || spec.role == MERGER_ROLE || spec.role == APPROVED_PUBLICATION_ROLE || factory_protocol::directs::is_manual_role(&spec.role))
+    if !super::intent_inputs::review_ready(tx, command.id)? {
+        return Ok(());
+    }
+    if !implementation_complete(command)
+        || super::manual_sessions::held(tx, command.stream_id)?
+        || command.kind != CommandKind::RunAgent
+        || command.agent_spec.as_ref().is_none_or(|spec| {
+            spec.read_only
+                || spec.role == MERGER_ROLE
+                || spec.role == APPROVED_PUBLICATION_ROLE
+                || factory_protocol::directs::is_manual_role(&spec.role)
+        })
         || response(command).is_none_or(publication_was_blocked)
     {
         return Ok(());
@@ -326,49 +449,99 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
           WHERE r.agent_id=$1 AND t.execution_command=r.agent_id AND factory_intent_lifecycle(t.status)='in_progress'",
         [command.id.to_string()])?.pop();
     if let Some(mut ticket) = ticket {
-        transition(tx, &mut ticket, TicketState::Validating, "validation.pending", None)?;
+        transition(
+            tx,
+            &mut ticket,
+            TicketState::Validating,
+            "validation.pending",
+            None,
+        )?;
     }
     Ok(())
 }
 
-fn transition(tx: &Transaction<'_>, ticket: &mut Ticket, state: TicketState, kind: &str, reviewer: Option<CommandId>) -> Result<()> {
-    ticket.status = if state==TicketState::RecoveryQueued {TicketState::ValidationBlocked} else {state};
-    ticket.routing_note = if state == TicketState::RecoveryQueued { "Reviewer: Validierung blockiert".into() } else { String::new() };
+fn transition(
+    tx: &Transaction<'_>,
+    ticket: &mut Ticket,
+    state: TicketState,
+    kind: &str,
+    reviewer: Option<CommandId>,
+) -> Result<()> {
+    ticket.status = if state == TicketState::RecoveryQueued {
+        TicketState::ValidationBlocked
+    } else {
+        state
+    };
+    ticket.routing_note = if state == TicketState::RecoveryQueued {
+        "Reviewer: Validierung blockiert".into()
+    } else {
+        String::new()
+    };
     super::scheduler::save_ticket(tx, ticket)?;
-    event(tx, kind, ticket.id.to_string(), &serde_json::json!({
-        "source_command_id": ticket.execution_command,
-        "command_id": reviewer,
-    }))
+    event(
+        tx,
+        kind,
+        ticket.id.to_string(),
+        &serde_json::json!({
+            "source_command_id": ticket.execution_command,
+            "command_id": reviewer,
+        }),
+    )
 }
 
 pub(super) fn review_failure(command: &RunnerCommand, fallback: &str) -> String {
     let reason = match &command.result {
-        Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed
-            || command.state == CommandState::Failed => Some(agent.summary.as_str()),
+        Some(CommandOutput::Agent { agent })
+            if agent.phase == AgentPhase::Failed || command.state == CommandState::Failed =>
+        {
+            Some(agent.summary.as_str())
+        }
         Some(CommandOutput::WorkspaceError { workspace_error }) => Some(workspace_error.as_str()),
         Some(CommandOutput::ReviewError { review_error }) => Some(review_error.as_str()),
         _ => None,
-    }.filter(|text| !text.trim().is_empty()).or_else(|| command.agent_progress.as_ref()
-        .filter(|p| p.phase == AgentPhase::Failed && !p.summary.trim().is_empty())
-        .map(|p| p.summary.as_str())).unwrap_or(fallback);
+    }
+    .filter(|text| !text.trim().is_empty())
+    .or_else(|| {
+        command
+            .agent_progress
+            .as_ref()
+            .filter(|p| p.phase == AgentPhase::Failed && !p.summary.trim().is_empty())
+            .map(|p| p.summary.as_str())
+    })
+    .unwrap_or(fallback);
     format!("{reason}\nDie Factory wiederholt den Review automatisch.")
 }
 
-fn retry_review(tx: &Transaction<'_>, ticket: &mut Ticket, reviewer: &RunnerCommand, reason: &str) -> Result<()> {
+fn retry_review(
+    tx: &Transaction<'_>,
+    ticket: &mut Ticket,
+    reviewer: &RunnerCommand,
+    reason: &str,
+) -> Result<()> {
     // Transport/execution/format failures do not require a product decision.
     // Pace retries durably; model, capacity and project gates remain in start().
     super::delivery::defer_review_failure(tx, ticket.id, "review")?;
-    tx.execute("UPDATE validations SET retired=1 WHERE reviewer_id=$1", [reviewer.id.to_string()])?;
-    ticket.status = TicketState::ValidationReviewFailed;
-    ticket.routing_note = review_failure(reviewer, reason);
+    tx.execute(
+        "UPDATE validations SET retired=1 WHERE reviewer_id=$1",
+        [reviewer.id.to_string()],
+    )?;
+    let (status, note, payload) = review_retry(ticket.execution_command, reviewer, reason);
+    ticket.status = status;
+    ticket.routing_note = note;
     super::scheduler::save_ticket(tx, ticket)?;
-    event(tx, "validation.retry_queued", ticket.id.to_string(), &serde_json::json!({
-        "source_command_id": ticket.execution_command, "command_id": reviewer.id,
-    }))
+    event(
+        tx,
+        "validation.retry_queued",
+        ticket.id.to_string(),
+        &payload,
+    )
 }
 
 pub(super) fn resume_after_clarification(
-    tx: &Transaction<'_>, ticket: &mut Ticket, source: CommandId, reviewer: CommandId,
+    tx: &Transaction<'_>,
+    ticket: &mut Ticket,
+    source: CommandId,
+    reviewer: CommandId,
 ) -> Result<()> {
     let retired = tx.execute(
         "UPDATE validations SET retired=1 WHERE ticket_id=$1 AND source_id=$2 AND reviewer_id=$3 AND retired=0",
@@ -378,7 +551,13 @@ pub(super) fn resume_after_clarification(
         return Err(StoreError::WorkConflict);
     }
     super::delivery::clear(tx, ticket.id, "review")?;
-    transition(tx, ticket, TicketState::Validating, "validation.retry_queued", Some(reviewer))
+    transition(
+        tx,
+        ticket,
+        TicketState::Validating,
+        "validation.retry_queued",
+        Some(reviewer),
+    )
 }
 
 // A Pending, read-only Review has not started native execution. Fence its old
@@ -402,23 +581,34 @@ const OFFLINE_PENDING_REVIEWS: &str = "SELECT c.id FROM validations v
     ORDER BY c.rowid,c.id LIMIT 32 FOR UPDATE OF c";
 
 fn unstarted_review(command: &RunnerCommand) -> bool {
-    command.kind==CommandKind::RunAgent && command.state==CommandState::Pending
-        && command.agent_spec.as_ref().is_some_and(|spec|spec.role=="reviewer" && spec.read_only
-            && spec.review_of.is_some() && spec.review_source.is_some() && spec.continuation.is_none())
+    command.kind == CommandKind::RunAgent
+        && command.state == CommandState::Pending
+        && command.agent_spec.as_ref().is_some_and(|spec| {
+            spec.role == "reviewer"
+                && spec.read_only
+                && spec.review_of.is_some()
+                && spec.review_source.is_some()
+                && spec.continuation.is_none()
+        })
 }
 
 fn recover_offline_pending_reviews(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
-    let since=super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS);
-    for mut command in super::command_storage::select(tx,OFFLINE_PENDING_REVIEWS,
-        params![project.to_string(),since])? {
-        if !unstarted_review(&command) { continue; }
+    let since = super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS);
+    for mut command in super::command_storage::select(
+        tx,
+        OFFLINE_PENDING_REVIEWS,
+        params![project.to_string(), since],
+    )? {
+        if !unstarted_review(&command) {
+            continue;
+        }
         let progress=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
             phase:AgentPhase::Interrupted,
             summary:"Ungestarteter Review nach Runner-Ausfall beendet; wird automatisch auf einem verfügbaren Runner neu eingeplant. Der Implementierungsstand bleibt erhalten.".into()};
-        command.state=CommandState::Failed;
-        command.agent_progress=Some(progress.clone());
-        command.result=Some(CommandOutput::Agent {agent:progress});
-        super::work::save_command(tx,&command,"failed")?;
+        command.state = CommandState::Failed;
+        command.agent_progress = Some(progress.clone());
+        command.result = Some(CommandOutput::Agent { agent: progress });
+        super::work::save_command(tx, &command, "failed")?;
     }
     Ok(())
 }
@@ -426,267 +616,11 @@ fn recover_offline_pending_reviews(tx: &Transaction<'_>, project: ProjectId) -> 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_offline_review_failover_never_retires_started_or_writable_work.rs"));
 
-pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
-    recover_offline_pending_reviews(tx,project)?;
-    recover_exhausted(tx, project)?;
-    let mut stmt = tx.prepare(
-        "SELECT t.id,c.id,v.source_id,
-            EXISTS(SELECT 1 FROM questions q WHERE q.command_id=v.source_id
-                    AND q.state IN ('pending','rejected')),
-            sr.agent_summary_utf8
-         FROM validations v JOIN tickets t ON t.id=v.ticket_id JOIN commands source ON source.id=v.source_id
-         LEFT JOIN command_results sr ON sr.command_id=source.id AND sr.kind='agent'
-         JOIN commands c ON c.id=v.reviewer_id
-         LEFT JOIN command_results cr ON cr.command_id=c.id
-          WHERE t.project_id=$1 AND v.retired=0
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-            AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id
-                AND control.state<>'released' AND (control.command_id IS NULL OR control.command_id=c.id))
-           AND (factory_intent_lifecycle(t.status)='validating'
-             OR (t.status='done' AND c.state='succeeded'
-               AND cr.reviewer_action='approve_decision'
-               AND EXISTS(SELECT 1 FROM events approval
-                   WHERE approval.aggregate_id=t.id AND approval.kind='validation.approved'
-                     AND approval.command_id=c.id
-                     AND approval.source_command_id=source.id
-                     AND EXISTS(SELECT 1 FROM events request WHERE request.aggregate_id=t.id
-                         AND request.kind='discussion.implement' AND request.sequence<approval.sequence))))
-           AND t.execution_command=v.source_id
-           AND c.state IN ('succeeded','failed') ORDER BY v.rowid NULLS FIRST",
-    )?;
-    let rows = stmt.query_map([project.to_string()], |r| {
-        let report = r.get::<_, Option<Vec<u8>>>(4)?
-            .map(|bytes| String::from_utf8(bytes).map_err(|_| pg::Error::Conversion))
-            .transpose()?
-            .unwrap_or_default();
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, report))
-    })?.collect::<pg::Result<Vec<_>>>()?;
-    let ids=rows.iter().map(|(id,_,_,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-    let rev_ids=rows.iter().map(|(_,id,_,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
-    let reviewers=super::command_storage::for_ids(tx,&rev_ids)?;
-    for (((_,_,source,unresolved,report),reviewer),mut ticket) in rows.into_iter().zip(reviewers).zip(super::relational::tickets_for_ids(tx,&ids)?) {
-        let original = super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
-        if resume_incomplete(tx, &mut ticket, &original)? { continue; }
-        if !implementation_complete(&original) { continue; }
-        if !current_review(&reviewer) {
-            retry_review(tx, &mut ticket, &reviewer, "Der Review verwendet veraltete Prüfvorgaben.")?;
-            continue;
-        }
-        if ticket.status == TicketState::Done {
-            // Repair a legacy decision-only closure without recreating or
-            // discarding the saved Implementer snapshot.
-            tx.execute("UPDATE validations SET retired=1 WHERE source_id=$1 AND reviewer_id=$2",
-                params![source, reviewer.id.to_string()])?;
-            super::delivery::clear(tx, ticket.id, "review")?;
-            transition(tx, &mut ticket, TicketState::Validating, "validation.retry_queued", Some(reviewer.id))?;
-            continue;
-        }
-        let strict = reviewer.agent_spec.as_ref().is_some_and(|spec| spec.prompt.contains(DEFECT_POLICY));
-        let decision = response(&reviewer).and_then(|text| parse_decision(text, strict));
-        let implementation_requested = super::manual_sessions::queued_discussion_context(
-            tx, ticket.id, "discussion.implement",
-        )?.is_some();
-        let decision = decision::for_review(decision, implementation_requested, &original, |quote|
-            Ok(decision::user_quote(&user_directions(tx, &original)?, quote)))?;
-        match decision {
-            _ if unresolved => retry_review(tx, &mut ticket, &reviewer, "Die Umsetzung enthält eine offene Rückfrage.")?,
-            Some(Decision::ApproveDecision { no_change_reason } | Decision::ApproveStop { no_change_reason })
-                if !report.trim().is_empty() && valid_followup(&no_change_reason) =>
-            {
-                // This approves the decision itself, never the workspace tree.
-                // Earlier changes may still be present in a manual worktree.
-                transition(tx, &mut ticket, TicketState::WaitingAcceptance, "validation.approved", Some(reviewer.id))?;
-                super::delivery::clear(tx, ticket.id, "review")?;
-                super::delivery::clear(tx, ticket.id, "rework")?;
-                super::delivery::clear(tx, ticket.id, "integration")?;
-            }
-            Some(Decision::RequestSnapshot {}) => {
-                decision::resume_snapshot(tx, &mut ticket, reviewer.id)?;
-            }
-            Some(Decision::Approve { no_change_reason }) if !report.trim().is_empty()
-                && (!unchanged_git_tree(&report) || no_change_reason.as_deref().is_some_and(valid_followup)) => {
-                if unchanged_git_tree(&report) {
-                    // A justified no-change result publishes no Git changes.
-                    // It is a real decision-only completion, not a forged
-                    // receipt for a changed target-main tree.
-                    transition(tx, &mut ticket, TicketState::WaitingAcceptance, "validation.approved", Some(reviewer.id))?;
-                    super::delivery::clear(tx, ticket.id, "review")?;
-                    super::delivery::clear(tx, ticket.id, "rework")?;
-                    continue;
-                }
-                let legacy_snapshot = legacy_dirty_checkout(&original);
-                let deferred = original.agent_spec.as_ref().is_some_and(|spec| spec.defer_publication)
-                    || (implementer_needs_review_snapshot(&original)
-                        && report.lines().next() == Some(PUBLICATION_PREPARED_PREFIX));
-                if deferred && report.lines().next() != Some(PUBLICATION_PREPARED_PREFIX) {
-                    retry_review(tx, &mut ticket, &reviewer, "Der erwartete Review-Snapshot fehlt.")?;
-                    continue;
-                }
-                if legacy_snapshot || report.lines().next() == Some(PUBLICATION_PREPARED_PREFIX) {
-                    if !legacy_snapshot && !deferred {
-                        retry_review(tx, &mut ticket, &reviewer, "Der Snapshot passt nicht zum Veröffentlichungsauftrag.")?;
-                        continue;
-                    }
-                    let owner = super::work::stream(tx, original.stream_id)?;
-                    if owner.runner_id != original.runner_id || owner.ownership_epoch != original.ownership_epoch {
-                        retry_review(tx, &mut ticket, &reviewer, "Die Runner-Zuordnung der Umsetzung hat sich geändert.")?;
-                        continue;
-                    }
-                    tx.execute_batch("SAVEPOINT approved_publication")?;
-                    transition(tx, &mut ticket, TicketState::IntegrationQueued, "validation.approved", Some(reviewer.id))?;
-                    let queued = Store::enqueue_reviewed_delivery(tx, &owner, &EnqueueCommand {
-                        request_id: RequestId::new(), expected_revision: owner.revision,
-                         kind: CommandKind::RunAgent, prompt: Some(format!("{DIRECT_MERGE_PREFIX}{source}")),
-                      }, None, &original, &ticket.key);
-                    let command = match queued {
-                        Ok(command) => command,
-                        Err(error @ (StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_))) => {
-                            tx.execute_batch("ROLLBACK TO approved_publication; RELEASE approved_publication")?;
-                            eprintln!("Approved publication deferred for {} ({}): {error:?}", ticket.key, original.id);
-                            continue;
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
-                        params![command.id.to_string(), ticket.id.to_string(), source])?;
-                    ticket.execution_command = Some(command.id);
-                    super::scheduler::save_ticket(tx, &mut ticket)?;
-                    tx.execute_batch("RELEASE approved_publication")?;
-                } else {
-                    let owner = super::work::stream(tx, original.stream_id)?;
-                    transition(tx, &mut ticket, TicketState::InProgress, "validation.approved", Some(reviewer.id))?;
-                    super::tasks::set_publication_state(tx, &owner, original.id,
-                        TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")?;
-                }
-                super::delivery::clear(tx, ticket.id, "review")?;
-                super::delivery::clear(tx, ticket.id, "rework")?;
-            }
-            Some(Decision::Rework { followup, .. }) if valid_followup(&followup) => {
-                tx.execute("UPDATE validations SET followup=$1 WHERE source_id=$2 AND retired=0", params![followup.trim(), source])?;
-                transition(tx, &mut ticket, TicketState::ReworkQueued, "validation.rework_queued", Some(reviewer.id))?;
-            }
-            _ => retry_review(tx, &mut ticket, &reviewer, "Der Reviewer hat keine gültige Entscheidung geliefert.")?,
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()> {
-    let candidate: Option<(String, String)> = tx.query_row(
-         "SELECT t.id,c.id FROM tickets t JOIN commands c ON c.id=t.execution_command
-          WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status)='validating'
-           AND NOT EXISTS(SELECT 1 FROM manual_sessions m WHERE m.stream_id=c.stream_id AND m.held=1)
-           AND NOT EXISTS(SELECT 1 FROM controls k WHERE k.stream_id=c.stream_id AND k.state<>'released')
-           AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','answer_queued','rejected'))
-           AND NOT EXISTS(SELECT 1 FROM delivery_retries d WHERE d.ticket_id=t.id AND d.step='review' AND d.next_ms>$2)
-           AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id AND v.retired=0)
-          ORDER BY (t.status='validation_manual_queued') DESC NULLS LAST,
-            t.updated_ms NULLS FIRST,t.rowid NULLS FIRST LIMIT 1",
-        params![policy.project_id.to_string(), super::super::unix_ms()], |r| Ok((r.get(0)?, r.get(1)?)),
-    ).optional()?;
-    let Some((ticket, source)) = candidate else { return Ok(()); };
-    let mut ticket=super::relational::load_ticket(tx,ticket.parse().map_err(|_|StoreError::Internal)?)?;
-    let source = super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
-    if resume_incomplete(tx, &mut ticket, &source)? || !implementation_complete(&source) {
-        return Ok(());
-    }
-    let Some(controller) = controller(tx, policy, &source, &mut ticket)? else { return Ok(()); };
-    super::delivery::clear(tx, ticket.id, "review_workspace")?;
-    let mut stmt = tx.prepare(
-        "SELECT cr.agent_summary_utf8, v.followup FROM validations v
-         JOIN commands c ON c.id=v.source_id
-         LEFT JOIN command_results cr ON cr.command_id=c.id AND cr.kind='agent'
-         WHERE v.ticket_id=$1 AND v.rework_id IS NOT NULL ORDER BY v.rowid NULLS FIRST",
-    )?;
-    let prior = stmt.query_map([ticket.id.to_string()], |r| {
-        let summary = r.get::<_, Option<Vec<u8>>>(0)?
-            .map(|bytes| String::from_utf8(bytes).map_err(|_| pg::Error::Conversion))
-            .transpose()?
-            .unwrap_or_default();
-        Ok((summary, r.get::<_, String>(1)?))
-    })?.collect::<pg::Result<Vec<_>>>()?;
-    // Automatic rework turns are not manual_session_turns. Their answered
-    // questions must still reach the reviewer, especially for user interviews.
-    let answered = super::structured_storage::query_questions(
-        tx,
-        &format!("SELECT {} FROM questions q WHERE q.command_id=$1 AND q.state='answered'
-            ORDER BY q.rowid DESC NULLS LAST,q.id DESC LIMIT 4",
-            super::structured_storage::QUESTION_HEADER_COLS),
-        [source.id.to_string()],
-    )?;
-    let answered = answered.into_iter().map(|question| serde_json::json!({
-        "question": question.external.payload, "answer": question.answer,
-    })).collect::<Vec<_>>();
-    let evidence = serde_json::json!({
-        "original_request": ticket.prompt.as_deref().unwrap_or(&ticket.description),
-        "implementation_followup": super::intent_actions::implementation_followup(tx, ticket.id)?.map(|p| p.prompt),
-        "title": ticket.title, "acceptance_criteria": ticket.acceptance_criteria,
-        "prior_report_and_requested_rework": prior,
-        "latest_implementer_report": response(&source),
-        "snapshot_pending": decision::snapshot_pending(&source),
-        "latest_implementer_answered_questions": answered,
-        "user_directions": user_directions(tx, &source)?,
-        "user_clarification": super::questions::clarification_answer(tx, &ticket, "Review")?,
-        "runner_reports_unchanged_git_tree": response(&source).is_some_and(unchanged_git_tree),
-        "implementation_explicitly_started": super::manual_sessions::queued_discussion_context(tx, ticket.id, "discussion.implement")?.is_some(),
-        "manual_handoff": super::manual_sessions::review_context(tx, &source, ticket.id)?.or(
-            super::manual_sessions::queued_discussion_context(tx, ticket.id, "discussion.implement")?
-                .and_then(|context| serde_json::from_str::<serde_json::Value>(&context).ok())),
-    });
-    let prompt = reviewer_prompt(&evidence);
-    let pins = super::models::ticket(tx, ticket.id)?;
-    // Classify model errors at their source. An unrelated enqueue validation
-    // failure must not tell the user to change an otherwise valid model.
-    let model=(|| {
-        let selection=match pins.as_ref().and_then(|models|models.reviewer.as_ref()) {
-            Some(model)=>Some(model.clone()),
-            None=>super::models::role_selection(tx,ticket.project_id,"reviewer")?,
-        };
-        if let Some(model)=&selection {
-            super::models::require_available(tx,model)?;
-            super::models::require_runner(tx,controller.runner_id,&model.access_id)?;
-        }
-        Ok(selection)
-    })();
-    let model=match model {
-        Ok(model)=>model,
-        Err(StoreError::Invalid(reason))=>{
-            ticket.status=TicketState::ValidationModelProblem;
-            ticket.routing_note=reason.into();
-            super::delivery::defer(tx,ticket.id,"review")?;
-            super::scheduler::save_ticket(tx,&mut ticket)?;
-            return Ok(());
-        }
-        Err(error)=>return Err(error),
-    };
-    let queued = Store::enqueue_with_model(tx, controller.id, &EnqueueCommand {
-        request_id: RequestId::new(), expected_revision: controller.revision,
-        kind: CommandKind::RunAgent, prompt: Some(prompt),
-    }, None, "reviewer", model.as_ref());
-    let mut cmd=match queued {
-        Ok(command)=>command,
-        Err(StoreError::Invalid(reason))=>{
-            ticket.status=enqueue_error_state(super::token_budgets::budget_reason(reason));
-            ticket.routing_note=reason.into();
-            super::delivery::defer(tx,ticket.id,"review")?;
-            super::scheduler::save_ticket(tx,&mut ticket)?;
-            return Ok(());
-        }
-        Err(StoreError::WorkConflict|StoreError::RevisionConflict(_))=>{
-            super::delivery::defer(tx,ticket.id,"review")?;
-            return Ok(());
-        }
-        Err(error)=>return Err(error),
-    };
-    configure_review(&mut cmd, ticket.id, source.id)?;
-    super::work::save_command(tx, &cmd, "pending")?;
-    tx.execute("INSERT INTO validations(source_id,ticket_id,reviewer_id) VALUES($1,$2,$3)",
-        params![source.id.to_string(), ticket.id.to_string(), cmd.id.to_string()])?;
-    super::intent_state::observe(tx,cmd.id)?;
-    Ok(())
-}
-
-fn configure_review(command: &mut RunnerCommand, ticket: TicketId, source: CommandId) -> Result<()> {
+fn configure_review(
+    command: &mut RunnerCommand,
+    ticket: TicketId,
+    source: CommandId,
+) -> Result<()> {
     let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
     spec.review_of = Some(ticket);
     spec.review_source = Some(source);
@@ -702,14 +636,29 @@ fn configure_review(command: &mut RunnerCommand, ticket: TicketId, source: Comma
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviews_use_fresh_sessions_after_approval_or_failed_continuation.rs"));
 
 #[derive(Debug, PartialEq, Eq)]
-enum ReviewControllerAction { Reuse, Wait, Replace }
+enum ReviewControllerAction {
+    Reuse,
+    Wait,
+    Replace,
+}
 
-fn review_controller_action(prepared: bool, busy: bool, orchestrator: bool, control: Option<PauseState>) -> ReviewControllerAction {
-    if orchestrator { ReviewControllerAction::Replace }
-    else if busy { ReviewControllerAction::Wait }
-    else if control.is_some_and(|state| state != PauseState::Released) { ReviewControllerAction::Replace }
-    else if prepared { ReviewControllerAction::Reuse }
-    else { ReviewControllerAction::Replace }
+fn review_controller_action(
+    prepared: bool,
+    busy: bool,
+    orchestrator: bool,
+    control: Option<PauseState>,
+) -> ReviewControllerAction {
+    if orchestrator {
+        ReviewControllerAction::Replace
+    } else if busy {
+        ReviewControllerAction::Wait
+    } else if control.is_some_and(|state| state != PauseState::Released) {
+        ReviewControllerAction::Replace
+    } else if prepared {
+        ReviewControllerAction::Reuse
+    } else {
+        ReviewControllerAction::Replace
+    }
 }
 
 #[cfg(test)]
@@ -718,32 +667,44 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/suppo
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviews_replace_idle_stopped_controllers_without_releasing_the_stop.rs"));
 
-fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: &mut Ticket) -> Result<Option<Workstream>> {
+fn controller(
+    tx: &Transaction<'_>,
+    policy: &SchedulerPolicy,
+    source: &RunnerCommand,
+    ticket: &mut Ticket,
+) -> Result<Option<Workstream>> {
     // Reviews must have their own stream, even on the Orchestrator's runner.
     // Scheduler ticks start reviews before naming new intents; sharing that
     // stream starves naming (and therefore Implementers) while reviews arrive.
     // Keep the source when eligible. A chat-only source can drain its existing
     // implementation, but new reviews belong on an execution runner.
-    let runner_id=if super::runner_identities::accepts_intents(tx,source.runner_id)?
-        && super::controller_lifecycle::runner_online(tx,source.runner_id)? {
+    let runner_id = if super::runner_identities::accepts_intents(tx, source.runner_id)?
+        && super::controller_lifecycle::runner_online(tx, source.runner_id)?
+    {
         source.runner_id
     } else {
-        let Some(runner)=policy.runner_ids.first().copied() else { return Ok(None); };
+        let Some(runner) = policy.runner_ids.first().copied() else {
+            return Ok(None);
+        };
         runner
     };
     let runner = runner_id.to_string();
-    let id: Option<String> = tx.query_row(
-        "SELECT stream_id FROM validation_controllers WHERE project_id=$1 AND runner_id=$2",
-        params![policy.project_id.to_string(), runner], |r| r.get(0),
-    ).optional()?;
+    let id: Option<String> = tx
+        .query_row(
+            "SELECT stream_id FROM validation_controllers WHERE project_id=$1 AND runner_id=$2",
+            params![policy.project_id.to_string(), runner],
+            |r| r.get(0),
+        )
+        .optional()?;
     if let Some(id) = id {
         let owner = super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?)?;
-        let (prepared,busy,orchestrator): (bool,bool,bool) = tx.query_row(
+        let (prepared, busy, orchestrator): (bool, bool, bool) = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded'
                 AND kind='prepare_workspace' AND ownership_epoch=$2),
               EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')),
               EXISTS(SELECT 1 FROM orchestrators WHERE stream_id=$1)",
-            params![id, owner.ownership_epoch], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+            params![id, owner.ownership_epoch],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let control = super::controls::load(tx, owner.id)?.map(|control| control.state);
         match review_controller_action(prepared, busy, orchestrator, control) {
@@ -753,44 +714,82 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
         }
         if !orchestrator {
             if !prepared {
-                let failed = super::command_storage::select(tx,
+                let failed = super::command_storage::select(
+                    tx,
                     "SELECT id FROM commands WHERE stream_id=$1 AND ownership_epoch=$2
                      AND kind='prepare_workspace' AND state='failed' ORDER BY rowid DESC LIMIT 1",
-                    params![id, owner.ownership_epoch])?.pop();
+                    params![id, owner.ownership_epoch],
+                )?
+                .pop();
                 if let Some(failed) = failed {
-                    let note = review_failure(&failed, "Der Arbeitsbereich für den Review konnte nicht vorbereitet werden.");
-                    if ticket.status != TicketState::ValidationReviewFailed || ticket.routing_note != note {
+                    let note = review_failure(
+                        &failed,
+                        "Der Arbeitsbereich für den Review konnte nicht vorbereitet werden.",
+                    );
+                    if ticket.status != TicketState::ValidationReviewFailed
+                        || ticket.routing_note != note
+                    {
                         ticket.status = TicketState::ValidationReviewFailed;
                         ticket.routing_note = note;
                         super::scheduler::save_ticket(tx, ticket)?;
                     }
                 }
             }
-            if !super::delivery::ready(tx, ticket.id, "review_workspace")? { return Ok(None); }
+            if !super::delivery::ready(tx, ticket.id, "review_workspace")? {
+                return Ok(None);
+            }
             super::delivery::defer_review_failure(tx, ticket.id, "review_workspace")?;
         }
         // Remove only the mapping. Historical reviews and their stop/termination
         // controls stay intact; a fresh workspace/session cannot resume them.
-        tx.execute("DELETE FROM validation_controllers WHERE stream_id=$1", [&id])?;
+        tx.execute(
+            "DELETE FROM validation_controllers WHERE stream_id=$1",
+            [&id],
+        )?;
     }
-    let mut owner = Store::create_stream_in(tx, &CreateStream {
-        request_id: RequestId::new(), project_id: policy.project_id, runner_id,
-        goal: "Reviewer".into(), ticket_ids: vec![],
-    })?;
-    let seed = source.workspace_spec.as_ref().and_then(|spec| spec.checkpoint.as_ref());
+    let mut owner = Store::create_stream_in(
+        tx,
+        &CreateStream {
+            request_id: RequestId::new(),
+            project_id: policy.project_id,
+            runner_id,
+            goal: "Reviewer".into(),
+            ticket_ids: vec![],
+        },
+    )?;
+    let seed = source
+        .workspace_spec
+        .as_ref()
+        .and_then(|spec| spec.checkpoint.as_ref());
     super::checkpoints::seed_stream(tx, &mut owner, seed)?;
-    tx.execute("INSERT INTO validation_controllers(project_id,runner_id,stream_id) VALUES($1,$2,$3)",
-        params![policy.project_id.to_string(), runner, owner.id.to_string()])?;
-    Store::enqueue_role(tx, owner.id, &EnqueueCommand {
-        request_id: RequestId::new(), expected_revision: owner.revision,
-        kind: CommandKind::PrepareWorkspace, prompt: None,
-    }, None, "reviewer")?;
+    tx.execute(
+        "INSERT INTO validation_controllers(project_id,runner_id,stream_id) VALUES($1,$2,$3)",
+        params![policy.project_id.to_string(), runner, owner.id.to_string()],
+    )?;
+    Store::enqueue_role(
+        tx,
+        owner.id,
+        &EnqueueCommand {
+            request_id: RequestId::new(),
+            expected_revision: owner.revision,
+            kind: CommandKind::PrepareWorkspace,
+            prompt: None,
+        },
+        None,
+        "reviewer",
+    )?;
     Ok(None)
 }
 
-pub(super) fn retry(tx: &Transaction<'_>, ticket: &mut Ticket, source: &RunnerCommand) -> Result<bool> {
-    if ticket.status.lifecycle() != TicketState::RecoveryQueued || source.state != CommandState::Succeeded
-        || response(source).is_none() {
+pub(super) fn retry(
+    tx: &Transaction<'_>,
+    ticket: &mut Ticket,
+    source: &RunnerCommand,
+) -> Result<bool> {
+    if ticket.status.lifecycle() != TicketState::RecoveryQueued
+        || source.state != CommandState::Succeeded
+        || response(source).is_none()
+    {
         return Ok(false);
     }
     if tx.execute("UPDATE validations SET retired=1 WHERE ticket_id=$1 AND source_id=$2 AND rework_id IS NULL AND retired=0
@@ -799,81 +798,47 @@ pub(super) fn retry(tx: &Transaction<'_>, ticket: &mut Ticket, source: &RunnerCo
     {
         return Ok(false);
     }
-    transition(tx, ticket, TicketState::Validating, "validation.pending", None)?;
+    transition(
+        tx,
+        ticket,
+        TicketState::Validating,
+        "validation.pending",
+        None,
+    )?;
     Ok(true)
 }
 
 fn valid_followup(text: &str) -> bool {
-    !text.trim().is_empty() && text.len() <= 4000
-        && !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    !text.trim().is_empty()
+        && text.len() <= 4000
+        && !text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
-pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -> Result<usize> {
-    if slots == 0 { return Ok(0); }
-    let mut stmt = tx.prepare(
-        "SELECT t.id,c.id,v.followup FROM validations v JOIN tickets t ON t.id=v.ticket_id
-         JOIN commands c ON c.id=v.source_id WHERE t.project_id=$1 AND v.rework_id IS NULL AND v.retired=0
-            AND v.followup IS NOT NULL AND t.status='rework_queued'
-            AND t.execution_command=v.source_id ORDER BY v.rowid NULLS FIRST",
-    )?;
-    let rows = stmt.query_map([project.to_string()], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-    })?.collect::<pg::Result<Vec<_>>>()?;
-    let mut started = 0;
-    let ids=rows.iter().map(|(id,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-    let cmd_ids=rows.iter().map(|(_,id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
-    let commands=super::command_storage::for_ids(tx,&cmd_ids)?;
-    for (((_,_,followup),previous),mut ticket) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
-        if resume_incomplete(tx, &mut ticket, &previous)? || !implementation_complete(&previous) {
-            continue;
-        }
-        if !super::delivery::ready(tx, ticket.id, "rework")? { continue; }
-        // resolve() validated the policy before committing this followup. A
-        // deployment while waiting for capacity must not reopen that decision.
-        let owner = super::work::stream(tx, previous.stream_id)?;
-        if !super::scheduler::capacity_available(tx, project, Some(owner.id))? { continue; }
-        if owner.ticket_ids.as_slice() != [ticket.id] {
-            ticket.status = TicketState::RecoveryQueued;
-            let reason = "Diese historische Session gehört mehreren Intents. Den Verlauf prüfen und den Auftrag ausdrücklich in einer eigenen Session neu starten.";
-            super::routing::note(tx, &mut ticket, reason)?;
-            super::desktop::require_intent_attention(tx, &ticket, reason)?;
-            continue;
-        }
-        let goal = format!("{}\nChronologische Nutzervorgaben (spätere Korrekturen haben Vorrang):\n{}",
-            embedded_prompt!("implementer/rework-current-goal.md"), user_directions(tx, &previous)?);
-        let model = super::session_options::continuation_model(tx, &previous)?;
-        let skills = super::skills::for_ticket(tx, ticket.id, project)?;
-        let mcps = super::mcp::for_ticket(tx, ticket.id, project)?;
-        tx.execute_batch("SAVEPOINT priority_rework")?;
-        // Release the session fence only inside this savepoint. No other task
-        // can slip in between the review decision and its exact continuation.
-        ticket.status = TicketState::InProgress;
-        super::scheduler::save_ticket(tx, &mut ticket)?;
-        let result = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
-            request_id: RequestId::new(), expected_revision: owner.revision,
-            kind: CommandKind::RunAgent,
-            prompt: Some(embedded_prompt!("implementer/review-rework.md", goal = goal, followup = followup)),
-        }, Some(previous.id), "", Some(&model), Some((&skills, &mcps)), None, false, Some(&ticket.key));
-        match result {
-            Ok(mut command) => {
-                command.agent_spec.as_mut().ok_or(StoreError::Internal)?.user_prompt = Some(String::new());
-                defer_publication(tx, &mut command)?;
-                super::work::save_command(tx, &command, "pending")?;
-                tx.execute("UPDATE validations SET rework_id=$1 WHERE source_id=$2 AND retired=0",
-                    params![command.id.to_string(), previous.id.to_string()])?;
-                tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
-                    params![command.id.to_string(), ticket.id.to_string(), previous.id.to_string()])?;
-                ticket.execution_command = Some(command.id);
-                transition(tx, &mut ticket, TicketState::InProgress, "validation.rework_started", None)?;
-                started += 1;
-            }
-            Err(StoreError::WorkConflict | StoreError::Invalid(_) | StoreError::RevisionConflict(_)) => {
-                tx.execute_batch("ROLLBACK TO priority_rework")?;
-            }
-            Err(error) => return Err(error),
-        }
-        tx.execute_batch("RELEASE priority_rework")?;
-        if started == slots { break; }
+mod reviews;
+pub(super) use reviews::{dispatch, resolve, start};
+
+fn review_retry(
+    source: Option<CommandId>,
+    reviewer: &RunnerCommand,
+    reason: &str,
+) -> (TicketState, String, serde_json::Value) {
+    (
+        TicketState::ValidationReviewFailed,
+        review_failure(reviewer, reason),
+        serde_json::json!({"source_command_id":source,"command_id":reviewer.id}),
+    )
+}
+fn rework_request(revision: Revision, goal: &str, followup: &str) -> EnqueueCommand {
+    EnqueueCommand {
+        request_id: RequestId::new(),
+        expected_revision: revision,
+        kind: CommandKind::RunAgent,
+        prompt: Some(embedded_prompt!(
+            "implementer/review-rework.md",
+            goal = goal,
+            followup = followup
+        )),
     }
-    Ok(started)
 }

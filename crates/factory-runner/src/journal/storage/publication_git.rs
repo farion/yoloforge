@@ -1,6 +1,11 @@
 use super::*;
 
-pub(in super::super) fn save_publication(db: &Connection, id: CommandId, p: &crate::publication::Plan, or_ignore: bool) -> Result<()> {
+pub(in super::super) fn save_publication(
+    db: &Connection,
+    id: CommandId,
+    p: &crate::publication::Plan,
+    or_ignore: bool,
+) -> Result<()> {
     let pv = p.checkout_preview.as_ref();
     let sql = if or_ignore {
         "INSERT OR IGNORE INTO publications(
@@ -30,8 +35,12 @@ pub(in super::super) fn save_publication(db: &Connection, id: CommandId, p: &cra
             id.to_string(),
             p.stream.to_string(),
             p.epoch.to_string(),
-            p.target.to_str().ok_or_else(|| anyhow::anyhow!("Non-UTF8 target path"))?,
-            p.repository.to_str().ok_or_else(|| anyhow::anyhow!("Non-UTF8 repository path"))?,
+            p.target
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("Non-UTF8 target path"))?,
+            p.repository
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("Non-UTF8 repository path"))?,
             p.branch,
             p.parent,
             p.commit,
@@ -49,15 +58,20 @@ pub(in super::super) fn save_publication(db: &Connection, id: CommandId, p: &cra
     Ok(())
 }
 
-pub(in super::super) fn load_publication_by_str(db: &Connection, id: &str) -> Result<Option<crate::publication::Plan>> {
+pub(in super::super) fn load_publication_by_str(
+    db: &Connection,
+    id: &str,
+) -> Result<Option<crate::publication::Plan>> {
     let mut stmt = db.prepare(
         "SELECT stream,epoch,target,repository,branch,parent,commit_oid,published,
             snapshot,merger_target,recovery_failed_at,recovery_reported,
             preview_original_index,preview_original_work,preview_staged,preview_unstaged
-         FROM publications WHERE command_id=?1"
+         FROM publications WHERE command_id=?1",
     )?;
     let mut rows = stmt.query([id])?;
-    let Some(r) = rows.next()? else { return Ok(None); };
+    let Some(r) = rows.next()? else {
+        return Ok(None);
+    };
     let checkout_preview = match r.get::<_, Option<String>>(12)? {
         Some(original_index) => Some(crate::publication::LocalLayers {
             original_index,
@@ -84,11 +98,17 @@ pub(in super::super) fn load_publication_by_str(db: &Connection, id: &str) -> Re
     }))
 }
 
-pub(in super::super) fn save_target_git(db: &Transaction<'_>, key: &str, state: &crate::target_git::Execution) -> Result<()> {
-    let previous=load_target_git(db,key)?;
-    ensure!(previous.as_ref().is_none_or(|old|old.spec==state.spec),
-        "Pinned Git execution inputs changed; restore the original execution before retrying");
-    let spec_id=super::super::command_inputs::save_workspace_spec(db,Some(key),&state.spec)?;
+pub(in super::super) fn save_target_git(
+    db: &Transaction<'_>,
+    key: &str,
+    state: &crate::target_git::Execution,
+) -> Result<()> {
+    let previous = load_target_git(db, key)?;
+    ensure!(
+        previous.as_ref().is_none_or(|old| old.spec == state.spec),
+        "Pinned Git execution inputs changed; restore the original execution before retrying"
+    );
+    let spec_id = super::super::command_inputs::save_workspace_spec(db, Some(key), &state.spec)?;
     let (pub_state, pub_baseline) = match &state.publication {
         crate::target_git::PushState::Unknown => ("unknown", None),
         crate::target_git::PushState::Fresh => ("fresh", None),
@@ -122,21 +142,31 @@ pub(in super::super) fn save_target_git(db: &Transaction<'_>, key: &str, state: 
     Ok(())
 }
 
-pub(in super::super) fn load_target_git(db: &Connection, key: &str) -> Result<Option<crate::target_git::Execution>> {
+pub(in super::super) fn load_target_git(
+    db: &Connection,
+    key: &str,
+) -> Result<Option<crate::target_git::Execution>> {
     let mut stmt = db.prepare(
         "SELECT path,before_oid,commit_oid,tag,push_remote,push_ref,push_url,expected,pub_state,pub_baseline,spec_id
          FROM target_git_executions WHERE id=?1"
     )?;
     let mut rows = stmt.query([key])?;
-    let Some(r) = rows.next()? else { return Ok(None); };
-    let push = match (r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?) {
+    let Some(r) = rows.next()? else {
+        return Ok(None);
+    };
+    let push = match (
+        r.get::<_, Option<String>>(4)?,
+        r.get::<_, Option<String>>(5)?,
+    ) {
         (Some(rem), Some(rf)) => Some((rem, rf)),
         _ => None,
     };
     let publication = match r.get::<_, String>(8)?.as_str() {
         "unknown" => crate::target_git::PushState::Unknown,
         "fresh" => crate::target_git::PushState::Fresh,
-        "retryable" => crate::target_git::PushState::Retryable { baseline: r.get(9)? },
+        "retryable" => crate::target_git::PushState::Retryable {
+            baseline: r.get(9)?,
+        },
         "blocked" => crate::target_git::PushState::Blocked,
         other => anyhow::bail!("Unknown target_git pub_state {other}"),
     };

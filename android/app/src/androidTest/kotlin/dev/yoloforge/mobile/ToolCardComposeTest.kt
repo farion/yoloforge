@@ -16,10 +16,17 @@ class ToolCardComposeTest {
     @Test
     fun nativeTurnCompletionRemovesTheActivityPrefixWithoutChangingCapturedToolStatus() {
         val turn = OpenCodeTranscript.ActivityTurn()
-        val part = JSONObject("""{"type":"tool","name":"read","state":{"status":"running","input":{"path":"notes.md"},"output":"Read file notes.md, lines 1-1\n1: captured text"}}""")
+        val part =
+            JSONObject(
+                """{"type":"tool","name":"read","state":{"status":"running","input":{"path":"notes.md"},"output":"Read file notes.md, lines 1-1\n1: captured text"}}"""
+            )
         val activity = OpenCodeTranscript.Activity("tool", part, "", null, "message/0", null, turn)
         compose.setContent {
-            AndroidView(factory = { context -> ToolCardView.create(context, activity, FactoryStyle.CELL, null) })
+            AndroidView(
+                factory = { context ->
+                    ToolCardView.create(context, activity, FactoryStyle.CELL, null)
+                }
+            )
         }
         compose.onNodeWithContentDescription("arbeitet").assertExists()
         compose.onNodeWithText("Read file notes.md, lines 1-1\n1: captured text").assertExists()
@@ -31,18 +38,29 @@ class ToolCardComposeTest {
     @Test
     fun callRowOpensEveryCallAndCarriesTheOriginalSelectionAndActivity() {
         val key = OpenCodeTranscript.ToolKey("message", 0, "call")
-        val part = JSONObject().put("type", "tool").put("name", "custom")
-            .put("state", JSONObject().put("status", "completed").put("output", "line\n".repeat(40) + "tail"))
+        val part =
+            JSONObject()
+                .put("type", "tool")
+                .put("name", "custom")
+                .put(
+                    "state",
+                    JSONObject()
+                        .put("status", "completed")
+                        .put("output", "line\n".repeat(40) + "tail"),
+                )
         val activity = OpenCodeTranscript.Activity("tool", part, "", null, "message/0", key)
         val calls = mutableListOf<String>()
         compose.setContent {
-            AndroidView(factory = { context ->
-                ToolCardView.create(context, activity, FactoryStyle.CELL) { selected, captured ->
-                    assertSame(key, selected)
-                    assertSame(activity, captured)
-                    calls.add("opened")
+            AndroidView(
+                factory = { context ->
+                    ToolCardView.create(context, activity, FactoryStyle.CELL) { selected, captured
+                        ->
+                        assertSame(key, selected)
+                        assertSame(activity, captured)
+                        calls.add("opened")
+                    }
                 }
-            })
+            )
         }
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
         compose.onNodeWithText("tail", substring = true).assertDoesNotExist()

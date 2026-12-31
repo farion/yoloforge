@@ -13,14 +13,31 @@ fn windows_checkpoint_bundle_exports_pinned_commit_from_long_repository_path() {
     fs::create_dir_all(&repository).unwrap();
     git(&repository, &["init", "--bare"]).unwrap();
     git(&repository, &["config", "user.name", "Test"]).unwrap();
-    git(&repository, &["config", "user.email", "test@example.invalid"]).unwrap();
-    let blob = workspace::git_input(&repository, &["hash-object", "-w", "--stdin"], b"pinned").unwrap();
-    let tree = workspace::git_input(&repository, &["mktree"],
-        format!("100644 blob {blob}\tresult\n").as_bytes()).unwrap();
-    let commit = git(&repository, &["commit-tree", &tree, "-m", "Pinned snapshot"]).unwrap();
+    git(
+        &repository,
+        &["config", "user.email", "test@example.invalid"],
+    )
+    .unwrap();
+    let blob =
+        workspace::git_input(&repository, &["hash-object", "-w", "--stdin"], b"pinned").unwrap();
+    let tree = workspace::git_input(
+        &repository,
+        &["mktree"],
+        format!("100644 blob {blob}\tresult\n").as_bytes(),
+    )
+    .unwrap();
+    let commit = git(
+        &repository,
+        &["commit-tree", &tree, "-m", "Pinned snapshot"],
+    )
+    .unwrap();
     let reference = "refs/yoloforge/direct-snapshots/test";
     git(&repository, &["update-ref", reference, &commit]).unwrap();
-    let later = git(&repository, &["commit-tree", &tree, "-p", &commit, "-m", "Later changes"]).unwrap();
+    let later = git(
+        &repository,
+        &["commit-tree", &tree, "-p", &commit, "-m", "Later changes"],
+    )
+    .unwrap();
     git(&repository, &["update-ref", reference, &later]).unwrap();
     fs::write(repository.join("user-notes"), "user changes").unwrap();
     let bundle = repository.join("snapshot.bundle");
@@ -29,13 +46,25 @@ fn windows_checkpoint_bundle_exports_pinned_commit_from_long_repository_path() {
     let imported = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(imported.path()).unwrap();
     crate::project_sync::init(&root, &commit).unwrap();
-    assert_eq!(git(&root, &["bundle", "list-heads", &git_path(&bundle).unwrap()]).unwrap(),
-        format!("{commit} {reference}"));
+    assert_eq!(
+        git(
+            &root,
+            &["bundle", "list-heads", &git_path(&bundle).unwrap()]
+        )
+        .unwrap(),
+        format!("{commit} {reference}")
+    );
     workspace::git_bulk(&root, &["bundle", "unbundle", &git_path(&bundle).unwrap()]).unwrap();
-    assert_eq!(git(&root, &["show", &format!("{commit}:result")]).unwrap(), "pinned");
+    assert_eq!(
+        git(&root, &["show", &format!("{commit}:result")]).unwrap(),
+        "pinned"
+    );
     fs::remove_file(bundle).unwrap();
     assert_eq!(git(&repository, &["rev-parse", reference]).unwrap(), later);
-    assert_eq!(fs::read_to_string(repository.join("user-notes")).unwrap(), "user changes");
+    assert_eq!(
+        fs::read_to_string(repository.join("user-notes")).unwrap(),
+        "user changes"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -134,17 +163,26 @@ async fn dirty_snapshot_preserves_index_and_worktree_imports_and_replays_after_r
             profile: ExecutionProfile::default(),
             knowledge: String::new(),
             archives_may_be_incomplete: false,
-        }).unwrap().to_string(),
+        })
+        .unwrap()
+        .to_string(),
     };
     // A rejected plan must leave the record saveable, including on the
     // next poll after an optional Direct snapshot failed.
-    let invalid = CheckpointSpec { context: String::new(), ..spec.clone() };
+    let invalid = CheckpointSpec {
+        context: String::new(),
+        ..spec.clone()
+    };
     assert!(capture(&journal, &mut record, &args, &invalid).is_err());
     assert!(record.checkpoint.is_none());
     journal.save(&record).unwrap();
     let result = capture(&journal, &mut record, &args, &spec).unwrap();
     assert!(result.manifest_path.is_empty());
-    assert!(!Path::new(&result.bundle_path).parent().unwrap().join("manifest.json").exists());
+    assert!(!Path::new(&result.bundle_path)
+        .parent()
+        .unwrap()
+        .join("manifest.json")
+        .exists());
     assert_eq!(git(path, &["rev-parse", "HEAD"]).unwrap(), head);
     assert_eq!(git(path, &["status", "--porcelain=v1"]).unwrap(), status);
     assert_eq!(
@@ -165,7 +203,10 @@ async fn dirty_snapshot_preserves_index_and_worktree_imports_and_replays_after_r
     )
     .unwrap();
     let link = git(&imported, &["ls-tree", &result.commit, "--", "link"]).unwrap();
-    assert!(link.starts_with("120000 blob "), "Expected a Git symlink: {link}");
+    assert!(
+        link.starts_with("120000 blob "),
+        "Expected a Git symlink: {link}"
+    );
     git(&imported, &["checkout", "--detach", &result.commit]).unwrap();
     assert_eq!(
         fs::read_to_string(imported.join("tracked")).unwrap(),
@@ -186,33 +227,54 @@ async fn dirty_snapshot_preserves_index_and_worktree_imports_and_replays_after_r
     let mut automatic = cmd.clone();
     automatic.id = CommandId::new();
     let mut auto_record = journal.receive(automatic.clone()).unwrap();
-    let committed = capture(&journal, &mut auto_record, &args, &CheckpointSpec {
-        command_id: automatic.id, committed_only: true, ..spec.clone()
-    }).unwrap();
+    let committed = capture(
+        &journal,
+        &mut auto_record,
+        &args,
+        &CheckpointSpec {
+            command_id: automatic.id,
+            committed_only: true,
+            ..spec.clone()
+        },
+    )
+    .unwrap();
     let mut result_cmd = automatic.clone();
     result_cmd.id = CommandId::new();
     let mut result_record = journal.receive(result_cmd.clone()).unwrap();
-    let error = capture(&journal, &mut result_record, &args, &CheckpointSpec {
-        command_id: result_cmd.id, committed_only: true,
-        project_result: Some(ProjectCheckpointOrigin {
-            runner_id: runner, repository: "/source".into(),
-            repository_path: String::new(), base_branch: "main".into(),
-        }),
-        ..spec.clone()
-    }).unwrap_err();
+    let error = capture(
+        &journal,
+        &mut result_record,
+        &args,
+        &CheckpointSpec {
+            command_id: result_cmd.id,
+            committed_only: true,
+            project_result: Some(ProjectCheckpointOrigin {
+                runner_id: runner,
+                repository: "/source".into(),
+                repository_path: String::new(),
+                base_branch: "main".into(),
+            }),
+            ..spec.clone()
+        },
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("Commit the intended changes"));
     let import = CheckpointImport {
-        command_id: automatic.id, commit: committed.commit.clone(),
-        bundle_sha256: committed.bundle_sha256.clone(), bundle_bytes: committed.bundle_bytes,
+        command_id: automatic.id,
+        commit: committed.commit.clone(),
+        bundle_sha256: committed.bundle_sha256.clone(),
+        bundle_bytes: committed.bundle_bytes,
     };
     let target = RunnerId::new();
     // Exercise a deeply nested workspace root. Managed checkpoint
     // repositories must keep Git metadata in their separate flat layout.
-    let target_root = fs::canonicalize(dir.path()).unwrap()
+    let target_root = fs::canonicalize(dir.path())
+        .unwrap()
         .join("target")
         .join("checkpoint-handoff".repeat(5));
     install_bundle(&target_root, &import, &bundle_bytes(&committed).unwrap()).unwrap();
-    let target_journal = Journal::open(&dir.path().join("target.sqlite3"), &args.server, target).unwrap();
+    let target_journal =
+        Journal::open(&dir.path().join("target.sqlite3"), &args.server, target).unwrap();
     let mut target_command = cmd.clone();
     target_command.id = CommandId::new();
     target_command.runner_id = target;
@@ -221,56 +283,115 @@ async fn dirty_snapshot_preserves_index_and_worktree_imports_and_replays_after_r
     let workspace_spec = target_command.workspace_spec.as_mut().unwrap();
     workspace_spec.branch = format!("factory/{stream}-epoch-2");
     workspace_spec.setup = Some(ProjectSetup {
-        runner_id: target, repository_source: CHECKPOINT_REPOSITORY.into(),
-        repository_path: String::new(), service_registration: String::new(), harness: None,
+        runner_id: target,
+        repository_source: CHECKPOINT_REPOSITORY.into(),
+        repository_path: String::new(),
+        service_registration: String::new(),
+        harness: None,
     });
     workspace_spec.checkpoint = Some(import);
     let mut record = target_journal.receive(target_command.clone()).unwrap();
-    let target_args = Args { id: target, repositories: None, workspace_root: Some(target_root.clone()), ..args.clone() };
-    crate::managed::ensure_repository(&target_journal, &mut record, &target_args).await.unwrap();
+    let target_args = Args {
+        id: target,
+        repositories: None,
+        workspace_root: Some(target_root.clone()),
+        ..args.clone()
+    };
+    crate::managed::ensure_repository(&target_journal, &mut record, &target_args)
+        .await
+        .unwrap();
     let prepared = workspace::prepare(&target_journal, &target_command, None, &target_root);
-    let CommandOutput::Workspace { workspace } = prepared
-    else { panic!("checkpoint did not prepare a new target workspace: {prepared:?}") };
+    let CommandOutput::Workspace { workspace } = prepared else {
+        panic!("checkpoint did not prepare a new target workspace: {prepared:?}")
+    };
     let restored = Path::new(&workspace.path);
-    assert_eq!(fs::read_to_string(restored.join("tracked")).unwrap(), "initial");
+    assert_eq!(
+        fs::read_to_string(restored.join("tracked")).unwrap(),
+        "initial"
+    );
     assert!(restored.join("deleted").exists());
     assert!(!restored.join("untracked-ü").exists());
     fs::write(restored.join("tracked"), "remote result").unwrap();
     git(restored, &["add", "tracked"]).unwrap();
-    git(restored, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "remote result"]).unwrap();
+    git(
+        restored,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            "remote result",
+        ],
+    )
+    .unwrap();
     let mut result_command = target_command.clone();
     result_command.id = CommandId::new();
     result_command.kind = CommandKind::Checkpoint;
     let mut result_record = target_journal.receive(result_command.clone()).unwrap();
-    let result_checkpoint = capture(&target_journal, &mut result_record, &target_args, &CheckpointSpec {
-        command_id: result_command.id, committed_only: true,
-        project_result: Some(ProjectCheckpointOrigin {
-            runner_id: runner, repository: "/source".into(),
-            repository_path: String::new(), base_branch: "main".into(),
-        }),
-        ..spec.clone()
-    }).unwrap();
-    assert_eq!(git(restored, &["show", &format!("{}:tracked", result_checkpoint.commit)]).unwrap(), "remote result");
-    assert_eq!(fs::read_to_string(path.join("tracked")).unwrap(), "working version");
+    let result_checkpoint = capture(
+        &target_journal,
+        &mut result_record,
+        &target_args,
+        &CheckpointSpec {
+            command_id: result_command.id,
+            committed_only: true,
+            project_result: Some(ProjectCheckpointOrigin {
+                runner_id: runner,
+                repository: "/source".into(),
+                repository_path: String::new(),
+                base_branch: "main".into(),
+            }),
+            ..spec.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        git(
+            restored,
+            &["show", &format!("{}:tracked", result_checkpoint.commit)]
+        )
+        .unwrap(),
+        "remote result"
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("tracked")).unwrap(),
+        "working version"
+    );
     let returned = CheckpointImport {
-        command_id: result_command.id, commit: result_checkpoint.commit.clone(),
-        bundle_sha256: result_checkpoint.bundle_sha256.clone(), bundle_bytes: result_checkpoint.bundle_bytes,
+        command_id: result_command.id,
+        commit: result_checkpoint.commit.clone(),
+        bundle_sha256: result_checkpoint.bundle_sha256.clone(),
+        bundle_bytes: result_checkpoint.bundle_bytes,
     };
     install_bundle(&root, &returned, &bundle_bytes(&result_checkpoint).unwrap()).unwrap();
     let mut return_spec = cmd.workspace_spec.clone().unwrap();
     return_spec.checkpoint = Some(returned);
     return_spec.setup = Some(ProjectSetup {
-        runner_id: runner, repository_source: CHECKPOINT_RETURN.into(),
-        repository_path: repo.display().to_string(), service_registration: String::new(), harness: None,
+        runner_id: runner,
+        repository_source: CHECKPOINT_RETURN.into(),
+        repository_path: repo.display().to_string(),
+        service_registration: String::new(),
+        harness: None,
     });
     fs::write(repo.join("tracked"), "personal edit").unwrap();
     assert!(crate::publication::return_checkpoint(&root, &return_spec).is_err());
-    assert_eq!(fs::read_to_string(repo.join("tracked")).unwrap(), "personal edit");
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked")).unwrap(),
+        "personal edit"
+    );
     fs::write(repo.join("tracked"), "initial").unwrap();
     let receipt = crate::publication::return_checkpoint(&root, &return_spec).unwrap();
     assert_eq!(receipt.base_commit, result_checkpoint.commit);
-    assert_eq!(fs::read_to_string(repo.join("tracked")).unwrap(), "remote result");
-    assert_eq!(crate::publication::return_checkpoint(&root, &return_spec).unwrap(), receipt);
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked")).unwrap(),
+        "remote result"
+    );
+    assert_eq!(
+        crate::publication::return_checkpoint(&root, &return_spec).unwrap(),
+        receipt
+    );
     let mirror = fs::canonicalize(dir.path())
         .unwrap()
         .join("mirrors")
@@ -280,8 +401,14 @@ async fn dirty_snapshot_preserves_index_and_worktree_imports_and_replays_after_r
     let mirror_receipt = crate::publication::return_checkpoint(&root, &return_spec).unwrap();
     assert_eq!(Path::new(&mirror_receipt.path), mirror);
     assert_eq!(mirror_receipt.base_commit, result_checkpoint.commit);
-    assert_eq!(fs::read_to_string(mirror.join("tracked")).unwrap(), "remote result");
-    assert_eq!(git(&mirror, &["status", "--porcelain", "--untracked-files=all"]).unwrap(), "");
+    assert_eq!(
+        fs::read_to_string(mirror.join("tracked")).unwrap(),
+        "remote result"
+    );
+    assert_eq!(
+        git(&mirror, &["status", "--porcelain", "--untracked-files=all"]).unwrap(),
+        ""
+    );
     // Replay must retain the pinned tree even if a human edits the worktree later.
     fs::write(path.join("tracked"), "later user edit").unwrap();
     drop(journal);
@@ -318,21 +445,64 @@ fn imported_direct_snapshot_keeps_its_inherited_changes_in_the_review_base() {
     fs::create_dir(&target).unwrap();
     git(&source, &["init", "-b", "main"]).unwrap();
     git(&target, &["init", "-b", "main"]).unwrap();
-    git(&source, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "base"]).unwrap();
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "base",
+        ],
+    )
+    .unwrap();
     let base = git(&source, &["rev-parse", "HEAD"]).unwrap();
     fs::write(source.join("change"), "from the Direct").unwrap();
     git(&source, &["add", "change"]).unwrap();
-    git(&source, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "snapshot"]).unwrap();
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            "snapshot",
+        ],
+    )
+    .unwrap();
     let commit = git(&source, &["rev-parse", "HEAD"]).unwrap();
     let command_id = CommandId::new();
     let reference = direct_snapshot_ref(command_id);
     git(&source, &["update-ref", &reference, &commit]).unwrap();
     let bundle = dir.path().join("test.bundle");
-    git(&source, &["bundle", "create", &git_path(&bundle).unwrap(), &reference]).unwrap();
+    git(
+        &source,
+        &["bundle", "create", &git_path(&bundle).unwrap(), &reference],
+    )
+    .unwrap();
     let (bundle_sha256, bundle_bytes) = digest(&bundle).unwrap();
-    let import = CheckpointImport { command_id, commit:commit.clone(), bundle_sha256, bundle_bytes };
+    let import = CheckpointImport {
+        command_id,
+        commit: commit.clone(),
+        bundle_sha256,
+        bundle_bytes,
+    };
     install_bundle(dir.path(), &import, &fs::read(bundle).unwrap()).unwrap();
-    assert_eq!(import_objects(&target, dir.path(), &import).unwrap(), commit);
-    assert_eq!(git(&target, &["show", &format!("{commit}:change")]).unwrap(), "from the Direct");
-    assert_eq!(publication_base(&target,dir.path(),Some(&import),commit).unwrap(),base);
+    assert_eq!(
+        import_objects(&target, dir.path(), &import).unwrap(),
+        commit
+    );
+    assert_eq!(
+        git(&target, &["show", &format!("{commit}:change")]).unwrap(),
+        "from the Direct"
+    );
+    assert_eq!(
+        publication_base(&target, dir.path(), Some(&import), commit).unwrap(),
+        base
+    );
 }

@@ -6,16 +6,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavigationPaletteTest {
-    @Test fun neutralNavigationCountersUseTheDarkDesktopReferenceSurfaceNotAStatusFill() {
+    @Test
+    fun neutralNavigationCountersUseTheDarkDesktopReferenceSurfaceNotAStatusFill() {
         assertEquals(0xff2a2f38.toInt(), NAVIGATION_COUNT_FILL)
         assertTrue(NAVIGATION_COUNT_FILL != FactoryStyle.pillFill(FactoryStyle.MUTED))
         assertEquals(0xff1e3045.toInt(), FactoryStyle.SELECTED)
         assertEquals(0xff2d70b4.toInt(), FactoryStyle.PRIMARY)
     }
 
-    @Test fun releaseRefreshKeepsTheDesktopPackageIconAndUsesASeparateActivityIndicator() {
-        val running = NavigationItem("Releases", R.drawable.ic_play, selected = true)
-            .withReleaseActivity(true, null)
+    @Test
+    fun releaseRefreshKeepsTheDesktopPackageIconAndUsesASeparateActivityIndicator() {
+        val running =
+            NavigationItem("Releases", R.drawable.ic_play, selected = true)
+                .withReleaseActivity(true, null)
         assertEquals(R.drawable.ic_package, running.icon)
         assertEquals(R.drawable.ic_gear_six, running.indicator)
         assertEquals(FactoryStyle.BLUE, running.indicatorColor)

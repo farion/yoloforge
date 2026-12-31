@@ -1,8 +1,12 @@
 #[test]
 fn stateless_chat_attention_transitions_and_open_approvals() {
     use DirectsAttention::*;
-    let mut turn = DirectTurn { state: Some("accepted".into()), phase: Some("running".into()),
-        online: true, ..Default::default() };
+    let mut turn = DirectTurn {
+        state: Some("accepted".into()),
+        phase: Some("running".into()),
+        online: true,
+        ..Default::default()
+    };
     assert_eq!(turn.attention(), Working); // Also covers automatic protocol repair.
     turn.phase = Some("waiting_input".into());
     assert_eq!(turn.attention(), NeedsInput); // Explicit signal, no question tool needed.

@@ -33,23 +33,27 @@ internal class TranscriptNoticeView(context: Context) : AbstractComposeView(cont
     private var notice: TranscriptNotice? = null
 
     init {
-        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+        setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
     }
 
     @Composable
     override fun Content() {
         val state = notice ?: return
-        YoloTheme {
-            TranscriptNoticeScreen(state)
-        }
+        YoloTheme { TranscriptNoticeScreen(state) }
     }
 
     fun textBlocks(): List<String> {
         val state = notice ?: return emptyList()
         val heading = context.getString(state.title, *state.titleArguments.toTypedArray())
         if (state.interrupted) return listOf(heading)
-        return listOf(noticeLine(heading,
-            state.detail ?: context.getString(R.string.open_code_execution_failed)))
+        return listOf(
+            noticeLine(
+                heading,
+                state.detail ?: context.getString(R.string.open_code_execution_failed),
+            )
+        )
     }
 
     fun resolvedByModelOutput(): Boolean =
@@ -61,18 +65,20 @@ internal class TranscriptNoticeView(context: Context) : AbstractComposeView(cont
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
         for (index in blocks.indices.reversed()) {
             if (result.size >= 3) break
-            val color = when {
-                index == 0 -> state.color
-                index == 1 -> FactoryStyle.TEXT
-                else -> FactoryStyle.MUTED
-            }
+            val color =
+                when {
+                    index == 0 -> state.color
+                    index == 1 -> FactoryStyle.TEXT
+                    else -> FactoryStyle.MUTED
+                }
             val text = blocks[index]
             var end = text.length
             while (end > 0 && result.size < 3) {
                 var start = end
                 while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
                 val line = text.substring(start, end)
-                if (!TextPolicy.blank(line)) result.addFirst(OpenCodeTranscript.PreviewLine(line, color, false))
+                if (!TextPolicy.blank(line))
+                    result.addFirst(OpenCodeTranscript.PreviewLine(line, color, false))
                 end = start - 1
             }
         }
@@ -80,11 +86,8 @@ internal class TranscriptNoticeView(context: Context) : AbstractComposeView(cont
     }
 
     companion object {
-        @JvmStatic
         fun create(context: Context, notice: TranscriptNotice): TranscriptNoticeView =
-            TranscriptNoticeView(context).apply {
-                this.notice = notice
-            }
+            TranscriptNoticeView(context).apply { this.notice = notice }
     }
 }
 
@@ -98,12 +101,21 @@ internal fun TranscriptNoticeScreen(state: TranscriptNotice) {
     var technical by remember(state) { mutableStateOf<String?>(null) }
     Text(
         noticeLine(heading, state.detail ?: stringResource(R.string.open_code_execution_failed)),
-        modifier = Modifier.fillMaxWidth().clickable(
-            onClickLabel = stringResource(R.string.open_code_open_technical_details),
-        ) { technical = TranscriptDiagnostics.fields(state.payload) },
-        color = Color(state.color), maxLines = 1, overflow = TextOverflow.Ellipsis,
-        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-            platformStyle = PlatformTextStyle(includeFontPadding = false)),
+        modifier =
+            Modifier.fillMaxWidth().clickable(
+                onClickLabel = stringResource(R.string.open_code_open_technical_details)
+            ) {
+                technical = TranscriptDiagnostics.fields(state.payload)
+            },
+        color = Color(state.color),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style =
+            TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 14.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
     )
     if (technical != null) {
         AlertDialog(
@@ -111,14 +123,20 @@ internal fun TranscriptNoticeScreen(state: TranscriptNotice) {
             title = { Text(stringResource(R.string.open_code_technical_details)) },
             text = {
                 SelectionContainer {
-                    Column(Modifier.verticalScroll(rememberScrollState()).background(Color.Black).padding(12.dp)) {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState())
+                            .background(Color.Black)
+                            .padding(12.dp)
+                    ) {
                         NoticeText(heading, FactoryStyle.TEXT)
                         NoticeText(requireNotNull(technical), FactoryStyle.TEXT)
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { technical = null }) { Text(stringResource(R.string.open_code_close_technical_details)) }
+                TextButton(onClick = { technical = null }) {
+                    Text(stringResource(R.string.open_code_close_technical_details))
+                }
             },
         )
     }
@@ -129,8 +147,14 @@ internal fun noticeLine(heading: String, detail: String): String =
 
 @Composable
 private fun NoticeText(text: String, color: Int) {
-    Text(text, color = Color(color), style = TextStyle(
-        fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-        platformStyle = PlatformTextStyle(includeFontPadding = false),
-    ))
+    Text(
+        text,
+        color = Color(color),
+        style =
+            TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 14.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+    )
 }

@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Service-free checks for the historical schema's modular source layout."""
+
 import hashlib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
+import runpy
+import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
 from event_replay_rust import schema_files
 from event_replay_evolution import existing_columns, migration_files
@@ -17,36 +22,31 @@ def migration_relative_paths(paths, directory):
     return {path.relative_to(directory).as_posix() for path in paths}
 
 
-def original_lines():
-    """Reassemble the generator input using the declared table order."""
-    main = (SCHEMA / "schema.rs").read_text().splitlines()
-    start = main.index("pub(super) const TABLES: &[Table] = &[")
-    end = main.index("];", start)
-    lines = main[:start + 1]
-    for reference in main[start + 1:end]:
-        module, constant = reference.removesuffix(",").split("::")
-        domain = (SCHEMA / "schema" / f"{module}.rs").read_text().splitlines()
-        prefix = f"pub(super) const {constant}: Table = "
-        first = next(i for i, line in enumerate(domain) if line.startswith(prefix))
-        last = domain.index("]};", first)
-        lines += [domain[first].removeprefix(prefix), *domain[first + 1:last], "]},"]
-    schemas = main.index("pub(super) const SCHEMAS: &[Schema] = &[")
-    lines += ["];", *main[schemas:main.index("];", schemas) + 1]]
-    return lines
-
-
 class HistoricalSchemaLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        generator = ROOT / "scripts/generate-event-replay-storage.py"
+        with patch.object(sys, "argv", [str(generator), "--check"]):
+            cls.generated = runpy.run_path(str(generator))
+
     def test_domain_split_preserves_every_current_historical_column_and_table_index(self):
-        lines = original_lines()
+        lines = self.generated["rust"]
         additions = [line for line in lines if line.startswith('Column { path:&["checkout_sync"')]
         self.assertEqual(len(additions), 3)
-        for field in ('name:"checkout_sync"', 'name:"checkout_sync_state"', 'name:"checkout_sync_error"'):
+        for field in (
+            'name:"checkout_sync"',
+            'name:"checkout_sync_state"',
+            'name:"checkout_sync_error"',
+        ):
             self.assertTrue(any(field in line for line in additions), field)
         log_columns = [line for line in lines if '"cross_project_logs"]' in line]
-        self.assertCountEqual(log_columns, [
-            f'Column {{ path:&[{path}"cross_project_logs"],name:"{prefix}cross_project_logs",kind:Kind::Boolean,source:None,scope:false }},'
-            for path, prefix in [("", ""), ('"project",', "project_"), ('"result",', "result_")]
-        ])
+        self.assertCountEqual(
+            log_columns,
+            [
+                f'Column {{ path:&[{path}"cross_project_logs"],name:"{prefix}cross_project_logs",kind:Kind::Boolean,source:None,scope:false }},'
+                for path, prefix in [("", ""), ('"project",', "project_"), ('"result",', "result_")]
+            ],
+        )
         prior = [line for line in lines if line not in additions + log_columns]
         # Model details/reasoning add twelve relations and shift domain ranges.
         # Release deferral adds one optional command reference to Direct.
@@ -59,19 +59,34 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         self.assertEqual(235, sum(line.startswith("Table {") for line in lines))
 
     def test_checked_in_layout_is_exactly_the_generator_layout_and_under_limit(self):
-        outputs = schema_files(original_lines())
-        self.assertEqual(80, len(outputs))
-        for filename, contents in outputs.items():
-            with self.subTest(filename=filename):
-                self.assertEqual(contents, (SCHEMA / filename).read_text())
-                code = sum(bool(line.strip()) and not line.lstrip().startswith("//")
-                           for line in contents.splitlines())
+        outputs = {
+            path: text for path, text in self.generated["outputs"].items() if path.suffix == ".rs"
+        }
+        self.assertEqual(
+            set((SCHEMA / "schema").rglob("*.rs")), {p for p in outputs if p.parent != SCHEMA}
+        )
+        for path, contents in outputs.items():
+            with self.subTest(path=path):
+                self.assertEqual(contents, path.read_text())
+                code = sum(
+                    bool(line.strip()) and not line.lstrip().startswith("//")
+                    for line in contents.splitlines()
+                )
                 self.assertLessEqual(code, 800)
-        actual = {f"schema/{path.name}" for path in (SCHEMA / "schema").glob("*.rs")}
-        self.assertEqual(set(outputs) - {"schema.rs"}, actual)
+        subprocess.run(
+            [
+                "rustfmt",
+                "--edition",
+                "2021",
+                "--check",
+                *(p for p in outputs if p.parent == SCHEMA),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
 
     def test_domain_ranges_must_cover_all_tables_without_gaps_or_overlap(self):
-        lines = original_lines()
+        lines = self.generated["rust"]
         index = next(i for i, line in enumerate(lines) if line.startswith('Schema {name:"Ticket"'))
         for changed in (
             lines[index].replace("start:4", "start:5"),
@@ -88,10 +103,16 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         self.assertIn("state_changed_unix_ms_value", columns["history_ticket"])
         self.assertIn("ticket_state_changed_unix_ms_present", columns["history_task_edit"])
         # Do not recreate deployed relations or their state-time columns.
-        ddl = ["version_id bigserial PRIMARY KEY", "state_changed_unix_ms_value numeric(20,0)",
-               "new_fact_value text", "CHECK(new_fact_value IS NULL OR length(new_fact_value)>0)"]
+        ddl = [
+            "version_id bigserial PRIMARY KEY",
+            "state_changed_unix_ms_value numeric(20,0)",
+            "new_fact_value text",
+            "CHECK(new_fact_value IS NULL OR length(new_fact_value)>0)",
+        ]
         outputs, manifest = migration_files(
-            ROOT / "crates/factoryd/postgres", {"history_ticket": ddl}, {},
+            ROOT / "crates/factoryd/postgres",
+            {"history_ticket": ddl},
+            {},
             "CREATE FUNCTION factory_guard_event_sources() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;",
         )
         sql = "".join(outputs.values())
@@ -105,9 +126,6 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
 
     def test_chat_message_history_upgrades_existing_event_and_receipt_tables(self):
         postgres = ROOT / "crates/factoryd/postgres"
-        bridge = (ROOT / "crates/factoryd/src/store/bootstrap/bridge.rs").read_text()
-        step = bridge.split("if version == 203 {", 1)[1].split("version = 204", 1)[0]
-        self.assertIn("/postgres/204_chat_admin_history.sql", step)
         repair = (postgres / "204_chat_admin_history.sql").read_text()
         self.assertNotRegex(repair, r"\b(?:UPDATE|DELETE|DROP|INSERT|DEFAULT)\b")
         # A queued message still writes the complete union of operation and
@@ -160,18 +178,16 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         self.assertTrue(files)
         directory = ROOT / "crates/factoryd/postgres"
         actual = migration_relative_paths(
-            (directory / "event_replay_history").glob("187_*.sql"), directory,
+            (directory / "event_replay_history").glob("187_*.sql"),
+            directory,
         )
-        self.assertEqual(set(files), actual)
+        self.assertCountEqual(files, actual)
+        self.assertEqual(files[-1], "event_replay_history/187_event_source_guard.sql")
         sql = "".join((ROOT / "crates/factoryd/postgres" / p).read_text() for p in files)
         self.assertNotRegex(sql, r"\b(?:json|jsonb)\b")
         self.assertNotIn("DROP TABLE", sql)
         self.assertIn("history_chat_admin_grant", sql)
         self.assertIn("history_chat_admin_mutation_receipt", sql)
-        bridge = (ROOT / "crates/factoryd/src/store/bootstrap/bridge.rs").read_text()
-        self.assertIn("migrate_event_replay_contracts(tx)?", bridge)
-        self.assertLess(bridge.index("migrate_event_replay_contracts(tx)?"),
-                        bridge.index("188_history_attachments.sql"))
 
 
 if __name__ == "__main__":

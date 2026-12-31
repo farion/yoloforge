@@ -4,7 +4,6 @@ import org.json.JSONObject
 
 /** Match delivered content without discarding edits made while it was in flight. */
 internal object SentDraft {
-    @JvmStatic
     fun matches(
         draft: JSONObject?,
         content: JSONObject,

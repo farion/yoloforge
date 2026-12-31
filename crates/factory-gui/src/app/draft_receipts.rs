@@ -2,7 +2,9 @@ use super::*;
 
 impl App {
     pub(super) fn apply_follow_up_receipt(&mut self, id: u64, result: &Result<Value, Failure>) {
-        let Some(key) = self.settings.pending_direct_actions.remove(&id) else { return };
+        let Some(key) = self.settings.pending_direct_actions.remove(&id) else {
+            return;
+        };
         if let Ok(value) = result {
             crate::directs::confirmed_follow_up(self, &key, value);
             self.settings.executed_direct_actions.insert(key);
@@ -10,171 +12,230 @@ impl App {
     }
 
     pub(super) fn apply_submitted_drafts(&mut self, id: u64, value: &Value) -> Option<String> {
-let mut task_notice = None;
+        let mut task_notice = None;
 
-                        let mut queued_submission = None;
-                        if let Some(request) = self.settings.pending.iter().find(|r| r.id == id) {
-                            if request.method == "DELETE" {
-                                let deleted = request.path.strip_prefix("/v1/tasks/").and_then(|path| {
-                                    let (id, suffix) = path.split_once('/').unwrap_or((path, ""));
-                                    if !matches!(suffix, "" | "intent" | "inactive") { return None; }
-                                    id.parse::<TicketId>().ok()
-                                });
-                                if let Some(ticket) = deleted {
-                                    self.settings.task_drafts.retain(|d| d.server != request.server || d.ticket != Some(ticket));
-                                }
-                            }
-                            self.settings.form_drafts.retain(|draft| {
-                                draft.server != request.server
-                                    || draft.path != request.path
-                                    || draft.method != request.method
-                                    || !crate::dialogs::same_form_body(&request.method, &request.path, &draft.body, &request.body)
-                            });
-                            if let Some((submitted, implementer, local_mcps)) =
-                                crate::model_settings::submitted(&request.path, &request.body)
-                            {
-                                let matches_draft = |d: &crate::persistence::TaskDraft| {
-                                    d.server == request.server
-                                        && d.project == submitted.task.project_id
-                                        && d.ticket == submitted.task.id
-                                        && d.revision == submitted.task.expected_revision
-                                        && d.requested_session == submitted.task.requested_session
-                                        && d.requested_runner == submitted.runner_selection.and_then(|selection| selection.runner_id)
-                                        && d.prompt == submitted.task.prompt
-                                        && d.images == submitted.task.images
-                                        && d.files == submitted.files
-                                        && d.implementer == implementer
-                                        && d.local_mcps == local_mcps
-                                };
-                                if request.path.starts_with("/v1/directs/") {
-                                    let direct=request.path.split('/').nth(3).and_then(|id|id.parse::<CommandId>().ok());
-                                    let proposal = request.body["message_id"].as_str();
-                                    self.settings.direct_intent_drafts.retain(|d| Some(d.direct)!=direct
-                                        || d.proposal.as_deref() != proposal || !matches_draft(&d.draft));
-                                } else {
-                                    self.settings.task_drafts.retain(|d| !matches_draft(d));
-                                }
-                                 task_notice = Some(if request.path.starts_with("/v1/directs/") && value["status"] == "done" {
-                                     crate::tr!("Intent archiviert.").into()
-                                 } else if submitted.draft {
-                                    crate::tr!("Entwurf gespeichert.").into()
-                                } else if let Some(key) = value["key"].as_str().filter(|key| !key.trim().is_empty()) {
-                                    crate::tr!("Intent {key} eingereiht.", key = key)
-                                } else {
-                                    crate::tr!("Aufgabe eingereiht.").into()
-                                });
-                                if !submitted.draft && submitted.task.id.is_some() && request.server == self.server {
-                                    queued_submission = Some(submitted.task);
-                                }
-                            }
-                            if request.path.starts_with("/v1/questions/") && request.path.ends_with("/answer") {
-                                if let Ok(question) =
-                                    serde_json::from_value::<Question>(value.clone())
-                                {
-                                    if request.path == format!("/v1/questions/{}/answer", question.id)
-                                        && question.answer_request.is_some_and(|id|
-                                            serde_json::json!(id) == request.body["request_id"])
-                                    {
-                                        if question.state == QuestionState::Answered {
-                                            self.settings.question_drafts.retain(|d| {
-                                                d.server != request.server || d.question != question.id
-                                            });
-                                        }
-                                        if let Some(snapshot) = self.snapshot.as_mut().filter(|_| request.server == self.server) {
-                                            if let Some(current) = std::sync::Arc::make_mut(snapshot)
-                                                .questions.iter_mut().find(|q| q.id == question.id
-                                                    && q.update_seq.0 < question.update_seq.0)
-                                            {
-                                                *current = question;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if let Some(submitted) = queued_submission {
-                            self.apply_queued_draft(&submitted, value);
-                        }
-                    
-task_notice
-}
-}
-
-impl App {
-    pub(super) fn apply_read_all_receipt(&mut self, id:u64, result:&Result<Value,Failure>) {
-if self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
-                        && r.path=="/v1/notifications/read-all") {
-                        if let Ok(value)=&result {
-                            if let Ok(receipt)=serde_json::from_value::<NotificationReadReceipt>(value.clone()) {
-                                self.unread=receipt.unread;
-                                self.notifications.clear();
-                                self.unread_notifications.clear();
-                                self.notification_before=None;
-                                self.unread_notifications_before=None;
-                                self.backend.notification_head();
-                                if self.show_unread_notifications {
-                                    self.unread_notifications_loading=true;
-                                    self.backend.unread_notifications(None);
-                                }
-                            }
-                        }
+        let mut queued_submission = None;
+        if let Some(request) = self.settings.pending.iter().find(|r| r.id == id) {
+            if request.method == "DELETE" {
+                let deleted = request.path.strip_prefix("/v1/tasks/").and_then(|path| {
+                    let (id, suffix) = path.split_once('/').unwrap_or((path, ""));
+                    if !matches!(suffix, "" | "intent" | "inactive") {
+                        return None;
                     }
-                    
-}
-    pub(super) fn apply_notification_receipt(&mut self, id:u64, result:&Result<Value,Failure>) {
-if let Some(read) = self.settings.pending.iter()
-                        .find(|r| r.id == id && r.path == "/v1/notifications/read")
-                        .and_then(|r| serde_json::from_value::<MarkNotifications>(r.body.clone()).ok())
+                    id.parse::<TicketId>().ok()
+                });
+                if let Some(ticket) = deleted {
+                    self.settings
+                        .task_drafts
+                        .retain(|d| d.server != request.server || d.ticket != Some(ticket));
+                }
+            }
+            self.settings.form_drafts.retain(|draft| {
+                draft.server != request.server
+                    || draft.path != request.path
+                    || draft.method != request.method
+                    || !crate::dialogs::same_form_body(
+                        &request.method,
+                        &request.path,
+                        &draft.body,
+                        &request.body,
+                    )
+            });
+            if let Some((submitted, implementer, local_mcps)) =
+                crate::model_settings::submitted(&request.path, &request.body)
+            {
+                let matches_draft = |d: &crate::persistence::TaskDraft| {
+                    d.server == request.server
+                        && d.project == submitted.task.project_id
+                        && d.ticket == submitted.task.id
+                        && d.revision == submitted.task.expected_revision
+                        && d.requested_session == submitted.task.requested_session
+                        && d.requested_runner
+                            == submitted
+                                .runner_selection
+                                .and_then(|selection| selection.runner_id)
+                        && d.prompt == submitted.task.prompt
+                        && d.images == submitted.task.images
+                        && d.files == submitted.files
+                        && d.implementer == implementer
+                        && d.local_mcps == local_mcps
+                };
+                if request.path.starts_with("/v1/directs/") {
+                    let direct = request
+                        .path
+                        .split('/')
+                        .nth(3)
+                        .and_then(|id| id.parse::<CommandId>().ok());
+                    let proposal = request.body["message_id"].as_str();
+                    self.settings.direct_intent_drafts.retain(|d| {
+                        Some(d.direct) != direct
+                            || d.proposal.as_deref() != proposal
+                            || !matches_draft(&d.draft)
+                    });
+                } else {
+                    self.settings.task_drafts.retain(|d| !matches_draft(d));
+                }
+                task_notice = Some(
+                    if request.path.starts_with("/v1/directs/") && value["status"] == "done" {
+                        crate::tr!("Intent archiviert.").into()
+                    } else if submitted.draft {
+                        crate::tr!("Entwurf gespeichert.").into()
+                    } else if let Some(key) =
+                        value["key"].as_str().filter(|key| !key.trim().is_empty())
                     {
-                        match &result {
-                            Ok(_) => {
-                                let mut changed = BTreeSet::new();
-                                for notification in self.notifications.iter_mut().chain(self.unread_notifications.iter_mut()) {
-                                    if read.ids.contains(&notification.id) && notification.read != read.read {
-                                        notification.read = read.read;
-                                        changed.insert(notification.id);
-                                    }
-                                }
-                                self.unread = if read.read { self.unread.saturating_sub(changed.len() as u64) }
-                                    else { self.unread + changed.len() as u64 };
+                        crate::tr!("Intent {key} eingereiht.", key = key)
+                    } else {
+                        crate::tr!("Aufgabe eingereiht.").into()
+                    },
+                );
+                if !submitted.draft && submitted.task.id.is_some() && request.server == self.server
+                {
+                    queued_submission = Some(submitted.task);
+                }
+            }
+            if request.path.starts_with("/v1/questions/") && request.path.ends_with("/answer") {
+                if let Ok(question) = serde_json::from_value::<Question>(value.clone()) {
+                    if request.path == format!("/v1/questions/{}/answer", question.id)
+                        && question
+                            .answer_request
+                            .is_some_and(|id| serde_json::json!(id) == request.body["request_id"])
+                    {
+                        if question.state == QuestionState::Answered {
+                            self.settings.question_drafts.retain(|d| {
+                                d.server != request.server || d.question != question.id
+                            });
+                        }
+                        if let Some(snapshot) = self
+                            .snapshot
+                            .as_mut()
+                            .filter(|_| request.server == self.server)
+                        {
+                            if let Some(current) = std::sync::Arc::make_mut(snapshot)
+                                .questions
+                                .iter_mut()
+                                .find(|q| {
+                                    q.id == question.id && q.update_seq.0 < question.update_seq.0
+                                })
+                            {
+                                *current = question;
                             }
-                            Err(error) => self.action_errors.push((crate::overview::now_ms(), error.message.clone())),
                         }
                     }
-                    
-}
+                }
+            }
+        }
+        if let Some(submitted) = queued_submission {
+            self.apply_queued_draft(&submitted, value);
+        }
+
+        task_notice
+    }
 }
 
 impl App {
-    pub(super) fn apply_created_project(&mut self, id:u64, result:&Result<Value,Failure>) {
-if let Ok(value) = &result {
-                        if let Some(request) = self.settings.pending.iter().find(|request| request.id == id
-                            && request.server == self.server && request.method == "POST"
-                            && request.path == "/v1/projects").cloned()
-                        {
-                            if let Ok(project) = serde_json::from_value::<Project>(value.clone()) {
-                                if !project.deleted {
-                                    if let Some(path) = request.local_copy_path {
-                                        self.settings.local_copies.retain(|copy| copy.server != request.server || copy.project != project.id);
-                                        self.settings.local_copies.push(crate::persistence::LocalCopy {
-                                            import_existing: request.import_existing,
-                                            server: request.server, project: project.id, path,
-                                        });
-                                        self.settings_dirty = true;
-                                    }
-                                    // The selector reads the snapshot, but the write receipt can
-                                    // arrive before the event-driven snapshot refresh.
-                                    let mut projects = self.available_projects().to_vec();
-                                    if !projects.iter().any(|current| current.id == project.id) {
-                                        projects.push(project);
-                                        if let Some(snapshot) = &mut self.snapshot {
-                                            std::sync::Arc::make_mut(snapshot).projects.clone_from(&projects);
-                                        }
-                                        self.cache_projects(&projects);
-                                    }
-                                }
-                            }
+    pub(super) fn apply_read_all_receipt(&mut self, id: u64, result: &Result<Value, Failure>) {
+        if self.settings.pending.iter().any(|r| {
+            r.id == id && r.server == self.server && r.path == "/v1/notifications/read-all"
+        }) {
+            if let Ok(value) = &result {
+                if let Ok(receipt) =
+                    serde_json::from_value::<NotificationReadReceipt>(value.clone())
+                {
+                    self.unread = receipt.unread;
+                    self.notifications.clear();
+                    self.unread_notifications.clear();
+                    self.notification_before = None;
+                    self.unread_notifications_before = None;
+                    self.backend.notification_head();
+                    if self.show_unread_notifications {
+                        self.unread_notifications_loading = true;
+                        self.backend.unread_notifications(None);
+                    }
+                }
+            }
+        }
+    }
+    pub(super) fn apply_notification_receipt(&mut self, id: u64, result: &Result<Value, Failure>) {
+        if let Some(read) = self
+            .settings
+            .pending
+            .iter()
+            .find(|r| r.id == id && r.path == "/v1/notifications/read")
+            .and_then(|r| serde_json::from_value::<MarkNotifications>(r.body.clone()).ok())
+        {
+            match &result {
+                Ok(_) => {
+                    let mut changed = BTreeSet::new();
+                    for notification in self
+                        .notifications
+                        .iter_mut()
+                        .chain(self.unread_notifications.iter_mut())
+                    {
+                        if read.ids.contains(&notification.id) && notification.read != read.read {
+                            notification.read = read.read;
+                            changed.insert(notification.id);
                         }
                     }
+                    self.unread = if read.read {
+                        self.unread.saturating_sub(changed.len() as u64)
+                    } else {
+                        self.unread + changed.len() as u64
+                    };
+                }
+                Err(error) => self
+                    .action_errors
+                    .push((crate::overview::now_ms(), error.message.clone())),
+            }
+        }
+    }
 }
+
+impl App {
+    pub(super) fn apply_created_project(&mut self, id: u64, result: &Result<Value, Failure>) {
+        if let Ok(value) = &result {
+            if let Some(request) = self
+                .settings
+                .pending
+                .iter()
+                .find(|request| {
+                    request.id == id
+                        && request.server == self.server
+                        && request.method == "POST"
+                        && request.path == "/v1/projects"
+                })
+                .cloned()
+            {
+                if let Ok(project) = serde_json::from_value::<Project>(value.clone()) {
+                    if !project.deleted {
+                        if let Some(path) = request.local_copy_path {
+                            self.settings.local_copies.retain(|copy| {
+                                copy.server != request.server || copy.project != project.id
+                            });
+                            self.settings
+                                .local_copies
+                                .push(crate::persistence::LocalCopy {
+                                    import_existing: request.import_existing,
+                                    server: request.server,
+                                    project: project.id,
+                                    path,
+                                });
+                            self.settings_dirty = true;
+                        }
+                        // The selector reads the snapshot, but the write receipt can
+                        // arrive before the event-driven snapshot refresh.
+                        let mut projects = self.available_projects().to_vec();
+                        if !projects.iter().any(|current| current.id == project.id) {
+                            projects.push(project);
+                            if let Some(snapshot) = &mut self.snapshot {
+                                std::sync::Arc::make_mut(snapshot)
+                                    .projects
+                                    .clone_from(&projects);
+                            }
+                            self.cache_projects(&projects);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

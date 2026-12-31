@@ -2,17 +2,25 @@ use super::*;
 use factory_protocol::{RunnerActivity, RunnerWork};
 use std::collections::BTreeMap;
 
-const INSTANCE_COMMAND_OWNERS:&str=
+const INSTANCE_COMMAND_OWNERS: &str =
     "SELECT count(*) FROM commands WHERE runner_id=$1 AND id=ANY($2::text[])";
 
 fn validate_instance_command_owners(
-    runner:RunnerId,ids:&[CommandId],
-    lookup:impl FnOnce(RunnerId,Vec<String>)->Result<u64>,
-)->Result<()> {
-    let ids=ids.iter().map(ToString::to_string).collect::<std::collections::BTreeSet<_>>();
-    if ids.is_empty() {return Ok(());}
-    let expected=ids.len() as u64;
-    if lookup(runner,ids.into_iter().collect())?!=expected {return Err(StoreError::WorkConflict);}
+    runner: RunnerId,
+    ids: &[CommandId],
+    lookup: impl FnOnce(RunnerId, Vec<String>) -> Result<u64>,
+) -> Result<()> {
+    let ids = ids
+        .iter()
+        .map(ToString::to_string)
+        .collect::<std::collections::BTreeSet<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let expected = ids.len() as u64;
+    if lookup(runner, ids.into_iter().collect())? != expected {
+        return Err(StoreError::WorkConflict);
+    }
     Ok(())
 }
 
@@ -36,7 +44,9 @@ const ENGINEER_ARCHIVE_SOURCES: &str = "SELECT c.id FROM commands c
     UNION SELECT $1";
 
 fn engineer_archive_sources(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<String>> {
-    Ok(tx.prepare(ENGINEER_ARCHIVE_SOURCES)?.query_map([id.to_string()],|r|r.get(0))?
+    Ok(tx
+        .prepare(ENGINEER_ARCHIVE_SOURCES)?
+        .query_map([id.to_string()], |r| r.get(0))?
         .collect::<pg::Result<_>>()?)
 }
 
@@ -67,11 +77,19 @@ const ROOT_ARCHIVE_BEFORE: &str = "SELECT a.sequence,a.sample_revision,a.capture
         ORDER BY sequence DESC LIMIT 33) a
     ORDER BY a.sequence DESC LIMIT 33";
 
-fn latest_archive_sequence(tx:&Transaction<'_>,sources:&[String],child:Option<&str>)->Result<u64> {
-    Ok(if let Some(child)=child {
-        tx.query_row(CHILD_ARCHIVE_LATEST,params![sources.to_vec(),child],|r|r.get(0))?
+fn latest_archive_sequence(
+    tx: &Transaction<'_>,
+    sources: &[String],
+    child: Option<&str>,
+) -> Result<u64> {
+    Ok(if let Some(child) = child {
+        tx.query_row(
+            CHILD_ARCHIVE_LATEST,
+            params![sources.to_vec(), child],
+            |r| r.get(0),
+        )?
     } else {
-        tx.query_row(ROOT_ARCHIVE_LATEST,[sources.to_vec()],|r|r.get(0))?
+        tx.query_row(ROOT_ARCHIVE_LATEST, [sources.to_vec()], |r| r.get(0))?
     })
 }
 
@@ -112,17 +130,36 @@ pub(crate) struct RunnerObservation {
 }
 
 impl RunnerObservation {
-    fn record(&mut self, runner: RunnerId, state: &str, phase: Option<&str>, question: bool, work: RunnerWork) {
-        if count_runner_command(self.counts.entry(runner).or_default(), state, phase, question) {
+    fn record(
+        &mut self,
+        runner: RunnerId,
+        state: &str,
+        phase: Option<&str>,
+        question: bool,
+        work: RunnerWork,
+    ) {
+        if count_runner_command(
+            self.counts.entry(runner).or_default(),
+            state,
+            phase,
+            question,
+        ) {
             self.work.entry(runner).or_default().push(work);
         }
     }
 }
 
-fn count_runner_command(activity: &mut RunnerActivity, state: &str, phase: Option<&str>, question: bool) -> bool {
+fn count_runner_command(
+    activity: &mut RunnerActivity,
+    state: &str,
+    phase: Option<&str>,
+    question: bool,
+) -> bool {
     match (state, phase) {
         ("pending", _) => activity.queued += 1,
-        ("accepted", None | Some("starting" | "running" | "waiting_input")) if question => activity.waiting += 1,
+        ("accepted", None | Some("starting" | "running" | "waiting_input")) if question => {
+            activity.waiting += 1
+        }
         ("accepted", None | Some("starting" | "running" | "finalizing")) => {
             activity.running += 1;
             return true;
@@ -145,139 +182,45 @@ fn event_history_summary(
 ) -> FactoryEvent {
     let (sequence, kind, aggregate_id, created_unix_ms) = header;
     let mut payload = serde_json::Map::new();
-    for (key, value) in [("state", state), ("kind", command_kind), ("runner_id", runner_id)] {
-        if let Some(value) = value { payload.insert(key.into(), value.into()); }
+    for (key, value) in [
+        ("state", state),
+        ("kind", command_kind),
+        ("runner_id", runner_id),
+    ] {
+        if let Some(value) = value {
+            payload.insert(key.into(), value.into());
+        }
     }
     if let Some(phase) = phase {
         payload.insert("agent_progress".into(), serde_json::json!({"phase": phase}));
     }
-    FactoryEvent { sequence, kind, aggregate_id, created_unix_ms, payload: payload.into() }
+    FactoryEvent {
+        sequence,
+        kind,
+        aggregate_id,
+        created_unix_ms,
+        payload: payload.into(),
+    }
 }
 
 fn event_history_page(mut events: Vec<FactoryEvent>) -> Result<EventHistoryPage> {
     let more = events.len() > 100;
     events.truncate(100);
-    let next_before = if more { events.last().map(|e| e.sequence) } else { None };
-    events.reverse();
-    let page = EventHistoryPage { events, next_before };
-    // Fail explicitly instead of silently truncating originals or cursor pages.
-    if serde_json::to_vec(&page)?.len() > 200_000 { return Err(StoreError::Internal); }
-    Ok(page)
-}
-
-pub(super) fn require_intent_attention(tx: &Transaction<'_>, ticket: &Ticket, reason: &str) -> Result<()> {
-    report_intent_problem(tx, ticket, reason, None)
-}
-
-fn intent_problem_lookup_values(ticket: TicketId, command: CommandId, solution: Option<String>,
-    reason: &str) -> Vec<pg::Value> {
-    params![INTENT_ATTENTION_EVENT,ticket.to_string(),command.to_string(),solution,reason.as_bytes()]
-}
-
-pub(super) fn report_intent_problem(
-    tx: &Transaction<'_>, ticket: &Ticket, reason: &str, solution: Option<IntentSolution>,
-) -> Result<()> {
-    // Queued recovery alone needs no attention, but an explicitly reported fault can.
-    if !ticket.status.requires_attention() && ticket.status != TicketState::RecoveryQueued {return Ok(());}
-    let Some(command_id) = ticket.execution_command.or_else(||
-        (solution == Some(IntentSolution::ReassignSession)).then_some(ticket.requested_session).flatten())
-    else { return Ok(()); };
-    let problem = IntentProblem { ticket_id: ticket.id, command_id, reason: reason.into(), solution, mcp: None };
-    let solution_str: Option<String> = match solution {
-        None => None,
-        Some(s) => serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)),
+    let next_before = if more {
+        events.last().map(|e| e.sequence)
+    } else {
+        None
     };
-    let existing: bool = tx.query_row(
-         "SELECT COALESCE((SELECT (solution IS NOT DISTINCT FROM $4 OR $4::text IS NULL) AND reason=$5
-             FROM events WHERE kind=$1 AND aggregate_id=$2 AND command_id=$3
-             ORDER BY sequence DESC NULLS LAST LIMIT 1),false)",
-        intent_problem_lookup_values(ticket.id,command_id,solution_str,reason),
-        |row| row.get(0),
-    )?;
-    if existing { return Ok(()); }
-    event(tx, INTENT_ATTENTION_EVENT, ticket.id.to_string(), &problem)
-}
-
-pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, failed: &RunnerCommand) -> Result<()> {
-    let Some((_, name, _)) = super::tasks::blocked_mcp(failed) else { return Ok(()); };
-    for mut ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
-        "t.execution_command=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        params![failed.id.to_string()])? {
-        let reason = format!("Optionales MCP „{name}“ wird ausgelassen; die Factory reiht den gespeicherten Auftrag automatisch erneut ein.");
-        ticket.status = TicketState::RecoveryQueued;
-        super::routing::note(tx, &mut ticket, &reason)?;
+    events.reverse();
+    let page = EventHistoryPage {
+        events,
+        next_before,
+    };
+    // Fail explicitly instead of silently truncating originals or cursor pages.
+    if serde_json::to_vec(&page)?.len() > 200_000 {
+        return Err(StoreError::Internal);
     }
-    Ok(())
-}
-
-pub(super) fn require_execution_attention(tx: &Transaction<'_>, owner: &Workstream, command: CommandId, reason: &str) -> Result<()> {
-    for ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
-        "t.execution_command=$1 AND factory_intent_lifecycle(t.status)='recovery_queued'
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        params![command.to_string()])? {
-        require_intent_attention(tx,&ticket,reason)?;
-    }
-    Ok(())
-}
-
-pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>> {
-    intent_problems_for(tx,None)
-}
-
-pub(super) fn intent_problems_for(tx: &Transaction<'_>, ticket: Option<TicketId>) -> Result<Vec<IntentProblem>> {
-    let ticket = ticket.map(|id|id.to_string());
-    let mut query = tx.prepare(
-        "SELECT COALESCE(e.ticket_id,e.aggregate_id) AS ticket_id,e.command_id,e.reason,e.solution,
-            e.mcp_blocker_id,e.mcp_blocker_optional
-         FROM events e JOIN tickets t ON t.id=e.aggregate_id
-         JOIN active_projects p ON p.id=t.project_id
-         WHERE e.kind=$1 AND e.command_id IS NOT NULL AND ($2::text IS NULL OR t.id=$2)
-           AND NOT t.draft AND (factory_intent_needs_attention(t.status) OR t.status='recovery_queued')
-           AND (t.execution_command=e.command_id OR (e.solution='reassign_session'
-                AND t.status='waiting_session' AND t.requested_session=e.command_id
-                AND t.execution_command IS NULL))
-           AND NOT EXISTS(SELECT 1 FROM draft_resets r WHERE r.ticket_id=t.id AND r.completed=0)
-           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-           AND NOT EXISTS(SELECT 1 FROM events newer WHERE newer.kind=e.kind
-               AND newer.aggregate_id=e.aggregate_id AND newer.sequence>e.sequence
-               AND newer.command_id=e.command_id)
-         ORDER BY e.sequence DESC NULLS LAST",
-    )?;
-    let mut problems = query.query_map(params![INTENT_ATTENTION_EVENT,ticket], super::structured_storage::problem_from_event_row)?
-        .collect::<pg::Result<Vec<_>>>()?;
-
-    // Only concrete configuration/session faults require human intervention.
-    // Automatic Runner retries must never manufacture a user decision.
-    let mut technical = tx.prepare(
-        "SELECT t.id, c.id,t.status FROM tickets t
-         JOIN active_projects p ON p.id=t.project_id
-         JOIN commands c ON c.id=t.execution_command
-           WHERE ($1::text IS NULL OR t.id=$1) AND t.status IN ('execution_model_missing','execution_model_mismatch','execution_waiting_session')
-           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-            AND c.state='accepted' AND c.kind='run_agent'
-         ORDER BY c.rowid NULLS FIRST",
-    )?;
-    for row in technical.query_map([ticket], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,row.get::<_,String>(2)?))
-    })? {
-        let (ticket, command,status) = row?;
-        let ticket_id = ticket.parse().map_err(|_| StoreError::Internal)?;
-        let command_id = command.parse().map_err(|_| StoreError::Internal)?;
-        if problems.iter().any(|p| p.ticket_id == ticket_id && p.command_id == command_id) {
-            continue;
-        }
-        problems.push(IntentProblem {
-            ticket_id, command_id, solution: None, mcp: None,
-            reason: if status=="execution_model_missing" {
-                "Provider oder Modell fehlen im Auftrag. Modellzugang in den Projekteinstellungen vervollständigen.".into()
-            } else if status=="execution_model_mismatch" {
-                "Die Modellzuordnung im Runner-Journal weicht vom Auftrag ab. Der Runner startet keinen zweiten Agent mit einem anderen Modell.".into()
-            } else {
-                "Die gespeicherte OpenCode-Session existiert nicht mehr. Session wiederherstellen oder die Implementierung ausdrücklich neu starten; der Runner sendet den Worker-Prompt nicht doppelt.".into()
-            },
-        });
-    }
-    Ok(problems)
+    Ok(page)
 }
 
 /// Preserve names/types and all nonbinary fields; raw bytes remain in the original event.
@@ -308,7 +251,6 @@ fn defer_binary(value: &mut serde_json::Value) {
 }
 
 impl Store {
-
     pub fn event_payload(&self, id: u64) -> Result<FactoryEvent> {
         if id == 0 || id > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid event ID"));
@@ -321,12 +263,17 @@ impl Store {
     }
     pub fn event_headers(&self, after: u64, limit: u32) -> Result<EventPage> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        Self::stream_headers(&db,after,limit).map(|(page,_,_)|page)
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        Self::stream_headers(&db, after, limit).map(|(page, _, _)| page)
     }
 
-    pub(super) fn stream_headers(db:&Transaction<'_>,after:u64,limit:u32)
-        ->Result<(EventPage,BTreeMap<u64,u64>,BTreeMap<u64,ArchiveStatus>)> {
+    pub(super) fn stream_headers(
+        db: &Transaction<'_>,
+        after: u64,
+        limit: u32,
+    ) -> Result<(EventPage, BTreeMap<u64, u64>, BTreeMap<u64, ArchiveStatus>)> {
         if after > i64::MAX as u64 || !(1..=500).contains(&limit) {
             return Err(StoreError::Invalid("Invalid event cursor or limit"));
         }
@@ -352,45 +299,68 @@ impl Store {
             LEFT JOIN directs d ON d.id=e.aggregate_id
             ORDER BY e.sequence")?;
         let rows = stmt.query_map(params![after, limit], |r| {
-            let reference=r.get::<_,Option<u64>>(7)?;
-            let status=r.get::<_,Option<String>>(8)?.map(|session_id|Ok::<_,pg::Error>(ArchiveStatus {
-                session_id,revision:reference.ok_or(pg::Error::Conversion)?,
-                captured_unix_ms:r.get::<_,String>(9)?.parse().map_err(|_|pg::Error::Conversion)?,
-                final_scan_complete:r.get(10)?,
-            })).transpose()?;
-            Ok((FactoryEvent {
-                sequence: r.get(0)?,
-                kind: r.get(1)?,
-                aggregate_id: r.get(2)?,
-                created_unix_ms: r.get(3)?,
-                payload: serde_json::json!({
-                    "project_id":r.get::<_,Option<String>>(4)?,
-                    "root_command_id":r.get::<_,Option<String>>(5)?,
-                    "ticket_id":r.get::<_,Option<String>>(6)?,
-                }),
-            },reference,status))
+            let reference = r.get::<_, Option<u64>>(7)?;
+            let status = r
+                .get::<_, Option<String>>(8)?
+                .map(|session_id| {
+                    Ok::<_, pg::Error>(ArchiveStatus {
+                        session_id,
+                        revision: reference.ok_or(pg::Error::Conversion)?,
+                        captured_unix_ms: r
+                            .get::<_, String>(9)?
+                            .parse()
+                            .map_err(|_| pg::Error::Conversion)?,
+                        final_scan_complete: r.get(10)?,
+                    })
+                })
+                .transpose()?;
+            Ok((
+                FactoryEvent {
+                    sequence: r.get(0)?,
+                    kind: r.get(1)?,
+                    aggregate_id: r.get(2)?,
+                    created_unix_ms: r.get(3)?,
+                    payload: serde_json::json!({
+                        "project_id":r.get::<_,Option<String>>(4)?,
+                        "root_command_id":r.get::<_,Option<String>>(5)?,
+                        "ticket_id":r.get::<_,Option<String>>(6)?,
+                    }),
+                },
+                reference,
+                status,
+            ))
         })?;
-        let mut events=Vec::new();
-        let mut references=std::collections::BTreeMap::new();
-        let mut statuses=BTreeMap::new();
+        let mut events = Vec::new();
+        let mut references = std::collections::BTreeMap::new();
+        let mut statuses = BTreeMap::new();
         for row in rows {
-            let (event,reference,status)=row?;
-            if let Some(value)=reference {references.insert(event.sequence,value);}
-            if let Some(status)=status {statuses.insert(event.sequence,status);}
+            let (event, reference, status) = row?;
+            if let Some(value) = reference {
+                references.insert(event.sequence, value);
+            }
+            if let Some(status) = status {
+                statuses.insert(event.sequence, status);
+            }
             events.push(event);
         }
         let next_cursor = events.last().map_or(after, |e| e.sequence);
-        Ok((EventPage {
-            events,
-            next_cursor,
-        },references,statuses))
+        Ok((
+            EventPage {
+                events,
+                next_cursor,
+            },
+            references,
+            statuses,
+        ))
     }
     pub fn desktop_events(&self, after: u64) -> Result<EventPage> {
         if after > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid event cursor"));
         }
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let mut events = super::structured_storage::query_events(
             &db,
             "SELECT sequence,kind,aggregate_id,created_unix_ms,history_id FROM factory_event_feed WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT 100",
@@ -407,11 +377,13 @@ impl Store {
     }
     pub fn task_payload(&self, id: TicketId) -> Result<Ticket> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        Self::task_payload_in(&db,id)
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        Self::task_payload_in(&db, id)
     }
-    pub(super) fn task_payload_in(db:&Transaction<'_>,id:TicketId)->Result<Ticket> {
-        let mut ticket = super::relational::load_visible_ticket(db,id)?;
+    pub(super) fn task_payload_in(db: &Transaction<'_>, id: TicketId) -> Result<Ticket> {
+        let mut ticket = super::relational::load_visible_ticket(db, id)?;
         if super::routing::visible_note(&ticket.routing_note).is_none() {
             ticket.routing_note.clear();
         }
@@ -419,24 +391,38 @@ impl Store {
     }
     pub fn command_payload(&self, id: CommandId) -> Result<RunnerCommand> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        super::command_storage::load(&db,id)
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        super::command_storage::load(&db, id)
     }
     pub fn question_payload(&self, id: QuestionId) -> Result<Question> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         super::structured_storage::load_question(&db, id)
     }
     pub fn question_payloads(&self, ids: &[QuestionId]) -> Result<Vec<Question>> {
-        if ids.is_empty() || ids.len()>25 {return Err(StoreError::Invalid("Expected 1 to 25 selected questions"));}
-        let keys=ids.iter().map(ToString::to_string).collect::<std::collections::BTreeSet<_>>();
-        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
-        let tx=db.read_transaction()?;
-        let mut questions=super::structured_storage::query_questions(&tx,&format!(
+        if ids.is_empty() || ids.len() > 25 {
+            return Err(StoreError::Invalid("Expected 1 to 25 selected questions"));
+        }
+        let keys = ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let mut questions = super::structured_storage::query_questions(
+            &tx,
+            &format!(
             "SELECT {} FROM questions q WHERE q.id=ANY($1::text[]) ORDER BY q.rowid DESC,q.id DESC",
             super::structured_storage::QUESTION_HEADER_COLS),
-            [keys.iter().cloned().collect::<Vec<_>>()])?;
-        if questions.len()!=keys.len() {return Err(StoreError::NotFound);}
+            [keys.iter().cloned().collect::<Vec<_>>()],
+        )?;
+        if questions.len() != keys.len() {
+            return Err(StoreError::NotFound);
+        }
         super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         tx.commit()?;
         Ok(questions)
@@ -469,9 +455,13 @@ impl Store {
             |r| r.get(0),
         ).optional()?;
         let is_latest_stream_agent = latest_agent.as_deref() == Some(&id.to_string());
-        let factory_managed = tx.query_row("SELECT p.repository='factory:managed' OR EXISTS(
+        let factory_managed = tx.query_row(
+            "SELECT p.repository='factory:managed' OR EXISTS(
             SELECT 1 FROM project_sync s WHERE s.project_id=p.id AND s.head IS NOT NULL)
-            FROM projects p WHERE p.id=$1", [stream.project_id.to_string()], |r| r.get(0))?;
+            FROM projects p WHERE p.id=$1",
+            [stream.project_id.to_string()],
+            |r| r.get(0),
+        )?;
         tx.commit()?;
         Ok(CommandExecutionContext {
             command,
@@ -482,9 +472,15 @@ impl Store {
             factory_managed,
         })
     }
-    pub fn hosting_candidates(&self, project: ProjectId, runner: RunnerId) -> Result<Vec<CommandId>> {
+    pub fn hosting_candidates(
+        &self,
+        project: ProjectId,
+        runner: RunnerId,
+    ) -> Result<Vec<CommandId>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let mut stmt = db.prepare(
             "SELECT c.id FROM commands c
              JOIN streams s ON s.id=c.stream_id
@@ -495,16 +491,25 @@ impl Store {
                AND c.kind='review_checkpoint' AND c.state='succeeded'
                AND r.test_exit_code=0
                AND NOT EXISTS(SELECT 1 FROM hosted_reviews h WHERE h.command_id=c.id)
-             ORDER BY c.rowid DESC LIMIT 50"
+             ORDER BY c.rowid DESC LIMIT 50",
         )?;
-        let rows = stmt.query_map(params![project.to_string(), runner.to_string()], |r| r.get::<_, String>(0))?;
-        rows.map(|r| r?.parse().map_err(|_| StoreError::Internal)).collect()
+        let rows = stmt.query_map(params![project.to_string(), runner.to_string()], |r| {
+            r.get::<_, String>(0)
+        })?;
+        rows.map(|r| r?.parse().map_err(|_| StoreError::Internal))
+            .collect()
     }
-    pub fn resource_page(&self, resource: &str, parent: Option<String>, before: Option<String>)
-        -> Result<factory_protocol::desktop_reads::ResourceListPage>
-    {
+    pub fn resource_page(
+        &self,
+        resource: &str,
+        parent: Option<String>,
+        before: Option<String>,
+    ) -> Result<factory_protocol::desktop_reads::ResourceListPage> {
         use factory_protocol::desktop_reads::{ResourceListPage, ResourceListRow, PAGE_SIZE};
-        if before.as_ref().is_some_and(|id| id.parse::<ProjectId>().is_err()) {
+        if before
+            .as_ref()
+            .is_some_and(|id| id.parse::<ProjectId>().is_err())
+        {
             return Err(StoreError::Invalid("Invalid list cursor"));
         }
         // Only these static fragments can become SQL; every request value is bound.
@@ -526,21 +531,37 @@ impl Store {
             _ => return Err(StoreError::Invalid("Invalid list resource")),
         };
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let sql=format!("SELECT {columns} FROM {table} WHERE {filter}
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        let sql = format!(
+            "SELECT {columns} FROM {table} WHERE {filter}
             AND ($2::text IS NULL OR id<$2)
-            ORDER BY id DESC LIMIT {}", PAGE_SIZE+1);
-        let mut statement=db.prepare(&sql)?;
-        let mut entries=statement.query_map(params![parent,before],|r|Ok(ResourceListRow {
-            id:r.get(0)?,label:r.get(1)?,state:r.get(2)?,
-            revision:r.get::<_,Option<String>>(3)?.map(|s|s.parse::<u64>()
-                .map_err(|_|pg::Error::Conversion)).transpose()?,
-            parent_id:r.get(4)?,
-        }))?.collect::<pg::Result<Vec<_>>>()?;
-        let next=if entries.len()>PAGE_SIZE {
-            entries.pop();entries.last().map(|row|row.id.clone())
-        } else {None};
-        Ok(ResourceListPage {entries,next})
+            ORDER BY id DESC LIMIT {}",
+            PAGE_SIZE + 1
+        );
+        let mut statement = db.prepare(&sql)?;
+        let mut entries = statement
+            .query_map(params![parent, before], |r| {
+                Ok(ResourceListRow {
+                    id: r.get(0)?,
+                    label: r.get(1)?,
+                    state: r.get(2)?,
+                    revision: r
+                        .get::<_, Option<String>>(3)?
+                        .map(|s| s.parse::<u64>().map_err(|_| pg::Error::Conversion))
+                        .transpose()?,
+                    parent_id: r.get(4)?,
+                })
+            })?
+            .collect::<pg::Result<Vec<_>>>()?;
+        let next = if entries.len() > PAGE_SIZE {
+            entries.pop();
+            entries.last().map(|row| row.id.clone())
+        } else {
+            None
+        };
+        Ok(ResourceListPage { entries, next })
     }
 
     /// Current window first, then cursor-based history or live catch-up. Never truncate a message.
@@ -566,30 +587,31 @@ impl Store {
             return Err(StoreError::NotFound);
         }
         let status = super::archive_state_storage::status(&tx, id)?;
-        let sources=engineer_archive_sources(&tx,id)?;
-        let latest_sequence = latest_archive_sequence(&tx,&sources,None)?;
+        let sources = engineer_archive_sources(&tx, id)?;
+        let latest_sequence = latest_archive_sequence(&tx, &sources, None)?;
         let (sql, cursor) = if let Some(after) = after {
             (ROOT_ARCHIVE_AFTER, after)
         } else {
             (ROOT_ARCHIVE_BEFORE, before.unwrap_or(i64::MAX as u64))
         };
         let mut stmt = tx.prepare(sql)?;
-        let rows = stmt.query_map(params![sources, cursor], |r| {
-            Ok((
-                r.get::<_, u64>(0)?,
-                r.get::<_, u64>(1)?,
-                r.get::<_, u64>(2)?,
-                r.get::<_, i32>(3)?.max(0) as usize,
-                r.get::<_, Option<u64>>(4)?,
-            ))
-        })?.collect::<pg::Result<Vec<_>>>()?;
+        let rows = stmt
+            .query_map(params![sources, cursor], |r| {
+                Ok((
+                    r.get::<_, u64>(0)?,
+                    r.get::<_, u64>(1)?,
+                    r.get::<_, u64>(2)?,
+                    r.get::<_, i32>(3)?.max(0) as usize,
+                    r.get::<_, Option<u64>>(4)?,
+                ))
+            })?
+            .collect::<pg::Result<Vec<_>>>()?;
         let mut chosen = Vec::new();
         let mut bytes = 0;
         let mut more = false;
         let mut positions = std::collections::BTreeMap::new();
         for (sequence, sample_revision, captured_unix_ms, est_len, position) in rows {
-            if chosen.len() >= 32 || (!chosen.is_empty() && bytes + est_len > 8 * 1024 * 1024)
-            {
+            if chosen.len() >= 32 || (!chosen.is_empty() && bytes + est_len > 8 * 1024 * 1024) {
                 more = true;
                 break;
             }
@@ -632,36 +654,57 @@ impl Store {
         })
     }
     pub fn validate_instance_commands(&self, runner: RunnerId, ids: &[CommandId]) -> Result<()> {
-        validate_instance_command_owners(runner,ids,|runner,ids| {
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
-            Ok(db.query_row(INSTANCE_COMMAND_OWNERS,params![runner.to_string(),ids],|r|r.get(0))?)
+        validate_instance_command_owners(runner, ids, |runner, ids| {
+            let db = self.0.read().map_err(|_| StoreError::Internal)?;
+            Ok(db.query_row(
+                INSTANCE_COMMAND_OWNERS,
+                params![runner.to_string(), ids],
+                |r| r.get(0),
+            )?)
         })
     }
     pub fn event_history(&self, before: Option<u64>) -> Result<EventHistoryPage> {
         let mut timing = DbTiming::new("event_history");
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         timing.acquired();
         // The global log renders these scalar fields only. Do not fetch prompts,
         // results or event_nodes and then discard them after deserialization.
         let mut stmt = db.prepare(EVENT_HISTORY_SQL)?;
-        let events = stmt.query_map(
-            [before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],
-            |r| Ok(event_history_summary(
-                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
-                r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?,
-            )),
-        )?.collect::<pg::Result<Vec<_>>>()?;
+        let events = stmt
+            .query_map(
+                [before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],
+                |r| {
+                    Ok(event_history_summary(
+                        (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
+            )?
+            .collect::<pg::Result<Vec<_>>>()?;
         event_history_page(events)
     }
     pub fn notifications(&self, owner: &str, before: Option<u64>) -> Result<NotificationPage> {
         self.notifications_filtered(owner, before, false)
     }
-    pub fn notifications_filtered(&self, owner: &str, before: Option<u64>, unread_only: bool) -> Result<NotificationPage> {
+    pub fn notifications_filtered(
+        &self,
+        owner: &str,
+        before: Option<u64>,
+        unread_only: bool,
+    ) -> Result<NotificationPage> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let ceiling = before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64);
-        let mut entries = super::catalog_storage::notifications_filtered(&db, owner, ceiling, unread_only)?;
+        let mut entries =
+            super::catalog_storage::notifications_filtered(&db, owner, ceiling, unread_only)?;
         let more = entries.len() > 100;
         entries.truncate(100);
         let unread = db.query_row("SELECT COUNT(*) FROM notifications n WHERE NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id)", [owner], |r| r.get(0))?;
@@ -686,8 +729,14 @@ mod event_history_tests;
 #[path = "../../tests/unit/store/desktop/intent_problem_tests.rs"]
 mod intent_problem_tests;
 
-#[path = "desktop/conversation.rs"]
-mod conversation;
-mod answer_provenance;
 #[path = "desktop/activity.rs"]
 mod activity;
+mod answer_provenance;
+#[path = "desktop/conversation.rs"]
+mod conversation;
+
+mod problems;
+pub(super) use problems::{
+    intent_problems, intent_problems_for, report_intent_problem, report_mcp_blocker,
+    require_execution_attention, require_intent_attention,
+};

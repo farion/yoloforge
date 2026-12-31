@@ -5,7 +5,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location("cleanup", Path(__file__).with_name("cleanup-deployment-cache.py"))
+spec = importlib.util.spec_from_file_location(
+    "cleanup", Path(__file__).with_name("cleanup-deployment-cache.py")
+)
 cleanup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cleanup)
 
@@ -53,10 +55,14 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(external.read_bytes(), b"preserve")
 
     def test_images_retain_two_latest_and_every_container_reference(self):
-        images = [{"Repository": "local/yoloforge-server", "Tag": str(n), "ID": f"sha256:{n}"}
-                  for n in range(5)]
-        self.assertEqual(cleanup.obsolete_images(images, ["sha256:3"]),
-                         ["local/yoloforge-server:2", "local/yoloforge-server:4"])
+        images = [
+            {"Repository": "local/yoloforge-server", "Tag": str(n), "ID": f"sha256:{n}"}
+            for n in range(5)
+        ]
+        self.assertEqual(
+            cleanup.obsolete_images(images, ["sha256:3"]),
+            ["local/yoloforge-server:2", "local/yoloforge-server:4"],
+        )
         self.assertEqual(cleanup.obsolete_images(images[:1], []), [])
 
 

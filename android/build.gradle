@@ -1,5 +1,10 @@
 plugins {
     id 'com.android.application' version '9.5.3' apply false
-    // Matches the Kotlin compiler supplied by AGP 9.5's built-in Kotlin support.
-    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10' apply false
+    id 'com.android.kotlin.multiplatform.library' version '9.5.3' apply false
+    id 'org.jetbrains.kotlin.multiplatform' version '2.4.21' apply false
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.4.21' apply false
+    id 'org.jetbrains.compose' version '1.11.1' apply false
 }
+
+// Matches Compose Multiplatform 1.11.1's AndroidX UI 1.11.2 and Material3 1.4.0.
+ext.composeBom = '2026.05.01'

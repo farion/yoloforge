@@ -41,12 +41,19 @@ struct Keys {
 
 impl Gateway {
     /// Command-scoped native Factory access; no fake Runner is registered.
-    pub fn factory_lease(&self, store: &store::Store, command: CommandId, id: &str)
-        -> std::result::Result<RemoteMcpLease,store::StoreError> {
-        let actor=store::factory_merger::actor();
-        store.remote_for_command(actor,command,id)?;
-        let path=path_for(actor,command,id);
-        Ok(RemoteMcpLease {token:self.token(&path,RegistrationId(actor.0)),path})
+    pub fn factory_lease(
+        &self,
+        store: &store::Store,
+        command: CommandId,
+        id: &str,
+    ) -> std::result::Result<RemoteMcpLease, store::StoreError> {
+        let actor = store::factory_merger::actor();
+        store.remote_for_command(actor, command, id)?;
+        let path = path_for(actor, command, id);
+        Ok(RemoteMcpLease {
+            token: self.token(&path, RegistrationId(actor.0)),
+            path,
+        })
     }
 
     pub fn open(path: &FsPath, must_exist: bool) -> anyhow::Result<Self> {
@@ -59,8 +66,11 @@ impl Gateway {
         // A Factory execution has no reconnecting Runner registration. Its
         // command-scoped token must survive a Factory restart; accepted-command
         // and current-grant checks in the relay still revoke it immediately.
-        let derived=hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256,&key),b"yoloforge/factory-mcp/v1");
-        let factory_lease=hmac::Key::new(hmac::HMAC_SHA256,derived.as_ref());
+        let derived = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, &key),
+            b"yoloforge/factory-mcp/v1",
+        );
+        let factory_lease = hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref());
         Ok(Self(Arc::new(Keys {
             vault: aead::LessSafeKey::new(vault),
             lease,
@@ -73,39 +83,49 @@ impl Gateway {
     }
 }
 
-pub(crate) fn private_key(path: &FsPath, must_exist: bool, label: &str) -> anyhow::Result<[u8; 32]> {
-        let rng = SystemRandom::new();
-        if fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-            anyhow::ensure!(!must_exist, "{label} vault key is missing: restore {}", path.display());
-            let mut key = [0; 32];
-            rng.fill(&mut key)
-                .map_err(|_| anyhow::anyhow!("{label} key generation failed"))?;
-            let mut temp = tempfile::NamedTempFile::new_in(
-                path.parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(FsPath::new(".")),
-            )?;
-            factory_platform::private_file(temp.path())?;
-            temp.write_all(&key)?;
-            temp.as_file().sync_all()?;
-            match temp.persist_noclobber(path) {
-                Ok(_) => {}
-                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.error.into()),
-            }
-            factory_platform::sync_dir(
-                path.parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(FsPath::new(".")),
-            )?;
-        }
-        let meta = fs::symlink_metadata(path)?;
+pub(crate) fn private_key(
+    path: &FsPath,
+    must_exist: bool,
+    label: &str,
+) -> anyhow::Result<[u8; 32]> {
+    let rng = SystemRandom::new();
+    if fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
         anyhow::ensure!(
-            meta.is_file() && meta.len() == 32,
-            "{label} vault key must be a private regular file of 32 bytes"
+            !must_exist,
+            "{label} vault key is missing: restore {}",
+            path.display()
         );
-        factory_platform::ensure_private(path)?;
-        fs::read(path)?.try_into().map_err(|_| anyhow::anyhow!("Invalid {label} vault key"))
+        let mut key = [0; 32];
+        rng.fill(&mut key)
+            .map_err(|_| anyhow::anyhow!("{label} key generation failed"))?;
+        let mut temp = tempfile::NamedTempFile::new_in(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(FsPath::new(".")),
+        )?;
+        factory_platform::private_file(temp.path())?;
+        temp.write_all(&key)?;
+        temp.as_file().sync_all()?;
+        match temp.persist_noclobber(path) {
+            Ok(_) => {}
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.error.into()),
+        }
+        factory_platform::sync_dir(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(FsPath::new(".")),
+        )?;
+    }
+    let meta = fs::symlink_metadata(path)?;
+    anyhow::ensure!(
+        meta.is_file() && meta.len() == 32,
+        "{label} vault key must be a private regular file of 32 bytes"
+    );
+    factory_platform::ensure_private(path)?;
+    fs::read(path)?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Invalid {label} vault key"))
 }
 
 impl Gateway {
@@ -154,7 +174,11 @@ impl Gateway {
     }
 
     fn token(&self, path: &str, registration: RegistrationId) -> String {
-        let key=if registration.0==store::factory_merger::actor().0 {&self.0.factory_lease} else {&self.0.lease};
+        let key = if registration.0 == store::factory_merger::actor().0 {
+            &self.0.factory_lease
+        } else {
+            &self.0.lease
+        };
         hmac::sign(key, format!("{registration}:{path}").as_bytes())
             .as_ref()
             .iter()
@@ -371,7 +395,11 @@ async fn forward(
     let status = upstream.status();
     if !status.is_success() {
         return match status {
-            StatusCode::FORBIDDEN => (status, "Remote-MCP: Der externe MCP-Server hat den Zugriff verweigert.").into_response(),
+            StatusCode::FORBIDDEN => (
+                status,
+                "Remote-MCP: Der externe MCP-Server hat den Zugriff verweigert.",
+            )
+                .into_response(),
             StatusCode::UNAUTHORIZED
             | StatusCode::NOT_FOUND
             | StatusCode::METHOD_NOT_ALLOWED
@@ -698,14 +726,14 @@ async fn rpc_reply(mut response: reqwest::Response, id: u64) -> Option<serde_jso
 #[path = "../tests/unit/remote_mcp/tests.rs"]
 mod tests;
 
-#[path = "remote_mcp/url_policy.rs"]
-mod url_policy;
 #[path = "remote_mcp/proxy.rs"]
 mod proxy;
-use url_policy::reserved;
-use url_policy::permitted_ip;
-use url_policy::valid_url;
-use proxy::upstream;
-use proxy::upstream_with_policy;
-use proxy::upstream_auth;
+#[path = "remote_mcp/url_policy.rs"]
+mod url_policy;
 pub(super) use proxy::relay;
+use proxy::upstream;
+use proxy::upstream_auth;
+use proxy::upstream_with_policy;
+use url_policy::permitted_ip;
+use url_policy::reserved;
+use url_policy::valid_url;

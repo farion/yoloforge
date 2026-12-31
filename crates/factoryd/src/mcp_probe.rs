@@ -73,11 +73,7 @@ pub(super) async fn start(
         .filter(|entry| {
             entry.connection() == ConnectionState::Online
                 && matches!(entry.input.opencode, OpenCodeStatus::Ready { .. })
-                && entry
-                    .input
-                    .capabilities
-                    .iter()
-                    .any(|c| c == LOCAL_MCP_PROBE_CAPABILITY)
+                && entry.supports(LOCAL_MCP_PROBE_CAPABILITY)
         })
         .map(|entry| entry.registration);
     let Some(registration) = registration else {
@@ -117,7 +113,11 @@ pub(super) async fn start(
         },
     );
     drop(entries);
-    app.store.0.work_wakeups.background("mcp-probe").notify_waiters();
+    app.store
+        .0
+        .work_wakeups
+        .background("mcp-probe")
+        .notify_waiters();
     Json(LocalMcpProbeView {
         id: job,
         status: ProbeStatus::Pending,
@@ -163,29 +163,43 @@ pub(super) async fn take(
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
     headers: HeaderMap,
-    axum::Extension(principal):axum::Extension<Principal>,
-    axum::extract::Query(wait):axum::extract::Query<crate::runner_queue::Wait>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    axum::extract::Query(wait): axum::extract::Query<crate::runner_queue::Wait>,
 ) -> Response {
-    if crate::runner_queue::streaming(&headers,wait.wait_seconds) {
+    if crate::runner_queue::streaming(&headers, wait.wait_seconds) {
         return crate::runner_queue::stream(async move {
-            crate::work_wakeup::receive_scheduled(&app.store.0.work_wakeups.background("mcp-probe"),
-                tokio::time::Instant::now()+Duration::from_secs(3600),
-                ||async {
+            crate::work_wakeup::receive_scheduled(
+                &app.store.0.work_wakeups.background("mcp-probe"),
+                tokio::time::Instant::now() + Duration::from_secs(3600),
+                || async {
                     if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
-                        return Err(error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Server stopping"));
+                        return Err(error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            ErrorCode::Internal,
+                            "Server stopping",
+                        ));
                     }
-                    take_value(&app,runner,&headers,&principal).await.map(|probe|(probe,None))
-                },|probe,_|probe.is_some()).await
+                    take_value(&app, runner, &headers, &principal)
+                        .await
+                        .map(|probe| (probe, None))
+                },
+                |probe, _| probe.is_some(),
+            )
+            .await
         });
     }
-    match take_value(&app,runner,&headers,&principal).await {
-        Ok(probe)=>Json(probe).into_response(),
-        Err(response)=>response,
+    match take_value(&app, runner, &headers, &principal).await {
+        Ok(probe) => Json(probe).into_response(),
+        Err(response) => response,
     }
 }
 
-async fn take_value(app:&App,runner:RunnerId,headers:&HeaderMap,principal:&Principal)
-    ->Result<Option<LocalMcpProbe>,Response> {
+async fn take_value(
+    app: &App,
+    runner: RunnerId,
+    headers: &HeaderMap,
+    principal: &Principal,
+) -> Result<Option<LocalMcpProbe>, Response> {
     let guard = match runner_access(&app, runner, &headers).await {
         Ok(guard) => guard,
         Err(error) => return Err(*error),
@@ -211,7 +225,7 @@ async fn take_value(app:&App,runner:RunnerId,headers:&HeaderMap,principal:&Princ
         return Ok(None);
     };
     let store = app.store.clone();
-    let runner_principal=principal.clone();
+    let runner_principal = principal.clone();
     let command = tokio::task::spawn_blocking(move || {
         let principal = Principal {
             role: DeviceRole::Admin,

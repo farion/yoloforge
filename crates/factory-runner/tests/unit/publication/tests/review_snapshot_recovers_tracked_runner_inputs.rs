@@ -1,11 +1,15 @@
 #[tokio::test(flavor = "multi_thread")]
 async fn review_snapshot_recovers_tracked_runner_inputs_without_agent_or_worktree_changes() {
     let mut f = fixture_with(|command| {
-        command.agent_spec = Some(serde_json::from_value(serde_json::json!({
-            "role":"implementer", "prompt":"Implement change",
-            "profile":ExecutionProfile::default(), "defer_publication":true
-        })).unwrap());
-    }).await;
+        command.agent_spec = Some(
+            serde_json::from_value(serde_json::json!({
+                "role":"implementer", "prompt":"Implement change",
+                "profile":ExecutionProfile::default(), "defer_publication":true
+            }))
+            .unwrap(),
+        );
+    })
+    .await;
     let inputs = f.work.join(".factory-inputs");
     fs::create_dir(&inputs).unwrap();
     fs::write(inputs.join("attachment"), "original").unwrap();
@@ -26,8 +30,26 @@ async fn review_snapshot_recovers_tracked_runner_inputs_without_agent_or_worktre
     let proof = recover_review_snapshot(&f.journal, id, RequestId::new(), &f.args).unwrap();
     let replay = recover_review_snapshot(&f.journal, id, RequestId::new(), &f.args).unwrap();
     assert_eq!(proof.snapshot_commit, replay.snapshot_commit);
-    assert!(git(&f.work, &["ls-tree", "-r", &proof.snapshot_commit, "--", ".factory-inputs"]).unwrap().is_empty());
-    assert_eq!(git(&f.work, &["show", &format!("{}:result.txt", proof.snapshot_commit)]).unwrap(), "result");
+    assert!(git(
+        &f.work,
+        &[
+            "ls-tree",
+            "-r",
+            &proof.snapshot_commit,
+            "--",
+            ".factory-inputs"
+        ]
+    )
+    .unwrap()
+    .is_empty());
+    assert_eq!(
+        git(
+            &f.work,
+            &["show", &format!("{}:result.txt", proof.snapshot_commit)]
+        )
+        .unwrap(),
+        "result"
+    );
     assert_eq!(git(&f.work, &["rev-parse", "HEAD"]).unwrap(), head);
     assert_eq!(git(&f.work, &["ls-files", "--stage"]).unwrap(), index);
     assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), target);

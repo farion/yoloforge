@@ -14,10 +14,12 @@ internal class ArchiveExportRepository(
     private val download: (JSONObject) -> File,
     private val output: () -> OutputStream?,
 ) {
-    val requestId: String get() = pending.getString("export_id")
+    val requestId: String
+        get() = pending.getString("export_id")
 
     fun write() {
-        if (base != pending.getString("base")) throw IOException("Anhang gehoert zu einer anderen Factory")
+        if (base != pending.getString("base"))
+            throw IOException("Anhang gehoert zu einer anderen Factory")
         val descriptor = pending.getJSONObject("file")
         if (descriptor.optString("status") == "stored_blob") {
             val temporary = download(descriptor)
@@ -28,7 +30,9 @@ internal class ArchiveExportRepository(
                         out.flush()
                     }
                 }
-            } finally { temporary.delete() }
+            } finally {
+                temporary.delete()
+            }
         } else {
             val bytes = ArchiveContent.bytes(descriptor)
             (output() ?: throw IOException("Ausgabedatei nicht verfuegbar")).use { out ->

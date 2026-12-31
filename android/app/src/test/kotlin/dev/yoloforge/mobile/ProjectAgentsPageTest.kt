@@ -4,7 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProjectAgentsPageTest {
-    @Test fun repeatedMetadataUpdatesKeepTheInitialReadAndThenTheLoadedPage() {
+    @Test
+    fun repeatedMetadataUpdatesKeepTheInitialReadAndThenTheLoadedPage() {
         val page = ProjectAgentsPage("project", true)
         repeat(6) {
             assertTrue(page.matches("project", true))
@@ -17,7 +18,8 @@ class ProjectAgentsPageTest {
         }
     }
 
-    @Test fun projectAndConnectionChangesRequireANewPage() {
+    @Test
+    fun projectAndConnectionChangesRequireANewPage() {
         val page = ProjectAgentsPage("project", true)
         assertFalse(page.matches("other", true))
         assertFalse(page.matches(null, true))

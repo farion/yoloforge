@@ -91,7 +91,9 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
     fn sync(&mut self, app: &mut App, path: &str) {
         // Initial loads and writes are handled by the visible editor. Background
         // reads continue even when the settings pane or MCP menu is closed.
-        if self.saved.is_none() { return; }
+        if self.saved.is_none() {
+            return;
+        }
         if let Some((id, false)) = self.pending {
             if let Some(result) = app.responses.remove(&id) {
                 self.pending = None;
@@ -145,8 +147,12 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
         }
         if self.saved.is_none() && self.pending.is_none() {
             if self.load_failed {
-                if design::button(ui, egui::Button::new(crate::tr!("Erneut laden")), design::offline(app.online))
-                    .clicked()
+                if design::button(
+                    ui,
+                    egui::Button::new(crate::tr!("Erneut laden")),
+                    design::offline(app.online),
+                )
+                .clicked()
                 {
                     self.load_failed = false;
                 }
@@ -167,23 +173,27 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
 
 impl Settings {
     pub(crate) fn changed(&mut self, event: Option<&factory_protocol::FactoryEvent>) {
-        match event.map(|e|e.kind.as_str()) {
+        match event.map(|e| e.kind.as_str()) {
             None => {
                 self.catalog.invalidate();
                 self.choices.invalidate();
                 self.remote.entries.invalidate();
-                for editor in self.projects.values_mut() {editor.invalidate();}
+                for editor in self.projects.values_mut() {
+                    editor.invalidate();
+                }
             }
             Some("project.mcp.local") => {
-                if let Some(id)=event.and_then(|e|e.aggregate_id.parse::<ProjectId>().ok()) {
-                    if let Some(editor)=self.projects.get_mut(&id) {editor.invalidate();}
+                if let Some(id) = event.and_then(|e| e.aggregate_id.parse::<ProjectId>().ok()) {
+                    if let Some(editor) = self.projects.get_mut(&id) {
+                        editor.invalidate();
+                    }
                 }
             }
             Some("mcp.catalog") => {
                 self.catalog.invalidate();
                 self.choices.invalidate();
             }
-            Some("mcp.remote"|"mcp.remote.removed") => {
+            Some("mcp.remote" | "mcp.remote.removed") => {
                 self.remote.entries.invalidate();
                 self.choices.invalidate();
             }
@@ -203,9 +213,17 @@ pub(crate) fn tick(app: &mut App) {
     app.mcp_settings = state;
 }
 
-pub(crate) fn reconcile_selection(app: &App, project: ProjectId, selected: &mut Option<Vec<String>>) {
+pub(crate) fn reconcile_selection(
+    app: &App,
+    project: ProjectId,
+    selected: &mut Option<Vec<String>>,
+) {
     if let (Some(grants), Some(selected)) = (
-        app.mcp_settings.projects.get(&project).and_then(|e| e.saved.as_ref()), selected,
+        app.mcp_settings
+            .projects
+            .get(&project)
+            .and_then(|e| e.saved.as_ref()),
+        selected,
     ) {
         selected.retain(|id| grants.optional.contains(id) && !grants.required.contains(id));
     }
@@ -303,11 +321,11 @@ enum AuthView {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mcp_settings/tests.rs"]
-mod tests;
-#[cfg(test)]
 #[path = "../tests/unit/mcp_settings/runner_paths.rs"]
 mod runner_path_tests;
+#[cfg(test)]
+#[path = "../tests/unit/mcp_settings/tests.rs"]
+mod tests;
 
 #[path = "mcp_settings/catalog.rs"]
 mod catalog;
@@ -317,18 +335,18 @@ mod local_probes;
 mod project_grants;
 #[path = "mcp_settings/remote_connections.rs"]
 mod remote_connections;
-pub use catalog::show_catalog;
-pub(crate) use catalog::settings_modal;
-use catalog::new_mcp_id;
 use catalog::dropdown;
+use catalog::new_mcp_id;
+pub(crate) use catalog::settings_modal;
+pub use catalog::show_catalog;
 use local_probes::entry_fields;
 #[cfg(test)]
 use local_probes::runner_membership;
 #[cfg(test)]
 use local_probes::set_runner_enabled;
-pub(crate) use project_grants::project_draft;
-pub(crate) use project_grants::discard_project_draft;
 pub(crate) use project_grants::confirm_project_save;
-pub(crate) use project_grants::show_project;
+pub(crate) use project_grants::discard_project_draft;
 pub(crate) use project_grants::intent_names;
+pub(crate) use project_grants::project_draft;
+pub(crate) use project_grants::show_project;
 pub use project_grants::task_choices;

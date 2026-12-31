@@ -36,22 +36,39 @@ internal fun FormScreen(
         for (field in fields) if (field.visible) {
             androidx.compose.runtime.key(field.key) {
                 Column {
-                    Text(if (field.required) stringResource(R.string.required_field_title, field.title) else field.title)
+                    Text(
+                        if (field.required)
+                            stringResource(R.string.required_field_title, field.title)
+                        else field.title
+                    )
                     if (field.description.isNotEmpty()) Text(field.description)
                     when (field.mode) {
                         FormFieldUi.Mode.BOOLEAN -> {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .semantics { contentDescription = field.title }
-                                .toggleable(field.checked, role = Role.Checkbox, onValueChange = { check(field.key, it) }),
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = field.title }
+                                    .toggleable(
+                                        field.checked,
+                                        role = Role.Checkbox,
+                                        onValueChange = { check(field.key, it) },
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
-                            ) { Checkbox(field.checked, onCheckedChange = null) }
+                            ) {
+                                Checkbox(field.checked, onCheckedChange = null)
+                            }
                         }
                         FormFieldUi.Mode.PICKER -> FormPicker(field, select)
                         FormFieldUi.Mode.MULTISELECT -> {
                             for ((index, option) in field.options.withIndex()) {
                                 Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                        .toggleable(option.selected, role = Role.Checkbox, onValueChange = { select(field.key, index) }),
+                                    Modifier.fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .toggleable(
+                                            option.selected,
+                                            role = Role.Checkbox,
+                                            onValueChange = { select(field.key, index) },
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Checkbox(option.selected, onCheckedChange = null)
@@ -63,7 +80,9 @@ internal fun FormScreen(
                         FormFieldUi.Mode.TEXT -> {
                             FormText(field, field.key, text)
                             for ((index, option) in field.options.withIndex()) {
-                                TextButton(onClick = { select(field.key, index) }) { Text(option.label) }
+                                TextButton(onClick = { select(field.key, index) }) {
+                                    Text(option.label)
+                                }
                             }
                         }
                     }
@@ -76,7 +95,8 @@ internal fun FormScreen(
 @Composable
 private fun FormText(field: FormFieldUi, placeholder: String, text: (String, String) -> Unit) {
     OutlinedTextField(
-        field.text, onValueChange = { text(field.key, it) },
+        field.text,
+        onValueChange = { text(field.key, it) },
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = field.key },
         placeholder = { Text(placeholder) },
         singleLine = field.type == "integer" || field.type == "number",
@@ -89,11 +109,22 @@ private fun FormPicker(field: FormFieldUi, select: (String, Int) -> Unit) {
     Column {
         TextButton(
             onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = field.title },
-        ) { Text(field.options.firstOrNull { it.selected }?.label.orEmpty()) }
+            modifier =
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                    contentDescription = field.title
+                },
+        ) {
+            Text(field.options.firstOrNull { it.selected }?.label.orEmpty())
+        }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             for ((index, option) in field.options.withIndex()) {
-                DropdownMenuItem(text = { Text(option.label) }, onClick = { expanded = false; select(field.key, index) })
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = {
+                        expanded = false
+                        select(field.key, index)
+                    },
+                )
             }
         }
     }

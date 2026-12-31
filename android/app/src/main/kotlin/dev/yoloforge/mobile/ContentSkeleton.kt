@@ -26,32 +26,60 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /** Neutral Compose placeholder. Creating/recomposing it performs no I/O. */
-internal class ContentSkeleton @JvmOverloads constructor(context: Context, private val kind: Kind = Kind.ROWS) :
-    AbstractComposeView(context) {
-    enum class Kind { ROWS, CARDS, AGENTS, INTENTS, CHATS, OVERVIEW, INFRASTRUCTURE, FORM, HISTORY }
+internal class ContentSkeleton
+@JvmOverloads
+constructor(context: Context, private val kind: Kind = Kind.ROWS) : AbstractComposeView(context) {
+    enum class Kind {
+        ROWS,
+        CARDS,
+        AGENTS,
+        INTENTS,
+        CHATS,
+        OVERVIEW,
+        INFRASTRUCTURE,
+        FORM,
+        HISTORY,
+    }
 
-    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
+    init {
+        setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
+    }
 
-    @Composable override fun Content() { SkeletonScreen(kind) }
+    @Composable
+    override fun Content() {
+        SkeletonScreen(kind)
+    }
 }
 
 @Composable
 internal fun SkeletonScreen(kind: ContentSkeleton.Kind) {
     val motion = remember { ValueAnimator.areAnimatorsEnabled() }
-    val phase = if (motion) {
-        val phase by rememberInfiniteTransition(label = "Skeleton pulse").animateFloat(0f, (2 * PI).toFloat(),
-            infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "Skeleton tone")
-        phase
-    } else 0f
+    val phase =
+        if (motion) {
+            val phase by
+                rememberInfiniteTransition(label = "Skeleton pulse")
+                    .animateFloat(
+                        0f,
+                        (2 * PI).toFloat(),
+                        infiniteRepeatable(tween(2400, easing = LinearEasing)),
+                        label = "Skeleton tone",
+                    )
+            phase
+        } else 0f
     val pulse = if (motion) sin(phase) * .5f + .5f else .5f
     val tone = 43 + (pulse * 10).toInt()
     val label = stringResource(R.string.content_loading)
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = label }) {
         val color = Color(tone, tone + 5, tone + 12)
         for (shape in SkeletonGeometry.layout(kind, size.width / density, size.height / density)) {
-            drawRoundRect(if (shape.panel) Color(FactoryStyle.CELL) else color,
-                Offset(shape.x * density, shape.y * density), Size(shape.width * density, shape.height * density),
-                CornerRadius(shape.radius * density))
+            drawRoundRect(
+                if (shape.panel) Color(FactoryStyle.CELL) else color,
+                Offset(shape.x * density, shape.y * density),
+                Size(shape.width * density, shape.height * density),
+                CornerRadius(shape.radius * density),
+            )
         }
     }
 }

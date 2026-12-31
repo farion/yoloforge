@@ -1,4 +1,5 @@
 include!("tests/setup.rs");
+include!("tests/history_interaction_and_scroll.rs");
 include!("tests/queued_answers_do_not_hide_the_next_open_question.rs");
 include!("tests/composer_surface.rs");
 include!("tests/acceptance_user_action.rs");

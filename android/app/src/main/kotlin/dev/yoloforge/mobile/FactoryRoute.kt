@@ -6,29 +6,33 @@ import java.net.ProxySelector
 import java.net.URI
 
 internal object FactoryRoute {
-    @JvmStatic
-    fun internet(endpoint: String?): Boolean = try {
-        val uri = URI(endpoint)
-        val selector = ProxySelector.getDefault()
-        if (selector != null && selector.select(uri).any { it.type() != Proxy.Type.DIRECT }) false
-        else allPublic(*InetAddress.getAllByName(uri.host))
-    } catch (_: Exception) {
-        false
-    }
+    fun internet(endpoint: String?): Boolean =
+        try {
+            val uri = URI(endpoint)
+            val selector = ProxySelector.getDefault()
+            if (selector != null && selector.select(uri).any { it.type() != Proxy.Type.DIRECT })
+                false
+            else allPublic(*InetAddress.getAllByName(uri.host))
+        } catch (_: Exception) {
+            false
+        }
 
-    @JvmStatic
-    fun allPublic(vararg addresses: InetAddress): Boolean = addresses.isNotEmpty() && addresses.all(::publicAddress)
+    fun allPublic(vararg addresses: InetAddress): Boolean =
+        addresses.isNotEmpty() && addresses.all(::publicAddress)
 
-    @JvmStatic
     fun publicAddress(address: InetAddress): Boolean {
         val bytes = address.address
         val a = bytes[0].toInt() and 255
         val b = bytes[1].toInt() and 255
         val c = bytes[2].toInt() and 255
         if (bytes.size == 4) {
-            return !(a == 0 || a == 10 || a == 127 || a >= 224 ||
+            return !(a == 0 ||
+                a == 10 ||
+                a == 127 ||
+                a >= 224 ||
                 a == 100 && b in 64..127 ||
-                a == 169 && b == 254 || a == 172 && b in 16..31 ||
+                a == 169 && b == 254 ||
+                a == 172 && b in 16..31 ||
                 a == 192 && (b == 168 || b == 0 && c == 2 || b == 88 && c == 99) ||
                 a == 198 && (b == 18 || b == 19 || b == 51 && c == 100) ||
                 a == 203 && b == 0 && c == 113)

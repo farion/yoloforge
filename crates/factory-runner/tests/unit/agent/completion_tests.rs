@@ -1,5 +1,9 @@
 use super::*;
-use axum::{extract::{Request, State}, response::IntoResponse, Json, Router};
+use axum::{
+    extract::{Request, State},
+    response::IntoResponse,
+    Json, Router,
+};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -11,7 +15,9 @@ struct Native {
 
 async fn native(State(state): State<Native>, request: Request) -> axum::response::Response {
     if request.method() == "POST" && request.uri().path().ends_with("/prompt") {
-        let bytes = axum::body::to_bytes(request.into_body(), 65536).await.unwrap();
+        let bytes = axum::body::to_bytes(request.into_body(), 65536)
+            .await
+            .unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         let result = json!({"data":{"id":body["id"],"payload":{"text":body["text"]}}});
         state.prompts.lock().unwrap().push(body);
@@ -23,7 +29,11 @@ async fn native(State(state): State<Native>, request: Request) -> axum::response
             None => axum::http::StatusCode::NOT_FOUND.into_response(),
         };
     }
-    panic!("Unexpected native request: {} {}", request.method(), request.uri());
+    panic!(
+        "Unexpected native request: {} {}",
+        request.method(),
+        request.uri()
+    );
 }
 
 fn command() -> RunnerCommand {
@@ -33,7 +43,8 @@ fn command() -> RunnerCommand {
         "agent_spec":{"role":"implementer","factory_handoff":true,"defer_publication":true,
             "prompt":"Implement image zoom after architecture approval",
             "profile":ExecutionProfile::default()}
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 fn handoff(record: &Record, at: u64) -> crate::questions::Receipt {
@@ -51,7 +62,8 @@ fn handoff(record: &Record, at: u64) -> crate::questions::Receipt {
         },
         "delivery_request":RequestId::new(),"state":"answered","reported":true,
         "answered_at_ms":at,"reply_started_at_ms":at
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 fn form(record: &Record, at: u64) -> crate::questions::Receipt {
@@ -59,7 +71,8 @@ fn form(record: &Record, at: u64) -> crate::questions::Receipt {
     value["question"]["external"] = json!({
         "external_id":"frm_architecture","kind":"form","payload":{"sessionID":record.command.session_id()}
     });
-    value["question"]["answer"] = json!({"response":"Was ist das Risiko? Sind die Sachen Open Source?"});
+    value["question"]["answer"] =
+        json!({"response":"Was ist das Risiko? Sind die Sachen Open Source?"});
     serde_json::from_value(value).unwrap()
 }
 
@@ -87,26 +100,54 @@ async fn custom_followup_keeps_automatic_implementation_open_until_current_hando
     assert!(agent_can_handoff(&command));
     let journal = Journal::open(&path, "http://localhost:7432", command.runner_id).unwrap();
     let mut record = journal.receive(command.clone()).unwrap();
-    record.agent = Some(serde_json::from_value(json!({
-        "workspace":{"path":"/prepared","branch":"test","base_commit":"a".repeat(40)},
-        "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
-    })).unwrap());
+    record.agent = Some(
+        serde_json::from_value(json!({
+            "workspace":{"path":"/prepared","branch":"test","base_commit":"a".repeat(40)},
+            "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
+        }))
+        .unwrap(),
+    );
     record.replies.insert(RequestId::new(), form(&record, 150));
     let answer = json!({"id":"msg_explanation","type":"assistant",
         "content":[{"type":"text","text":"Beide sind Open Source. Die Architekturfreigabe steht noch aus."}]});
-    let result = continue_without_handoff(&client, &journal, &mut record, Some(100.0), &answer, &session())
-        .await.unwrap().unwrap();
-    assert_eq!(result.phase, AgentPhase::Running, "An explanation must never release Review");
+    let result = continue_without_handoff(
+        &client,
+        &journal,
+        &mut record,
+        Some(100.0),
+        &answer,
+        &session(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        result.phase,
+        AgentPhase::Running,
+        "An explanation must never release Review"
+    );
     assert!(!record.command.agent_spec.as_ref().unwrap().manual_turn);
     journal.save(&record).unwrap();
     drop(journal);
     let journal = Journal::open(&path, "http://localhost:7432", command.runner_id).unwrap();
     let mut record = journal.receive(command).unwrap();
-    continue_without_handoff(&client, &journal, &mut record, Some(100.0), &answer, &session())
-        .await.unwrap().unwrap();
+    continue_without_handoff(
+        &client,
+        &journal,
+        &mut record,
+        Some(100.0),
+        &answer,
+        &session(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     {
         let prompts = state.prompts.lock().unwrap();
-        assert_eq!(prompts[0], prompts[1], "Lost delivery/restart reuses one native message ID");
+        assert_eq!(
+            prompts[0], prompts[1],
+            "Lost delivery/restart reuses one native message ID"
+        );
         let text = prompts[0]["text"].as_str().unwrap();
         assert!(text.contains("question-Tool"));
         assert!(text.contains("Custom-Antwort ist nicht automatisch Zustimmung"));
@@ -116,36 +157,96 @@ async fn custom_followup_keeps_automatic_implementation_open_until_current_hando
     // Another explanatory answer remains in the same automatic implementation.
     let mut second = answer.clone();
     second["id"] = json!("msg_more_explanation");
-    assert!(continue_without_handoff(&client, &journal, &mut record, Some(100.0), &second, &session())
-        .await.unwrap().is_some());
+    assert!(continue_without_handoff(
+        &client,
+        &journal,
+        &mut record,
+        Some(100.0),
+        &second,
+        &session()
+    )
+    .await
+    .unwrap()
+    .is_some());
     *state.message.lock().unwrap() = Some(completed_message());
-    record.replies.insert(RequestId::new(), handoff(&record, 180));
-    assert!(continue_without_handoff(&client, &journal, &mut record, Some(100.0), &second, &session())
-        .await.unwrap().is_none(), "Actual handoff permits normal automatic snapshot and Review");
+    record
+        .replies
+        .insert(RequestId::new(), handoff(&record, 180));
+    assert!(
+        continue_without_handoff(
+            &client,
+            &journal,
+            &mut record,
+            Some(100.0),
+            &second,
+            &session()
+        )
+        .await
+        .unwrap()
+        .is_none(),
+        "Actual handoff permits normal automatic snapshot and Review"
+    );
     assert_eq!(state.prompts.lock().unwrap().len(), 3);
     // A later form answer or queued user prompt invalidates the old handoff.
     record.replies.insert(RequestId::new(), form(&record, 190));
-    assert!(!crate::questions::completed_handoff(&client, &record, Some(100.0)).await.unwrap());
-    record.replies.insert(RequestId::new(), handoff(&record, 210));
-    assert!(crate::questions::completed_handoff(&client, &record, Some(100.0)).await.unwrap());
-    assert!(!crate::questions::completed_handoff(&client, &record, Some(201.0)).await.unwrap());
-    assert!(!crate::questions::completed_handoff(&client, &record, None).await.unwrap());
+    assert!(
+        !crate::questions::completed_handoff(&client, &record, Some(100.0))
+            .await
+            .unwrap()
+    );
+    record
+        .replies
+        .insert(RequestId::new(), handoff(&record, 210));
+    assert!(
+        crate::questions::completed_handoff(&client, &record, Some(100.0))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !crate::questions::completed_handoff(&client, &record, Some(201.0))
+            .await
+            .unwrap()
+    );
+    assert!(!crate::questions::completed_handoff(&client, &record, None)
+        .await
+        .unwrap());
     record.replies.insert(RequestId::new(), form(&record, 220));
-    record.replies.insert(RequestId::new(), handoff(&record, 230));
-    assert!(!crate::questions::completed_handoff(&client, &record, Some(100.0)).await.unwrap(),
-        "Late permission delivery must not revive a tool called before the latest form answer");
+    record
+        .replies
+        .insert(RequestId::new(), handoff(&record, 230));
+    assert!(
+        !crate::questions::completed_handoff(&client, &record, Some(100.0))
+            .await
+            .unwrap(),
+        "Late permission delivery must not revive a tool called before the latest form answer"
+    );
     let mut fresh = completed_message();
     fresh["time"]["created"] = json!(240);
     *state.message.lock().unwrap() = Some(fresh);
-    assert!(crate::questions::completed_handoff(&client, &record, Some(100.0)).await.unwrap());
+    assert!(
+        crate::questions::completed_handoff(&client, &record, Some(100.0))
+            .await
+            .unwrap()
+    );
     // A native tool error, mismatched source, or ordinary permission cannot authorize Review.
-    for pointer in ["/id", "/type", "/content/0/name", "/content/0/id",
-        "/content/0/state/status", "/content/0/state/input"] {
+    for pointer in [
+        "/id",
+        "/type",
+        "/content/0/name",
+        "/content/0/id",
+        "/content/0/state/status",
+        "/content/0/state/input",
+    ] {
         let mut message = completed_message();
         message["time"]["created"] = json!(240);
         *message.pointer_mut(pointer).unwrap() = json!("different");
         *state.message.lock().unwrap() = Some(message);
-        assert!(!crate::questions::completed_handoff(&client, &record, Some(100.0)).await.unwrap(), "{pointer}");
+        assert!(
+            !crate::questions::completed_handoff(&client, &record, Some(100.0))
+                .await
+                .unwrap(),
+            "{pointer}"
+        );
     }
     let mut message = completed_message();
     message["time"]["created"] = json!(240);
@@ -153,28 +254,57 @@ async fn custom_followup_keeps_automatic_implementation_open_until_current_hando
     let mut receipt = serde_json::to_value(handoff(&record, 250)).unwrap();
     receipt["state"] = json!("unknown");
     record.replies.clear();
-    record.replies.insert(RequestId::new(), serde_json::from_value(receipt.clone()).unwrap());
-    assert!(crate::questions::completed_handoff(&client, &record, Some(100.0)).await.unwrap(),
-        "A lost HTTP acknowledgement is reconciled from the exact completed native tool");
+    record.replies.insert(
+        RequestId::new(),
+        serde_json::from_value(receipt.clone()).unwrap(),
+    );
+    assert!(
+        crate::questions::completed_handoff(&client, &record, Some(100.0))
+            .await
+            .unwrap(),
+        "A lost HTTP acknowledgement is reconciled from the exact completed native tool"
+    );
     for (pointer, value) in [
         ("/question/command_id", json!(CommandId::new())),
         ("/question/session_id", json!("ses_other")),
         ("/question/answer", json!({"decision":"always"})),
         ("/question/external/payload/action", json!("shell")),
-        ("/question/external/payload/metadata/factory_handoff", json!({"target":"other"})),
-        ("/question/external/payload/resources", json!(["different_tool"])),
+        (
+            "/question/external/payload/metadata/factory_handoff",
+            json!({"target":"other"}),
+        ),
+        (
+            "/question/external/payload/resources",
+            json!(["different_tool"]),
+        ),
         ("/state", json!("rejected")),
     ] {
         let mut other = receipt.clone();
         *other.pointer_mut(pointer).unwrap() = value;
         record.replies.clear();
-        record.replies.insert(RequestId::new(), serde_json::from_value(other).unwrap());
-        assert!(!crate::questions::completed_handoff(&client, &record, Some(100.0)).await.unwrap(), "{pointer}");
+        record
+            .replies
+            .insert(RequestId::new(), serde_json::from_value(other).unwrap());
+        assert!(
+            !crate::questions::completed_handoff(&client, &record, Some(100.0))
+                .await
+                .unwrap(),
+            "{pointer}"
+        );
     }
     // Missing handoff configuration is a concrete technical failure, not a
     // request for user approval, a successful turn or an endless repair loop.
-    let result = continue_without_handoff(&client, &journal, &mut record, Some(100.0), &second, &json!({}))
-        .await.unwrap().unwrap();
+    let result = continue_without_handoff(
+        &client,
+        &journal,
+        &mut record,
+        Some(100.0),
+        &second,
+        &json!({}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(result.phase, AgentPhase::Failed);
     assert!(result.summary.contains("nicht eingerichtet"));
     assert_eq!(state.prompts.lock().unwrap().len(), 3);
@@ -183,11 +313,24 @@ async fn custom_followup_keeps_automatic_implementation_open_until_current_hando
 
 #[tokio::test]
 async fn completion_guard_does_not_change_other_roles_or_manual_turns() {
-    let client = OpenCodeClient::from_credentials("http://127.0.0.1:1".into(), "test".into()).unwrap();
+    let client =
+        OpenCodeClient::from_credentials("http://127.0.0.1:1".into(), "test".into()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let base = command();
-    let journal = Journal::open(&dir.path().join("journal.db"), "http://localhost:7432", base.runner_id).unwrap();
-    for variant in ["manual", "discussion", "reviewer", "direct", "legacy", "read_only"] {
+    let journal = Journal::open(
+        &dir.path().join("journal.db"),
+        "http://localhost:7432",
+        base.runner_id,
+    )
+    .unwrap();
+    for variant in [
+        "manual",
+        "discussion",
+        "reviewer",
+        "direct",
+        "legacy",
+        "read_only",
+    ] {
         let mut command = base.clone();
         command.id = CommandId::new();
         let spec = command.agent_spec.as_mut().unwrap();
@@ -199,7 +342,19 @@ async fn completion_guard_does_not_change_other_roles_or_manual_turns() {
             role => spec.role = role.into(),
         }
         let mut record = journal.receive(command).unwrap();
-        assert!(continue_without_handoff(&client, &journal, &mut record, Some(100.0), &json!({}), &session())
-            .await.unwrap().is_none(), "{variant}");
+        assert!(
+            continue_without_handoff(
+                &client,
+                &journal,
+                &mut record,
+                Some(100.0),
+                &json!({}),
+                &session()
+            )
+            .await
+            .unwrap()
+            .is_none(),
+            "{variant}"
+        );
     }
 }

@@ -7,87 +7,151 @@ mod loading_tests;
 impl App {
     pub(super) fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
         let context_root = self.tabs[index].root;
-        if let Some(id)=self.tabs[index].intent.filter(|id|
-            self.tabs[index].intent_context_placeholder && !self.indexed_contexts.contains(id)
-                && (self.intent_context_pending.contains(id) || self.intent_context_errors.contains_key(id))) {
-            if self.intent_context_errors.contains_key(&id) {crate::intent_details_view::context_read(ui,self,id);}
-            else {crate::skeleton::show(ui,crate::skeleton::Kind::Conversation);}
+        if let Some(id) = self.tabs[index].intent.filter(|id| {
+            self.tabs[index].intent_context_placeholder
+                && !self.indexed_contexts.contains(id)
+                && (self.intent_context_pending.contains(id)
+                    || self.intent_context_errors.contains_key(id))
+        }) {
+            if self.intent_context_errors.contains_key(&id) {
+                crate::intent_details_view::context_read(ui, self, id);
+            } else {
+                crate::skeleton::show(ui, crate::skeleton::Kind::Conversation);
+            }
             return;
         }
         if self.session_context_loading.contains(&context_root)
-            && !self.session_context_loaded.contains(&context_root) {
+            && !self.session_context_loaded.contains(&context_root)
+        {
             crate::skeleton::show(ui, crate::skeleton::Kind::Conversation);
             return;
         }
         if !self.session_context_loaded.contains(&context_root) {
             if let Some(error) = self.session_context_errors.get(&context_root) {
                 ui.colored_label(RED, error);
-                if design::button(ui, egui::Button::new(crate::tr!("Erneut versuchen")), design::offline(self.online)).clicked() {
+                if design::button(
+                    ui,
+                    egui::Button::new(crate::tr!("Erneut versuchen")),
+                    design::offline(self.online),
+                )
+                .clicked()
+                {
                     self.session_context_loading.insert(context_root);
                     self.backend.session_context(context_root, None);
                 }
                 return;
             }
         }
-        let integrator = self.tabs[index].intent.filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref()));
-        let integration_without_run = integrator.is_some() && self.tabs[index].phase_log == Some("integrator");
+        let integrator = self.tabs[index]
+            .intent
+            .filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref()));
+        let integration_without_run =
+            integrator.is_some() && self.tabs[index].phase_log == Some("integrator");
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
         let direct_id = self.tabs[index].direct_id;
-        let direct = direct_id.and_then(|id|
-            self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).cloned();
-        let active_questions = self.snapshot.as_ref().map(|s| s.questions.iter().filter(|q|
-            question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
-                && !s.tickets.iter().any(|ticket| Some(ticket.id) == self.tabs[index].intent && intent_clarification(q, ticket))
-        ).map(|q| self.tabs[index].question_details.get(&q.id)
-            .filter(|full| full.update_seq == q.update_seq && full.state == q.state)
-            .unwrap_or(q).clone()).collect::<Vec<_>>()).unwrap_or_default();
+        let direct = direct_id
+            .and_then(|id| self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id))
+            .cloned();
+        let active_questions = self.active_session_questions(index);
         // The single composer answers one question at a time; don't let a queued
         // answer prevent the user from answering the next open question.
-        let composer_question = active_questions.iter()
+        let composer_question = active_questions
+            .iter()
             .filter(|q| crate::dialogs::session_question_fields(q).is_some())
             .min_by_key(|q| (!needs_answer(q), q.id));
-        let prompt_blocked = !active_questions.is_empty() || self.snapshot.as_ref().is_some_and(|s|
-            s.tickets.iter().find(|t| Some(t.id) == self.tabs[index].intent)
-                .is_some_and(|t| s.questions.iter().any(|q| intent_clarification(q, t))));
+        let prompt_blocked = !active_questions.is_empty()
+            || self.snapshot.as_ref().is_some_and(|s| {
+                s.tickets
+                    .iter()
+                    .find(|t| Some(t.id) == self.tabs[index].intent)
+                    .is_some_and(|t| s.questions.iter().any(|q| intent_clarification(q, t)))
+            });
         let awaiting_session = self.tabs[index].awaiting_session && integrator.is_none();
-        let implementation_wait=self.tabs[index].implementation_after.is_some() && integrator.is_none();
-        let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session||implementation_wait).and_then(|id| {
-            let s = self.snapshot.as_deref()?;
-            Some((s, self.ticket_for_view(s, id)?))
-        });
-        let target_started=implementation_wait&&waiting_intent.is_some_and(|(s,ticket)|
-            ticket.execution_command.and_then(|id|s.commands.iter().find(|c|c.id==id))
-                .is_some_and(|c|c.kind==CommandKind::RunAgent&&c.state==CommandState::Accepted));
+        let implementation_wait =
+            self.tabs[index].implementation_after.is_some() && integrator.is_none();
+        let waiting_intent = self.tabs[index]
+            .intent
+            .filter(|_| awaiting_session || implementation_wait)
+            .and_then(|id| {
+                let s = self.snapshot.as_deref()?;
+                Some((s, self.ticket_for_view(s, id)?))
+            });
+        let target_started = implementation_wait
+            && waiting_intent.is_some_and(|(s, ticket)| {
+                ticket
+                    .execution_command
+                    .and_then(|id| s.commands.iter().find(|c| c.id == id))
+                    .is_some_and(|c| {
+                        c.kind == CommandKind::RunAgent && c.state == CommandState::Accepted
+                    })
+            });
         let implementation_followup = self.waiting_for_implementation_followup(index);
-        let transition_note=if implementation_followup {
+        let transition_note = if implementation_followup {
             crate::tr!("Folgeprompt eingereiht. Warte auf die Implementer-Session …")
         } else if target_started {
             crate::tr!("Der Implementierungsverlauf wird geladen. Die Diskussion bleibt sichtbar.")
-        } else {crate::tr!("Die Umsetzung wird vorbereitet. Der Diskussionsverlauf bleibt sichtbar.")};
-        let followup_status = waiting_intent.filter(|(_, ticket)|
-            implementation_followup && ticket.status != TicketState::ImplementationQueued).map(|(s, ticket)| {
-            let note = (!ticket.routing_note.is_empty() && ticket.routing_note != "Folgeprompt zur Umsetzung eingereiht.")
-                .then(|| ticket.routing_note.clone());
-            (task_status(s, ticket), note)
-        });
-        let starting = self.online && waiting_intent.is_some_and(|(s, ticket)| {
-            // After a discussion handoff, task_status can still see the completed
-            // discussion as the most recent command until a new one is assigned.
-            let implementation_queued = self.tabs[index].implementation_after.is_some()
-                && ticket.status == TicketState::ImplementationQueued && ticket.execution_command.is_none()
-                && !s.scheduler_policies.iter().any(|p| p.project_id == project && !p.enabled)
-                && s.runners.iter().any(|r| r.connection == ConnectionState::Online);
-            matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready | TicketState::InProgress | TicketState::ReworkQueued)
-                && ticket.status != TicketState::Draft && !s.projects.iter().any(|p| p.id == project && p.paused)
-                && task_command(s, ticket).is_none_or(|c| !runner_offline_for_command(s, c))
-                && (implementation_queued || target_started || [crate::tr!("Eingereiht"), crate::tr!("Wird vorbereitet"), crate::tr!("Wartet auf Start"),
-                        crate::tr!("Orchestrator prüft"), crate::tr!("Wird gestartet")].contains(&task_status(s, ticket)))
-        });
-        let initial_prompt = waiting_intent.filter(|_|awaiting_session).map(|(_, ticket)| conversation::SubmittedPrompt::from_inputs(
-            task_intent_source(ticket), &ticket.images, &ticket.files));
-        let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
-            self.session_prompt_state(project, root, prompt_blocked);
+        } else {
+            crate::tr!("Die Umsetzung wird vorbereitet. Der Diskussionsverlauf bleibt sichtbar.")
+        };
+        let followup_status = waiting_intent
+            .filter(|(_, ticket)| {
+                implementation_followup && ticket.status != TicketState::ImplementationQueued
+            })
+            .map(|(s, ticket)| {
+                let note = (!ticket.routing_note.is_empty()
+                    && ticket.routing_note != "Folgeprompt zur Umsetzung eingereiht.")
+                    .then(|| ticket.routing_note.clone());
+                (task_status(s, ticket), note)
+            });
+        let starting = self.online
+            && waiting_intent.is_some_and(|(s, ticket)| {
+                // After a discussion handoff, task_status can still see the completed
+                // discussion as the most recent command until a new one is assigned.
+                let implementation_queued = self.tabs[index].implementation_after.is_some()
+                    && ticket.status == TicketState::ImplementationQueued
+                    && ticket.execution_command.is_none()
+                    && !s
+                        .scheduler_policies
+                        .iter()
+                        .any(|p| p.project_id == project && !p.enabled)
+                    && s.runners
+                        .iter()
+                        .any(|r| r.connection == ConnectionState::Online);
+                matches!(
+                    ticket.status.lifecycle(),
+                    TicketState::Backlog
+                        | TicketState::Ready
+                        | TicketState::InProgress
+                        | TicketState::ReworkQueued
+                ) && ticket.status != TicketState::Draft
+                    && !s.projects.iter().any(|p| p.id == project && p.paused)
+                    && task_command(s, ticket).is_none_or(|c| !runner_offline_for_command(s, c))
+                    && (implementation_queued
+                        || target_started
+                        || [
+                            crate::tr!("Eingereiht"),
+                            crate::tr!("Wird vorbereitet"),
+                            crate::tr!("Wartet auf Start"),
+                            crate::tr!("Orchestrator prüft"),
+                            crate::tr!("Wird gestartet"),
+                        ]
+                        .contains(&task_status(s, ticket)))
+            });
+        let initial_prompt = waiting_intent
+            .filter(|_| awaiting_session)
+            .map(|(_, ticket)| {
+                conversation::SubmittedPrompt::from_inputs(
+                    task_intent_source(ticket),
+                    &ticket.images,
+                    &ticket.files,
+                )
+            });
+        let SessionPromptState {
+            show_composer,
+            send_blocked,
+            finishing_factory_turn,
+        } = self.session_prompt_state(project, root, prompt_blocked);
         // Keep the draft visible but read-only when the session cannot accept prompts.
         let send_blocked = send_blocked.or(implementation_wait.then_some(transition_note))
             .or_else(|| (!show_composer).then_some(
@@ -96,86 +160,130 @@ impl App {
                 self.settings.pending.iter().any(|r|r.server==self.server
                     && r.path==format!("/v1/tasks/{ticket}/discussion")))));
         if finishing_factory_turn && composer_question.is_none() {
-            ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
+            ui.colored_label(
+                MUTED,
+                crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."),
+            );
         }
         let selected = self.tabs[index].selected_execution;
         let (execution, published) = self.snapshot.as_ref().map_or((None, false), |s| {
             let execution = viewed_execution(s, root, selected);
-            (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
+            (
+                execution,
+                selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)),
+            )
         });
         let outcome = execution.and_then(|command| {
-            if integration_without_run { return None; }
-            let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
-                .filter_map(|t| t.execution_command)
-                .filter_map(|id| s.commands.iter().find(|c| c.id == id))
-                .find(|c| c.id != command.id && command_publication_blocked(c)
-                    && publication_session_source(s, c).is_some_and(|source| source.id == command.id)));
-            let shown = delivery.unwrap_or(command);
-            let detail = self.tabs[index].execution_details.get(&shown.id);
-            let indexed = self.snapshot.as_ref().is_some_and(|s|
-                server_supports(s, factory_protocol::desktop_reads::CAPABILITY));
-            // Metadata previews are never an assistant answer. Until details
-            // arrive, the native archive alone is authoritative.
-            if indexed && detail.is_none() { return None; }
-            let shown = detail.unwrap_or(shown);
-            if matches!(shown.state, CommandState::Pending | CommandState::Accepted) { return None; }
-            let tab=&self.tabs[index];
-            let archived = tab.archives.iter().filter(|(id,_)|tab.archive_in_phase(self.snapshot.as_deref(),**id))
-                .flat_map(|(_,entries)|entries).cloned().collect::<Vec<_>>();
-            conversation::execution_outcome(shown, &archived, published).map(|outcome|(shown.id,outcome))
+            self.session_execution_outcome(index, command, published, integration_without_run)
         });
-        let integration_run = integrator.filter(|_| !integration_without_run).and_then(|intent|
-            execution.or_else(||self.tabs[index].phase_commands.get(&selected.unwrap_or(root)))
-                .filter(|run| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
-                .map(|run|(intent,run.state,intent_run_stage(run)=="Git Merge")));
-        let intent_integration = integrator.and_then(|intent|self.intent_integrations.get(&intent).cloned());
+        let integration_run = integrator
+            .filter(|_| !integration_without_run)
+            .and_then(|intent| {
+                execution
+                    .or_else(|| {
+                        self.tabs[index]
+                            .phase_commands
+                            .get(&selected.unwrap_or(root))
+                    })
+                    .filter(|run| matches!(intent_run_stage(run), "Git Merge" | "Integrator"))
+                    .map(|run| (intent, run.state, intent_run_stage(run) == "Git Merge"))
+            });
+        let intent_integration =
+            integrator.and_then(|intent| self.intent_integrations.get(&intent).cloned());
         let integration_result = integrator.and_then(|intent| {
-            let state = self.snapshot.as_deref().and_then(|s| self.ticket_for_view(s, intent)).map(|t| t.status);
+            let state = self
+                .snapshot
+                .as_deref()
+                .and_then(|s| self.ticket_for_view(s, intent))
+                .map(|t| t.status);
             crate::project_merger_view::intent_result(state, intent_integration.as_deref())
         });
         let mut footer = crate::dialogs::SessionPromptFooter::default();
-        footer.navigation_root=self.navigation_command(index);
-        let discussion_decision=self.discussion_ticket(root).filter(|id| integrator.is_none() &&
-            self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
-                t.id == *id && crate::model::discussion_turn_needs_decision(t)
-                    && selected.is_none_or(|selected| t.execution_command == Some(selected)))));
-        if let Some(ticket)=discussion_decision {
-            let has_draft=self.session_prompts.get(&root).is_some_and(|p|
-                !p.draft.prompt.trim().is_empty() || !p.draft.images.is_empty() || !p.draft.files.is_empty());
-            footer.discussion=Some((root,self.discussion_blocker(root,ticket).or(
-                has_draft.then_some(crate::tr!("Sende deinen Entwurf zuerst oder leere das Eingabefeld.")))));
+        footer.navigation_root = self.navigation_command(index);
+        let discussion_decision = self.discussion_ticket(root).filter(|id| {
+            integrator.is_none()
+                && self.snapshot.as_ref().is_some_and(|s| {
+                    s.tickets.iter().any(|t| {
+                        t.id == *id
+                            && crate::model::discussion_turn_needs_decision(t)
+                            && selected.is_none_or(|selected| t.execution_command == Some(selected))
+                    })
+                })
+        });
+        if let Some(ticket) = discussion_decision {
+            let has_draft = self.session_prompts.get(&root).is_some_and(|p| {
+                !p.draft.prompt.trim().is_empty()
+                    || !p.draft.images.is_empty()
+                    || !p.draft.files.is_empty()
+            });
+            footer.discussion = Some((
+                root,
+                self.discussion_blocker(root, ticket)
+                    .or(has_draft.then_some(crate::tr!(
+                        "Sende deinen Entwurf zuerst oder leere das Eingabefeld."
+                    ))),
+            ));
         }
         let starting_execution = waiting_intent.and_then(|(s, ticket)| {
             let id = ticket.execution_command?;
             s.commands.iter().find(|c| c.id == id)
         });
-        footer.sync_status=direct.as_ref().and_then(|d|d.checkout_sync.as_ref()).map(crate::chat_sync_view::label);
+        footer.sync_status = direct
+            .as_ref()
+            .and_then(|d| d.checkout_sync.as_ref())
+            .map(crate::chat_sync_view::label);
         if direct_id.is_some() {
             let status = self.direct_tab_status(index);
             footer.status = status.label.map(|label| (label, status.color));
-        } else if let Some((snapshot, ticket)) = self.snapshot.as_deref().and_then(|snapshot|
-            self.tabs[index].intent.and_then(|id| snapshot.tickets.iter().find(|t| t.id == id)).map(|t| (snapshot, t))) {
-            if self.online && (execution.or(starting_execution)).is_some_and(|c| Some(c.id) == ticket.execution_command) {
-                footer.status = implementation_startup_label(snapshot, ticket).map(|label| (label.into(), BLUE));
+        } else if let Some((snapshot, ticket)) = self.snapshot.as_deref().and_then(|snapshot| {
+            self.tabs[index]
+                .intent
+                .and_then(|id| snapshot.tickets.iter().find(|t| t.id == id))
+                .map(|t| (snapshot, t))
+        }) {
+            if self.online
+                && (execution.or(starting_execution))
+                    .is_some_and(|c| Some(c.id) == ticket.execution_command)
+            {
+                footer.status = implementation_startup_label(snapshot, ticket)
+                    .map(|label| (label.into(), BLUE));
             }
         }
-        footer.details = self.session_footer_details(execution.or(starting_execution),
-            direct.as_ref().and_then(|d| d.selection.as_ref()), project, footer.status.as_ref().map(|(label, _)| label.as_ref()));
+        footer.details = self.session_footer_details(
+            execution.or(starting_execution),
+            direct.as_ref().and_then(|d| d.selection.as_ref()),
+            project,
+            footer.status.as_ref().map(|(label, _)| label.as_ref()),
+        );
         let current = self.top_tab_status(index);
         crate::tab_activity::offline(self, index, &current).footer(&mut footer);
         // A second layout pass must not replay interaction with the question or composer.
-        let passive_frame = ui.input(|input| !input.pointer.any_down()
-            && input.smooth_scroll_delta == egui::Vec2::ZERO
-            && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
-        let merger_tab=self.tabs[index].merger;
-        let factory_agent = if merger_tab || integrator.is_some() { Some("Integrator") } else {
-            execution.or_else(|| self.tabs[index].phase_commands.get(&selected.unwrap_or(root)))
+        let passive_frame = ui.input(|input| {
+            !input.pointer.any_down()
+                && input.smooth_scroll_delta == egui::Vec2::ZERO
+                && input
+                    .events
+                    .iter()
+                    .all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_)))
+        });
+        let merger_tab = self.tabs[index].merger;
+        let factory_agent = if merger_tab || integrator.is_some() {
+            Some("Integrator")
+        } else {
+            execution
+                .or_else(|| {
+                    self.tabs[index]
+                        .phase_commands
+                        .get(&selected.unwrap_or(root))
+                })
                 .and_then(|command| command.agent_spec.as_ref())
                 .and_then(|spec| factory_core::factory_agent_name(&spec.role))
         };
         let panel_id = ui.make_persistent_id(("session-prompt", root));
         footer.interrupt_hint = crate::session_interrupt::hint(ui.ctx());
-        let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
+        let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT
+            + conversation::SURFACE_INSET.sum().y
+            + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
             .map_or(footer_height, |state| state.rect.height());
         let _panel = design::session_prompt_panel(panel_id)
@@ -225,44 +333,79 @@ impl App {
                     submitted
                 });
         let new_prompt = _panel.inner;
-        if let Some(action)=footer.discussion_action.take() {
-            if let Some(ticket)=discussion_decision.filter(|ticket|
-                self.discussion_blocker(root,*ticket).is_none() && self.session_prompts.get(&root).is_none_or(|p|
-                    p.draft.prompt.trim().is_empty() && p.draft.images.is_empty() && p.draft.files.is_empty())) {
-                let label=if matches!(action,DiscussionAction::Implement) {crate::tr!("Umsetzen")}
-                    else {crate::tr!("Abschließen")};
-                self.set_discussion_exit(root,ticket,label,action);
+        if let Some(action) = footer.discussion_action.take() {
+            if let Some(ticket) = discussion_decision.filter(|ticket| {
+                self.discussion_blocker(root, *ticket).is_none()
+                    && self.session_prompts.get(&root).is_none_or(|p| {
+                        p.draft.prompt.trim().is_empty()
+                            && p.draft.images.is_empty()
+                            && p.draft.files.is_empty()
+                    })
+            }) {
+                let label = if matches!(action, DiscussionAction::Implement) {
+                    crate::tr!("Umsetzen")
+                } else {
+                    crate::tr!("Abschließen")
+                };
+                self.set_discussion_exit(root, ticket, label, action);
             }
         }
         if (previous_height - _panel.response.rect.height()).abs() > 0.5 {
-            if passive_frame { ui.ctx().request_discard("keep the OpenCode composer anchored to the bottom"); }
-            if !ui.ctx().will_discard() { ui.ctx().request_repaint(); }
+            if passive_frame {
+                ui.ctx()
+                    .request_discard("keep the OpenCode composer anchored to the bottom");
+            }
+            if !ui.ctx().will_discard() {
+                ui.ctx().request_repaint();
+            }
         }
         #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(("test-session-prompt-panel", root)),
+                _panel.response.rect,
+            )
+        });
         let working = if direct_id.is_some() {
-            self.direct_tab_status(index).working || self.online && (self.session_prompt_pending(index)
-                || active_questions.iter().any(|q| self.question_answer_pending(q)))
+            self.direct_tab_status(index).working
+                || self.online
+                    && (self.session_prompt_pending(index)
+                        || active_questions
+                            .iter()
+                            .any(|q| self.question_answer_pending(q)))
         } else {
-            starting || self.session_working(index, &active_questions)
+            starting
+                || self.session_working(index, &active_questions)
                 || self.tabs[index].merger && self.tabs[index].merger_prompt_request.is_some()
         };
-        let mut submitted = if integrator.is_none() { self.submitted_session_prompts(index) } else { Default::default() };
+        let mut submitted = if integrator.is_none() {
+            self.submitted_session_prompts(index)
+        } else {
+            Default::default()
+        };
         let tab = &self.tabs[index];
         if implementation_wait {
             if let Some((status, note)) = followup_status {
                 ui.colored_label(MUTED, status);
-                if let Some(note) = note { ui.colored_label(MUTED, note); }
+                if let Some(note) = note {
+                    ui.colored_label(MUTED, note);
+                }
             } else {
                 ui.colored_label(MUTED, transition_note);
             }
         }
         let follow = tab.follow && !awaiting_session;
         let show_versions = tab.show_versions;
-        let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
+        let archive_loading = tab
+            .loading
+            .values()
+            .any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
         // A chat can display local delivery receipts before its first archive
         // response. Keep archive readiness independent of those rows.
-        let archive_ready = tab.initialized.iter().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
+        let archive_ready = tab
+            .initialized
+            .iter()
+            .any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
         let archive_failed = !tab.archive_errors.is_empty();
         let initial_read = if direct_id.is_some() {
             submitted.is_empty() && direct.as_ref().is_none_or(|d| d.root_command_id.is_some())
@@ -274,15 +417,22 @@ impl App {
         // transcript leaves cached rows visible and interactive between its bars.
         // Keep scroll requests intact until the document can actually be shown.
         if history_loading {
-            egui::Frame::new().inner_margin(conversation::SURFACE_INSET).show(ui, |ui| {
-                if let Some((_, error)) = self.desktop_view_error.as_ref()
-                    .filter(|(query, _)| self.backend.desktop_query_is_current(query)) {
-                    ui.colored_label(RED, error);
-                } else {
-                    crate::skeleton::show(ui, crate::skeleton::Kind::History);
-                }
-            });
-            if !merger_tab {footer.paint(working);}
+            egui::Frame::new()
+                .inner_margin(conversation::SURFACE_INSET)
+                .show(ui, |ui| {
+                    if let Some((_, error)) = self
+                        .desktop_view_error
+                        .as_ref()
+                        .filter(|(query, _)| self.backend.desktop_query_is_current(query))
+                    {
+                        ui.colored_label(RED, error);
+                    } else {
+                        crate::skeleton::show(ui, crate::skeleton::Kind::History);
+                    }
+                });
+            if !merger_tab {
+                footer.paint(working);
+            }
             return;
         }
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
@@ -291,106 +441,87 @@ impl App {
         let loading_older = tab.loading_older();
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
         let older_blocked = design::offline(self.online);
-        let engineer_tab=direct.as_ref().is_some_and(|d|d.release_agent);
+        let engineer_tab = direct.as_ref().is_some_and(|d| d.release_agent);
         let transcript_cache_id = egui::Id::new("active-prepared-transcript");
-        let mut transcript_cache = ui.data_mut(|data|
-            data.remove_temp::<conversation::TranscriptCache>(transcript_cache_id)).unwrap_or_default();
-        let prepare_rows = || {
-        let mut entries = conversation::ordered_messages(tab.archives.iter()
-            .filter(|(id,_)|tab.archive_in_phase(self.snapshot.as_deref(),**id))
-            .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))),
-            tab.show_versions, Some(&tab.message_positions));
-        if !tab.show_versions {
-            conversation::fold_turn_outcomes(&mut entries);
-            conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
-            if let Some(snapshot) = self.snapshot.as_deref().filter(|_| integrator.is_none()) {
-                conversation::restore_manual_prompt_history(&mut entries, snapshot, root);
-            }
-        }
-        if let Some((command, ticket)) = self.snapshot.as_ref().and_then(|s| {
-            let command = viewed_execution(s, root, tab.selected_execution)?;
-            let ticket = s.tickets.iter().find(|t| t.execution_command == Some(command.id)
-                || tab.intent == Some(t.id))?;
-            Some((command, ticket))
-        }).filter(|(c, _)| integrator.is_none() && c.state == CommandState::Failed
-            && c.agent_spec.as_ref().is_none_or(|spec| spec.continuation.is_none())) {
-            let id = agent_message_id(command.id);
-            if !entries.iter().any(|(cmd, entry)| *cmd == command.id
-                && (entry.message["id"] == id || entry.message["type"] == "user" || entry.message["role"] == "user"))
-            {
-                entries.push(initial_prompt_row(command.id, id, command.created_unix_ms,
-                    task_intent_source(ticket), ticket.images.iter().map(|i| i.name.as_str())
-                        .chain(ticket.files.iter().map(|f| f.name.as_str()))));
-            }
-        }
-        // Native archive positions define conversation order. Message clocks
-        // are only used to insert Factory steps, never to reorder native rows.
-        let native_scripts=if (merger_tab || engineer_tab) && !show_versions {conversation::project_script_steps(&entries)} else {Vec::new()};
-        let sources = integrator.map(|_| tab.intent_integrator_runs(self.snapshot.as_deref()).iter()
-            .map(|run| run.id).collect());
-        let mut rows = conversation::transcript_rows_for_sources(entries, self.snapshot.as_deref(), root, None,
-            &tab.question_details, sources.as_ref());
-        rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
-        if merger_tab {
-            rows.extend(active_questions.iter().map(|q|conversation::TranscriptRow::Question((*q).clone())));
-            let mut steps=crate::project_merger_view::timeline_steps(tab);
-            if tab.merger_tasks.is_empty() {
-                if let Some(progress)=&tab.merger_integration {steps.push(crate::project_merger_view::TimelineStep::Progress(progress.clone()));}
-            }
-            rows=conversation::interleave_factory_steps(rows,steps);
-        } else if engineer_tab {
-            let mut steps=crate::releases::engineer_steps(self,project);
-            steps.extend(native_scripts);
-            rows=conversation::interleave_factory_steps(rows,steps);
-        }
-        if integrator.is_some() {
-            rows=conversation::interleave_factory_steps(rows,crate::project_merger_view::timeline_steps(tab));
-        }
-        rows
-        };
+        let mut transcript_cache = ui
+            .data_mut(|data| data.remove_temp::<conversation::TranscriptCache>(transcript_cache_id))
+            .unwrap_or_default();
+        let prepare_rows =
+            || self.prepare_session_rows(index, integrator, engineer_tab, &active_questions);
         // Factory timelines have additional live inputs; native session rows
         // depend only on these immutable sources and presentation metadata.
         let rows = if merger_tab || engineer_tab || integrator.is_some() {
             transcript_cache = Default::default();
             std::sync::Arc::new(prepare_rows())
         } else {
-            let sources = tab.archives.iter()
+            let sources = tab
+                .archives
+                .iter()
                 .filter(|(id, _)| tab.archive_in_phase(self.snapshot.as_deref(), **id))
                 .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry.clone())))
                 .collect();
-            transcript_cache.prepare(self.snapshot.as_ref(), sources, &tab.message_positions,
-                &tab.question_details, (root, selected, tab.intent, tab.show_versions), prepare_rows)
+            transcript_cache.prepare(
+                self.snapshot.as_ref(),
+                sources,
+                &tab.message_positions,
+                &tab.question_details,
+                (root, selected, tab.intent, tab.show_versions),
+                prepare_rows,
+            )
         };
         let projection = transcript_cache.project(&rows, show_versions, self.snapshot.as_deref());
         ui.data_mut(|data| data.insert_temp(transcript_cache_id, transcript_cache));
         // A newly assigned Intent phase can initially contain just the queued
         // follow-up. Start at its text, not at the bottom of its attachments.
         // Resume normal end-following as soon as the phase has transcript rows.
-        let show_followup_start = rows.is_empty() && active_questions.is_empty() && new_prompt.is_none()
-            && self.tabs[index].intent.is_some_and(|intent| submitted.keys().any(|id|
-                self.queued_session_prompts.get(&(root, *id)).is_some_and(|(ticket, execution, _)|
-                    *ticket == Some(intent) && execution.is_some())));
+        let show_followup_start = rows.is_empty()
+            && active_questions.is_empty()
+            && new_prompt.is_none()
+            && self.tabs[index].intent.is_some_and(|intent| {
+                submitted.keys().any(|id| {
+                    self.queued_session_prompts.get(&(root, *id)).is_some_and(
+                        |(ticket, execution, _)| *ticket == Some(intent) && execution.is_some(),
+                    )
+                })
+            });
         let follow = follow && !show_followup_start;
         let jump_to_end = jump_to_end && !show_followup_start;
-        if self.tabs[index].merger {submitted.extend(crate::project_merger_view::pending_entries(self,index));}
+        if self.tabs[index].merger {
+            submitted.extend(crate::project_merger_view::pending_entries(self, index));
+        }
         let restored = if submitted.is_empty() && integrator.is_none() {
             self.queued_session_entries(index)
         } else {
             vec![]
         };
-        let empty = !awaiting_session && self.online && !prompt_blocked && rows.is_empty() && !working
-            && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
-            && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none() && integration_result.is_none()
+        let empty = !awaiting_session
+            && self.online
+            && !prompt_blocked
+            && rows.is_empty()
+            && !working
+            && (direct_id.is_none()
+                || direct
+                    .as_ref()
+                    .is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
+            && outcome.is_none()
+            && submitted.is_empty()
+            && restored.is_empty()
+            && intent_integration.is_none()
+            && integration_result.is_none()
             && integration_run.is_none();
-        let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
+        let list_key = integrator.map_or_else(
+            || format!("archive/{root}"),
+            |ticket| format!("intent-integrator/{ticket}"),
+        );
         // VirtualList handles viewport width changes and preserves the user's
         // offset. A panel resize is not a content change requiring re-anchoring.
-        let content_revision = hash_of((projection.revision, show_versions,
-            ui.ctx().pixels_per_point().to_bits(), &ui.style().text_styles));
-        let mut list = self.take_list(
-            &list_key,
-            content_revision,
-        );
+        let content_revision = hash_of((
+            projection.revision,
+            show_versions,
+            ui.ctx().pixels_per_point().to_bits(),
+            &ui.style().text_styles,
+        ));
+        let mut list = self.take_list(&list_key, content_revision);
         // A solid scrollbar animates the available width and makes the virtual
         // list remeasure and restore its scroll position on successive frames.
         // Keep the scrollbar in the transcript's existing right inset instead.
@@ -399,15 +530,24 @@ impl App {
         scrollbar.floating_allocated_width = 0.0;
         scrollbar.floating_width = scrollbar.bar_width;
         scrollbar.dormant_handle_opacity = scrollbar.active_handle_opacity;
-        let selection_id = ui.make_persistent_id(("session-transcript-selection", root, selected, show_versions));
+        let selection_id = ui.make_persistent_id((
+            "session-transcript-selection",
+            root,
+            selected,
+            show_versions,
+        ));
         let mut selection = conversation::TranscriptSelection::load(ui, selection_id);
         let selecting = selection.is_some() && ui.input(|i| i.pointer.primary_down());
         let activity_layout_id = selection_id.with("activity-layout");
-        let activity_layout = ui.data_mut(|d| d.remove_temp::<bool>(activity_layout_id)).unwrap_or_default();
+        let activity_layout = ui
+            .data_mut(|d| d.remove_temp::<bool>(activity_layout_id))
+            .unwrap_or_default();
         let scroll = conversation::transcript_scroll_area()
             .id_salt(("session-archive", root, integrator))
             .scroll_source(egui::scroll_area::ScrollSource {
-                drag:false,mouse_wheel:!history_prepended,..Default::default()
+                drag: false,
+                mouse_wheel: !history_prepended,
+                ..Default::default()
             })
             .animated(!history_prepended && !jump_to_end && !selecting && !activity_layout)
             .stick_to_bottom(follow && !selecting);
@@ -420,10 +560,20 @@ impl App {
             data.insert_temp(anchor_id.with("layout-revision"), layout_revision);
             previous.is_some_and(|previous| previous != layout_revision)
         });
-        let prior_anchor = if (history_prepended || layout_changed && !follow && passive_frame) && !jump_to_end && !activity_layout {
-            ui.data(|data| data.get_temp::<Option<(egui::Id, f32)>>(anchor_id)).flatten()
-        } else { None };
-        let scroll = if prior_anchor.is_some() { scroll.animated(false) } else { scroll };
+        let prior_anchor = if (history_prepended || layout_changed && !follow && passive_frame)
+            && !jump_to_end
+            && !activity_layout
+        {
+            ui.data(|data| data.get_temp::<Option<(egui::Id, f32)>>(anchor_id))
+                .flatten()
+        } else {
+            None
+        };
+        let scroll = if prior_anchor.is_some() {
+            scroll.animated(false)
+        } else {
+            scroll
+        };
         let mut next_anchor = None;
         #[cfg(test)]
         let mut row_positions = Vec::new();
@@ -558,29 +708,42 @@ impl App {
             }
             viewport.top()
         });
-        if !merger_tab {footer.paint(working);}
+        if !merger_tab {
+            footer.paint(working);
+        }
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
         // After a failure the toast reports the retry. Don't flash the initial
         // loading indicator on and off on each automatic retry.
         if empty && !archive_failed {
-            let mut status = ui.new_child(egui::UiBuilder::new()
-                .max_rect(scroll.inner_rect.shrink(12.0)));
+            let mut status =
+                ui.new_child(egui::UiBuilder::new().max_rect(scroll.inner_rect.shrink(12.0)));
             status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
-            if let Some(direct) = direct.as_ref().filter(|d| d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open) {
+            if let Some(direct) = direct.as_ref().filter(|d| {
+                d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open
+            }) {
                 crate::directs::show_initial_choices(&mut status, self, index, direct);
             } else if factory_agent.is_some() || !archive_ready {
                 if archive_ready {
-                    status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Noch keine Einträge.")); });
+                    status.centered_and_justified(|ui| {
+                        ui.colored_label(MUTED, crate::tr!("Noch keine Einträge."));
+                    });
                 } else {
                     conversation::loading_spinner(&status, scroll.inner_rect);
                 }
             } else {
-                status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Starte mit prompten ...")); });
+                status.centered_and_justified(|ui| {
+                    ui.colored_label(MUTED, crate::tr!("Starte mit prompten ..."));
+                });
             }
         }
         #[cfg(test)]
-        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-scroll"), (scroll.id, scroll.inner_rect)));
+        ui.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::new("test-opencode-scroll"),
+                (scroll.id, scroll.inner_rect),
+            )
+        });
         if toggled_activity {
             // Let the expanded group reveal its own end instead of following the transcript tail.
             self.tabs[index].follow = false;
@@ -591,28 +754,48 @@ impl App {
             self.tabs[index].follow = false;
             ui.ctx().request_repaint();
         }
-        if history_prepended || toggled_activity || jump_to_end { selection = None; }
+        if history_prepended || toggled_activity || jump_to_end {
+            selection = None;
+        }
         ui.data_mut(|d| d.insert_temp(selection_id, selection));
         let wheel = ui.input(|input| input.raw_scroll_delta.y);
-        let over_transcript = ui.ctx().pointer_hover_pos().is_some_and(|pos| scroll.inner_rect.contains(pos));
-        if over_transcript && wheel>0.0 && scroll.state.offset.y<=96.0
-            && older.is_some() && older_blocked.is_none() && !loading_older {
+        let over_transcript = ui
+            .ctx()
+            .pointer_hover_pos()
+            .is_some_and(|pos| scroll.inner_rect.contains(pos));
+        if over_transcript
+            && wheel > 0.0
+            && scroll.state.offset.y <= 96.0
+            && older.is_some()
+            && older_blocked.is_none()
+            && !loading_older
+        {
             // Read one older page on an actual upward scroll, not a background
             // frame. The existing prepend anchor keeps native rows in place.
-            load_older=true;
+            load_older = true;
         }
-        if !awaiting_session && !toggled_activity && over_transcript
-            && (wheel != 0.0 || ui.input(|input| input.pointer.any_down())) {
-            self.tabs[index].follow = scroll.state.offset.y + scroll.inner_rect.height()
-                >= scroll.content_size.y - 0.5;
+        if !awaiting_session
+            && !toggled_activity
+            && over_transcript
+            && (wheel != 0.0 || ui.input(|input| input.pointer.any_down()))
+        {
+            self.tabs[index].follow =
+                scroll.state.offset.y + scroll.inner_rect.height() >= scroll.content_size.y - 0.5;
         }
-        conversation::settle_transcript_end(ui.ctx(), &scroll, self.tabs[index].follow && follow,
-            passive_frame && !history_prepended && !toggled_activity && new_prompt.is_none());
+        conversation::settle_transcript_end(
+            ui.ctx(),
+            &scroll,
+            self.tabs[index].follow && follow,
+            passive_frame && !history_prepended && !toggled_activity && new_prompt.is_none(),
+        );
         self.put_list(list_key, list);
-        let next_anchor = next_anchor.map(|(key, y)| (key, y - (scroll.state.offset.y - scroll.inner)));
+        let next_anchor =
+            next_anchor.map(|(key, y)| (key, y - (scroll.state.offset.y - scroll.inner)));
         ui.data_mut(|data| data.insert_temp(anchor_id, next_anchor));
         #[cfg(test)]
-        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-row-positions"), row_positions));
+        ui.data_mut(|data| {
+            data.insert_temp(egui::Id::new("test-opencode-row-positions"), row_positions)
+        });
         if load_older {
             self.load_older_archive(index);
         }

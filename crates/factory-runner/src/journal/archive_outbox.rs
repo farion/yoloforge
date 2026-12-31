@@ -39,18 +39,16 @@ use factory_core::{
     native_archive::{ArchiveColumn, ArchiveKind as K, NativeArchiveMessage, TABLES},
     *,
 };
-use rusqlite::{
-    params, types::Value as SqlValue, Connection, OptionalExtension, Row, Transaction,
-};
+use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension, Row, Transaction};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 pub(super) const DDL: &str = concat!(
     include_str!("archive_outbox.sql"),
     "\n",
-    include_str!("archive_native.sql")
+    include_str!("archive_native.sql"),
+    include_str!("archive_native_children.sql")
 );
-
 
 // ============================================================================
 // u64 text
@@ -121,29 +119,29 @@ struct StoredFile {
 #[path = "../../tests/unit/journal/archive_outbox/tests.rs"]
 mod tests;
 
+#[path = "archive_outbox/attachments.rs"]
+mod attachments;
 #[path = "archive_outbox/cells.rs"]
 mod cells;
 #[path = "archive_outbox/native_messages.rs"]
 mod native_messages;
-#[path = "archive_outbox/attachments.rs"]
-mod attachments;
 #[path = "archive_outbox/publications.rs"]
 mod publications;
 #[path = "archive_outbox/read.rs"]
 mod read;
 #[path = "archive_outbox/write.rs"]
 mod write;
-use cells::slots;
-use cells::encode;
-use cells::decode;
-use native_messages::save_native;
-use native_messages::load_native;
-use attachments::stored_files;
-use attachments::save_attachments;
 use attachments::load_attachments;
+use attachments::save_attachments;
+use attachments::stored_files;
+use cells::decode;
+use cells::encode;
+use cells::slots;
+use native_messages::load_native;
+use native_messages::save_native;
+use publications::load_publications;
 use publications::publication;
 use publications::save_publication;
-use publications::load_publications;
 pub(super) use read::load;
 use write::bind_message_identity;
 pub(super) use write::save;

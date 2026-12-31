@@ -32,7 +32,14 @@ fn missing_logos_paint_initials_in_selected_and_unselected_rows_and_previews() {
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             for selected in [false, true] {
-                design::picker_row_with_logo(ui, "  No Cause For Alarm", selected, None, None, false);
+                design::picker_row_with_logo(
+                    ui,
+                    "  No Cause For Alarm",
+                    selected,
+                    None,
+                    None,
+                    false,
+                );
             }
             for side in [24.0, 28.0, 64.0] {
                 show_logo(ui, None, "  No Cause For Alarm", side);
@@ -41,8 +48,7 @@ fn missing_logos_paint_initials_in_selected_and_unselected_rows_and_previews() {
             show_logo(ui, None, " \t", 24.0);
         });
     });
-    let mut text = vec![];
-    for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+    let text = crate::tests::frame_text(&output);
     assert_eq!(text.iter().filter(|value| *value == "N").count(), 5);
     assert!(text.iter().any(|value| value == "Ä"));
     assert!(text.iter().any(|value| value == "?"));
@@ -68,20 +74,30 @@ fn sidebar_project_picker_fully_shows_both_projects_without_scrolling() {
     let mut second = template.clone();
     second.id = ProjectId::new();
     second.name = "Second project".into();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects = vec![template.clone(), second.clone()];
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects =
+        vec![template.clone(), second.clone()];
     let ctx = app.backend.context().clone();
-    let mut draw = |events| ctx.run(egui::RawInput {
-        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))),
-        events, ..Default::default()
-    }, |ctx| app.draw_shell(ctx));
-    for _ in 0..3 { draw(vec![]); }
-    let trigger = ctx.data_mut(|data| data.get_temp::<(Rect, Rect)>(
-        egui::Id::new("test-project-controls"))).unwrap().0;
+    let mut draw = |events| crate::tests::shell_frame(&mut app, egui::vec2(1280.0, 900.0), events);
+    for _ in 0..3 {
+        draw(vec![]);
+    }
+    let trigger = ctx
+        .data_mut(|data| data.get_temp::<(Rect, Rect)>(egui::Id::new("test-project-controls")))
+        .unwrap()
+        .0;
     draw(click_events(trigger.center()));
-    for _ in 0..3 { draw(vec![]); }
+    for _ in 0..3 {
+        draw(vec![]);
+    }
     for project in [&template, &second] {
-        let (row, clip) = ctx.data_mut(|data| data.get_temp::<(Rect, Rect)>(
-            egui::Id::new(("test-project-picker-option", project.id)))).unwrap();
+        let (row, clip) = ctx
+            .data_mut(|data| {
+                data.get_temp::<(Rect, Rect)>(egui::Id::new((
+                    "test-project-picker-option",
+                    project.id,
+                )))
+            })
+            .unwrap();
         assert!(clip.contains_rect(row), "{row:?} outside {clip:?}");
     }
 }
@@ -92,12 +108,14 @@ fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and
         let app = fixture();
         let ctx = app.backend.context().clone();
         let template = app.available_projects()[0].clone();
-        let mut projects: Vec<_> = (0..20).map(|index| Project {
-            id: ProjectId::new(),
-            name: format!("Project {index}"),
-            logo: None,
-            ..template.clone()
-        }).collect();
+        let mut projects: Vec<_> = (0..20)
+            .map(|index| Project {
+                id: ProjectId::new(),
+                name: format!("Project {index}"),
+                logo: None,
+                ..template.clone()
+            })
+            .collect();
         projects[7].name = "YoloForge".into();
         projects[7].key = "YOLO".into();
         projects[7].logo = Some(logo());
@@ -105,26 +123,53 @@ fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and
         let mut selected = Some(projects[0].id);
         let picker = std::cell::Cell::new((egui::Id::NULL, Rect::NOTHING));
         let mut time = 0.0;
-        let mut draw = |events| ctx.run(egui::RawInput {
-            time: Some({ time += 1.0 / 60.0; time }),
-            screen_rect: Some(screen), events, ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let response = project_picker(ui, 218.0, &projects, &mut selected, |id| {
-                    if id == projects[7].id { Some(crate::overview::FactoryAttention::WaitingAcceptance) }
-                    else if id == projects[0].id { Some(crate::overview::FactoryAttention::Blocked) }
-                    else { None }
-                }, false);
-                picker.set((egui::Popup::default_response_id(&response), response.rect));
-            });
-        });
+        let mut draw = |events| {
+            ctx.run(
+                egui::RawInput {
+                    time: Some({
+                        time += 1.0 / 60.0;
+                        time
+                    }),
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response = project_picker(
+                            ui,
+                            218.0,
+                            &projects,
+                            &mut selected,
+                            |id| {
+                                if id == projects[7].id {
+                                    Some(crate::overview::FactoryAttention::WaitingAcceptance)
+                                } else if id == projects[0].id {
+                                    Some(crate::overview::FactoryAttention::Blocked)
+                                } else {
+                                    None
+                                }
+                            },
+                            false,
+                        );
+                        picker.set((egui::Popup::default_response_id(&response), response.rect));
+                    });
+                },
+            )
+        };
         draw(vec![]);
         let (picker_id, trigger) = picker.get();
         draw(click_events(trigger.center()));
         draw(vec![]);
-        let option = |index: usize| ctx.data(|d| d.get_temp::<(Rect, Rect)>(
-            egui::Id::new(("test-project-picker-option", projects[index].id)),
-        )).unwrap();
+        let option = |index: usize| {
+            ctx.data(|d| {
+                d.get_temp::<(Rect, Rect)>(egui::Id::new((
+                    "test-project-picker-option",
+                    projects[index].id,
+                )))
+            })
+            .unwrap()
+        };
         let (row, clip) = option(7);
         assert!(screen.contains_rect(clip));
         assert_eq!(clip.contains_rect(row), height > 300.0);
@@ -138,15 +183,21 @@ fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and
                 delta: egui::vec2(0.0, -180.0),
                 modifiers: egui::Modifiers::NONE,
             }]);
-            for _ in 0..30 { draw(vec![]); }
+            for _ in 0..30 {
+                draw(vec![]);
+            }
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let target = loop {
             let output = draw(vec![]);
             let (row, clip) = option(7);
-            if clip.contains_rect(row) && output.shapes.iter().any(|shape| matches!(&shape.shape,
+            if clip.contains_rect(row)
+                && output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape,
                 egui::Shape::Rect(image) if image.brush.is_some() && row.contains_rect(image.rect)
-                    && image.rect.size() == egui::Vec2::splat(24.0))) {
+                    && image.rect.size() == egui::Vec2::splat(24.0))
+                })
+            {
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                     egui::Shape::Text(text) if row.contains(text.pos)
                         && text.galley.text() == "YoloForge" && !text.galley.elided)));
@@ -157,7 +208,10 @@ fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and
                         && text.galley.job.sections.iter().any(|section| section.format.color == crate::app::PURPLE))));
                 break row.center();
             }
-            assert!(std::time::Instant::now() < deadline, "Visible project logo was not painted: {row:?} vs {clip:?}");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Visible project logo was not painted: {row:?} vs {clip:?}"
+            );
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         draw(click_events(target));
@@ -166,11 +220,20 @@ fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and
         assert_eq!(selected, Some(projects[7].id));
         let (_, selected_trigger) = picker.get();
         assert_eq!(selected_trigger.x_range(), trigger.x_range());
-        let title = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if selected_trigger.contains(text.pos)
-                && text.galley.text() == "YoloForge" && !text.galley.elided => Some(text.pos),
-            _ => None,
-        }).unwrap();
+        let title = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if selected_trigger.contains(text.pos)
+                        && text.galley.text() == "YoloForge"
+                        && !text.galley.elided =>
+                {
+                    Some(text.pos)
+                }
+                _ => None,
+            })
+            .unwrap();
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(image) if image.brush.is_some() && selected_trigger.contains_rect(image.rect)
                 && image.rect.right() <= title.x && image.rect.size() == egui::Vec2::splat(24.0))));
@@ -187,51 +250,112 @@ fn new_intent_dialog_centers_its_project_logo_without_moving_the_header() {
     let project = other_project.id;
     snapshot.projects.push(other_project);
     let mut dialog = Dialog::task(app.server.clone(), project, None);
-    let Dialog::Task(task) = &dialog else { unreachable!() };
+    let Dialog::Task(task) = &dialog else {
+        unreachable!()
+    };
     let modal_id = egui::Id::new(("factory-task", task.id));
     let ctx = app.backend.context().clone();
     let header_geometry = |title: egui::Pos2| {
         let top = ctx.memory(|m| m.area_rect(modal_id)).unwrap().top();
-        let rect = |name| ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(name))).unwrap();
+        let rect = |name| {
+            ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(name)))
+                .unwrap()
+        };
         let close = rect("test-dialog-close-rect");
-        ([title.y - top, close.center().y - top, rect("test-task-prompt").top() - top], close)
+        (
+            [
+                title.y - top,
+                close.center().y - top,
+                rect("test-task-prompt").top() - top,
+            ],
+            close,
+        )
     };
 
-    let logo_rect = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Rect(shape) if shape.brush.is_some() && shape.rect.size() == egui::Vec2::splat(28.0) => Some(shape.rect),
-        _ => None,
-    });
-    let title = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Neue Aufgabe") =>
-            Some((text.pos, text.galley.mesh_bounds.translate(text.pos.to_vec2()))),
-        _ => None,
-    }).expect("New Intent dialog title");
+    let logo_rect = |output: &egui::FullOutput| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(shape)
+                if shape.brush.is_some() && shape.rect.size() == egui::Vec2::splat(28.0) =>
+            {
+                Some(shape.rect)
+            }
+            _ => None,
+        })
+    };
+    let title = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Neue Aufgabe") => {
+                    Some((
+                        text.pos,
+                        text.galley.mesh_bounds.translate(text.pos.to_vec2()),
+                    ))
+                }
+                _ => None,
+            })
+            .expect("New Intent dialog title")
+    };
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     let (image, (heading, ink)) = loop {
         let output = render(&mut dialog, &mut app, vec![]);
-        if let Some(image) = logo_rect(&output) { break (image, title(&output)); }
-        assert!(std::time::Instant::now() < deadline, "The dialog did not paint its project logo");
+        if let Some(image) = logo_rect(&output) {
+            break (image, title(&output));
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "The dialog did not paint its project logo"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
-    assert!((heading.x - image.right() - 8.0).abs() <= 1.0, "{image:?} vs {heading:?}");
-    assert!((ink.center().y - image.center().y).abs() <= 1.5, "{image:?} vs {ink:?}");
+    assert!(
+        (heading.x - image.right() - 8.0).abs() <= 1.0,
+        "{image:?} vs {heading:?}"
+    );
+    assert!(
+        (ink.center().y - image.center().y).abs() <= 1.5,
+        "{image:?} vs {ink:?}"
+    );
     let (with_logo, close) = header_geometry(heading);
-    assert!((image.center().y - close.center().y).abs() <= 1.0, "{image:?} vs {close:?}");
+    assert!(
+        (image.center().y - close.center().y).abs() <= 1.0,
+        "{image:?} vs {close:?}"
+    );
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects.last_mut().unwrap().logo = None;
+    Arc::make_mut(app.snapshot.as_mut().unwrap())
+        .projects
+        .last_mut()
+        .unwrap()
+        .logo = None;
     let output = render(&mut dialog, &mut app, vec![]);
     assert!(logo_rect(&output).is_none());
     let (plain_title, _) = title(&output);
     assert!((plain_title.x - heading.x).abs() <= 1.0);
-    let mut text = vec![];
-    for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-    let initial = app.available_projects().last().unwrap().name.trim().chars().next().unwrap()
-        .to_uppercase().collect::<String>();
+    let text = crate::tests::frame_text(&output);
+    let initial = app
+        .available_projects()
+        .last()
+        .unwrap()
+        .name
+        .trim()
+        .chars()
+        .next()
+        .unwrap()
+        .to_uppercase()
+        .collect::<String>();
     assert!(text.contains(&initial));
     let (without_logo, _) = header_geometry(plain_title);
-    for ((with, without), element) in with_logo.into_iter().zip(without_logo).zip(["title", "X", "prompt"]) {
-        assert!((with - without).abs() <= 1.0, "The logo moved the {element}: {with} vs {without}");
+    for ((with, without), element) in with_logo
+        .into_iter()
+        .zip(without_logo)
+        .zip(["title", "X", "prompt"])
+    {
+        assert!(
+            (with - without).abs() <= 1.0,
+            "The logo moved the {element}: {with} vs {without}"
+        );
     }
 }
 
@@ -244,40 +368,57 @@ fn session_tab_breadcrumb_uses_uploaded_or_letter_logo_instead_of_the_key() {
     app.view_intent(ticket);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut crate::app::App| {
-        ctx.run(egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
-            ..Default::default()
-        }, |ctx| app.draw_shell(ctx))
+        crate::tests::shell_frame(app, egui::vec2(820.0, 560.0), vec![])
     };
     let has_key = |output: &egui::FullOutput| {
-        let mut text = vec![];
-        for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        let text = crate::tests::frame_text(&output);
         text.iter().any(|value| value == "TABKEY")
     };
     let output = draw(&mut app);
     assert!(!has_key(&output));
-    let mut text = vec![];
-    for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-    let initial = app.available_projects()[0].name.trim().chars().next().unwrap().to_uppercase().collect::<String>();
+    let text = crate::tests::frame_text(&output);
+    let initial = app.available_projects()[0]
+        .name
+        .trim()
+        .chars()
+        .next()
+        .unwrap()
+        .to_uppercase()
+        .collect::<String>();
     assert!(text.contains(&initial));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].logo = Some(logo());
     // The real egui image loader decodes PNGs on a background thread.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     let (output, image, title) = loop {
         let output = draw(&mut app);
-        let title: Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-intent-title"))).unwrap();
+        let title: Rect = ctx
+            .data(|d| d.get_temp(egui::Id::new("test-intent-title")))
+            .unwrap();
         let image = output.shapes.iter().find_map(|item| match &item.shape {
-            egui::Shape::Rect(shape) if item.clip_rect.contains(title.center())
-                && shape.brush.is_some() && shape.rect.size() == egui::vec2(24.0, 24.0) => Some(shape.rect),
+            egui::Shape::Rect(shape)
+                if item.clip_rect.contains(title.center())
+                    && shape.brush.is_some()
+                    && shape.rect.size() == egui::vec2(24.0, 24.0) =>
+            {
+                Some(shape.rect)
+            }
             _ => None,
         });
-        if let Some(image) = image { break (output, image, title); }
-        assert!(std::time::Instant::now() < deadline, "The project logo was not painted");
+        if let Some(image) = image {
+            break (output, image, title);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "The project logo was not painted"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     assert!(!has_key(&output));
     assert!(image.right() < title.left());
-    assert!((image.center().y - title.center().y).abs() <= 1.0, "{image:?} vs {title:?}");
+    assert!(
+        (image.center().y - title.center().y).abs() <= 1.0,
+        "{image:?} vs {title:?}"
+    );
 }
 
 fn render(
@@ -287,14 +428,7 @@ fn render(
 ) -> egui::FullOutput {
     let ctx = app.backend.context().clone();
     ctx.run(
-        egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1360.0, 900.0),
-            )),
-            events,
-            ..Default::default()
-        },
+        crate::tests::frame_input(egui::vec2(1360.0, 900.0), events),
         |ctx| {
             dialog.show(ctx, app);
         },
@@ -389,9 +523,6 @@ fn invalid_upload_keeps_the_previous_image_and_reports_a_toast_not_a_form_error(
         .notices
         .iter()
         .any(|toast| toast.0 == "test-image-error"));
-    let mut text = vec![];
-    for shape in output.shapes {
-        crate::tests::shape_text(&shape.shape, &mut text);
-    }
+    let text = crate::tests::frame_text(&output);
     assert!(!text.iter().any(|text| text.contains("test-image-error")));
 }

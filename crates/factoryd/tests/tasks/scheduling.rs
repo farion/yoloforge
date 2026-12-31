@@ -1,7 +1,7 @@
 #[path = "../support/task_submission.rs"]
 mod task_submission_support;
-use task_submission_support::task_submission;
 use super::*;
+use task_submission_support::task_submission;
 
 #[test]
 pub(super) fn independent_title_replies_cannot_wait_discard_or_reassign_an_intent() {
@@ -47,19 +47,31 @@ pub(super) fn independent_title_replies_cannot_wait_discard_or_reassign_an_inten
         s.scheduler_tick().unwrap();
         let db = factoryd::database::Connection::open_test(&path).unwrap();
         assert_waiting_for_title(&s, t.id);
-        db.execute("UPDATE task_title_runs SET after_ms=0 WHERE ticket_id=$1",[t.id.to_string()]).unwrap();
+        db.execute(
+            "UPDATE task_title_runs SET after_ms=0 WHERE ticket_id=$1",
+            [t.id.to_string()],
+        )
+        .unwrap();
         drop(s);
         let s = Store::open_test(&path).unwrap();
         s.scheduler_tick().unwrap();
-        let retry=s.pending(runner).unwrap().into_iter().find(|run|run.agent_spec.as_ref()
-            .is_some_and(|spec|spec.role=="orchestrator" && spec.read_only)).unwrap();
-        assert_ne!(retry.id,c.id);
-        decide(&s,&retry,r#"{"intent_title":"Follow up"}"#);
+        let retry = s
+            .pending(runner)
+            .unwrap()
+            .into_iter()
+            .find(|run| {
+                run.agent_spec
+                    .as_ref()
+                    .is_some_and(|spec| spec.role == "orchestrator" && spec.read_only)
+            })
+            .unwrap();
+        assert_ne!(retry.id, c.id);
+        decide(&s, &retry, r#"{"intent_title":"Follow up"}"#);
         s.scheduler_tick().unwrap();
-        let titled=s.task_payload(t.id).unwrap();
-        assert_eq!(titled.intent_title.as_deref(),Some("Follow up"));
+        let titled = s.task_payload(t.id).unwrap();
+        assert_eq!(titled.intent_title.as_deref(), Some("Follow up"));
         assert_eq!(titled.status, TicketState::ImplementationPreparing);
-        assert_eq!(titled.prompt,t.prompt);
+        assert_eq!(titled.prompt, t.prompt);
         assert!(s.snapshot().unwrap().questions.is_empty());
     }
 }
@@ -106,7 +118,11 @@ pub(super) fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_sche
     drop(s);
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     // The standalone import supplies the recovery marker for legacy commands.
-    db.execute("INSERT INTO local_project_recovery(command_id) VALUES($1)", [old.id.to_string()]).unwrap();
+    db.execute(
+        "INSERT INTO local_project_recovery(command_id) VALUES($1)",
+        [old.id.to_string()],
+    )
+    .unwrap();
     drop(db);
     let s = Store::open_test(&path).unwrap();
     s.recover_local_projects(RunnerId::new()).unwrap();

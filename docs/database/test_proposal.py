@@ -1,4 +1,5 @@
 """Static proposal consistency only: no DB, application process or migration."""
+
 import importlib.util
 import re
 import unittest
@@ -20,8 +21,7 @@ def mapping_rows(text):
     for row in text.splitlines():
         if row.startswith("| `"):
             cells = row.split("|")
-            yield (re.findall(r"`(\w+)`", cells[1]),
-                   re.findall(r"`(\w+)`", cells[2]))
+            yield (re.findall(r"`(\w+)`", cells[1]), re.findall(r"`(\w+)`", cells[2]))
 
 
 def struct_fields(path, name):
@@ -56,24 +56,40 @@ class ProposalTests(unittest.TestCase):
 
     def test_every_existing_table_is_mapped_exactly_once(self):
         for component, model in self.models.items():
-            fields = [name for sources, _ in mapping_rows(self.mapping[component]) for name in sources]
+            fields = [
+                name for sources, _ in mapping_rows(self.mapping[component]) for name in sources
+            ]
             self.assertEqual(set(fields), set(model["tables"]), component)
             self.assertTrue(all(count == 1 for count in Counter(fields).values()), component)
 
     def test_mapping_targets_exist_in_the_respective_database_model(self):
-        for component, allowed in (("Factory", self.factory_targets), ("Runner", self.runner_targets)):
+        for component, allowed in (
+            ("Factory", self.factory_targets),
+            ("Runner", self.runner_targets),
+        ):
             targets = {name for _, names in mapping_rows(self.mapping[component]) for name in names}
             self.assertFalse(targets - set(allowed), (component, targets - set(allowed)))
 
     def test_runner_does_not_mirror_factory_catalogs_or_preserve_generic_nodes(self):
         forbidden = {
-            "configuration_versions", "configuration_role_models", "project_versions",
-            "model_accesses", "model_access_versions", "skills", "skill_versions",
-            "mcp_endpoints", "mcp_versions", "command_nodes", "request_nodes", "event_nodes",
+            "configuration_versions",
+            "configuration_role_models",
+            "project_versions",
+            "model_accesses",
+            "model_access_versions",
+            "skills",
+            "skill_versions",
+            "mcp_endpoints",
+            "mcp_versions",
+            "command_nodes",
+            "request_nodes",
+            "event_nodes",
         }
         self.assertFalse(set(self.runner_targets) & forbidden)
         self.assertNotIn("command_nodes", self.factory_targets)
-        self.assertFalse(any(name.endswith("_nodes") for name in self.factory_targets + self.runner_targets))
+        self.assertFalse(
+            any(name.endswith("_nodes") for name in self.factory_targets + self.runner_targets)
+        )
 
     def test_runner_domain_counts_and_shared_inputs(self):
         counts = []
@@ -92,8 +108,16 @@ class ProposalTests(unittest.TestCase):
             (root / "journal.rs", "Record", "## Vollständige Inhaltsabdeckung des heutigen Record"),
             (root / "agent.rs", "Execution", "## Unterfelder: Agent Execution"),
             (root / "archive.rs", "Cursor", "## Unterfelder: Archive Cursor"),
-            (gen.ROOT / "crates/factory-core/src/lib.rs", "RunnerCommand", "## Unterfelder: empfangener RunnerCommand"),
-            (gen.ROOT / "crates/factory-core/src/lib.rs", "AgentSpec", "## Unterfelder: empfangener AgentSpec"),
+            (
+                gen.ROOT / "crates/factory-core/src/command_domain.rs",
+                "RunnerCommand",
+                "## Unterfelder: empfangener RunnerCommand",
+            ),
+            (
+                gen.ROOT / "crates/factory-core/src/command_domain.rs",
+                "AgentSpec",
+                "## Unterfelder: empfangener AgentSpec",
+            ),
         ]
         for path, name, heading in checks:
             mapped = field_mapping(self.runner, heading)

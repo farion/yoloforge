@@ -36,7 +36,10 @@ async fn explicit_binary_and_private_cache_require_no_network() {
     let dir = tempfile::tempdir().unwrap();
     let explicit = dir.path().join("explicit");
     fs::write(&explicit, b"fixture").unwrap();
-    assert_eq!(binary(dir.path(), Some(&explicit)).await.unwrap(), explicit.canonicalize().unwrap());
+    assert_eq!(
+        binary(dir.path(), Some(&explicit)).await.unwrap(),
+        explicit.canonicalize().unwrap()
+    );
     assert!(binary(dir.path(), Some(Path::new("opencode")))
         .await
         .is_err());
@@ -44,7 +47,11 @@ async fn explicit_binary_and_private_cache_require_no_network() {
     let Ok((arch, _)) = artifact() else { return };
     let cache = dir.path().join(format!("distribution-{VERSION}-{arch}"));
     factory_platform::private_dir(&cache).unwrap();
-    let target = cache.join(if cfg!(windows) { "opencode.exe" } else { "opencode" });
+    let target = cache.join(if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    });
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&explicit, &target).unwrap();

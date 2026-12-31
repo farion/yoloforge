@@ -41,8 +41,9 @@ def free_port():
 
 
 def request(url, method="GET", data=None, authorization=None, timeout=90):
-    req = urllib.request.Request(url, method=method,
-                                 data=json.dumps(data).encode() if data is not None else None)
+    req = urllib.request.Request(
+        url, method=method, data=json.dumps(data).encode() if data is not None else None
+    )
     req.add_header("Content-Type", "application/json")
     if authorization:
         req.add_header("Authorization", authorization)
@@ -83,18 +84,25 @@ class OpenCode:
     def __enter__(self):
         port = free_port()
         self.url = f"http://127.0.0.1:{port}"
-        self.authorization = "Basic " + base64.b64encode(
-            ("opencode:" + self.env["OPENCODE_PASSWORD"]).encode()).decode()
+        self.authorization = (
+            "Basic "
+            + base64.b64encode(("opencode:" + self.env["OPENCODE_PASSWORD"]).encode()).decode()
+        )
         self.process = subprocess.Popen(
             [self.binary, "serve", "--hostname", "127.0.0.1", "--port", str(port)],
-            cwd=self.workspace, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=self.workspace,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         try:
             for _ in range(120):
                 require(self.process.poll() is None, "Private OpenCode stopped during startup")
                 try:
-                    require(self.call("/api/info", timeout=1)["version"] == VERSION,
-                            f"Expected OpenCode {VERSION}")
+                    require(
+                        self.call("/api/info", timeout=1)["version"] == VERSION,
+                        f"Expected OpenCode {VERSION}",
+                    )
                     return self
                 except OSError:
                     time.sleep(0.25)
@@ -136,8 +144,10 @@ def oauth(central, label):
     if attempt["mode"] == "code":
         completion["code"] = input("Authorization code: ").strip()
     central.call(path + "/" + attempt["attemptID"] + "/complete", "POST", completion, timeout=300)
-    entry = next((c for c in credentials(central) if c["label"] == label
-                  and c["integrationID"] == "openai"), None)
+    entry = next(
+        (c for c in credentials(central) if c["label"] == label and c["integrationID"] == "openai"),
+        None,
+    )
     require(entry is not None, "Login completed but the named credential was not saved")
     return entry
 
@@ -145,8 +155,11 @@ def oauth(central, label):
 def wait_for_oauth(central):
     for _ in range(120):
         entries = central.call("/api/integration", timeout=2)["data"]
-        if any(e.get("id") == "openai" and any(m.get("id") == "chatgpt-headless"
-               for m in e.get("methods", [])) for e in entries):
+        if any(
+            e.get("id") == "openai"
+            and any(m.get("id") == "chatgpt-headless" for m in e.get("methods", []))
+            for e in entries
+        ):
             return
         time.sleep(0.25)
     raise RuntimeError("OpenCode did not advertise its ChatGPT headless OAuth method")
@@ -159,9 +172,18 @@ def credentials(central):
 
 def fake_credentials():
     return [
-        {"id": "demo-" + name, "integrationID": "openai", "active": name == "Privat",
-         "value": {"type": "oauth", "access": "fake-token-" + name, "refresh": "not-for-runners",
-                   "expires": (time.time() + 3600) * 1000, "metadata": {"accountID": "fake-" + name}}}
+        {
+            "id": "demo-" + name,
+            "integrationID": "openai",
+            "active": name == "Privat",
+            "value": {
+                "type": "oauth",
+                "access": "fake-token-" + name,
+                "refresh": "not-for-runners",
+                "expires": (time.time() + 3600) * 1000,
+                "metadata": {"accountID": "fake-" + name},
+            },
+        }
         for name in NAMES
     ]
 
@@ -173,9 +195,13 @@ class FakeCodex(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         account = self.headers.get("ChatGPT-Account-Id", "").removeprefix("fake-")
-        if (self.path != "/responses" or account not in NAMES
-                or self.headers.get("Authorization") != f"Bearer fake-token-{account}"
-                or body.get("store") is not False or body.get("stream") is not True):
+        if (
+            self.path != "/responses"
+            or account not in NAMES
+            or self.headers.get("Authorization") != f"Bearer fake-token-{account}"
+            or body.get("store") is not False
+            or body.get("stream") is not True
+        ):
             self.send_error(400)
             return
         with self.server.lock:
@@ -184,25 +210,52 @@ class FakeCodex(BaseHTTPRequestHandler):
         recorded = any(x.get("type") == "function_call_output" for x in body["input"])
         match = re.search(r"probe file: (/[\w/.-]+)", json.dumps(body["input"]))
         if match and "read" in supplied and not recorded:
-            item = {"id": "fc_probe", "type": "function_call", "call_id": "call_probe",
-                    "name": "read", "arguments": json.dumps({"path": match.group(1)})}
+            item = {
+                "id": "fc_probe",
+                "type": "function_call",
+                "call_id": "call_probe",
+                "name": "read",
+                "arguments": json.dumps({"path": match.group(1)}),
+            }
             events = [
-                ("response.output_item.added", {"output_index": 0, "item": {**item, "arguments": ""}}),
-                ("response.function_call_arguments.delta", {"item_id": item["id"], "delta": item["arguments"]}),
+                (
+                    "response.output_item.added",
+                    {"output_index": 0, "item": {**item, "arguments": ""}},
+                ),
+                (
+                    "response.function_call_arguments.delta",
+                    {"item_id": item["id"], "delta": item["arguments"]},
+                ),
                 ("response.output_item.done", {"output_index": 0, "item": item}),
             ]
         else:
             value = "FACTORY_" + account.upper()
             if recorded:
                 with self.server.lock:
-                    self.server.tool_outputs.extend(x.get("output") for x in body["input"]
-                                                    if x.get("type") == "function_call_output")
-            item = {"id": "msg_probe", "type": "message", "role": "assistant",
-                    "content": [{"type": "output_text", "text": value, "annotations": []}]}
+                    self.server.tool_outputs.extend(
+                        x.get("output")
+                        for x in body["input"]
+                        if x.get("type") == "function_call_output"
+                    )
+            item = {
+                "id": "msg_probe",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": value, "annotations": []}],
+            }
             events = [
-                ("response.output_item.added", {"output_index": 0, "item": {**item, "content": []}}),
-                ("response.output_text.delta", {"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": value}),
-                ("response.output_text.done", {"item_id": item["id"], "output_index": 0, "content_index": 0, "text": value}),
+                (
+                    "response.output_item.added",
+                    {"output_index": 0, "item": {**item, "content": []}},
+                ),
+                (
+                    "response.output_text.delta",
+                    {"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": value},
+                ),
+                (
+                    "response.output_text.done",
+                    {"item_id": item["id"], "output_index": 0, "content_index": 0, "text": value},
+                ),
                 ("response.output_item.done", {"output_index": 0, "item": item}),
             ]
         events.insert(0, ("response.created", {"response": {"id": "resp_probe", "output": []}}))
@@ -220,7 +273,10 @@ def worker_config(relay, key, model):
     return {
         "policies": [
             {"action": "provider.use", "resource": "*", "effect": "deny"},
-            *[{"action": "provider.use", "resource": "factory-" + n.lower(), "effect": "allow"} for n in NAMES],
+            *[
+                {"action": "provider.use", "resource": "factory-" + n.lower(), "effect": "allow"}
+                for n in NAMES
+            ],
         ],
         "providers": {
             "factory-" + n.lower(): {
@@ -235,15 +291,23 @@ def worker_config(relay, key, model):
 
 def probe(worker, name, model, interactive, tool=False):
     args = {"providerID": "factory-" + name.lower(), "id": model}
-    session = worker.call("/api/session", "POST", {
-        "title": "Factory access spike", "location": {"directory": str(worker.workspace)}, "model": args,
-    })["data"]["id"]
+    session = worker.call(
+        "/api/session",
+        "POST",
+        {
+            "title": "Factory access spike",
+            "location": {"directory": str(worker.workspace)},
+            "model": args,
+        },
+    )["data"]["id"]
     path = "/api/session/" + session
     expected = "FACTORY_MODEL_OK" if interactive else "FACTORY_" + name.upper()
     if not tool:
         result = worker.call(path + "/generate", "POST", {"prompt": PROBE})
-        require(result["data"]["text"].strip() == expected,
-                "Response did not match the selected access" + ("" if interactive else f": {result!r}"))
+        require(
+            result["data"]["text"].strip() == expected,
+            "Response did not match the selected access" + ("" if interactive else f": {result!r}"),
+        )
         return
     file = worker.workspace / "local-probe.txt"
     file.write_text("RUNNER_LOCAL_TOOL_OK\n")
@@ -259,14 +323,18 @@ def test_preflight(root):
     file = path / ".opencode/opencode.jsonc"
     file.write_text('{"instructions": ["https://example.com/x"], /* ok */ "agents":{"build":{},},}')
     preflight(path)
-    for content, field in (('{"providers":{}}', "providers"),
-                           ('{"agents":{"build":{"model":"other/x"}}}', "agents.build.model"),
-                           ('{"commands":{"review":{"model":"other/x"}}}', "commands.review.model")):
+    for content, field in (
+        ('{"providers":{}}', "providers"),
+        ('{"agents":{"build":{"model":"other/x"}}}', "agents.build.model"),
+        ('{"commands":{"review":{"model":"other/x"}}}', "commands.review.model"),
+    ):
         file.write_text(content)
         try:
             preflight(path)
         except ValueError as error:
-            require(str(error).startswith(f".opencode/opencode.jsonc: {field} "), "Invalid diagnostic")
+            require(
+                str(error).startswith(f".opencode/opencode.jsonc: {field} "), "Invalid diagnostic"
+            )
         else:
             raise RuntimeError("Preflight accepted " + field)
 
@@ -281,30 +349,47 @@ def assert_rejected(url, token, model, status):
 
 
 def smoke(args, stack, root):
-    require(not Path("/etc/opencode").exists() and all(
-        not (p / f).exists()
-        for p in root.parents
-        for f in ("opencode.json", "opencode.jsonc", ".opencode")
-    ), "This local spike requires clean ancestor/system configuration; use a disposable environment")
+    require(
+        not Path("/etc/opencode").exists()
+        and all(
+            not (p / f).exists()
+            for p in root.parents
+            for f in ("opencode.json", "opencode.jsonc", ".opencode")
+        ),
+        "This local spike requires clean ancestor/system configuration; use a disposable environment",
+    )
     test_preflight(root)
     if args.chatgpt:
         central = stack.enter_context(OpenCode(args.binary, root / "central", {}))
-        require(not credentials(central), "The central spike must start without inherited credentials")
+        require(
+            not credentials(central), "The central spike must start without inherited credentials"
+        )
         wait_for_oauth(central)
         entries = [oauth(central, name) for name in NAMES]
-        require(entries[0]["value"]["metadata"]["accountID"] != entries[1]["value"]["metadata"]["accountID"],
-                "Two distinct ChatGPT accounts are needed for the concurrent acceptance test")
+        require(
+            entries[0]["value"]["metadata"]["accountID"]
+            != entries[1]["value"]["metadata"]["accountID"],
+            "Two distinct ChatGPT accounts are needed for the concurrent acceptance test",
+        )
         upstream = CODEX
         get_credentials = lambda: credentials(central)
     else:
-        upstream_mock = stack.enter_context(listening(ThreadingHTTPServer(("127.0.0.1", 0), FakeCodex)))
-        upstream_mock.tool_outputs, upstream_mock.calls, upstream_mock.lock = [], [], threading.Lock()
+        upstream_mock = stack.enter_context(
+            listening(ThreadingHTTPServer(("127.0.0.1", 0), FakeCodex))
+        )
+        upstream_mock.tool_outputs, upstream_mock.calls, upstream_mock.lock = (
+            [],
+            [],
+            threading.Lock(),
+        )
         upstream = f"http://127.0.0.1:{upstream_mock.server_port}/responses"
         entries = fake_credentials()
         get_credentials = lambda: entries
     routes = {n.lower(): Access(e["id"], args.model) for n, e in zip(NAMES, entries)}
     keys = [secrets.token_urlsafe(32) for _ in NAMES]
-    relay = stack.enter_context(listening(Relay(routes, {key: set(routes) for key in keys}, get_credentials, upstream)))
+    relay = stack.enter_context(
+        listening(Relay(routes, {key: set(routes) for key in keys}, get_credentials, upstream))
+    )
     # Put an unmistakable setting in the parent *environment*, not in the
     # user's configuration. The child gets a freshly built environment.
     host_config = root / "outside.json"
@@ -312,9 +397,17 @@ def smoke(args, stack, root):
     old_config = os.environ.get("OPENCODE_CONFIG")
     os.environ["OPENCODE_CONFIG"] = str(host_config)
     try:
-        workers = [stack.enter_context(OpenCode(args.binary, root / f"worker-{i}", worker_config(relay, key, args.model),
-                                                '{"share":"disabled"}'))
-                   for i, key in enumerate(keys)]
+        workers = [
+            stack.enter_context(
+                OpenCode(
+                    args.binary,
+                    root / f"worker-{i}",
+                    worker_config(relay, key, args.model),
+                    '{"share":"disabled"}',
+                )
+            )
+            for i, key in enumerate(keys)
+        ]
     finally:
         if old_config is None:
             os.environ.pop("OPENCODE_CONFIG")
@@ -323,14 +416,21 @@ def smoke(args, stack, root):
     for worker in workers:
         require(not credentials(worker), "A runner contains provider credentials")
         documents = [e for e in worker.call("/api/config") if e["type"] == "document"]
-        require(any(e["path"] == str(worker.workspace / "opencode.jsonc") and
-                    e["info"].get("share") == "disabled" for e in documents)
-                and all(e["path"] != str(host_config) for e in documents),
-                "Expected the repo setting, but no ambient host setting")
+        require(
+            any(
+                e["path"] == str(worker.workspace / "opencode.jsonc")
+                and e["info"].get("share") == "disabled"
+                for e in documents
+            )
+            and all(e["path"] != str(host_config) for e in documents),
+            "Expected the repo setting, but no ambient host setting",
+        )
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         for names in ((NAMES[0], NAMES[0]), NAMES):
-            futures = [pool.submit(probe, worker, name, args.model, args.chatgpt)
-                       for worker, name in zip(workers, names)]
+            futures = [
+                pool.submit(probe, worker, name, args.model, args.chatgpt)
+                for worker, name in zip(workers, names)
+            ]
             for future in futures:
                 try:
                     future.result()
@@ -340,32 +440,45 @@ def smoke(args, stack, root):
                     raise
     if not args.chatgpt:
         probe(workers[0], NAMES[0], args.model, False, tool=True)
-        require(any("RUNNER_LOCAL_TOOL_OK" in str(output) for output in upstream_mock.tool_outputs),
-                f"Mock provider did not observe the local tool result: {upstream_mock.tool_outputs!r}")
+        require(
+            any("RUNNER_LOCAL_TOOL_OK" in str(output) for output in upstream_mock.tool_outputs),
+            f"Mock provider did not observe the local tool result: {upstream_mock.tool_outputs!r}",
+        )
         # The other account is still active and healthy, but must not be used.
         entries[0]["value"]["expires"] = 0
         observed = len(upstream_mock.calls)
         assert_rejected(relay.url + "/v1/arbeit/responses", keys[0], args.model, 503)
-        require(len(upstream_mock.calls) == observed, "Expired access triggered another provider request")
+        require(
+            len(upstream_mock.calls) == observed,
+            "Expired access triggered another provider request",
+        )
     for route, key, model, status in (
-        ("arbeit", "invalid", args.model, 403), ("arbeit", keys[0], "unapproved-model", 403),
+        ("arbeit", "invalid", args.model, 403),
+        ("arbeit", keys[0], "unapproved-model", 403),
         ("missing", keys[0], args.model, 403),
     ):
         assert_rejected(relay.url + "/v1/" + route + "/responses", key, model, status)
-    print("PASS:", "ChatGPT OAuth" if args.chatgpt else "synthetic upstream + local tool",
-          "— two OpenCode processes, named access routing, empty runner credential stores")
+    print(
+        "PASS:",
+        "ChatGPT OAuth" if args.chatgpt else "synthetic upstream + local tool",
+        "— two OpenCode processes, named access routing, empty runner credential stores",
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default=shutil.which("opencode"))
     parser.add_argument("--model", default="gpt-6.2-sol")
-    parser.add_argument("--chatgpt", action="store_true", help="interactive, uses two real ChatGPT accounts")
+    parser.add_argument(
+        "--chatgpt", action="store_true", help="interactive, uses two real ChatGPT accounts"
+    )
     args = parser.parse_args()
     require(args.binary, "Pass --binary for OpenCode " + VERSION)
     require(not args.chatgpt or sys.stdin.isatty(), "--chatgpt requires an interactive terminal")
     args.binary = str(Path(args.binary).resolve(strict=True))
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix="factory-managed-access-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(
+        prefix="factory-managed-access-", dir="/tmp/opencode"
+    ) as directory:
         with contextlib.ExitStack() as stack:
             smoke(args, stack, Path(directory))

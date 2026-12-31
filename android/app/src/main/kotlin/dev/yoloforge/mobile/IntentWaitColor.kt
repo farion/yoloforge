@@ -22,5 +22,6 @@ internal fun intentWaitColor(state: IntentState?, since: Long, fallback: Int): I
             now = System.currentTimeMillis()
         }
     }
-    return if (state.presentationStatus(since, now) == "waiting") FactoryStyle.BLUE else FactoryStyle.AMBER
+    return if (state.presentationStatus(since, now) == "waiting") FactoryStyle.BLUE
+    else FactoryStyle.AMBER
 }

@@ -2,18 +2,18 @@ use serde::{Deserialize, Serialize};
 
 pub const CAPABILITY: &str = "subagent-archives-v1";
 
-#[derive(Clone,Debug,Serialize,Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NavigationInventory {
-    pub commands:std::collections::BTreeMap<factory_core::CommandId,u64>,
+    pub commands: std::collections::BTreeMap<factory_core::CommandId, u64>,
 }
 
-#[derive(Clone,Debug,Serialize,Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NavigationPresence {
-    pub navigation:bool,
-    pub questions:bool,
+    pub navigation: bool,
+    pub questions: bool,
     /// Shell ID -> (start time, terminal status, end time, acknowledged cursor).
-    #[serde(default,skip_serializing_if="std::collections::BTreeMap::is_empty")]
-    pub completed_shells:std::collections::BTreeMap<String,(u64,String,Option<u64>,u64)>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub completed_shells: std::collections::BTreeMap<String, (u64, String, Option<u64>, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

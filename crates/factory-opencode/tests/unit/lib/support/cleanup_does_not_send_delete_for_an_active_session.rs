@@ -11,8 +11,12 @@ async fn cleanup_does_not_send_delete_for_an_active_session() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
     let client = OpenCodeClient::from_credentials(url, "cleanup-test".into()).unwrap();
-    let error = client.delete_idle_factory_session("ses_owner", "owner", |session|
-        session["location"]["directory"] == "/owned").await.unwrap_err();
+    let error = client
+        .delete_idle_factory_session("ses_owner", "owner", |session| {
+            session["location"]["directory"] == "/owned"
+        })
+        .await
+        .unwrap_err();
     server.abort();
     assert_eq!(error.to_string(), "OpenCode-Session ist noch aktiv");
 }

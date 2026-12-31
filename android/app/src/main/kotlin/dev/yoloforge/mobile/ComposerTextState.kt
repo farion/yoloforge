@@ -10,6 +10,7 @@ internal class ComposerTextState(initialText: String) {
     private var observed = initialText
 
     fun text(): String = field.text.toString()
+
     fun normalText(): String = drafts.normalText(text())
 
     fun observe(text: String): Boolean {

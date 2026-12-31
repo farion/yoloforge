@@ -1,30 +1,21 @@
 //! Typed relational storage and lossless migration for devices, knowledge,
 //! notifications, releases, model settings, skills and MCP catalogs.
+use super::relational::{integer as num, opt_id, parsed as id};
 use super::*;
 use factory_protocol::{
     mcp::{LocalMcpCatalog, ProjectLocalMcps, RemoteMcp, RemoteMcpAuth},
-    models::{FactoryModelSettings, ModelAccess, ModelSelection, ModelTransport, ProjectModelSettings, RoleModels, TaskModels},
+    models::{
+        FactoryModelSettings, ModelAccess, ModelSelection, ModelTransport, ProjectModelSettings,
+        RoleModels, TaskModels,
+    },
     releases::{Release, Status as ReleaseStatus, Values as ReleaseValues},
     skills::FactorySkillSummary,
 };
 use std::collections::BTreeMap;
 
-fn num(row: &pg::Row, column: &str) -> pg::Result<u64> {
-    row.get::<_, String>(column)?.parse().map_err(|_| pg::Error::Conversion)
-}
-
-fn id<T: std::str::FromStr>(row: &pg::Row, column: &str) -> pg::Result<T> {
-    row.get::<_, String>(column)?.parse().map_err(|_| pg::Error::Conversion)
-}
-
-fn opt_id<T: std::str::FromStr>(row: &pg::Row, column: &str) -> pg::Result<Option<T>> {
-    row.get::<_, Option<String>>(column)?
-        .map(|s| s.parse().map_err(|_| pg::Error::Conversion))
-        .transpose()
-}
-
 // ---- Devices ----
-const DEVICE_COLS: &str = "id,name,role,runner_id,created_ms::text AS created_ms,revoked<>0 AS is_revoked";
+const DEVICE_COLS: &str =
+    "id,name,role,runner_id,created_ms::text AS created_ms,revoked<>0 AS is_revoked";
 
 fn device_role_str(role: DeviceRole) -> &'static str {
     match role {
@@ -51,33 +42,46 @@ fn device_row(row: &pg::Row) -> pg::Result<Device> {
 }
 
 pub(super) fn device_by_token(db: &Connection, token_hash: &str) -> Result<Option<Device>> {
-    Ok(db.query_row(
-        &format!("SELECT {DEVICE_COLS} FROM devices WHERE token_hash=$1 AND revoked=0"),
-        [token_hash],
-        device_row,
-    ).optional()?)
+    Ok(db
+        .query_row(
+            &format!("SELECT {DEVICE_COLS} FROM devices WHERE token_hash=$1 AND revoked=0"),
+            [token_hash],
+            device_row,
+        )
+        .optional()?)
 }
 
 pub(super) fn device_by_id(db: &Connection, device_id: DeviceId) -> Result<Option<Device>> {
-    Ok(db.query_row(
-        &format!("SELECT {DEVICE_COLS} FROM devices WHERE id=$1"),
-        [device_id.to_string()],
-        device_row,
-    ).optional()?)
+    Ok(db
+        .query_row(
+            &format!("SELECT {DEVICE_COLS} FROM devices WHERE id=$1"),
+            [device_id.to_string()],
+            device_row,
+        )
+        .optional()?)
 }
 
 pub(super) fn revoke_runner_devices(tx: &Transaction<'_>, runner: RunnerId) -> Result<()> {
-    let mut stmt = tx.prepare(&format!("UPDATE devices SET revoked=1
-        WHERE runner_id=$1 AND role='runner' AND revoked=0 RETURNING {DEVICE_COLS}"))?;
-    for device in stmt.query_map([runner.to_string()], device_row)?.collect::<pg::Result<Vec<_>>>()? {
+    let mut stmt = tx.prepare(&format!(
+        "UPDATE devices SET revoked=1
+        WHERE runner_id=$1 AND role='runner' AND revoked=0 RETURNING {DEVICE_COLS}"
+    ))?;
+    for device in stmt
+        .query_map([runner.to_string()], device_row)?
+        .collect::<pg::Result<Vec<_>>>()?
+    {
         event(tx, "device.revoked", device.id.to_string(), &device)?;
     }
     Ok(())
 }
 
 pub(super) fn all_devices(db: &Connection) -> Result<Vec<Device>> {
-    let mut stmt = db.prepare(&format!("SELECT {DEVICE_COLS} FROM devices ORDER BY rowid NULLS FIRST"))?;
-    Ok(stmt.query_map([], device_row)?.collect::<pg::Result<Vec<_>>>()?)
+    let mut stmt = db.prepare(&format!(
+        "SELECT {DEVICE_COLS} FROM devices ORDER BY rowid NULLS FIRST"
+    ))?;
+    Ok(stmt
+        .query_map([], device_row)?
+        .collect::<pg::Result<Vec<_>>>()?)
 }
 
 pub(super) fn insert_device(tx: &Transaction<'_>, token_hash: &str, d: &Device) -> Result<()> {
@@ -121,17 +125,30 @@ pub(super) fn knowledge_row(row: &pg::Row) -> pg::Result<KnowledgeNote> {
     })
 }
 
-pub(super) fn load_knowledge(db: &Connection, note_id: KnowledgeId) -> Result<Option<KnowledgeNote>> {
-    Ok(db.query_row(
-        &format!("SELECT {KNOWLEDGE_COLS} FROM knowledge WHERE id=$1"),
-        [note_id.to_string()],
-        knowledge_row,
-    ).optional()?)
+pub(super) fn load_knowledge(
+    db: &Connection,
+    note_id: KnowledgeId,
+) -> Result<Option<KnowledgeNote>> {
+    Ok(db
+        .query_row(
+            &format!("SELECT {KNOWLEDGE_COLS} FROM knowledge WHERE id=$1"),
+            [note_id.to_string()],
+            knowledge_row,
+        )
+        .optional()?)
 }
 
-pub(super) fn query_knowledge(db: &Connection, predicate: &str, values: impl pg::Params) -> Result<Vec<KnowledgeNote>> {
-    let mut stmt = db.prepare(&format!("SELECT {KNOWLEDGE_COLS} FROM knowledge k {predicate}"))?;
-    Ok(stmt.query_map(values, knowledge_row)?.collect::<pg::Result<Vec<_>>>()?)
+pub(super) fn query_knowledge(
+    db: &Connection,
+    predicate: &str,
+    values: impl pg::Params,
+) -> Result<Vec<KnowledgeNote>> {
+    let mut stmt = db.prepare(&format!(
+        "SELECT {KNOWLEDGE_COLS} FROM knowledge k {predicate}"
+    ))?;
+    Ok(stmt
+        .query_map(values, knowledge_row)?
+        .collect::<pg::Result<Vec<_>>>()?)
 }
 
 pub(super) fn save_knowledge(tx: &Transaction<'_>, n: &KnowledgeNote) -> Result<()> {
@@ -165,7 +182,12 @@ pub(super) fn save_knowledge(tx: &Transaction<'_>, n: &KnowledgeNote) -> Result<
 }
 
 // ---- Notifications ----
-pub(super) fn notifications_filtered(db: &Connection, owner: &str, ceiling: u64, unread_only: bool) -> Result<Vec<Notification>> {
+pub(super) fn notifications_filtered(
+    db: &Connection,
+    owner: &str,
+    ceiling: u64,
+    unread_only: bool,
+) -> Result<Vec<Notification>> {
     let mut stmt = db.prepare(
         "SELECT n.id,n.project_id,n.command_id,n.question_id,n.ticket_id,n.title,n.kind,
             n.created_ms::text AS created_ms,
@@ -175,19 +197,21 @@ pub(super) fn notifications_filtered(db: &Connection, owner: &str, ceiling: u64,
                 WHERE r.owner=$1 AND r.notification_id=n.id))
          ORDER BY n.id DESC NULLS LAST LIMIT 101",
     )?;
-    Ok(stmt.query_map(params![owner, ceiling, unread_only], |row| {
-        Ok(Notification {
-            id: row.get("id")?,
-            project_id: opt_id(row, "project_id")?,
-            command_id: opt_id(row, "command_id")?,
-            question_id: opt_id(row, "question_id")?,
-            ticket_id: opt_id(row, "ticket_id")?,
-            title: row.get("title")?,
-            kind: row.get("kind")?,
-            created_unix_ms: num(row, "created_ms")?,
-            read: row.get("is_read")?,
-        })
-    })?.collect::<pg::Result<Vec<_>>>()?)
+    Ok(stmt
+        .query_map(params![owner, ceiling, unread_only], |row| {
+            Ok(Notification {
+                id: row.get("id")?,
+                project_id: opt_id(row, "project_id")?,
+                command_id: opt_id(row, "command_id")?,
+                question_id: opt_id(row, "question_id")?,
+                ticket_id: opt_id(row, "ticket_id")?,
+                title: row.get("title")?,
+                kind: row.get("kind")?,
+                created_unix_ms: num(row, "created_ms")?,
+                read: row.get("is_read")?,
+            })
+        })?
+        .collect::<pg::Result<Vec<_>>>()?)
 }
 
 // ---- Releases ----
@@ -204,50 +228,51 @@ pub(super) const TASK_MODEL_COLS: &str = "m.override_access_id,m.override_model_
 // ---- MCP Catalogs & Grants ----
 
 // ---- Remote MCPs ----
-const REMOTE_MCP_COLS: &str = "id,revision::text AS revision,name,url,auth_kind,header_name,header_bearer,
+const REMOTE_MCP_COLS: &str =
+    "id,revision::text AS revision,name,url,auth_kind,header_name,header_bearer,
     oauth_client_id,oauth_auth_url,oauth_token_url,oauth_redirect_uri,oauth_scope,has_key,sealed";
 
 // ---- Migration ----
 
-#[path = "catalog_storage/releases.rs"]
-mod releases;
+#[path = "catalog_storage/mcps.rs"]
+mod mcps;
 #[path = "catalog_storage/models.rs"]
 mod models;
 mod reasoning;
+#[path = "catalog_storage/releases.rs"]
+mod releases;
 #[path = "catalog_storage/skills.rs"]
 mod skills;
-#[path = "catalog_storage/mcps.rs"]
-mod mcps;
+pub(super) use mcps::active_remote_mcps;
+pub(super) use mcps::load_local_mcp_catalog;
+pub(super) use mcps::load_project_mcps;
+pub(super) use mcps::load_remote_mcp;
+pub(super) use mcps::load_task_mcps;
+pub(super) use mcps::remote_mcp_revision;
+pub(super) use mcps::save_local_mcp_catalog;
+pub(super) use mcps::save_project_mcps;
+pub(super) use mcps::save_remote_mcp_row;
+pub(super) use mcps::save_task_mcps;
+pub(super) use mcps::tombstone_remote_mcp;
+pub(super) use models::all_project_models;
+pub(super) use models::enable_factory_models;
+pub(super) use models::load_factory_models;
+pub(super) use models::load_oauth_outcome;
+pub(super) use models::load_project_models;
+pub(super) use models::load_task_models;
+pub(super) use models::save_factory_models;
+pub(super) use models::save_oauth_outcome;
+pub(super) use models::save_project_models;
+pub(super) use models::save_task_models;
+pub(super) use releases::insert_release;
 pub(super) use releases::query_releases;
 pub(super) use releases::release_metadata;
-pub(super) use releases::insert_release;
 pub(super) use releases::update_release_row;
-pub(super) use models::load_factory_models;
-pub(super) use models::save_factory_models;
-pub(super) use models::enable_factory_models;
-pub(super) use models::load_project_models;
-pub(super) use models::all_project_models;
-pub(super) use models::save_project_models;
-pub(super) use models::load_task_models;
-pub(super) use models::save_task_models;
-pub(super) use models::save_oauth_outcome;
-pub(super) use models::load_oauth_outcome;
-pub(super) use skills::load_project_skills;
-pub(super) use skills::save_project_skills;
-pub(super) use skills::load_task_skills;
-pub(super) use skills::save_task_skills;
-pub(super) use skills::factory_skill_catalog;
 pub(super) use skills::factory_skill_bytes;
+pub(super) use skills::factory_skill_catalog;
 pub(super) use skills::insert_factory_skill;
 pub(super) use skills::load_factory_skill_bundle;
-pub(super) use mcps::load_local_mcp_catalog;
-pub(super) use mcps::save_local_mcp_catalog;
-pub(super) use mcps::load_project_mcps;
-pub(super) use mcps::save_project_mcps;
-pub(super) use mcps::load_task_mcps;
-pub(super) use mcps::save_task_mcps;
-pub(super) use mcps::active_remote_mcps;
-pub(super) use mcps::load_remote_mcp;
-pub(super) use mcps::remote_mcp_revision;
-pub(super) use mcps::save_remote_mcp_row;
-pub(super) use mcps::tombstone_remote_mcp;
+pub(super) use skills::load_project_skills;
+pub(super) use skills::load_task_skills;
+pub(super) use skills::save_project_skills;
+pub(super) use skills::save_task_skills;

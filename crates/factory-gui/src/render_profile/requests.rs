@@ -3,7 +3,10 @@
 use super::Profiler;
 use std::{path::PathBuf, sync::mpsc};
 
-enum Request { Changed, Stop }
+enum Request {
+    Changed,
+    Stop,
+}
 
 pub(crate) struct Requests {
     stop: mpsc::Sender<Request>,
@@ -11,12 +14,17 @@ pub(crate) struct Requests {
 }
 
 impl Drop for Requests {
-    fn drop(&mut self) { let _ = self.stop.send(Request::Stop); }
+    fn drop(&mut self) {
+        let _ = self.stop.send(Request::Stop);
+    }
 }
 
 impl Requests {
     pub fn start(wake: impl Fn() + Send + 'static) -> Self {
-        Self::spawn(|| crate::persistence::data_dir().map_err(std::io::Error::other), wake)
+        Self::spawn(
+            || crate::persistence::data_dir().map_err(std::io::Error::other),
+            wake,
+        )
     }
 
     fn spawn(
@@ -26,31 +34,36 @@ impl Requests {
         let (stop, changes) = mpsc::channel();
         let (completed, ready) = mpsc::channel();
         let changed = stop.clone();
-        let start = std::thread::Builder::new().name("render-profile-requests".into()).spawn(move || {
-            let run = || -> anyhow::Result<()> {
-                let directory = directory()?;
-                let mut watcher = factory_platform::file_changes::FileChanges::new(move || {
-                    let _ = changed.send(Request::Changed);
-                })?;
-                // A missing file watches only its parent, not the Runner tree.
-                // Consume existing startup requests after subscribing as well.
-                watcher.update(vec![directory.join("render-profile.request")])?;
-                loop {
-                    watcher.check()?;
-                    if let Some(profile) = Profiler::open_request(&directory)? {
-                        if completed.send(profile).is_err() { return Ok(()); }
-                        wake();
+        let start = std::thread::Builder::new()
+            .name("render-profile-requests".into())
+            .spawn(move || {
+                let run = || -> anyhow::Result<()> {
+                    let directory = directory()?;
+                    let mut watcher =
+                        factory_platform::file_changes::FileChanges::new(move || {
+                            let _ = changed.send(Request::Changed);
+                        })?;
+                    // A missing file watches only its parent, not the Runner tree.
+                    // Consume existing startup requests after subscribing as well.
+                    watcher.update(vec![directory.join("render-profile.request")])?;
+                    loop {
+                        watcher.check()?;
+                        if let Some(profile) = Profiler::open_request(&directory)? {
+                            if completed.send(profile).is_err() {
+                                return Ok(());
+                            }
+                            wake();
+                        }
+                        match changes.recv() {
+                            Ok(Request::Changed) => {}
+                            Ok(Request::Stop) | Err(_) => return Ok(()),
+                        }
                     }
-                    match changes.recv() {
-                        Ok(Request::Changed) => {}
-                        Ok(Request::Stop) | Err(_) => return Ok(()),
-                    }
+                };
+                if let Err(error) = run() {
+                    eprintln!("YoloForge render profile request monitor: {error:#}");
                 }
-            };
-            if let Err(error) = run() {
-                eprintln!("YoloForge render profile request monitor: {error:#}");
-            }
-        });
+            });
         if let Err(error) = start {
             eprintln!("YoloForge render profile request thread: {error}");
         }

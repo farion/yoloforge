@@ -39,12 +39,7 @@ pub(super) async fn bundle(
         Ok(guard) => guard,
         Err(response) => return *response,
     };
-    if !guard.entries[&runner]
-        .input
-        .capabilities
-        .iter()
-        .any(|cap| cap == FACTORY_SKILLS_CAPABILITY)
-    {
+    if !guard.entries[&runner].supports(FACTORY_SKILLS_CAPABILITY) {
         return error(
             StatusCode::FORBIDDEN,
             ErrorCode::Unauthorized,

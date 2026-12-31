@@ -5,7 +5,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-
 class ProjectEngineerTest {
     @Test
     fun openingKeepsTheDeliveryKeyLocalAndDoesNotSendAPrompt() {
@@ -17,10 +16,12 @@ class ProjectEngineerTest {
             assertSame(pending, Outbox.requestBody("PATCH", path, pending))
         }
         assertEquals("local-delivery-key", pending.getString("request_id"))
-        for (path in arrayOf<String>(
-            "/v1/projects/project/releases", "/v1/directs/direct/prompt",
-            "/v1/runners/runner/project-engineer/project"
-        )) {
+        for (path in
+            arrayOf<String>(
+                "/v1/projects/project/releases",
+                "/v1/directs/direct/prompt",
+                "/v1/runners/runner/project-engineer/project",
+            )) {
             assertFalse(ProjectEngineer.openRequest("POST", path))
             assertSame(pending, Outbox.requestBody("POST", path, pending))
         }
@@ -42,15 +43,21 @@ class ProjectEngineerTest {
 
     @Test
     fun reopeningSelectsTheSameDirectWithOrWithoutANativeRoot() {
-        val engineer = JSONObject().put("id", "engineer").put("project_id", "project")
-            .put("release_agent", true)
-        val snapshot = JSONArray()
-            .put(JSONObject().put("id", "chat").put("project_id", "project"))
-            .put(
-                JSONObject().put("id", "other").put("project_id", "other")
-                    .put("release_agent", true)
-            )
-            .put(engineer)
+        val engineer =
+            JSONObject()
+                .put("id", "engineer")
+                .put("project_id", "project")
+                .put("release_agent", true)
+        val snapshot =
+            JSONArray()
+                .put(JSONObject().put("id", "chat").put("project_id", "project"))
+                .put(
+                    JSONObject()
+                        .put("id", "other")
+                        .put("project_id", "other")
+                        .put("release_agent", true)
+                )
+                .put(engineer)
         assertSame(engineer, ProjectEngineer.direct(snapshot, "project"))
         engineer.put("root_command_id", "native")
         assertSame(engineer, ProjectEngineer.direct(snapshot, "project"))
@@ -58,4 +65,3 @@ class ProjectEngineerTest {
         assertSame(engineer, ProjectEngineer.direct(snapshot, "project"))
     }
 }
-

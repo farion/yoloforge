@@ -10,7 +10,7 @@ fn status(s: &Store, id: TicketId, status: TicketState) {
         .into_iter()
         .find(|t| t.id == id)
         .unwrap();
-    assert_eq!(status,TicketState::Ready);
+    assert_eq!(status, TicketState::Ready);
     s.run_intent_action(
         id,
         RunIntentAction {
@@ -121,7 +121,10 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
         .streams
         .iter()
         .any(|s| s.ticket_ids.contains(&tickets[2].id)));
-    assert_eq!(s.scheduler_policy(p.id).unwrap().unwrap().revision, Revision(1));
+    assert_eq!(
+        s.scheduler_policy(p.id).unwrap().unwrap().revision,
+        Revision(1)
+    );
     for c in snap.commands {
         s.acknowledge(
             c.runner_id,
@@ -152,9 +155,17 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
     drop(s);
     {
         let db = factoryd::database::Connection::open_test(&path).unwrap();
-        let revision:u64=db.query_row("SELECT revision FROM scheduler_policies WHERE project_id=$1",
-            [p.id.to_string()],|row|row.get(0)).unwrap();
-        assert_eq!(revision,1,"Reopening must preserve the relational configuration");
+        let revision: u64 = db
+            .query_row(
+                "SELECT revision FROM scheduler_policies WHERE project_id=$1",
+                [p.id.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            revision, 1,
+            "Reopening must preserve the relational configuration"
+        );
     }
     let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
@@ -169,58 +180,143 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
         2
     );
     let snap = s.snapshot().unwrap();
-    let finished = snap.streams.iter().find(|w| w.ticket_ids.contains(&tickets[0].id)).unwrap();
-    let agent = snap.commands.iter().find(|c| c.stream_id == finished.id && c.kind == CommandKind::RunAgent).unwrap();
-    s.acknowledge(agent.runner_id, agent.id, AckCommand {
-        request_id: RequestId::new(),
-        ownership_epoch: agent.ownership_epoch,
-    }).unwrap();
-    s.complete(agent.runner_id, agent.id, CommandResult {
-        request_id: RequestId::new(),
-        ownership_epoch: agent.ownership_epoch,
-        result: CommandOutput::Agent {
-            agent: AgentProgress {
-                session_id: agent.session_id(),
-                message_id: agent_message_id(agent.id),
-                phase: AgentPhase::Succeeded,
-                summary: "Task complete".into(),
+    let finished = snap
+        .streams
+        .iter()
+        .find(|w| w.ticket_ids.contains(&tickets[0].id))
+        .unwrap();
+    let agent = snap
+        .commands
+        .iter()
+        .find(|c| c.stream_id == finished.id && c.kind == CommandKind::RunAgent)
+        .unwrap();
+    s.acknowledge(
+        agent.runner_id,
+        agent.id,
+        AckCommand {
+            request_id: RequestId::new(),
+            ownership_epoch: agent.ownership_epoch,
+        },
+    )
+    .unwrap();
+    s.complete(
+        agent.runner_id,
+        agent.id,
+        CommandResult {
+            request_id: RequestId::new(),
+            ownership_epoch: agent.ownership_epoch,
+            result: CommandOutput::Agent {
+                agent: AgentProgress {
+                    session_id: agent.session_id(),
+                    message_id: agent_message_id(agent.id),
+                    phase: AgentPhase::Succeeded,
+                    summary: "Task complete".into(),
+                },
             },
         },
-    }).unwrap();
+    )
+    .unwrap();
     s.scheduler_tick().unwrap();
     let review_pending = s.snapshot().unwrap();
-    assert_eq!(review_pending.tickets.iter().find(|t| t.id == tickets[0].id).unwrap().status,
-        TicketState::ValidationQueued);
-    assert!(review_pending.tickets.iter().find(|t| t.id == tickets[2].id).unwrap().execution_command.is_none());
-    let workspace = review_pending.commands.iter().find(|c|
-        c.kind == CommandKind::PrepareWorkspace && c.state == CommandState::Pending).unwrap();
+    assert_eq!(
+        review_pending
+            .tickets
+            .iter()
+            .find(|t| t.id == tickets[0].id)
+            .unwrap()
+            .status,
+        TicketState::ValidationQueued
+    );
+    assert!(review_pending
+        .tickets
+        .iter()
+        .find(|t| t.id == tickets[2].id)
+        .unwrap()
+        .execution_command
+        .is_none());
+    let workspace = review_pending
+        .commands
+        .iter()
+        .find(|c| c.kind == CommandKind::PrepareWorkspace && c.state == CommandState::Pending)
+        .unwrap();
     let finish = |c: &RunnerCommand, result| {
-        s.acknowledge(c.runner_id, c.id, AckCommand {
-            request_id: RequestId::new(), ownership_epoch: c.ownership_epoch,
-        }).unwrap();
-        s.complete(c.runner_id, c.id, CommandResult {
-            request_id: RequestId::new(), ownership_epoch: c.ownership_epoch, result,
-        }).unwrap();
+        s.acknowledge(
+            c.runner_id,
+            c.id,
+            AckCommand {
+                request_id: RequestId::new(),
+                ownership_epoch: c.ownership_epoch,
+            },
+        )
+        .unwrap();
+        s.complete(
+            c.runner_id,
+            c.id,
+            CommandResult {
+                request_id: RequestId::new(),
+                ownership_epoch: c.ownership_epoch,
+                result,
+            },
+        )
+        .unwrap();
     };
-    finish(workspace, CommandOutput::Workspace { workspace: Workspace {
-        path: "/work/reviewer".into(), branch: workspace.workspace_spec.as_ref().unwrap().branch.clone(),
-        base_commit: "a".repeat(40),
-    }});
+    finish(
+        workspace,
+        CommandOutput::Workspace {
+            workspace: Workspace {
+                path: "/work/reviewer".into(),
+                branch: workspace.workspace_spec.as_ref().unwrap().branch.clone(),
+                base_commit: "a".repeat(40),
+            },
+        },
+    );
     s.scheduler_tick().unwrap();
-    let reviewer = s.snapshot().unwrap().commands.into_iter()
-        .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
-    finish(&reviewer, CommandOutput::Agent { agent: AgentProgress {
-        session_id: reviewer.session_id(), message_id: agent_message_id(reviewer.id),
-        phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
-    }});
+    let reviewer = s
+        .snapshot()
+        .unwrap()
+        .commands
+        .into_iter()
+        .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer"))
+        .unwrap();
+    finish(
+        &reviewer,
+        CommandOutput::Agent {
+            agent: AgentProgress {
+                session_id: reviewer.session_id(),
+                message_id: agent_message_id(reviewer.id),
+                phase: AgentPhase::Succeeded,
+                summary: r#"{"action":"approve"}"#.into(),
+            },
+        },
+    );
     s.scheduler_tick().unwrap();
-    assert!(s.task_payload(tickets[2].id).unwrap().execution_command.is_none(),
-        "Reviewer approval is not a target-main receipt for the dependency");
-    let independent=s.create_ticket(CreateTicket {request_id:RequestId::new(),project_id:p.id,
-        title:"Next independent intent".into(),description:"Continue scheduling".into(),
-        acceptance_criteria:String::new(),priority:1}).unwrap();
+    assert!(
+        s.task_payload(tickets[2].id)
+            .unwrap()
+            .execution_command
+            .is_none(),
+        "Reviewer approval is not a target-main receipt for the dependency"
+    );
+    let independent = s
+        .create_ticket(CreateTicket {
+            request_id: RequestId::new(),
+            project_id: p.id,
+            title: "Next independent intent".into(),
+            description: "Continue scheduling".into(),
+            acceptance_criteria: String::new(),
+            priority: 1,
+        })
+        .unwrap();
     s.scheduler_tick().unwrap();
-    assert_eq!(s.snapshot().unwrap().streams.iter().filter(|w| !w.ticket_ids.is_empty()).count(), 3);
+    assert_eq!(
+        s.snapshot()
+            .unwrap()
+            .streams
+            .iter()
+            .filter(|w| !w.ticket_ids.is_empty())
+            .count(),
+        3
+    );
     assert_eq!(
         s.snapshot()
             .unwrap()
@@ -231,7 +327,10 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
             .status,
         TicketState::ImplementationPreparing
     );
-    assert_eq!(s.scheduler_policy(p.id).unwrap().unwrap().revision, Revision(1));
+    assert_eq!(
+        s.scheduler_policy(p.id).unwrap().unwrap().revision,
+        Revision(1)
+    );
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     let absent: bool = db.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()

@@ -1,17 +1,17 @@
 use super::*;
 #[test]
 fn assembled_requirements_keep_all_images_without_relaxing_submission_validation() {
-    let image=PromptImage::from_bytes("requirement.png".into(),b"\x89PNG\r\n\x1a\n").unwrap();
-    let images=vec![image;5];
+    let image = PromptImage::from_bytes("requirement.png".into(), b"\x89PNG\r\n\x1a\n").unwrap();
+    let images = vec![image; 5];
     assert!(validate_images(&images).is_err());
     validate_assembled_images(&images).unwrap();
-    let mut corrupt=images.clone();
-    corrupt[4].mime="text/plain".into();
+    let mut corrupt = images.clone();
+    corrupt[4].mime = "text/plain".into();
     assert!(validate_assembled_images(&corrupt).is_err());
-    corrupt[4].data="not-base64".into();
+    corrupt[4].data = "not-base64".into();
     assert!(validate_assembled_images(&corrupt).is_err());
-    let mut oversized=images;
-    oversized[4].data="A".repeat(IMAGE_BYTES*4/3+5);
+    let mut oversized = images;
+    oversized[4].data = "A".repeat(IMAGE_BYTES * 4 / 3 + 5);
     assert!(validate_assembled_images(&oversized).is_err());
 }
 

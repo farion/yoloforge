@@ -37,11 +37,16 @@ internal fun MainActivity.login(previousEndpoint: String? = "") {
     resetSignInState()
     screen("Mit Remote-Factory verbinden")
     val form = LoginFormState(previousEndpoint.orEmpty())
-    val content = ComposeView(this).apply {
-        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-        setContent { YoloTheme { LoginScreen(form, { submitSignIn(form) }, { cancelSignIn() }) } }
-    }
-    page!!.addView(content, LinearLayout.LayoutParams(-1, -2))
+    val content =
+        ComposeView(this).apply {
+            setViewCompositionStrategy(
+                ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+            )
+            setContent {
+                YoloTheme { LoginScreen(form, { submitSignIn(form) }, { cancelSignIn() }) }
+            }
+        }
+    page.addView(content, LinearLayout.LayoutParams(-1, -2))
 }
 
 internal fun MainActivity.submitSignIn(form: LoginFormState) {

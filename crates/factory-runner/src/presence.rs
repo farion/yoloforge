@@ -13,32 +13,42 @@ type ServiceSessions = (
 );
 
 pub(crate) struct Candidates {
-    changes:tokio::sync::watch::Receiver<Option<u64>>,
-    observed:Option<u64>,
-    commands:Option<Vec<RunnerCommand>>,
+    changes: tokio::sync::watch::Receiver<Option<u64>>,
+    observed: Option<u64>,
+    commands: Option<Vec<RunnerCommand>>,
 }
 
 impl Candidates {
-    pub(crate) fn new(client:&FactoryClient,runner:RunnerId,registration:RegistrationId)->Self {
-        Self {changes:client.command_changes(runner,registration),observed:None,commands:None}
+    pub(crate) fn new(
+        client: &FactoryClient,
+        runner: RunnerId,
+        registration: RegistrationId,
+    ) -> Self {
+        Self {
+            changes: client.command_changes(runner, registration),
+            observed: None,
+            commands: None,
+        }
     }
 
-    fn needs_read(&self,revision:Option<u64>)->bool {
-        self.commands.is_none() || revision.is_none() || self.observed!=revision
+    fn needs_read(&self, revision: Option<u64>) -> bool {
+        self.commands.is_none() || revision.is_none() || self.observed != revision
     }
 
-    async fn read(&mut self,client:&FactoryClient,runner:RunnerId)->Result<&[RunnerCommand]> {
+    async fn read(&mut self, client: &FactoryClient, runner: RunnerId) -> Result<&[RunnerCommand]> {
         // An update arriving during the HTTP read stays pending in the watch.
-        let revision=*self.changes.borrow_and_update();
+        let revision = *self.changes.borrow_and_update();
         if self.needs_read(revision) {
-            self.commands=Some(client.runner_presence_candidates(runner).await?);
-            self.observed=revision;
+            self.commands = Some(client.runner_presence_candidates(runner).await?);
+            self.observed = revision;
         }
         Ok(self.commands.as_deref().unwrap_or_default())
     }
 
     pub(crate) async fn changed(&mut self) {
-        if self.changes.changed().await.is_err() {std::future::pending::<()>().await;}
+        if self.changes.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -47,9 +57,9 @@ pub async fn sync(
     journal: &Journal,
     args: &Args,
     registration: RegistrationId,
-    candidates:&mut Candidates,
+    candidates: &mut Candidates,
 ) -> Result<()> {
-    let candidates = candidates.read(client,args.id).await?;
+    let candidates = candidates.read(client, args.id).await?;
     let mut latest = BTreeMap::new();
     for c in candidates
         .iter()

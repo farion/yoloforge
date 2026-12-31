@@ -15,19 +15,36 @@ class QuestionReplyComposeTest {
 
     private class Events : QuestionReplyEvents {
         val calls = mutableListOf<String>()
-        override fun togglePrompt(version: String) { calls.add("toggle:$version") }
-        override fun selectTab(version: String, index: Int) { calls.add("tab:$version:$index") }
-        override fun selectOption(version: String, value: String, custom: Boolean) { calls.add("option:$version:$value:$custom") }
+
+        override fun togglePrompt(version: String) {
+            calls.add("toggle:$version")
+        }
+
+        override fun selectTab(version: String, index: Int) {
+            calls.add("tab:$version:$index")
+        }
+
+        override fun selectOption(version: String, value: String, custom: Boolean) {
+            calls.add("option:$version:$value:$custom")
+        }
     }
 
-    private fun state(locked: Boolean = false) = QuestionReplyUiState(
-        "question:1", 0, emptyList(), null, "Welche Variante?\nVollständiger Kontext",
-        listOf(
-            QuestionReplyUiState.Option("now", "Zeitnah umsetzen", false, false),
-            QuestionReplyUiState.Option("", "Eigene Antwort", false, true),
-        ),
-        false, locked, true, false,
-    )
+    private fun state(locked: Boolean = false) =
+        QuestionReplyUiState(
+            "question:1",
+            0,
+            emptyList(),
+            null,
+            "Welche Variante?\nVollständiger Kontext",
+            listOf(
+                QuestionReplyUiState.Option("now", "Zeitnah umsetzen", false, false),
+                QuestionReplyUiState.Option("", "Eigene Antwort", false, true),
+            ),
+            false,
+            locked,
+            true,
+            false,
+        )
 
     @Test
     fun fullQuestionAndOptionsRemainVisibleAndRecompositionNeverSubmits() {
@@ -57,10 +74,17 @@ class QuestionReplyComposeTest {
         compose.setContent {
             YoloTheme {
                 QuestionReplyScreen(
-                    state().copy(
-                        promptToggle = false, heading = "", options = emptyList(),
-                        review = listOf("Auswahl: Erste Zeile\nWeitere Details", "Optional: Keine Antwort"),
-                    ),
+                    state()
+                        .copy(
+                            promptToggle = false,
+                            heading = "",
+                            options = emptyList(),
+                            review =
+                                listOf(
+                                    "Auswahl: Erste Zeile\nWeitere Details",
+                                    "Optional: Keine Antwort",
+                                ),
+                        ),
                     events,
                 )
             }

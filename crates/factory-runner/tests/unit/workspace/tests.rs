@@ -85,10 +85,20 @@ impl Fixture {
         }
     }
     fn prepare(&self, command: &RunnerCommand) -> Result<Workspace> {
-        prepare_inner(&self.journal, command, Some(&self.mapping), &self.root, false, || {})
+        prepare_inner(
+            &self.journal,
+            command,
+            Some(&self.mapping),
+            &self.root,
+            false,
+            || {},
+        )
     }
     fn plan(&self, command: &RunnerCommand) -> Plan {
-        self.journal.workspace_plan(&command.stream_id.to_string()).unwrap().unwrap()
+        self.journal
+            .workspace_plan(&command.stream_id.to_string())
+            .unwrap()
+            .unwrap()
     }
 }
 #[test]
@@ -96,25 +106,50 @@ fn chat_reuses_journaled_main_after_sync_cache_appears_and_preserves_other_works
     let f = Fixture::new();
     let intent = f.command();
     let intent_workspace = f.prepare(&intent).unwrap();
-    fs::write(Path::new(&intent_workspace.path).join("keep"), "intent work").unwrap();
+    fs::write(
+        Path::new(&intent_workspace.path).join("keep"),
+        "intent work",
+    )
+    .unwrap();
     fs::write(f.repository.join("personal"), "personal work").unwrap();
     let root = f.root.canonicalize().unwrap();
     let mut command = f.command();
-    let repository = root.join(".repositories").join(f.project.to_string()).join(command.id.to_string());
+    let repository = root
+        .join(".repositories")
+        .join(f.project.to_string())
+        .join(command.id.to_string());
     fs::create_dir_all(repository.parent().unwrap()).unwrap();
-    git(&root, &["clone", "--bare", "--no-hardlinks", "--no-tags",
-        &git_path(&f.repository).unwrap(), &git_path(&repository).unwrap()]).unwrap();
+    git(
+        &root,
+        &[
+            "clone",
+            "--bare",
+            "--no-hardlinks",
+            "--no-tags",
+            &git_path(&f.repository).unwrap(),
+            &git_path(&repository).unwrap(),
+        ],
+    )
+    .unwrap();
     command.workspace_spec.as_mut().unwrap().setup = Some(ProjectSetup {
-        runner_id: f.runner, repository_source: "factory:managed".into(), repository_path: String::new(),
-        service_registration: String::new(), harness: None,
+        runner_id: f.runner,
+        repository_source: "factory:managed".into(),
+        repository_path: String::new(),
+        service_registration: String::new(),
+        harness: None,
     });
     let mut record = f.journal.receive(command.clone()).unwrap();
     record.repository = Some(crate::managed::Plan {
-        source: "factory:managed".into(), branch: "main".into(), path: repository.clone(),
-        attempted: true, ready: true, create_local: false,
+        source: "factory:managed".into(),
+        branch: "main".into(),
+        path: repository.clone(),
+        attempted: true,
+        ready: true,
+        create_local: false,
     });
     f.journal.bind_repository(&record).unwrap();
-    command.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+    command.workspace_spec.as_mut().unwrap().branch =
+        factory_protocol::directs::CHECKOUT_WORKSPACE.into();
     command.workspace_spec.as_mut().unwrap().setup = None;
     // Even a partially downloaded sync cache must not hide a ready legacy repository.
     let cache = crate::project_sync::repo(&root, f.project).unwrap();
@@ -124,9 +159,18 @@ fn chat_reuses_journaled_main_after_sync_cache_appears_and_preserves_other_works
     fs::write(Path::new(&main.path).join("file.txt"), "chat work").unwrap();
     crate::project_sync::fetch(&cache, &repository, "refs/heads/main:refs/heads/main").unwrap();
     assert_eq!(chat_workspace(&f.journal, &command, &root).unwrap(), main);
-    assert_eq!(fs::read_to_string(Path::new(&main.path).join("file.txt")).unwrap(), "chat work");
-    assert_eq!(fs::read_to_string(Path::new(&intent_workspace.path).join("keep")).unwrap(), "intent work");
-    assert_eq!(fs::read_to_string(f.repository.join("personal")).unwrap(), "personal work");
+    assert_eq!(
+        fs::read_to_string(Path::new(&main.path).join("file.txt")).unwrap(),
+        "chat work"
+    );
+    assert_eq!(
+        fs::read_to_string(Path::new(&intent_workspace.path).join("keep")).unwrap(),
+        "intent work"
+    );
+    assert_eq!(
+        fs::read_to_string(f.repository.join("personal")).unwrap(),
+        "personal work"
+    );
     assert!(git(&repository, &["tag", "--list"]).unwrap().is_empty());
     assert!(git(&cache, &["tag", "--list"]).unwrap().is_empty());
 }
@@ -140,17 +184,44 @@ fn chat_reopens_existing_project_main_without_cache_or_repository_binding() {
         let path = root.join(".project-main").join(f.project.to_string());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let repository = if linked {
-            let repository = root.join(".repositories").join(f.project.to_string())
+            let repository = root
+                .join(".repositories")
+                .join(f.project.to_string())
                 .join(CommandId::new().to_string());
             fs::create_dir_all(repository.parent().unwrap()).unwrap();
-            git(&root, &["clone", "--bare", &git_path(&f.repository).unwrap(),
-                &git_path(&repository).unwrap()]).unwrap();
-            git(&repository, &["worktree", "add", "--detach", "--",
-                &git_path(&path).unwrap(), "main"]).unwrap();
+            git(
+                &root,
+                &[
+                    "clone",
+                    "--bare",
+                    &git_path(&f.repository).unwrap(),
+                    &git_path(&repository).unwrap(),
+                ],
+            )
+            .unwrap();
+            git(
+                &repository,
+                &[
+                    "worktree",
+                    "add",
+                    "--detach",
+                    "--",
+                    &git_path(&path).unwrap(),
+                    "main",
+                ],
+            )
+            .unwrap();
             repository
         } else {
-            git(&root, &["clone", &git_path(&f.repository).unwrap(),
-                &git_path(&path).unwrap()]).unwrap();
+            git(
+                &root,
+                &[
+                    "clone",
+                    &git_path(&f.repository).unwrap(),
+                    &git_path(&path).unwrap(),
+                ],
+            )
+            .unwrap();
             path.join(".git")
         };
         git(&path, &["switch", "-c", "user-work"]).unwrap();
@@ -168,15 +239,25 @@ fn chat_reopens_existing_project_main_without_cache_or_repository_binding() {
         // existing main. A fresh journal has no legacy repository binding.
         for cache_exists in [false, true] {
             if cache_exists {
-                crate::project_sync::init(&crate::project_sync::repo(&root, f.project).unwrap(), "").unwrap();
+                crate::project_sync::init(
+                    &crate::project_sync::repo(&root, f.project).unwrap(),
+                    "",
+                )
+                .unwrap();
             }
             let main = chat_workspace(&f.journal, &command, &root).unwrap();
             assert_eq!(Path::new(&main.path).canonicalize().unwrap(), path);
             assert_eq!(common_dir(&path).unwrap(), repository);
-            assert_eq!(git(&path, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "user-work");
+            assert_eq!(
+                git(&path, &["symbolic-ref", "--short", "HEAD"]).unwrap(),
+                "user-work"
+            );
             assert_eq!(git(&path, &["rev-parse", "HEAD"]).unwrap(), head);
             assert_eq!(fs::read(git_dir.join("index")).unwrap(), index);
-            assert_eq!(fs::read_to_string(path.join("file.txt")).unwrap(), "unstaged");
+            assert_eq!(
+                fs::read_to_string(path.join("file.txt")).unwrap(),
+                "unstaged"
+            );
             assert_eq!(fs::read_to_string(path.join("untracked")).unwrap(), "keep");
         }
     }
@@ -192,14 +273,30 @@ fn chat_rejects_main_linked_to_another_projects_repository() {
     crate::project_sync::fetch(&foreign, &f.repository, "refs/heads/main:refs/heads/main").unwrap();
     let path = root.join(".project-main").join(f.project.to_string());
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    git(&foreign, &["worktree", "add", "--detach", "--",
-        &git_path(&path).unwrap(), "main"]).unwrap();
+    git(
+        &foreign,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            "--",
+            &git_path(&path).unwrap(),
+            "main",
+        ],
+    )
+    .unwrap();
     fs::write(path.join("keep"), "foreign work").unwrap();
     let mut command = f.command();
-    command.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
-    assert!(chat_workspace(&f.journal, &command, &root).unwrap_err().to_string()
+    command.workspace_spec.as_mut().unwrap().branch =
+        factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+    assert!(chat_workspace(&f.journal, &command, &root)
+        .unwrap_err()
+        .to_string()
         .contains("Runner main belongs to another repository"));
-    assert_eq!(fs::read_to_string(path.join("keep")).unwrap(), "foreign work");
+    assert_eq!(
+        fs::read_to_string(path.join("keep")).unwrap(),
+        "foreign work"
+    );
 }
 
 #[test]
@@ -214,9 +311,13 @@ fn chat_never_adopts_or_overwrites_an_occupied_main_directory() {
     fs::create_dir_all(&path).unwrap();
     fs::write(path.join("keep"), "existing changes").unwrap();
     let mut command = f.command();
-    command.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+    command.workspace_spec.as_mut().unwrap().branch =
+        factory_protocol::directs::CHECKOUT_WORKSPACE.into();
     assert!(chat_workspace(&f.journal, &command, &root).is_err());
-    assert_eq!(fs::read_to_string(path.join("keep")).unwrap(), "existing changes");
+    assert_eq!(
+        fs::read_to_string(path.join("keep")).unwrap(),
+        "existing changes"
+    );
     assert!(!path.join(".git").exists());
 }
 
@@ -236,12 +337,21 @@ fn draft_discard_removes_only_the_verified_linked_worktree_and_is_replayable() {
     discard(&f.journal, &a, &first, &f.root, true, true).unwrap();
     assert!(!Path::new(&first.path).exists());
     discard(&f.journal, &a, &first, &f.root, true, true).unwrap();
-    assert_eq!(fs::read_to_string(Path::new(&second.path).join("unpublished")).unwrap(), "other intent");
-    assert_eq!(fs::read_to_string(f.repository.join("file.txt")).unwrap(), "user change");
+    assert_eq!(
+        fs::read_to_string(Path::new(&second.path).join("unpublished")).unwrap(),
+        "other intent"
+    );
+    assert_eq!(
+        fs::read_to_string(f.repository.join("file.txt")).unwrap(),
+        "user change"
+    );
     fs::create_dir(&first.path).unwrap();
     fs::write(Path::new(&first.path).join("keep"), "replacement").unwrap();
     assert!(discard(&f.journal, &a, &first, &f.root, true, true).is_err());
-    assert_eq!(fs::read_to_string(Path::new(&first.path).join("keep")).unwrap(), "replacement");
+    assert_eq!(
+        fs::read_to_string(Path::new(&first.path).join("keep")).unwrap(),
+        "replacement"
+    );
 }
 
 #[test]
@@ -284,7 +394,9 @@ fn occupied_path_and_unjournaled_branch_are_never_overwritten() {
     )
     .unwrap();
     assert!(fixture.prepare(&other).is_err());
-    assert!(!expected_paths(&other, &fixture.root).unwrap()[0].clone().exists());
+    assert!(!expected_paths(&other, &fixture.root).unwrap()[0]
+        .clone()
+        .exists());
 }
 #[test]
 fn restart_reconciles_completed_git_operation_and_preserves_local_changes() {
@@ -329,14 +441,21 @@ fn restart_completes_partial_checkout_without_overwriting_existing_files() {
     plan.ready = false;
     save(&fixture.journal, command.stream_id, &plan).unwrap();
     let path = &plan.path;
-    let index = git(path, &["rev-parse", "--path-format=absolute", "--git-path", "index"]).unwrap();
+    let index = git(
+        path,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )
+    .unwrap();
     fs::remove_file(index).unwrap();
     fs::remove_file(path.join("second file")).unwrap();
     fs::write(path.join("file.txt"), "existing").unwrap();
     assert_eq!(fixture.prepare(&command).unwrap(), workspace);
     assert_eq!(fs::read(path.join("second file")).unwrap(), b"second");
     assert_eq!(fs::read(path.join("file.txt")).unwrap(), b"existing");
-    assert_eq!(git(path, &["write-tree"]).unwrap(), git(path, &["rev-parse", "HEAD^{tree}"]).unwrap());
+    assert_eq!(
+        git(path, &["write-tree"]).unwrap(),
+        git(path, &["rev-parse", "HEAD^{tree}"]).unwrap()
+    );
     assert!(fixture.plan(&command).ready);
 }
 
@@ -344,7 +463,11 @@ fn restart_completes_partial_checkout_without_overwriting_existing_files() {
 fn restart_preserves_descendant_commits_and_rejects_diverged_branch() {
     let fixture = Fixture::new();
     let command = fixture.command();
-    git(&fixture.repository, &["commit", "--allow-empty", "-m", "base"]).unwrap();
+    git(
+        &fixture.repository,
+        &["commit", "--allow-empty", "-m", "base"],
+    )
+    .unwrap();
     let workspace = fixture.prepare(&command).unwrap();
     let mut plan = fixture.plan(&command);
     plan.ready = false;

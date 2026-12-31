@@ -1,6 +1,6 @@
 use super::*;
 
-const PRUNE_MESSAGES:&str="DELETE FROM excerpt_messages old WHERE old.command_id=$1
+const PRUNE_MESSAGES: &str = "DELETE FROM excerpt_messages old WHERE old.command_id=$1
     AND NOT EXISTS(SELECT 1 FROM unnest($2::text[]) WITH ORDINALITY AS input(message_id,ordinal)
         WHERE input.ordinal-1=old.position AND input.message_id=old.message_id)";
 
@@ -13,12 +13,26 @@ const UPSERT_MESSAGES:&str="INSERT INTO excerpt_messages(command_id,position,mes
     WHERE (excerpt_messages.message_id,excerpt_messages.kind,excerpt_messages.content_utf8,excerpt_messages.truncated)
         IS DISTINCT FROM (excluded.message_id,excluded.kind,excluded.content_utf8,excluded.truncated)";
 
-fn message_values(id:CommandId,messages:&[ExcerptMessage])->Vec<pg::Value> {
-    let mut values=params![id.to_string(),
-        messages.iter().map(|message|message.id.clone()).collect::<Vec<_>>(),
-        messages.iter().map(|message|message.kind.clone()).collect::<Vec<_>>(),
-        messages.iter().map(|message|message.truncated.to_string()).collect::<Vec<_>>()];
-    values.insert(3,pg::bytea_array(messages.iter().map(|message|Some(message.text.as_bytes()))));
+fn message_values(id: CommandId, messages: &[ExcerptMessage]) -> Vec<pg::Value> {
+    let mut values = params![
+        id.to_string(),
+        messages
+            .iter()
+            .map(|message| message.id.clone())
+            .collect::<Vec<_>>(),
+        messages
+            .iter()
+            .map(|message| message.kind.clone())
+            .collect::<Vec<_>>(),
+        messages
+            .iter()
+            .map(|message| message.truncated.to_string())
+            .collect::<Vec<_>>()
+    ];
+    values.insert(
+        3,
+        pg::bytea_array(messages.iter().map(|message| Some(message.text.as_bytes()))),
+    );
     values
 }
 
@@ -74,9 +88,9 @@ fn save(tx: &Transaction<'_>, id: CommandId, value: &SessionExcerpt) -> Result<(
             value.captured_unix_ms,value.older_omitted])?;
     // Drop only removed/moved identities before applying positions, preserving
     // UNIQUE(command_id,message_id) even when a rolling preview shifts or swaps.
-    tx.execute(PRUNE_MESSAGES,params![id.to_string(),
-        value.messages.iter().map(|message|message.id.clone()).collect::<Vec<_>>()])?;
-    tx.execute(UPSERT_MESSAGES,message_values(id,&value.messages))?;
+    for (sql, params) in message_delta(id, &value.messages) {
+        tx.execute(sql, params)?;
+    }
     Ok(())
 }
 
@@ -92,8 +106,6 @@ pub(super) fn recovery_texts(db: &Connection, id: CommandId) -> Result<Vec<Strin
         .map(|bytes| decode_text(bytes?))
         .collect()
 }
-
-
 
 /// A controller's workspace may serve many intents, so use the exact command
 /// assigned to the ticket, not the latest activity in the workspace/session.
@@ -148,7 +160,9 @@ pub(super) fn intent_activity(
 impl Store {
     pub fn excerpt(&self, id: CommandId) -> Result<Option<SessionExcerpt>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let exists: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
             [id.to_string()],
@@ -167,7 +181,7 @@ impl Store {
     ) -> Result<SessionExcerpt> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let command = super::work::command_access(&tx, id, runner, body.ownership_epoch,true)?;
+        let command = super::work::command_access(&tx, id, runner, body.ownership_epoch, true)?;
         let value = body.excerpt;
         if let Some(title) = &value.session_title {
             line(title, 2048)?;
@@ -178,8 +192,10 @@ impl Store {
         }) {
             return Err(StoreError::Invalid("Invalid session activity"));
         }
-        if command.kind != CommandKind::RunAgent || command.state == CommandState::Pending
-            || super::project_agents::deleting(&tx, command.session_root())? {
+        if command.kind != CommandKind::RunAgent
+            || command.state == CommandState::Pending
+            || super::project_agents::deleting(&tx, command.session_root())?
+        {
             return Err(StoreError::WorkConflict);
         }
         if value.session_id != command.session_id()
@@ -219,7 +235,17 @@ impl Store {
 #[path = "../../tests/unit/store/excerpts/tests.rs"]
 mod tests;
 
-
 #[cfg(test)]
 #[path = "../../tests/unit/store/excerpts/delta_tests.rs"]
 mod delta_tests;
+
+fn message_delta(
+    id: CommandId,
+    messages: &[ExcerptMessage],
+) -> [(&'static str, Vec<pg::Value>); 2] {
+    let rows = message_values(id, messages);
+    [
+        (PRUNE_MESSAGES, rows[..2].to_vec()),
+        (UPSERT_MESSAGES, rows),
+    ]
+}

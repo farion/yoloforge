@@ -7,6 +7,7 @@ import org.json.JSONObject
 /** Artwork cache is scoped to the authenticated API client and revision. */
 internal class ApiProjectArtwork {
     private data class Artwork(val revision: Long, val logo: JSONObject?)
+
     private val projects = ConcurrentHashMap<String, Artwork>()
 
     fun attach(rows: JSONArray, picker: JSONObject?, reader: Api.ProjectReader) {
@@ -28,7 +29,8 @@ internal class ApiProjectArtwork {
                 try {
                     val detail = reader.read(id)
                     val logo = detail.optJSONObject("logo")
-                    if (id != detail.optString("id") || detail.optLong("revision", -1) != revision) continue
+                    if (id != detail.optString("id") || detail.optLong("revision", -1) != revision)
+                        continue
                     if (logo == null && entry != null && entry.optBoolean("has_logo")) continue
                     artwork = Artwork(revision, logo)
                     projects[id] = artwork

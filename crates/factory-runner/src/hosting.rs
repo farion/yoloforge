@@ -136,7 +136,7 @@ fn validate(config: &Config) -> Result<Destination> {
     })
 }
 fn store(db: &rusqlite::Connection, receipt: &Receipt) -> Result<()> {
-    receipts::save(db,receipt)
+    receipts::save(db, receipt)
 }
 fn branch_tip(identity: &Identity) -> Result<Option<String>> {
     let reference = format!("refs/heads/{}", identity.head);
@@ -170,8 +170,10 @@ fn push(path: &rusqlite::Connection, receipt: &mut Receipt) -> Result<()> {
         );
         return Ok(());
     }
-    ensure!(!receipt.push_attempted || receipt.push_connection_failed,
-        "Publication branch has no safe retry receipt; inspect remote and access before pushing");
+    ensure!(
+        !receipt.push_attempted || receipt.push_connection_failed,
+        "Publication branch has no safe retry receipt; inspect remote and access before pushing"
+    );
     receipt.push_attempted = true;
     receipt.push_connection_failed = false;
     store(path, receipt)?;
@@ -187,7 +189,8 @@ fn push(path: &rusqlite::Connection, receipt: &mut Receipt) -> Result<()> {
             &format!("{}:refs/heads/{}", i.commit, i.head),
         ],
     ) {
-        receipt.push_connection_failed = error.downcast_ref::<crate::workspace::GitNetworkFailure>()
+        receipt.push_connection_failed = error
+            .downcast_ref::<crate::workspace::GitNetworkFailure>()
             == Some(&crate::workspace::GitNetworkFailure::Connection);
         store(path, receipt)?;
         return Err(error);
@@ -334,7 +337,10 @@ pub struct ReviewEvidence {
 
 impl ReviewEvidence {
     fn hosting_source(&self) -> Result<(PathBuf, String)> {
-        ensure!(self.removed.is_some() && self.exit == Some(0), "Review tests not confirmed");
+        ensure!(
+            self.removed.is_some() && self.exit == Some(0),
+            "Review tests not confirmed"
+        );
         let ReviewJob::Review { target_branch, .. } = &self.job else {
             anyhow::bail!("Not a review candidate");
         };
@@ -429,7 +435,7 @@ async fn publish_pinned(
     lock.try_lock_exclusive()
         .context("This review publication is already running")?;
     let path = receipts::open(&journal, &args.server, args.id)?;
-    let mut receipt = match receipts::load(&path,id)? {
+    let mut receipt = match receipts::load(&path, id)? {
         Some(receipt) => receipt,
         None => {
             match std::fs::symlink_metadata(directory.join(format!("{id}.json"))) {
@@ -438,14 +444,14 @@ async fn publish_pinned(
                 Ok(_) => anyhow::bail!("Unmigrated hosting receipt exists; restore and migrate its original Runner journal before publication"),
             }
             Receipt {
-            request_id: RequestId::new(),
-            identity: identity.clone(),
-            push_attempted: false,
-            push_connection_failed: false,
-            create_attempted: false,
-            url: None,
+                request_id: RequestId::new(),
+                identity: identity.clone(),
+                push_attempted: false,
+                push_connection_failed: false,
+                create_attempted: false,
+                url: None,
             }
-        },
+        }
     };
     ensure!(
         receipt.identity == identity,
@@ -478,7 +484,10 @@ async fn publish_pinned(
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/hosting/support/candidates.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/hosting/support/candidates.rs"
+));
 
 /// Separate helper lifecycle: Git/API latency cannot interrupt execution heartbeats.
 /// Per-review receipts are the durable deduplication source; retries only reconcile

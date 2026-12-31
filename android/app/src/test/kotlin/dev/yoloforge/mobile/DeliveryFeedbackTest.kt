@@ -7,16 +7,25 @@ import org.junit.Test
 class DeliveryFeedbackTest {
     private val feedback = DeliveryFeedback()
     private val body = JSONObject().put("prompt_request_id", "p").put("request_id", "a")
-    private val snapshot = JSONObject().put("prompt_request_id", "p").put("operation_id", "p").put("actual", "steer")
+    private val snapshot =
+        JSONObject().put("prompt_request_id", "p").put("operation_id", "p").put("actual", "steer")
     private val attempt = DeliveryAttempt("p", "a", "queue")
 
-    @Test fun delayedReceiptKeepsOneActionAcrossTranscriptReplacement() {
+    @Test
+    fun delayedReceiptKeepsOneActionAcrossTranscriptReplacement() {
         val row = feedback.row("p")
         assertTrue(feedback.begin("p", attempt))
         repeat(5) {
             feedback.observe(snapshot)
             assertFalse(feedback.begin("p", attempt.copy(action = "interrupt")))
-            val content = SubmittedPromptContent.create(emptyList(), emptyList(), snapshot, null, feedback = feedback)
+            val content =
+                SubmittedPromptContent.create(
+                    emptyList(),
+                    emptyList(),
+                    snapshot,
+                    null,
+                    feedback = feedback,
+                )
             assertSame(row, content.delivery!!.feedback)
             assertEquals(DeliveryPhase.Sending, row.value!!.phase)
             assertNull(feedback["other"])
@@ -32,7 +41,8 @@ class DeliveryFeedbackTest {
         assertEquals(DeliveryPhase.Accepted, row.value!!.phase)
     }
 
-    @Test fun failureRetriesSameActionAndLateFailureCannotOverrideFactorySnapshot() {
+    @Test
+    fun failureRetriesSameActionAndLateFailureCannotOverrideFactorySnapshot() {
         feedback.begin("p", attempt)
         feedback.update(body, DeliveryPhase.Failed)
         assertEquals(DeliveryPhase.Failed, feedback["p"]!!.phase)
@@ -45,10 +55,13 @@ class DeliveryFeedbackTest {
         assertEquals(DeliveryPhase.Accepted, feedback["p"]!!.phase)
     }
 
-    @Test fun requiresTrueFactoryReceipt() {
+    @Test
+    fun requiresTrueFactoryReceipt() {
         val path = "/v1/commands/root/prompt-delivery"
         for (invalid in listOf(false, "true", JSONObject())) {
-            assertThrows(IllegalStateException::class.java) { OutboxReceipts.validate("POST", path, body, invalid) }
+            assertThrows(IllegalStateException::class.java) {
+                OutboxReceipts.validate("POST", path, body, invalid)
+            }
         }
         OutboxReceipts.validate("POST", path, body, true)
     }

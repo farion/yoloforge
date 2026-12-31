@@ -1,29 +1,36 @@
-//! Session control, questions, knowledge and incremental observations.
+//! Session lifecycle, archives, knowledge and incremental observations.
 use super::*;
 
 #[cfg(test)]
 #[path = "../../tests/unit/client/session_reports.rs"]
 mod tests;
 
-pub(super) fn compressed(json:&[u8])->Result<Option<Vec<u8>>,ClientError> {
+pub(super) fn compressed(json: &[u8]) -> Result<Option<Vec<u8>>, ClientError> {
     use std::io::Write;
-    if json.len()<8192 {return Ok(None);}
-    let mut encoder=flate2::write::GzEncoder::new(Vec::new(),flate2::Compression::fast());
-    let bytes=encoder.write_all(json).and_then(|_|encoder.finish())
-        .map_err(|e|ClientError::Transport(e.to_string()))?;
-    Ok((bytes.len()<json.len()).then_some(bytes))
+    if json.len() < 8192 {
+        return Ok(None);
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let bytes = encoder
+        .write_all(json)
+        .and_then(|_| encoder.finish())
+        .map_err(|e| ClientError::Transport(e.to_string()))?;
+    Ok((bytes.len() < json.len()).then_some(bytes))
 }
 
 impl FactoryClient {
-    fn session_report(&self,request:reqwest::RequestBuilder,body:&impl serde::Serialize)
-        ->Result<reqwest::RequestBuilder,ClientError> {
+    fn session_report(
+        &self,
+        request: reqwest::RequestBuilder,
+        body: &impl serde::Serialize,
+    ) -> Result<reqwest::RequestBuilder, ClientError> {
         if !self.gzip_reports.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(request.json(body));
         }
-        let json=serde_json::to_vec(body).map_err(|e|ClientError::Transport(e.to_string()))?;
-        let request=request.header(header::CONTENT_TYPE,"application/json");
-        if let Some(bytes)=compressed(&json)? {
-            return Ok(request.header(header::CONTENT_ENCODING,"gzip").body(bytes));
+        let json = serde_json::to_vec(body).map_err(|e| ClientError::Transport(e.to_string()))?;
+        let request = request.header(header::CONTENT_TYPE, "application/json");
+        if let Some(bytes) = compressed(&json)? {
+            return Ok(request.header(header::CONTENT_ENCODING, "gzip").body(bytes));
         }
         Ok(request.body(json))
     }
@@ -157,7 +164,18 @@ impl FactoryClient {
         id: CommandId,
         epoch: u64,
     ) -> Result<Option<Compaction>, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Compaction,&serde_json::json!({"epoch":epoch})).await {
+        if let Some(result) = self
+            .reports
+            .report(
+                &self.base,
+                runner,
+                registration,
+                id,
+                ReportKind::Compaction,
+                &serde_json::json!({"epoch":epoch}),
+            )
+            .await
+        {
             return result;
         }
         Self::decode(
@@ -218,41 +236,119 @@ impl FactoryClient {
         id: CommandId,
         body: &ReportArchive,
     ) -> Result<ArchiveStatus, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Archive,body).await {
+        if let Some(result) = self
+            .reports
+            .report(
+                &self.base,
+                runner,
+                registration,
+                id,
+                ReportKind::Archive,
+                body,
+            )
+            .await
+        {
             return result;
         }
         Self::decode(
-            self.session_report(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/archive",self.base))
-                .header(RUNNER_HEADER, registration.to_string()),body)?
+            self.session_report(
+                self.http
+                    .put(format!(
+                        "{}/v1/runners/{runner}/commands/{id}/archive",
+                        self.base
+                    ))
+                    .header(RUNNER_HEADER, registration.to_string()),
+                body,
+            )?
+            .send()
+            .await,
+        )
+        .await
+    }
+
+    pub async fn report_subagent(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        id: CommandId,
+        body: &crate::subagents::ReportSubagent,
+    ) -> Result<bool, ClientError> {
+        if let Some(result) = self
+            .reports
+            .report(
+                &self.base,
+                runner,
+                registration,
+                id,
+                ReportKind::Subagent,
+                body,
+            )
+            .await
+        {
+            return result;
+        }
+        Self::decode(
+            self.http
+                .put(format!(
+                    "{}/v1/runners/{runner}/commands/{id}/subagents",
+                    self.base
+                ))
+                .header(RUNNER_HEADER, registration.to_string())
+                .json(body)
                 .send()
                 .await,
         )
         .await
     }
 
-    pub async fn report_subagent(&self, runner: RunnerId, registration: RegistrationId, id: CommandId,
-        body: &crate::subagents::ReportSubagent) -> Result<bool, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Subagent,body).await {
-            return result;
-        }
-        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/subagents",self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
-    }
-
-    pub async fn report_navigation(&self,command:&RunnerCommand,registration:RegistrationId,
-        body:&crate::subagents::NavigationReport)->Result<bool,ClientError> {
-        let (runner,id)=(command.runner_id,command.id);
+    pub async fn report_navigation(
+        &self,
+        command: &RunnerCommand,
+        registration: RegistrationId,
+        body: &crate::subagents::NavigationReport,
+    ) -> Result<bool, ClientError> {
+        let (runner, id) = (command.runner_id, command.id);
         for shell in std::iter::once(None).chain(body.shells.iter().map(Some)) {
-            if shell.is_none() && body.sessions.is_empty() && !body.shells.is_empty(){continue;}
-            let page=crate::subagents::NavigationReport {
-                ownership_epoch:body.ownership_epoch,observed_unix_ms:body.observed_unix_ms,
-                sessions:if shell.is_none(){body.sessions.clone()}else{vec![]},
-                shells:shell.cloned().into_iter().collect(),
+            if shell.is_none() && body.sessions.is_empty() && !body.shells.is_empty() {
+                continue;
+            }
+            let page = crate::subagents::NavigationReport {
+                ownership_epoch: body.ownership_epoch,
+                observed_unix_ms: body.observed_unix_ms,
+                sessions: if shell.is_none() {
+                    body.sessions.clone()
+                } else {
+                    vec![]
+                },
+                shells: shell.cloned().into_iter().collect(),
             };
-            let received=match self.reports.report(&self.base,runner,registration,id,ReportKind::Navigation,&page).await {
-                Some(result)=>result?,
-                None=>Self::decode::<bool>(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/navigation",self.base))
-                    .header(RUNNER_HEADER,registration.to_string()).json(&page).send().await).await?,
+            let received = match self
+                .reports
+                .report(
+                    &self.base,
+                    runner,
+                    registration,
+                    id,
+                    ReportKind::Navigation,
+                    &page,
+                )
+                .await
+            {
+                Some(result) => result?,
+                None => {
+                    Self::decode::<bool>(
+                        self.http
+                            .put(format!(
+                                "{}/v1/runners/{runner}/commands/{id}/navigation",
+                                self.base
+                            ))
+                            .header(RUNNER_HEADER, registration.to_string())
+                            .json(&page)
+                            .send()
+                            .await,
+                    )
+                    .await?
+                }
             };
             if !received {
                 return Err(ClientError::InvalidResponse);
@@ -260,63 +356,170 @@ impl FactoryClient {
         }
         Ok(true)
     }
-    pub async fn navigation_inventory(&self,runner:RunnerId,registration:RegistrationId,
-        body:&crate::subagents::NavigationInventory)
-        ->Result<std::collections::BTreeMap<CommandId,crate::subagents::NavigationPresence>,ClientError> {
-        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/navigation",self.base))
-            .header(RUNNER_HEADER,registration.to_string()).json(body).send().await).await
+    pub async fn navigation_inventory(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        body: &crate::subagents::NavigationInventory,
+    ) -> Result<
+        std::collections::BTreeMap<CommandId, crate::subagents::NavigationPresence>,
+        ClientError,
+    > {
+        Self::decode(
+            self.http
+                .post(format!("{}/v1/runners/{runner}/navigation", self.base))
+                .header(RUNNER_HEADER, registration.to_string())
+                .json(body)
+                .send()
+                .await,
+        )
+        .await
     }
 
-    pub async fn navigation_cache(&self,command:&RunnerCommand,registration:RegistrationId)->Result<crate::subagents::SubagentPage,ClientError> {
-        let (runner,id,epoch)=(command.runner_id,command.id,command.ownership_epoch);
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/commands/{id}/navigation?ownership_epoch={epoch}",self.base))
-            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    pub async fn navigation_cache(
+        &self,
+        command: &RunnerCommand,
+        registration: RegistrationId,
+    ) -> Result<crate::subagents::SubagentPage, ClientError> {
+        let (runner, id, epoch) = (command.runner_id, command.id, command.ownership_epoch);
+        Self::decode(
+            self.http
+                .get(format!(
+                    "{}/v1/runners/{runner}/commands/{id}/navigation?ownership_epoch={epoch}",
+                    self.base
+                ))
+                .header(RUNNER_HEADER, registration.to_string())
+                .send()
+                .await,
+        )
+        .await
     }
 
-    pub async fn scan_subagent(&self, command: &RunnerCommand, registration: RegistrationId,
-        body: &crate::subagents::SubagentScanPage) -> Result<Vec<crate::subagents::SubagentFileRef>, ClientError> {
-        let (runner,id)=(command.runner_id,command.id);
-        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/subagent-scan",self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+    pub async fn scan_subagent(
+        &self,
+        command: &RunnerCommand,
+        registration: RegistrationId,
+        body: &crate::subagents::SubagentScanPage,
+    ) -> Result<Vec<crate::subagents::SubagentFileRef>, ClientError> {
+        let (runner, id) = (command.runner_id, command.id);
+        Self::decode(
+            self.http
+                .put(format!(
+                    "{}/v1/runners/{runner}/commands/{id}/subagent-scan",
+                    self.base
+                ))
+                .header(RUNNER_HEADER, registration.to_string())
+                .json(body)
+                .send()
+                .await,
+        )
+        .await
     }
 
-    pub async fn report_native_statistics(&self, command:&RunnerCommand, registration:RegistrationId,
-        body:&crate::statistics::ReportNativeStatistics)->Result<bool,ClientError> {
-        let (runner,id)=(command.runner_id,command.id);
-        let mut pending=body.pages().map_err(|_|ClientError::InvalidResponse)?;
+    pub async fn report_native_statistics(
+        &self,
+        command: &RunnerCommand,
+        registration: RegistrationId,
+        body: &crate::statistics::ReportNativeStatistics,
+    ) -> Result<bool, ClientError> {
+        let (runner, id) = (command.runner_id, command.id);
+        let mut pending = body.pages().map_err(|_| ClientError::InvalidResponse)?;
         pending.reverse();
-        while let Some(page)=pending.pop() {
-            let result=match self.reports.report(&self.base,runner,registration,id,ReportKind::Statistics,&page).await {
-                Some(result)=>result,
-                None=>Self::decode::<bool>(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
-                    .header(RUNNER_HEADER,registration.to_string()).json(&page).send().await).await,
+        while let Some(page) = pending.pop() {
+            let result = match self
+                .reports
+                .report(
+                    &self.base,
+                    runner,
+                    registration,
+                    id,
+                    ReportKind::Statistics,
+                    &page,
+                )
+                .await
+            {
+                Some(result) => result,
+                None => {
+                    Self::decode::<bool>(
+                        self.http
+                            .put(format!(
+                                "{}/v1/runners/{runner}/commands/{id}/statistics-source",
+                                self.base
+                            ))
+                            .header(RUNNER_HEADER, registration.to_string())
+                            .json(&page)
+                            .send()
+                            .await,
+                    )
+                    .await
+                }
             };
             match result {
-                Ok(true)=>{},
-                Ok(false)=>return Ok(false),
-                Err(error @ ClientError::Http {status:StatusCode::PAYLOAD_TOO_LARGE,..})=>{
-                    if let Some((left,right))=page.split() {pending.push(right);pending.push(left);}
-                    else {return Err(error);}
-                },
-                Err(error)=>return Err(error),
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                Err(
+                    error @ ClientError::Http {
+                        status: StatusCode::PAYLOAD_TOO_LARGE,
+                        ..
+                    },
+                ) => {
+                    if let Some((left, right)) = page.split() {
+                        pending.push(right);
+                        pending.push(left);
+                    } else {
+                        return Err(error);
+                    }
+                }
+                Err(error) => return Err(error),
             }
         }
         Ok(true)
     }
 
-    pub async fn native_statistics_paths(&self,command:&RunnerCommand,registration:RegistrationId,after:&str,through:u64)
-        ->Result<crate::statistics::NativeStatisticsPaths,ClientError> {
-        let (runner,id)=(command.runner_id,command.id);
-        self.waiting_for_work(20).queue_request(self.http.get(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
-            .query(&[("ownership_epoch",command.ownership_epoch.to_string()),("after",after.to_owned()),("through",through.to_string())]),
-            registration).await
+    pub async fn native_statistics_paths(
+        &self,
+        command: &RunnerCommand,
+        registration: RegistrationId,
+        after: &str,
+        through: u64,
+    ) -> Result<crate::statistics::NativeStatisticsPaths, ClientError> {
+        let (runner, id) = (command.runner_id, command.id);
+        self.waiting_for_work(20)
+            .queue_request(
+                self.http
+                    .get(format!(
+                        "{}/v1/runners/{runner}/commands/{id}/statistics-source",
+                        self.base
+                    ))
+                    .query(&[
+                        ("ownership_epoch", command.ownership_epoch.to_string()),
+                        ("after", after.to_owned()),
+                        ("through", through.to_string()),
+                    ]),
+                registration,
+            )
+            .await
     }
 
-    pub async fn report_subagent_asset(&self, command: &RunnerCommand, registration: RegistrationId,
-        body: &crate::subagents::SubagentAssetChunk) -> Result<ArchiveBlobProgress, ClientError> {
-        let (runner,id)=(command.runner_id,command.id);
-        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/subagent-assets",self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+    pub async fn report_subagent_asset(
+        &self,
+        command: &RunnerCommand,
+        registration: RegistrationId,
+        body: &crate::subagents::SubagentAssetChunk,
+    ) -> Result<ArchiveBlobProgress, ClientError> {
+        let (runner, id) = (command.runner_id, command.id);
+        Self::decode(
+            self.http
+                .put(format!(
+                    "{}/v1/runners/{runner}/commands/{id}/subagent-assets",
+                    self.base
+                ))
+                .header(RUNNER_HEADER, registration.to_string())
+                .json(body)
+                .send()
+                .await,
+        )
+        .await
     }
 
     pub async fn create_knowledge(
@@ -423,7 +626,10 @@ impl FactoryClient {
         Self::decode(request.send().await).await
     }
 
-    pub async fn create_device(&self, body: &CreateDevice) -> Result<DeviceCredential, ClientError> {
+    pub async fn create_device(
+        &self,
+        body: &CreateDevice,
+    ) -> Result<DeviceCredential, ClientError> {
         Self::decode(
             self.http
                 .post(format!("{}/v1/devices", self.base))
@@ -471,14 +677,32 @@ impl FactoryClient {
         id: CommandId,
         body: &ReportExcerpt,
     ) -> Result<SessionExcerpt, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Excerpt,body).await {
+        if let Some(result) = self
+            .reports
+            .report(
+                &self.base,
+                runner,
+                registration,
+                id,
+                ReportKind::Excerpt,
+                body,
+            )
+            .await
+        {
             return result;
         }
         Self::decode(
-            self.session_report(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/excerpt",self.base))
-                .header(RUNNER_HEADER, registration.to_string()),body)?
-                .send()
-                .await,
+            self.session_report(
+                self.http
+                    .put(format!(
+                        "{}/v1/runners/{runner}/commands/{id}/excerpt",
+                        self.base
+                    ))
+                    .header(RUNNER_HEADER, registration.to_string()),
+                body,
+            )?
+            .send()
+            .await,
         )
         .await
     }
@@ -496,256 +720,5 @@ impl FactoryClient {
                 .await,
         )
         .await
-    }
-
-    pub async fn set_control(
-        &self,
-        id: StreamId,
-        body: &SetControl,
-    ) -> Result<StreamControl, ClientError> {
-        Self::decode(
-            self.http
-                .post(format!("{}/v1/streams/{id}/control", self.base))
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn retry_control(
-        &self,
-        id: StreamId,
-        body: &RetryControl,
-    ) -> Result<StreamControl, ClientError> {
-        Self::decode(
-            self.http
-                .post(format!("{}/v1/streams/{id}/control/retry", self.base))
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn poll_session_prompt_queue(
-        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
-        body: &SessionPromptQueuePoll,
-    ) -> Result<Option<QueuedSessionPrompt>, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::PromptQueue,body).await {
-            return result;
-        }
-        Self::decode(self.http.post(format!(
-            "{}/v1/runners/{runner}/commands/{id}/prompt-queue", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
-    }
-
-    pub async fn poll_session_prompt_steering(
-        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
-        body: &SessionPromptSteeringPoll,
-    ) -> Result<Option<RequestId>, ClientError> {
-        Self::decode(self.http.post(format!(
-            "{}/v1/runners/{runner}/commands/{id}/prompt-steering", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
-    }
-
-    pub async fn poll_prompt_delivery(
-        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
-        body: &PromptDeliveryPoll,
-    ) -> Result<Vec<PromptDeliveryState>, ClientError> {
-        Self::decode(self.http.post(format!(
-            "{}/v1/runners/{runner}/commands/{id}/prompt-delivery", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
-    }
-
-    pub async fn settle_waiting_turn(
-        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
-        body: &SessionPromptQueuePoll,
-    ) -> Result<bool, ClientError> {
-        Self::decode(self.http.post(format!(
-            "{}/v1/runners/{runner}/commands/{id}/waiting-turn", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
-    }
-
-    pub async fn pending_session_interrupts(&self, runner: RunnerId, registration: RegistrationId) -> Result<Vec<CommandId>, ClientError> {
-        self.waiting_for_work(20).queue(format!("/v1/runners/{runner}/session-interrupts"),
-            registration).await
-    }
-
-    pub async fn poll_session_interrupt(
-        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
-        body: &SessionInterruptPoll,
-    ) -> Result<Option<RequestId>, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Interrupt,body).await {
-            return result;
-        }
-        Self::decode(self.http.post(format!(
-            "{}/v1/runners/{runner}/commands/{id}/interrupt", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
-    }
-
-    pub async fn poll_session_selection(
-        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
-        body: &crate::directs::SessionSelectionPoll,
-    ) -> Result<Option<crate::directs::SessionSelectionUpdate>, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Selection,body).await {
-            return result;
-        }
-        Self::decode(self.http.post(format!(
-            "{}/v1/runners/{runner}/commands/{id}/selection", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
-    }
-
-    pub async fn runner_control(
-        &self,
-        runner: RunnerId,
-        registration: RegistrationId,
-        id: CommandId,
-        epoch: u64,
-    ) -> Result<Option<StreamControl>, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Control,&serde_json::json!({"epoch":epoch})).await {
-            return result;
-        }
-        Self::decode(
-            self.http
-                .get(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/control",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .query(&[("epoch", epoch)])
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn report_control(
-        &self,
-        runner: RunnerId,
-        registration: RegistrationId,
-        id: CommandId,
-        body: &ReportControl,
-    ) -> Result<StreamControl, ClientError> {
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/control",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn answer_question(
-        &self,
-        id: QuestionId,
-        body: &AnswerQuestion,
-    ) -> Result<Question, ClientError> {
-        Self::decode(
-            self.http
-                .post(format!("{}/v1/questions/{id}/answer", self.base))
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn sync_questions(
-        &self,
-        runner: RunnerId,
-        registration: RegistrationId,
-        id: CommandId,
-        body: &QuestionSnapshot,
-    ) -> Result<Vec<RunnerQuestion>, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Questions,body).await {
-            return result;
-        }
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/questions",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn answer_delivery(
-        &self,
-        runner: RunnerId,
-        registration: RegistrationId,
-        id: QuestionId,
-        body: &AnswerDelivery,
-    ) -> Result<Question, ClientError> {
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/questions/{id}/delivery",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn update_profile(
-        &self,
-        id: ProjectId,
-        body: &UpdateProfile,
-    ) -> Result<Project, ClientError> {
-        Self::decode(
-            self.http
-                .patch(format!("{}/v1/projects/{id}/profile", self.base))
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn observe_agent(
-        &self,
-        runner: RunnerId,
-        registration: RegistrationId,
-        id: CommandId,
-        body: &ObserveAgent,
-    ) -> Result<RunnerCommand, ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Observe,body).await {
-            return result;
-        }
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/observe",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
-    pub async fn observe_agent_report(&self,runner:RunnerId,registration:RegistrationId,id:CommandId,
-        body:&ObserveAgentReport) -> Result<RunnerCommand,ClientError> {
-        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Observe,body).await {
-            return result;
-        }
-        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{id}/observe",self.base))
-            .header(RUNNER_HEADER,registration.to_string()).json(body).send().await).await
     }
 }

@@ -1,32 +1,47 @@
 //! Header SELECTs over the original native attributes. No cached projection,
 //! auxiliary read table, view, trigger, or JSON reconstruction is involved.
-use factory_core::native_archive::{ArchiveKind as K,TABLES};
+use factory_core::native_archive::{ArchiveKind as K, TABLES};
 
-fn integer(name:&str)->String {
+fn integer(name: &str) -> String {
     // Native JSON numbers can be stored in any numeric slot (e.g. 42.0).
     // Do not discard integral real values or round fractional counters.
-    format!("COALESCE(n.{name}_signed::numeric,n.{name}_unsigned,
+    format!(
+        "COALESCE(n.{name}_signed::numeric,n.{name}_unsigned,
         CASE WHEN n.{name}_real=trunc(n.{name}_real)
-        THEN trunc(n.{name}_real::numeric,0) END)")
+        THEN trunc(n.{name}_real::numeric,0) END)"
+    )
 }
-fn attachment_predicate()->String {
-    let mut relations=vec![];
+fn attachment_predicate() -> String {
+    let mut relations = vec![];
     for table in TABLES {
-        let mut terms=vec![];
+        let mut terms = vec![];
         for column in table.columns {
-            if matches!(column.kind,K::Text|K::ObjectText) {
-                let c=format!("f.{}_utf8",column.name);
+            if matches!(column.kind, K::Text | K::ObjectText) {
+                let c = format!("f.{}_utf8", column.name);
                 terms.push(format!("(substring({c} from 1 for 5)=convert_to('data:','UTF8') AND position(convert_to(';base64,','UTF8') in {c})>0)"));
             }
         }
-        for data in table.columns.iter().filter(|c|c.path.last()==Some(&"data")) {
-            let prefix=&data.path[..data.path.len()-1];
-            let mimes=["mime","mimeType","mediaType"].into_iter().filter_map(|key|
-                table.columns.iter().find(|c|c.path.last()==Some(&key) && c.path[..c.path.len()-1]==*prefix))
-                .map(|c|format!("WHEN f.{}_state<>0 THEN f.{}_utf8",c.name,c.name)).collect::<Vec<_>>();
+        for data in table
+            .columns
+            .iter()
+            .filter(|c| c.path.last() == Some(&"data"))
+        {
+            let prefix = &data.path[..data.path.len() - 1];
+            let mimes = ["mime", "mimeType", "mediaType"]
+                .into_iter()
+                .filter_map(|key| {
+                    table.columns.iter().find(|c| {
+                        c.path.last() == Some(&key) && c.path[..c.path.len() - 1] == *prefix
+                    })
+                })
+                .map(|c| format!("WHEN f.{}_state<>0 THEN f.{}_utf8", c.name, c.name))
+                .collect::<Vec<_>>();
             if !mimes.is_empty() {
-                terms.push(format!("((CASE {} ELSE NULL END) IS NOT NULL AND octet_length(f.{}_utf8)>0)",
-                    mimes.join(" "),data.name));
+                terms.push(format!(
+                    "((CASE {} ELSE NULL END) IS NOT NULL AND octet_length(f.{}_utf8)>0)",
+                    mimes.join(" "),
+                    data.name
+                ));
             }
         }
         if table.name.ends_with("_tool_payload") {
@@ -38,7 +53,11 @@ fn attachment_predicate()->String {
                     AND mime.text_utf8 IS NOT NULL))",table.name));
         }
         if !terms.is_empty() {
-            relations.push(format!("EXISTS(SELECT 1 FROM {} f WHERE f.sequence=n.sequence AND ({}))",table.name,terms.join(" OR ")));
+            relations.push(format!(
+                "EXISTS(SELECT 1 FROM {} f WHERE f.sequence=n.sequence AND ({}))",
+                table.name,
+                terms.join(" OR ")
+            ));
         }
     }
     relations.join(" OR ")
@@ -46,7 +65,7 @@ fn attachment_predicate()->String {
 
 /// Expand only SELECT callers which actually need native headers. PostgreSQL
 /// prunes unused scalar columns; attachment scans appear only in purge queries.
-pub(super) fn query(sql:&str)->String {
+pub(super) fn query(sql: &str) -> String {
     query_relation(sql, "archive_messages")
 }
 
@@ -54,8 +73,10 @@ pub(super) fn query(sql:&str)->String {
 /// A LIMIT after an attachment predicate can otherwise scan the entire tail of
 /// a text-only conversation in search of a match which does not exist.
 pub(super) fn purge_page_query() -> String {
-    let projected=query_relation(
-        "SELECT sequence,estimated_bytes,has_inline_attachment FROM bounded_page AS page", "bounded_page");
+    let projected = query_relation(
+        "SELECT sequence,estimated_bytes,has_inline_attachment FROM bounded_page AS page",
+        "bounded_page",
+    );
     format!("WITH purge_page AS MATERIALIZED (
         SELECT sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,estimated_bytes,body_sequence
         FROM archive_messages WHERE command_id=$1 AND sequence>$2 ORDER BY sequence LIMIT 32),
@@ -68,11 +89,29 @@ pub(super) fn purge_page_query() -> String {
 }
 
 fn query_relation(sql: &str, relation: &str) -> String {
-    let token_names=["tokens_input","tokens_output","tokens_reasoning","tokens_cache_read","tokens_cache_write"];
-    let valid=token_names.iter().map(|n|format!("{} BETWEEN 0 AND 18446744073709551615",integer(n))).collect::<Vec<_>>().join(" AND ");
-    let tokens=token_names.iter().map(|n|format!("{} AS {n}",integer(n))).collect::<Vec<_>>().join(",");
-    let created=integer("time_created");
-    let attachments=if sql.contains("has_inline_attachment") {attachment_predicate()} else {"false".into()};
+    let token_names = [
+        "tokens_input",
+        "tokens_output",
+        "tokens_reasoning",
+        "tokens_cache_read",
+        "tokens_cache_write",
+    ];
+    let valid = token_names
+        .iter()
+        .map(|n| format!("{} BETWEEN 0 AND 18446744073709551615", integer(n)))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let tokens = token_names
+        .iter()
+        .map(|n| format!("{} AS {n}", integer(n)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let created = integer("time_created");
+    let attachments = if sql.contains("has_inline_attachment") {
+        attachment_predicate()
+    } else {
+        "false".into()
+    };
     let source=format!("(SELECT h.sequence,h.command_id,h.message_id,h.fingerprint,h.sample_revision,
         h.captured_unix_ms,h.estimated_bytes,
         convert_from(n.type_utf8,'UTF8') AS message_type,
@@ -86,14 +125,14 @@ fn query_relation(sql: &str, relation: &str) -> String {
           AND n.location_directory_utf8 IS DISTINCT FROM n.previous_location_directory_utf8) AS location_switched,
         ({attachments}) AS has_inline_attachment
         FROM {relation} h JOIN archive_native n ON n.sequence=COALESCE(h.body_sequence,h.sequence))");
-    sql.replace(relation,&source)
+    sql.replace(relation, &source)
 }
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/native_archive_reads/tests.rs"]
 mod tests;
 
-pub(super) fn file_reference_sql()->String {
+pub(super) fn file_reference_sql() -> String {
     let mut selects=TABLES.iter().filter(|t|!t.path.contains(&"__yoloforge_files_v1") && t.columns.iter().any(|c|c.path==["uri"])
         && t.columns.iter().any(|c|c.path==["mime"]))
         .map(|t| {

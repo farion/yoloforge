@@ -28,11 +28,19 @@ const OBSOLETE_ORCHESTRATORS: &str = "SELECT c.id FROM commands c
       AND (cardinality($1::text[])=0 OR c.id=ANY($1::text[]))
     ORDER BY c.rowid LIMIT 32 FOR UPDATE OF c,s";
 
-pub(super) fn retire_superseded(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
-    let query=OBSOLETE_ORCHESTRATORS.replacen("WHERE c.kind=",
-        &format!("WHERE {} AND c.kind=",crate::background::project_scope(project,"s.project_id")),1);
-    retire_commands(tx, super::command_storage::select(tx, &query,
-        params![Vec::<String>::new()])?)
+pub(super) fn retire_superseded(tx: &Transaction<'_>, project: Option<ProjectId>) -> Result<()> {
+    let query = OBSOLETE_ORCHESTRATORS.replacen(
+        "WHERE c.kind=",
+        &format!(
+            "WHERE {} AND c.kind=",
+            crate::background::project_scope(project, "s.project_id")
+        ),
+        1,
+    );
+    retire_commands(
+        tx,
+        super::command_storage::select(tx, &query, params![Vec::<String>::new()])?,
+    )
 }
 
 // Only read-only automatic evaluations can be retired after connection loss.
@@ -50,9 +58,19 @@ const OFFLINE_EVALUATIONS: &str = "SELECT c.id FROM commands c
       AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=s.id)
     ORDER BY c.rowid LIMIT 32 FOR UPDATE OF c,s";
 
-pub(super) fn retire_offline(tx: &Transaction<'_>, since: u64,project:Option<ProjectId>) -> Result<()> {
-    let query=OFFLINE_EVALUATIONS.replacen("WHERE c.state",
-        &format!("WHERE {} AND c.state",crate::background::project_scope(project,"s.project_id")),1);
+pub(super) fn retire_offline(
+    tx: &Transaction<'_>,
+    since: u64,
+    project: Option<ProjectId>,
+) -> Result<()> {
+    let query = OFFLINE_EVALUATIONS.replacen(
+        "WHERE c.state",
+        &format!(
+            "WHERE {} AND c.state",
+            crate::background::project_scope(project, "s.project_id")
+        ),
+        1,
+    );
     let commands = super::command_storage::select(tx, &query, params![since])?;
     for mut command in commands {
         let progress = AgentProgress {
@@ -69,23 +87,40 @@ pub(super) fn retire_offline(tx: &Transaction<'_>, since: u64,project:Option<Pro
 }
 
 pub(super) fn runner_online(tx: &Transaction<'_>, runner: RunnerId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners
-        WHERE runner_id=$1 AND seen_ms>=$2)", params![runner.to_string(),
-            super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS)], |r|r.get(0))?)
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM live_automatic_runners
+        WHERE runner_id=$1 AND seen_ms>=$2)",
+        params![
+            runner.to_string(),
+            super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS)
+        ],
+        |r| r.get(0),
+    )?)
 }
 
 impl Store {
     /// Explicit operator repair uses exactly the scheduler's lifecycle guards.
-    pub fn retire_superseded_orchestrators(&self, ids: &[CommandId], apply: bool) -> Result<Vec<CommandId>> {
-        if ids.is_empty() || ids.len()>32 {return Err(StoreError::Invalid("Provide 1 to 32 command IDs"));}
-        let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
-        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let commands=super::command_storage::select(&tx,OBSOLETE_ORCHESTRATORS,
-            params![ids.iter().map(ToString::to_string).collect::<Vec<_>>()])?;
-        if commands.len()!=ids.len() {return Err(StoreError::WorkConflict);}
-        let selected=commands.iter().map(|c|c.id).collect();
+    pub fn retire_superseded_orchestrators(
+        &self,
+        ids: &[CommandId],
+        apply: bool,
+    ) -> Result<Vec<CommandId>> {
+        if ids.is_empty() || ids.len() > 32 {
+            return Err(StoreError::Invalid("Provide 1 to 32 command IDs"));
+        }
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let commands = super::command_storage::select(
+            &tx,
+            OBSOLETE_ORCHESTRATORS,
+            params![ids.iter().map(ToString::to_string).collect::<Vec<_>>()],
+        )?;
+        if commands.len() != ids.len() {
+            return Err(StoreError::WorkConflict);
+        }
+        let selected = commands.iter().map(|c| c.id).collect();
         if apply {
-            retire_commands(&tx,commands)?;
+            retire_commands(&tx, commands)?;
             tx.commit()?;
         }
         Ok(selected)
@@ -105,7 +140,10 @@ fn retire_commands(tx: &Transaction<'_>, commands: Vec<RunnerCommand>) -> Result
         command.agent_progress = Some(progress.clone());
         command.result = Some(CommandOutput::Agent { agent: progress });
         super::work::save_command(tx, &command, "failed")?;
-        tx.execute("DELETE FROM command_recovery_actions WHERE command_id=$1", [command.id.to_string()])?;
+        tx.execute(
+            "DELETE FROM command_recovery_actions WHERE command_id=$1",
+            [command.id.to_string()],
+        )?;
         let mut stream = super::work::stream(tx, command.stream_id)?;
         super::work::save_stream(tx, &mut stream, StreamState::Completed)?;
     }

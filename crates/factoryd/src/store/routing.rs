@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Decision {
-    Discussion { reason: String },
+    Discussion {
+        reason: String,
+    },
     New {
         reason: String,
     },
@@ -48,7 +50,10 @@ pub(super) enum Route {
     Discussion,
     New,
     Session(CommandId),
-    TargetGit { worktree_prompt: Option<String>, git: TargetGitPlan },
+    TargetGit {
+        worktree_prompt: Option<String>,
+        git: TargetGitPlan,
+    },
     Pending,
 }
 fn clip(s: &str, max: usize) -> String {
@@ -63,7 +68,11 @@ fn intent_title(title: &str) -> Option<String> {
     if title.chars().any(|c| c.is_control() && !c.is_whitespace()) {
         return None;
     }
-    let title = title.split_whitespace().take(5).collect::<Vec<_>>().join(" ");
+    let title = title
+        .split_whitespace()
+        .take(5)
+        .collect::<Vec<_>>()
+        .join(" ");
     let title = clip(&title, 120).trim_end().to_owned();
     (!title.is_empty()).then_some(title)
 }
@@ -85,7 +94,10 @@ fn response_object(summary: &str) -> Option<serde_json::Map<String, serde_json::
 
 const MCP_TITLE_PREFIX: &str = "title-mcps-v1:";
 
-fn inferred_mcps(value: &serde_json::Value, choices: &BTreeMap<String, String>) -> Option<BTreeSet<String>> {
+fn inferred_mcps(
+    value: &serde_json::Value,
+    choices: &BTreeMap<String, String>,
+) -> Option<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     for item in value.as_array()? {
         let id = item.as_str()?;
@@ -97,15 +109,20 @@ fn inferred_mcps(value: &serde_json::Value, choices: &BTreeMap<String, String>) 
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/routing/support/stateless_title_inference_accepts_only_offered_ids.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/routing/support/stateless_title_inference_accepts_only_offered_ids.rs"
+));
 
 fn save_title(tx: &Transaction<'_>, ticket: &mut Ticket, title: String) -> Result<()> {
     if ticket.intent_title.is_none() {
         ticket.intent_title = Some(title);
         // A generated heading is not a user edit. In particular it must not
         // invalidate the revision held by an open draft editor.
-        tx.execute("UPDATE tickets SET intent_title=$2 WHERE id=$1",
-            params![ticket.id.to_string(), ticket.intent_title.as_deref()])?;
+        tx.execute(
+            "UPDATE tickets SET intent_title=$2 WHERE id=$1",
+            params![ticket.id.to_string(), ticket.intent_title.as_deref()],
+        )?;
         event(tx, "ticket.updated", ticket.id.to_string(), ticket)?;
     }
     Ok(())
@@ -118,32 +135,49 @@ fn streamed_title(text: &str) -> Option<String> {
         _ => text,
     };
     let text = text.trim_start().strip_prefix('{')?.trim_start();
-    let text = text.strip_prefix("\"intent_title\"")?.trim_start().strip_prefix(':')?.trim_start();
+    let text = text
+        .strip_prefix("\"intent_title\"")?
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start();
     // Parse only the first value: the rest of the routing response may not exist yet.
     let prefix = clip(text, 1024);
     let mut values = serde_json::Deserializer::from_str(&prefix).into_iter::<String>();
     let title = values.next()?.ok()?;
-    if !prefix[values.byte_offset()..].trim_start().starts_with([',', '}']) {
+    if !prefix[values.byte_offset()..]
+        .trim_start()
+        .starts_with([',', '}'])
+    {
         return None;
     }
     intent_title(&title)
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/routing/support/streamed_intent_title_requires_a_complete_nonempty_value.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/routing/support/streamed_intent_title_requires_a_complete_nonempty_value.rs"
+));
 
 pub(super) fn save_streamed_title(
-    tx: &Transaction<'_>, command: CommandId, messages: &[serde_json::Value],
+    tx: &Transaction<'_>,
+    command: CommandId,
+    messages: &[serde_json::Value],
 ) -> Result<bool> {
-    let Some(title) = messages.iter().filter(|message| message["type"] == "assistant")
+    let Some(title) = messages
+        .iter()
+        .filter(|message| message["type"] == "assistant")
         .filter_map(|message| message["content"].as_array())
         .filter_map(|parts| parts.iter().find(|part| part["type"] == "text"))
         .filter_map(|part| part["text"].as_str())
         .find_map(streamed_title)
-    else { return Ok(false); };
+    else {
+        return Ok(false);
+    };
     // Both legacy routing and independent title requests can stream a title.
     // Only the current attempt may write it. The scheduler owns the handoff.
-    let ticket=super::relational::select_tickets(tx,
+    let ticket = super::relational::select_tickets(
+        tx,
         "SELECT t.id FROM intent_input_commands i
          JOIN tickets t ON t.id=i.ticket_id JOIN active_projects p ON p.id=t.project_id
           JOIN command_agents a ON a.command_id=i.command_id
@@ -154,7 +188,9 @@ pub(super) fn save_streamed_title(
                    AND NOT starts_with(r.input,$2)))
             AND t.intent_title IS NULL AND (NOT t.draft OR t.title_input_event IS NOT NULL)
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-         params![command.to_string(), MCP_TITLE_PREFIX])?.pop();
+        params![command.to_string(), MCP_TITLE_PREFIX],
+    )?
+    .pop();
     if let Some(mut ticket) = ticket {
         save_title(tx, &mut ticket, title)?;
         return Ok(true);
@@ -162,7 +198,8 @@ pub(super) fn save_streamed_title(
     Ok(false)
 }
 
-pub(super) const OLD_SYNC_WAIT_NOTE: &str = "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen.";
+pub(super) const OLD_SYNC_WAIT_NOTE: &str =
+    "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen.";
 
 // Match only former Factory-generated boilerplate, never arbitrary log text.
 pub(super) const ROUTINE_NOTES: &[&str] = &[
@@ -185,15 +222,18 @@ pub(super) fn visible_note(text: &str) -> Option<&str> {
 
 pub(super) fn note(tx: &Transaction<'_>, t: &mut Ticket, text: &str) -> Result<()> {
     let text = clip(text, 1024);
-    let unchanged:bool=tx.query_row("SELECT status=$2 FROM tickets WHERE id=$1",
-        params![t.id.to_string(),t.status.code()],|r|r.get(0))?;
+    let unchanged: bool = tx.query_row(
+        "SELECT status=$2 FROM tickets WHERE id=$1",
+        params![t.id.to_string(), t.status.code()],
+        |r| r.get(0),
+    )?;
     if t.routing_note == text && unchanged {
         return Ok(());
     }
     t.routing_note = text;
     t.revision.0 += 1;
     t.updated_unix_ms = super::super::unix_ms();
-    super::relational::save_ticket_header(tx,t)?;
+    super::relational::save_ticket_header(tx, t)?;
     event(tx, "task.routing", t.id.to_string(), t)
 }
 fn save(tx: &Transaction<'_>, id: TicketId, e: &Evaluation) -> Result<()> {
@@ -201,49 +241,81 @@ fn save(tx: &Transaction<'_>, id: TicketId, e: &Evaluation) -> Result<()> {
     super::workflow_storage::save_routing_evaluation(tx, id, e, false)
 }
 
-fn save_evaluation(tx: &Transaction<'_>, id: TicketId, e: &Evaluation, title_only: bool) -> Result<()> {
-    if !title_only { return save(tx, id, e); }
+fn save_evaluation(
+    tx: &Transaction<'_>,
+    id: TicketId,
+    e: &Evaluation,
+    title_only: bool,
+) -> Result<()> {
+    if !title_only {
+        return save(tx, id, e);
+    }
     super::input_purges::remember(tx, id, e.command)?;
     super::workflow_storage::save_routing_evaluation(tx, id, e, true)
 }
 
 pub(super) fn close_clarification(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
-    if let Some(id) = super::workflow_storage::load_routing_evaluation(tx, ticket, false)?.and_then(|e| e.question_id) {
+    if let Some(id) = super::workflow_storage::load_routing_evaluation(tx, ticket, false)?
+        .and_then(|e| e.question_id)
+    {
         let mut question = super::questions::load(tx, id)?;
         if question.state == QuestionState::Pending {
             question.state = QuestionState::Unknown;
             super::questions::save(tx, &mut question)?;
         }
-        tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [ticket.to_string()])?;
+        tx.execute(
+            "DELETE FROM task_routing WHERE ticket_id=$1",
+            [ticket.to_string()],
+        )?;
     }
     Ok(())
 }
 
 pub(super) fn answer_clarification(
-    tx: &Transaction<'_>, value: &mut Question, body: &AnswerQuestion,
+    tx: &Transaction<'_>,
+    value: &mut Question,
+    body: &AnswerQuestion,
 ) -> Result<bool> {
-    let ticket=super::relational::select_tickets(tx,
+    let ticket = super::relational::select_tickets(
+        tx,
         "SELECT t.id FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
          JOIN active_projects p ON p.id=t.project_id
          WHERE r.question_id=$1 AND r.command_id=$2
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        params![value.id.to_string(), value.command_id.to_string()])?.pop();
-    let Some(mut ticket) = ticket else { return Ok(false); };
-    if value.state != QuestionState::Pending || ticket.draft || ticket.execution_command.is_some()
+        params![value.id.to_string(), value.command_id.to_string()],
+    )?
+    .pop();
+    let Some(mut ticket) = ticket else {
+        return Ok(false);
+    };
+    if value.state != QuestionState::Pending
+        || ticket.draft
+        || ticket.execution_command.is_some()
         || ticket.requested_session.is_some()
-        || !matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready)
+        || !matches!(
+            ticket.status.lifecycle(),
+            TicketState::Backlog | TicketState::Ready
+        )
     {
         return Err(StoreError::WorkConflict);
     }
     let answer = super::questions::clarification_text(body)?;
     let prompt = ticket.prompt.as_mut().ok_or(StoreError::WorkConflict)?;
-    *prompt = embedded_prompt!("orchestrator/routing-answer.md", prompt = prompt, answer = answer,
-        question = value.external.payload["fields"][0]["title"].as_str()
-            .unwrap_or(embedded_prompt!("orchestrator/routing-default-question.md")));
+    *prompt = embedded_prompt!(
+        "orchestrator/routing-answer.md",
+        prompt = prompt,
+        answer = answer,
+        question = value.external.payload["fields"][0]["title"]
+            .as_str()
+            .unwrap_or(embedded_prompt!("orchestrator/routing-default-question.md"))
+    );
     ticket.description.clone_from(prompt);
     ticket.routing_note = "Rückfrage beantwortet — wartet auf Orchestrator".into();
     super::scheduler::save_ticket(tx, &mut ticket)?;
-    tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [ticket.id.to_string()])?;
+    tx.execute(
+        "DELETE FROM task_routing WHERE ticket_id=$1",
+        [ticket.id.to_string()],
+    )?;
     value.answer = Some(body.answer.clone());
     value.answer_request = Some(body.request_id);
     value.state = QuestionState::Answered;
@@ -253,7 +325,9 @@ pub(super) fn answer_clarification(
 fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerCommand>> {
     // Two set-based metadata reads replace two queries for every historical
     // stream. Exclude retired/moved workspaces before fetching execution bodies.
-    let published = super::work::published_worktrees(tx, project)?.into_iter().collect::<Vec<_>>();
+    let published = super::work::published_worktrees(tx, project)?
+        .into_iter()
+        .collect::<Vec<_>>();
     let changed = changed_locations(tx, project)?
         .into_iter()
         .map(|(stream, root)| format!("{stream}/{root}"))
@@ -273,21 +347,36 @@ fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerComm
            AND NOT (c.stream_id=ANY($3::text[]))
            AND NOT ((c.stream_id || '/' || COALESCE(ca.continuation_root,c.id))=ANY($4::text[]))
          ORDER BY c.rowid DESC NULLS LAST",
-        params![project.to_string(), APPROVED_PUBLICATION_ROLE, published, changed],
+        params![
+            project.to_string(),
+            APPROVED_PUBLICATION_ROLE,
+            published,
+            changed
+        ],
     )
 }
 
-fn changed_locations(tx: &Transaction<'_>,project: ProjectId) -> Result<std::collections::BTreeSet<(StreamId,CommandId)>> {
-    let mut statement=tx.prepare(&super::structured_storage::archive_header_query("SELECT DISTINCT c.stream_id,COALESCE(ca.continuation_root,c.id)
+fn changed_locations(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<std::collections::BTreeSet<(StreamId, CommandId)>> {
+    let mut statement = tx.prepare(&super::structured_storage::archive_header_query(
+        "SELECT DISTINCT c.stream_id,COALESCE(ca.continuation_root,c.id)
         FROM archive_messages a
         JOIN commands c ON c.id=a.command_id
         LEFT JOIN command_agents ca ON ca.command_id=c.id
         JOIN streams s ON s.id=c.stream_id
-        WHERE s.project_id=$1 AND a.location_switched"))?;
-    let mut changed=std::collections::BTreeSet::new();
-    for row in statement.query_map([project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
-        let (stream,root)=row?;
-        changed.insert((stream.parse().map_err(|_|StoreError::Internal)?,root.parse().map_err(|_|StoreError::Internal)?));
+        WHERE s.project_id=$1 AND a.location_switched",
+    ))?;
+    let mut changed = std::collections::BTreeSet::new();
+    for row in statement.query_map([project.to_string()], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (stream, root) = row?;
+        changed.insert((
+            stream.parse().map_err(|_| StoreError::Internal)?,
+            root.parse().map_err(|_| StoreError::Internal)?,
+        ));
     }
     Ok(changed)
 }
@@ -295,45 +384,55 @@ fn changed_locations(tx: &Transaction<'_>,project: ProjectId) -> Result<std::col
 // An OpenCode location switch does not update Factory's pinned workspace.
 // Until the runner can attest a new binding, keep that session out of routing.
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/routing/support/session_location_changed.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/routing/support/session_location_changed.rs"
+));
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/routing/native_archive_tests.rs"]
 mod native_archive_tests;
 
 fn cannot_continue(command: &RunnerCommand) -> bool {
-    command.agent_spec.as_ref().is_some_and(|spec|
-        matches!(spec.role.as_str(), MERGER_ROLE | APPROVED_PUBLICATION_ROLE) || factory_protocol::directs::is_manual_role(&spec.role))
-        || command_publication_blocked(command)
+    command.agent_spec.as_ref().is_some_and(|spec| {
+        matches!(spec.role.as_str(), MERGER_ROLE | APPROVED_PUBLICATION_ROLE)
+            || factory_protocol::directs::is_manual_role(&spec.role)
+    }) || command_publication_blocked(command)
         || (command.state == CommandState::Failed
             && !matches!(&command.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Interrupted))
 }
 
-pub(super) fn route(
-    tx: &Transaction<'_>, t: &mut Ticket,
-) -> Result<Route> {
-    let restart: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
+pub(super) fn route(tx: &Transaction<'_>, t: &mut Ticket) -> Result<Route> {
+    let restart: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events e
         WHERE e.aggregate_id=$1 AND e.kind='task.workspace_requeued'
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
             AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence))",
-        [t.id.to_string()], |row| row.get(0))?;
-    if restart { return Ok(Route::New); }
+        [t.id.to_string()],
+        |row| row.get(0),
+    )?;
+    if restart {
+        return Ok(Route::New);
+    }
     let explicit = super::manual_sessions::pending_discussion_action(tx, t.id)?;
     if explicit.as_deref() == Some("implementation.restart") {
         t.status = TicketState::ImplementationQueued;
         return Ok(Route::New);
     }
     if explicit.as_deref() == Some("discussion.restart") {
-        t.status=TicketState::DiscussionQueued;
+        t.status = TicketState::DiscussionQueued;
         note(tx, t, DISCUSSION_OPEN_NOTE)?;
         return Ok(Route::Discussion);
     }
     if explicit.as_deref() == Some("discussion.implement") {
-        t.status=TicketState::ImplementationQueued;
+        t.status = TicketState::ImplementationQueued;
         note(tx, t, IMPLEMENT_DISCUSSION)?;
         return Ok(Route::New);
     }
-    Ok(initial_route(t.requested_session, t.session_prompt_request.is_some()))
+    Ok(initial_route(
+        t.requested_session,
+        t.session_prompt_request.is_some(),
+    ))
 }
 
 // Ordinary intents never inherit another intent's conversation. Only the
@@ -361,11 +460,8 @@ pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -
         ORDER BY t.rowid",params![p.project_id.to_string(),now])?;
     for mut ticket in candidates {
         tx.execute_batch("SAVEPOINT intent_title")?;
-        match evaluate(tx, p, &mut ticket, None, Vec::new(), true) {
-            Ok(_) => {},
-            Err(StoreError::WorkConflict | StoreError::Invalid(_) | StoreError::RevisionConflict(_)) =>
-                tx.execute_batch("ROLLBACK TO intent_title")?,
-            Err(error) => return Err(error),
+        if title_needs_rollback(evaluate(tx, p, &mut ticket, None, Vec::new(), true))? {
+            tx.execute_batch("ROLLBACK TO intent_title")?;
         }
         tx.execute_batch("RELEASE intent_title")?;
     }
@@ -373,333 +469,33 @@ pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -
 }
 
 pub(super) fn title_input_event(db: &Connection, id: TicketId) -> Result<Option<u64>> {
-    Ok(db.query_row("SELECT title_input_event FROM tickets WHERE id=$1", [id.to_string()], |r| r.get(0))?)
+    Ok(db.query_row(
+        "SELECT title_input_event FROM tickets WHERE id=$1",
+        [id.to_string()],
+        |r| r.get(0),
+    )?)
 }
 
 pub(super) fn saved_title_input(db: &Connection, sequence: u64) -> Result<Ticket> {
-    let value = super::structured_storage::event_payloads_by_sequences(db, &[sequence])?.remove(&sequence)
+    let value = super::structured_storage::event_payloads_by_sequences(db, &[sequence])?
+        .remove(&sequence)
         .ok_or(StoreError::Internal)?;
     Ok(serde_json::from_value(value)?)
 }
 
-fn evaluate(
-    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, _seed: Option<&CheckpointImport>,
-    available: Vec<RunnerCommand>, title_only: bool,
-) -> Result<Route> {
-    let note = |tx: &Transaction<'_>, t: &mut Ticket, text: &str| {
-        if title_only { Ok(()) } else { note(tx, t, text) }
-    };
-    let project=super::relational::load_project(tx,t.project_id)?;
-    let pins = super::models::ticket(tx, t.id)?;
-    let mut implementer_profile = project.profile.clone();
-    if let Some(model) = pins.as_ref().and_then(|m| m.implementer.as_ref()).filter(|_| !title_only) {
-        match super::models::require_available(tx, model) {
-            Err(StoreError::Invalid(reason)) => {
-                if !title_only {t.status=TicketState::ModelProblem;}
-                note(tx, t, reason)?;
-                return Ok(Route::Pending);
-            }
-            result => result?,
-        }
-        super::models::apply(&mut implementer_profile, model);
-    }
-    let title_model = if title_only && pins.as_ref().is_none_or(|m| m.orchestrator.is_none()) {
-        super::models::role_selection(tx, t.project_id, "orchestrator")?
-    } else { None };
-    let orchestrator = pins.as_ref().and_then(|m| m.orchestrator.as_ref()).or(title_model.as_ref());
-    if let Some(model) = orchestrator {
-        match super::models::require_available(tx, model) {
-            Err(StoreError::Invalid(reason)) => {
-                if !title_only {t.status=TicketState::ModelProblem;}
-                note(tx, t, reason)?;
-                return Ok(Route::Pending);
-            }
-            result => result?,
-        }
-    }
-    let mut catalog = Vec::new();
-    let mut offered = Vec::new();
-    let local_only = !title_only && super::models::ticket_requires_local(tx, t)?;
-    for c in available.iter().filter(|c| !cannot_continue(c)).take(16) {
-        if c.agent_spec
-            .as_ref()
-            .is_none_or(|a| a.profile != implementer_profile)
-        {
-            continue;
-        }
-        let owner = super::work::stream(tx, c.stream_id)?;
-        if local_only && !super::models::claude_ticket_ready(tx, t, owner.runner_id)? { continue; }
-        if super::manual_sessions::held(tx, owner.id)? || super::validation::awaiting(tx, owner.id)? {
-            continue;
-        }
-        if super::sessions::closed(tx, c.session_root())?
-            || super::termination::load(tx, c.id)?.is_some()
-        {
-            continue;
-        }
-        let summary = c
-            .agent_progress
-            .as_ref()
-            .map(|a| a.summary.as_str())
-            .or(match &c.result {
-                Some(CommandOutput::Agent { agent }) => Some(agent.summary.as_str()),
-                _ => None,
-            })
-            .unwrap_or("");
-        catalog.push(serde_json::json!({"session_id":c.session_root(),"state":c.state,"goal":clip(&owner.goal,180),"summary":clip(summary,300)}));
-        if serde_json::to_vec(&catalog)?.len() > 6000 {
-            catalog.pop();
-            break;
-        }
-        offered.push(c.session_root());
-    }
-    let title_input = if title_only { title_input_event(tx, t.id)? } else { None };
-    let mcp_choices = if title_only { super::mcp::title_choices(tx, t.project_id)? } else { BTreeMap::new() };
-    let input = if let Some(sequence) = title_input {
-        format!("title-only:saved:{sequence}")
-    } else {
-        let evidence = (&t.prompt, &t.description, &t.images, &t.files, &implementer_profile);
-        let input = format!("{:x}", Sha256::digest(serde_json::to_vec(&(evidence, orchestrator))?));
-        if title_only {
-            format!("title-only:{}:{input}", t.intent_title_requested_unix_ms.unwrap_or_default())
-        } else { format!("routing-v2:{input}") }
-    };
-    let input = if mcp_choices.is_empty() { input } else {
-        format!("{MCP_TITLE_PREFIX}{input}:{:x}", Sha256::digest(serde_json::to_vec(&mcp_choices)?))
-    };
-    let now = super::super::unix_ms();
-    let mut previous = super::workflow_storage::load_routing_evaluation(tx, t.id, title_only)?;
-    // Historical Runner evaluations cannot reserve Factory control-plane work.
-    // Their original commands and archives remain intact; a fresh Factory
-    // evaluation replaces only the workflow's current attempt.
-    if let Some(e) = &previous {
-        let command = super::command_storage::load(tx, e.command)?;
-        if !super::factory_orchestrator::is_command(&command) {
-            if matches!(command.state, CommandState::Pending | CommandState::Accepted) {
-                super::tasks::stop_closed_command(tx, command)?;
-            }
-            previous = None;
-        }
-    }
-    if previous.as_ref().is_some_and(|e| e.input != input) {
-        if !title_only { close_clarification(tx, t.id)?; }
-        previous = None;
-    }
-    if let Some(e) = &mut previous {
-        let c=super::command_storage::load(tx,e.command)?;
-        if matches!(c.state, CommandState::Pending | CommandState::Accepted) {
-            return Ok(Route::Pending);
-        }
-        if !e.resolved {
-            if let Some(CommandOutput::Agent { agent }) = &c.result {
-                if agent.phase == AgentPhase::Succeeded {
-                    if let Some(mut result) = response_object(&agent.summary) {
-                        if let Some(title) = result.remove("intent_title").as_ref()
-                            .and_then(serde_json::Value::as_str).and_then(intent_title)
-                        {
-                            if mcp_choices.is_empty() {
-                                save_title(tx, t, title)?;
-                            } else if let Some(ids) = inferred_mcps(&result["required_mcps"], &mcp_choices) {
-                                super::mcp::save_inferred(tx, t.id, ids)?;
-                                save_title(tx, t, title)?;
-                            }
-                        }
-                        if !title_only {
-                            e.decision = serde_json::from_value(serde_json::Value::Object(result)).ok();
-                        }
-                    }
-                }
-            }
-            e.resolved = true;
-            e.after_ms = now + 15_000;
-            save_evaluation(tx, t.id, e, title_only)?;
-            event(
-                tx,
-                if title_only { "orchestrator.title_result" } else { "orchestrator.decision" },
-                t.id.to_string(),
-                &serde_json::json!({"command_id":e.command,"decision":e.decision}),
-            )?;
-        }
-        if title_only && t.intent_title.is_some() { return Ok(Route::Pending); }
-        match &e.decision {
-            _ if title_only => {},
-            Some(Decision::Session { session_id, .. })
-                if e.candidates.contains(session_id) && available.iter()
-                    .find(|c| c.session_root() == *session_id).is_none_or(cannot_continue) =>
-            {
-                e.decision = Some(Decision::New { reason: "Die bisherige Session kann nicht fortgesetzt werden.".into() });
-                save(tx, t.id, e)?;
-                note(tx, t, "Orchestrator wechselt auf eine neue Session.")?;
-                return Ok(Route::New);
-            }
-            Some(Decision::Discussion { .. }) => {
-                t.status=TicketState::DiscussionQueued;
-                note(tx, t, DISCUSSION_OPEN_NOTE)?;
-                return Ok(Route::Discussion);
-            }
-            Some(Decision::New { reason }) => {
-                t.status=TicketState::Ready;
-                note(tx, t, &format!("Orchestrator: neue Session. {reason}"))?;
-                return Ok(Route::New);
-            }
-            Some(Decision::Session { session_id, reason })
-                if e.candidates.contains(session_id) && offered.contains(session_id) =>
-            {
-                note(
-                    tx,
-                    t,
-                    &format!("Orchestrator: vorhandene Session. {reason}"),
-                )?;
-                return Ok(Route::Session(*session_id));
-            }
-            Some(Decision::Wait { .. }) => {
-                // Older prompts/results created a controller-owned clarification.
-                // Retire that form and give the original intent to an Implementer,
-                // who can ask the user in the ordinary work session.
-                close_clarification(tx, t.id)?;
-                e.question_id = None;
-                e.decision = Some(Decision::New {
-                    reason: "Rückfragen zum Auftrag klärt der Implementer in seiner Session.".into(),
-                });
-                save(tx, t.id, e)?;
-                note(tx, t, "Orchestrator: Übergabe an Implementer; Rückfragen erfolgen in dessen Session.")?;
-                return Ok(Route::New);
-            }
-            Some(Decision::Defer { reason }) => {
-                t.status=TicketState::DispatchWaiting;
-                note(tx, t, &format!("Orchestrator wartet: {reason}"))?;
-                return Ok(Route::Pending);
-            }
-            Some(Decision::Discard { reason }) if !reason.trim().is_empty()
-                && reason.len() <= 768 && !reason.chars().any(char::is_control) =>
-            {
-                // Called only for unassigned queued intents. Cancellation retains
-                // the original contents and history without starting a worker.
-                t.status = TicketState::Cancelled;
-                t.routing_note.clear(); // Persist the status even if the same reason was recorded before.
-                note(tx, t, &format!("Orchestrator: Intent verworfen. {reason}"))?;
-                return Ok(Route::Pending);
-            }
-            Some(Decision::TargetGit { worktree_prompt, git, .. })
-                if git.valid() && !git.resume && worktree_prompt.as_ref().is_none_or(|prompt|
-                    !prompt.trim().is_empty()
-                        && !prompt.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))) =>
-            {
-                return Ok(Route::TargetGit { worktree_prompt: worktree_prompt.clone(), git: git.clone() });
-            }
-            Some(Decision::TargetGit { worktree_prompt, git, .. })
-                if git.valid() && worktree_prompt.as_ref().is_none_or(|prompt|
-                    !prompt.trim().is_empty() && prompt.len() <= 15900
-                        && !prompt.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))) =>
-            {
-                return Ok(Route::TargetGit { worktree_prompt: worktree_prompt.clone(), git: git.clone() });
-            }
-            _ => {
-                let reason = if c.state == CommandState::Failed {
-                    "Factory-Orchestrator: Lauf fehlgeschlagen. Details im Orchestrator-Verlauf."
-                } else {
-                    "Orchestrator: Ungültige Entscheidung; wird erneut angefragt."
-                };
-                t.status=TicketState::DispatchRetry;
-                note(tx, t, reason)?;
-            }
-        }
-        // Naming never gates implementation. Preserve the actual failed
-        // evaluation rather than claiming that a fallback title was generated.
-        if e.resolved {
-            if title_only {
-                return Ok(Route::Pending);
-            }
-            e.decision=Some(Decision::New {reason:"Routing fehlgeschlagen; ursprünglicher Intent startet in einer neuen Session.".into()});
-            save(tx,t.id,e)?;
-            t.status=TicketState::Ready;
-            note(tx,t,"Routing fehlgeschlagen; ursprünglicher Intent startet in einer neuen Session.")?;
-            return Ok(Route::New);
-        }
-        if now < e.after_ms {
-            return Ok(Route::Pending);
-        }
-    }
-    let owner = super::factory_orchestrator::controller(tx, t.project_id)?;
-    if orchestrator.is_none() && (project.profile.provider_id.is_empty() || project.profile.model_id.is_empty()) {
-        let reason = "Orchestrator benötigt ein Modell. Unter Default-Modelle das Orchestrator-Modell beziehungsweise den Zugang konfigurieren; danach wird automatisch erneut geprüft.";
-        if !title_only {
-            t.status=TicketState::ModelProblem;
-            note(tx, t, reason)?;
-            event(tx, "scheduler.blocked", t.id.to_string(),
-                &serde_json::json!({"reason": reason, "missing_model": true}))?;
-        }
-        return Ok(Route::Pending);
-    }
-    // A draft may have been edited before a Runner became available, or while
-    // an earlier attempt was running. Retries must still name the same input.
-    let saved = title_input.map(|seq| saved_title_input(tx, seq)).transpose()?;
-    let prompt_source = saved.as_ref().unwrap_or(t);
-    let task = prompt_source.prompt.as_deref().unwrap_or(&prompt_source.description);
-    let prompt = if title_only && !mcp_choices.is_empty() {
-        embedded_prompt!("orchestrator/title-and-mcps.md", task = serde_json::to_string(&clip(task, 16_000))?,
-            mcps = serde_json::to_string(&mcp_choices)?)
-    } else if title_only {
-        embedded_prompt!("orchestrator/title-intent.md", task = serde_json::to_string(&clip(task, 16_000))?)
-    } else {
-        embedded_prompt!("orchestrator/route-task.md", max_parallel = p.max_parallel,
-            candidates = serde_json::to_string(&catalog)?, task = serde_json::to_string(&task)?)
-    };
-    let mut c = Store::enqueue_with_model(
-        tx,
-        owner.id,
-        &EnqueueCommand {
-            request_id: RequestId::new(),
-            expected_revision: owner.revision,
-            kind: CommandKind::RunAgent,
-            prompt: Some(prompt),
-        },
-        None,
-        "orchestrator",
-        orchestrator,
-    )?;
-    let spec = c.agent_spec.as_mut().ok_or(StoreError::Internal)?;
-    spec.role = "orchestrator".into();
-    if !title_only { spec.prompt.push_str(embedded_prompt!("orchestrator/routing-decision-rules.md")); }
-    // Routing needs attachment names, not arbitrary binary data for a read-only model.
-    if !prompt_source.files.is_empty() {
-        spec.prompt.push_str(&embedded_prompt!("orchestrator/attachment-names.md",
-            files = prompt_source.files
-                .iter()
-                .map(|f| f.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    super::work::save_command(tx, &c, "pending")?;
-    save_evaluation(
-        tx,
-        t.id,
-        &Evaluation {
-            candidates: offered,
-            input,
-            max_parallel: p.max_parallel,
-            command: c.id,
-            decision: None,
-            resolved: false,
-            after_ms: 0,
-            attempts: previous.map_or(1, |e| e.attempts.saturating_add(1)),
-            question_id: None,
-        },
-        title_only,
-    )?;
-    event(tx, if title_only { "task.title_run" } else { "task.routing_run" },
-        t.id.to_string(), &serde_json::json!({"command_id": c.id}))?;
-    if !title_only {t.status=TicketState::Dispatching;}
-    note(tx, t, "Orchestrator entscheidet ueber die Session")?;
-    Ok(Route::Pending)
-}
-
 pub(super) fn assigned_git(tx: &Transaction<'_>, id: TicketId) -> Result<Option<TargetGitPlan>> {
-    Ok(match super::workflow_storage::load_routing_evaluation(tx, id, false)?.and_then(|e| e.decision) {
-        Some(Decision::TargetGit { git, worktree_prompt: Some(_), .. }) => Some(git),
-        _ => None,
-    })
+    Ok(
+        match super::workflow_storage::load_routing_evaluation(tx, id, false)?
+            .and_then(|e| e.decision)
+        {
+            Some(Decision::TargetGit {
+                git,
+                worktree_prompt: Some(_),
+                ..
+            }) => Some(git),
+            _ => None,
+        },
+    )
 }
 
 pub(super) fn continue_task(
@@ -727,9 +523,15 @@ pub(super) fn continue_task(
         unusable_session(tx, t, root)?;
         return Ok(None);
     }
-    if super::models::ticket_requires_local(tx, t)? && !super::models::claude_ticket_ready(tx, t, owner.runner_id)? {
+    if super::models::ticket_requires_local(tx, t)?
+        && !super::models::claude_ticket_ready(tx, t, owner.runner_id)?
+    {
         t.status = TicketState::WaitingSession;
-        note(tx, t, "Wartet auf den für Claude Agent ausgewählten Runner und die benötigten Modelle.")?;
+        note(
+            tx,
+            t,
+            "Wartet auf den für Claude Agent ausgewählten Runner und die benötigten Modelle.",
+        )?;
         return Ok(None);
     }
     if previous.state != CommandState::Succeeded
@@ -785,8 +587,8 @@ pub(super) fn continue_task(
         }
         Err(StoreError::Invalid(reason)) if super::token_budgets::budget_reason(reason) => {
             tx.execute_batch("ROLLBACK TO routed_continue; RELEASE routed_continue")?;
-            t.status=TicketState::TokenLimit;
-            note(tx,t,reason)?;
+            t.status = TicketState::TokenLimit;
+            note(tx, t, reason)?;
             Ok(None)
         }
         Err(StoreError::WorkConflict | StoreError::Invalid(_)) => {
@@ -807,15 +609,37 @@ fn retired_session(tx: &Transaction<'_>, root: CommandId, stream: StreamId) -> R
 
 fn unusable_session(tx: &Transaction<'_>, ticket: &mut Ticket, root: CommandId) -> Result<()> {
     if ticket.requested_session == Some(root) {
-        ticket.status=TicketState::WaitingSession;
+        ticket.status = TicketState::WaitingSession;
         let reason = "Die gewählte Session kann nicht mehr fortgesetzt werden. Der Orchestrator kann eine andere Session wählen.";
         note(tx, ticket, reason)?;
-        super::desktop::report_intent_problem(tx, ticket, reason, Some(IntentSolution::ReassignSession))
+        super::desktop::report_intent_problem(
+            tx,
+            ticket,
+            reason,
+            Some(IntentSolution::ReassignSession),
+        )
     } else {
-        if let Some(mut evaluation) = super::workflow_storage::load_routing_evaluation(tx,ticket.id,false)? {
-            evaluation.decision = Some(Decision::New { reason: "Previous session is no longer reusable".into() });
+        if let Some(mut evaluation) =
+            super::workflow_storage::load_routing_evaluation(tx, ticket.id, false)?
+        {
+            evaluation.decision = Some(Decision::New {
+                reason: "Previous session is no longer reusable".into(),
+            });
             save(tx, ticket.id, &evaluation)?;
         }
         note(tx, ticket, "Orchestrator wechselt auf eine neue Session.")
+    }
+}
+
+mod evaluation;
+use evaluation::*;
+
+fn title_needs_rollback(result: Result<Route>) -> Result<bool> {
+    match result {
+        Ok(_) => Ok(false),
+        Err(
+            StoreError::WorkConflict | StoreError::Invalid(_) | StoreError::RevisionConflict(_),
+        ) => Ok(true),
+        Err(error) => Err(error),
     }
 }

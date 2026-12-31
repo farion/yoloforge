@@ -1,7 +1,7 @@
 #[path = "../support/task_submission.rs"]
 mod task_submission_support;
-use task_submission_support::task_submission;
 use super::*;
+use task_submission_support::task_submission;
 
 #[test]
 pub(super) fn prompt_images_autostart_pause_restart_and_capability_fencing() {
@@ -122,21 +122,27 @@ pub(super) fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     drop(s);
     let s = Store::open_test(&path).unwrap();
     let title = title_request(&s, runner);
-    assert_eq!(title.agent_spec.as_ref().unwrap().images, vec![image.clone()]);
+    assert_eq!(
+        title.agent_spec.as_ref().unwrap().images,
+        vec![image.clone()]
+    );
     decide(&s, &title, r#"{"intent_title":"Implement with tests"}"#);
     s.scheduler_tick().unwrap();
     let preparation = s.pending(runner).unwrap().pop().unwrap();
     prepare(&s, &preparation);
     s.scheduler_tick().unwrap();
     let commands = s.snapshot().unwrap().commands;
-    let execution=s.task_payload(t.id).unwrap().execution_command.unwrap();
-    assert_eq!(commands.iter().filter(|c|c.stream_id != title.stream_id).count(), 2);
-    let c = commands.iter().find(|c| c.id == execution).unwrap().clone();
+    let execution = s.task_payload(t.id).unwrap().execution_command.unwrap();
     assert_eq!(
-        c.agent_spec.as_ref().unwrap().images,
-        vec![image.clone()]
+        commands
+            .iter()
+            .filter(|c| c.stream_id != title.stream_id)
+            .count(),
+        2
     );
-    assert_ne!(title.id,c.id);
+    let c = commands.iter().find(|c| c.id == execution).unwrap().clone();
+    assert_eq!(c.agent_spec.as_ref().unwrap().images, vec![image.clone()]);
+    assert_ne!(title.id, c.id);
     let spec = c.agent_spec.as_ref().unwrap();
     assert!(spec.prompt.starts_with(&b.prompt));
     assert_eq!(spec.images, vec![image]);

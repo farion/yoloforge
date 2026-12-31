@@ -15,8 +15,15 @@ internal class AppCrashHandler(
     override fun uncaughtException(thread: Thread, failure: Throwable) {
         try {
             if (recording.compareAndSet(false, true)) {
-                persist(ComponentLog.Entry(System.currentTimeMillis(), ComponentLog.GUI,
-                    AppCrashReport.format(environment, thread, failure), 0, "log.message"))
+                persist(
+                    ComponentLog.Entry(
+                        System.currentTimeMillis(),
+                        ComponentLog.GUI,
+                        AppCrashReport.format(environment, thread, failure),
+                        0,
+                        "log.message",
+                    )
+                )
             }
         } catch (_: Throwable) {
             // A full disk, unavailable database or exhausted heap must never replace
@@ -27,8 +34,10 @@ internal class AppCrashHandler(
     }
 }
 
-/** Exception messages and thread names can contain credentials or prompt text.
- * Keep technical identities and source locations instead, before persistence/export. */
+/**
+ * Exception messages and thread names can contain credentials or prompt text. Keep technical
+ * identities and source locations instead, before persistence/export.
+ */
 internal object AppCrashReport {
     private const val LIMIT = 4096
     private const val EXCEPTIONS = 8
@@ -56,11 +65,14 @@ internal object AppCrashReport {
             }
             if (cause.stackTrace.size > FRAMES) text.append("  … weitere Frames\n")
             if (cause.suppressed.isNotEmpty()) {
-                text.append("Unterdrückte Ausnahmen: ")
-                    .append(cause.suppressed.take(EXCEPTIONS).joinToString { it.javaClass.name }).append('\n')
+                text
+                    .append("Unterdrückte Ausnahmen: ")
+                    .append(cause.suppressed.take(EXCEPTIONS).joinToString { it.javaClass.name })
+                    .append('\n')
             }
         }
-        val report = if (text.length <= LIMIT) text.toString()
+        val report =
+            if (text.length <= LIMIT) text.toString()
             else text.substring(0, LIMIT - 20) + "\n… Bericht gekürzt."
         return AppLogPrivacy.clean(report)
     }

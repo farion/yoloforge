@@ -1,4 +1,5 @@
 """Resolve build output through Cargo, including user config and environment."""
+
 from functools import lru_cache
 import json
 from pathlib import Path

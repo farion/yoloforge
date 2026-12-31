@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Database-free RTK distribution and archive-safety tests, without downloads."""
+
 import hashlib
 import importlib.util
 import io

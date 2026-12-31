@@ -5,15 +5,15 @@ mod git_paths;
 pub use git_paths::git_path;
 mod bash;
 pub use bash::background_bash;
-pub mod runner_control;
-pub mod runner_paths;
-pub mod resources;
-pub mod file_changes;
-pub mod sync_retry;
-pub mod process;
-pub mod git_tags;
 #[cfg(windows)]
 pub mod child_job;
+pub mod file_changes;
+pub mod git_tags;
+pub mod process;
+pub mod resources;
+pub mod runner_control;
+pub mod runner_paths;
+pub mod sync_retry;
 
 pub const GUI_LIFETIME_PIPE: &str = "YOLOFORGE_GUI_LIFETIME_PIPE";
 
@@ -33,10 +33,12 @@ pub fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process:
 /// independent shutdown paths exit without joining a blocked async stdin read.
 pub fn watch_gui_lifetime(on_close: impl FnOnce() + Send + 'static) -> Result<()> {
     if std::env::var_os(GUI_LIFETIME_PIPE).as_deref() == Some(std::ffi::OsStr::new("1")) {
-        std::thread::Builder::new().name("gui-lifetime".into()).spawn(move || {
-            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-            on_close();
-        })?;
+        std::thread::Builder::new()
+            .name("gui-lifetime".into())
+            .spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                on_close();
+            })?;
     }
     Ok(())
 }
@@ -105,11 +107,16 @@ pub fn repair_private_dir(path: &Path) -> Result<()> {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),
         }
-        let directory = fs::OpenOptions::new().read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(path)?;
+        let directory = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(path)?;
         let metadata = directory.metadata()?;
-        ensure!(metadata.uid() == unsafe { libc::geteuid() },
-            "Runtime directory must be owned by this user: {}", path.display());
+        ensure!(
+            metadata.uid() == unsafe { libc::geteuid() },
+            "Runtime directory must be owned by this user: {}",
+            path.display()
+        );
         if metadata.permissions().mode() & 0o077 != 0 {
             directory.set_permissions(fs::Permissions::from_mode(0o700))?;
         }
@@ -266,22 +273,37 @@ pub fn link_login_keychain(home: &Path, enabled: bool, user_home: Option<&Path>)
     if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
         fs::remove_file(&link)?;
     }
-    let Some(user_home) = user_home.filter(|_| enabled) else { return Ok(()) };
+    let Some(user_home) = user_home.filter(|_| enabled) else {
+        return Ok(());
+    };
     // Tools inside the agent workspace may already have created Library with their own umask.
     let library = home.join("Library");
     match fs::create_dir(&library) {
         Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error.into()),
-        _ => ensure!(fs::symlink_metadata(&library)?.is_dir(), "{} must be a directory", library.display()),
+        _ => ensure!(
+            fs::symlink_metadata(&library)?.is_dir(),
+            "{} must be a directory",
+            library.display()
+        ),
     }
     use anyhow::Context;
-    std::os::unix::fs::symlink(user_home.join("Library").join("Keychains"), &link)
-        .with_context(|| format!("Claude Agent cannot link the login keychain at {}", link.display()))
+    std::os::unix::fs::symlink(user_home.join("Library").join("Keychains"), &link).with_context(
+        || {
+            format!(
+                "Claude Agent cannot link the login keychain at {}",
+                link.display()
+            )
+        },
+    )
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/claude_agent_links_only_the_login_keychain_into_the_isolated_home.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/lib/support/claude_agent_links_only_the_login_keychain_into_the_isolated_home.rs"
+));
 pub mod checkout;
-pub mod checkout_local;
 pub mod checkout_claims;
-pub mod checkout_recovery;
+pub mod checkout_local;
 mod checkout_lock;
+pub mod checkout_recovery;

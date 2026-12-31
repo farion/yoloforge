@@ -4,146 +4,52 @@ use super::*;
 // Keep the shipped idempotent convergence for divergent 168/169/170 branches.
 const ACTIVITY: &str = include_str!("../../../postgres/168_statistics_activity_lookup.sql");
 
+const HISTORY: &str = structured_storage::EVENT_REPLAY_MIGRATION;
+
+#[derive(Clone, Copy)]
+enum Step {
+    Batches(&'static [&'static str]),
+    // Schema 193 shipped purge notifications and model reasoning separately.
+    Reasoning,
+}
+
+impl Step {
+    fn batches(self, reasoning_installed: bool) -> &'static [&'static str] {
+        const PURGE: &str = include_str!("../../../postgres/current/purge_events.sql");
+        match self {
+            Self::Batches(batches) => batches,
+            Self::Reasoning if reasoning_installed => &[HISTORY, PURGE],
+            Self::Reasoning => &[
+                include_str!("../../../postgres/current/model_reasoning.sql"),
+                HISTORY,
+                PURGE,
+            ],
+        }
+    }
+}
+
 pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<()> {
-    for (from, sql) in pending_steps(version) {
-        if version == from {
+    for (from, step) in pending_steps(version) {
+        anyhow::ensure!(version == from, "Missing migration from schema {version}");
+        let installed = matches!(step, Step::Reasoning)
+            && tx.query_row(
+                "SELECT to_regclass(format('%I.factory_reasoning',current_schema())) IS NOT NULL",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?;
+        for sql in step.batches(installed) {
             tx.execute_batch(sql)?;
-            version += 1;
+        }
+        version += 1;
+        // Both 188 variants converge before publishing the downgrade fence.
+        if !matches!(version, 187 | 188) {
             tx.execute("UPDATE factory_schema SET version=$1", [version])?;
         }
     }
-    if version == 186 {
-        // Additive closed historical contracts preserve every older history row.
-        structured_storage::migrate_event_replay_contracts(tx)?;
-        version = 187;
-    }
-    if version == 187 {
-        version = 188;
-    }
-    if version == 188 {
-        // Version 188 shipped attachments and navigation on separate branches.
-        // Both migrations are idempotent, preserving either installed variant.
-        tx.execute_batch(include_str!("../../../postgres/188_history_attachments.sql"))?;
-        tx.execute_batch(include_str!("../../../postgres/189_session_navigation.sql"))?;
-        // Deliberate downgrade fence. No replay or reactivation of stored work.
-        version = 189;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 189 {
-        tx.execute_batch(include_str!("../../../postgres/current/integration_reads.sql"))?;
-        version = 190;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 190 {
-        tx.execute_batch(INTERRUPT_HISTORY)?;
-        version = 191;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 191 {
-        tx.execute_batch(include_str!("../../../postgres/current/checkout_repairs.sql"))?;
-        version = 192;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 192 {
-        tx.execute_batch(include_str!("../../../postgres/current/purge_events.sql"))?;
-        version = 193;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 193 {
-        // Schema 193 shipped purge notifications and model reasoning separately.
-        // Reasoning DDL is transactional, so its root relation marks that variant.
-        let reasoning_installed: bool = tx.query_row(
-            "SELECT to_regclass(format('%I.factory_reasoning',current_schema())) IS NOT NULL",
-            [], |row| row.get(0))?;
-        if !reasoning_installed {
-            tx.execute_batch(include_str!("../../../postgres/current/model_reasoning.sql"))?;
-        }
-        structured_storage::migrate_event_replay_contracts(tx)?;
-        tx.execute_batch(include_str!("../../../postgres/current/purge_events.sql"))?;
-        version = 194;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 194 {
-        tx.execute_batch(include_str!("../../../postgres/current/deferred_releases.sql"))?;
-        structured_storage::migrate_event_replay_contracts(tx)?;
-        version = 195;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 195 {
-        tx.execute_batch(include_str!("../../../postgres/196_targeted_work.sql"))?;
-        tx.execute_batch(include_str!("../../../postgres/196_purge_inputs.sql"))?;
-        version = 196;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 196 {
-        tx.execute_batch(include_str!("../../../postgres/current/chat_checkout_sync.sql"))?;
-        structured_storage::migrate_event_replay_contracts(tx)?;
-        version = 197;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 197 {
-        tx.execute_batch("ALTER TABLE direct_result_intents ADD COLUMN message_id text,
-            ADD UNIQUE(direct_id,message_id)")?;
-        version = 198;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 198 {
-        tx.execute_batch("DROP INDEX IF EXISTS project_merger_git_integration_preview;
-            DROP TRIGGER IF EXISTS integration_read_merger ON project_mergers;
-            DROP FUNCTION IF EXISTS factory_integration_read_merger();
-            DROP TRIGGER IF EXISTS integration_read_git_arguments ON project_merger_git_arguments;
-            DROP TRIGGER IF EXISTS integration_read_git_output ON project_merger_git_output;")?;
-        tx.execute_batch(include_str!("../../../postgres/current/integration_lookup.sql"))?;
-        // Older installations can have repair prompts predating explicit ownership.
-        tx.execute_batch("INSERT INTO integration_merger_commands(integration,command_id)
-            SELECT i.sequence,e.command_id FROM factory_merger_executions e
-            JOIN command_agents a ON a.command_id=e.command_id AND a.role='merger'
-            JOIN project_integrations i ON i.project_id=e.project_id
-              AND split_part(factory_native_text(substring(a.prompt_utf8 FROM 1 FOR 48)), ' ', 1)
-                    ='factory_personal_merge='||i.sequence::text
-            WHERE NOT EXISTS (SELECT 1 FROM integration_merger_commands own WHERE own.command_id=e.command_id)
-            ON CONFLICT(command_id) DO NOTHING")?;
-        version = 199;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 199 {
-        tx.execute_batch(include_str!("../../../postgres/current/scoped_owners.sql"))?;
-        version = 200;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 200 {
-        tx.execute_batch("ALTER TABLE projects ADD COLUMN cross_project_logs boolean NOT NULL DEFAULT false")?;
-        structured_storage::migrate_event_replay_contracts(tx)?;
-        version = 201;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 201 {
-        tx.execute_batch("ALTER TABLE tickets ADD COLUMN keep_active boolean NOT NULL DEFAULT false")?;
-        tx.execute_batch(include_str!("../../../postgres/current/archived_intents.sql"))?;
-        version = 202;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 202 {
-        tx.execute_batch(include_str!("../../../postgres/current/archive_body_source.sql"))?;
-        version = 203;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 203 {
-        tx.execute_batch(include_str!("../../../postgres/204_chat_admin_history.sql"))?;
-        version = 204;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 204 {
-        tx.execute_batch(include_str!("../../../postgres/current/release_tag.sql"))?;
-        version = 205;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    if version == 205 {
-        tx.execute_batch(include_str!("../../../postgres/current/direct_feedback.sql"))?;
-        version = 206;
-        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
-    }
-    anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL bridge stopped at schema {version}");
+    anyhow::ensure!(
+        version == CURRENT_SCHEMA,
+        "Factory PostgreSQL bridge stopped at schema {version}"
+    );
     Ok(())
 }
 
@@ -155,9 +61,56 @@ const INTERRUPT_HISTORY: &str = concat!(
     include_str!("../../../postgres/event_replay_history/187_event_source_guard.sql"),
 );
 
-fn pending_steps(version: u32) -> impl Iterator<Item=(u32,&'static str)> {
-    STEPS.iter().copied().filter(move |(from,_)|*from>=version)
+fn pending_steps(version: u32) -> impl Iterator<Item = (u32, Step)> {
+    STEPS
+        .iter()
+        .map(|(from, sql)| (*from, Step::Batches(std::slice::from_ref(sql))))
+        .chain(MULTI_STEPS.iter().copied())
+        .filter(move |(from, _)| *from >= version)
 }
+
+const MULTI_STEPS: &[(u32, Step)] = &[
+    (186, Step::Batches(&[HISTORY])),
+    (187, Step::Batches(&[])),
+    (188, Step::Batches(&[include_str!("../../../postgres/188_history_attachments.sql"),
+include_str!("../../../postgres/189_session_navigation.sql")])),
+    (189, Step::Batches(&[include_str!("../../../postgres/current/integration_reads.sql")])),
+    (190, Step::Batches(&[INTERRUPT_HISTORY])),
+    (191, Step::Batches(&[include_str!("../../../postgres/current/checkout_repairs.sql")])),
+    (192, Step::Batches(&[include_str!("../../../postgres/current/purge_events.sql")])),
+    (193, Step::Reasoning),
+    (194, Step::Batches(&[include_str!("../../../postgres/current/deferred_releases.sql"),
+HISTORY])),
+    (195, Step::Batches(&[include_str!("../../../postgres/196_targeted_work.sql"),
+include_str!("../../../postgres/196_purge_inputs.sql")])),
+    (196, Step::Batches(&[include_str!("../../../postgres/current/chat_checkout_sync.sql"),
+HISTORY])),
+    (197, Step::Batches(&["ALTER TABLE direct_result_intents ADD COLUMN message_id text,
+            ADD UNIQUE(direct_id,message_id)"])),
+    (198, Step::Batches(&["DROP INDEX IF EXISTS project_merger_git_integration_preview;
+            DROP TRIGGER IF EXISTS integration_read_merger ON project_mergers;
+            DROP FUNCTION IF EXISTS factory_integration_read_merger();
+            DROP TRIGGER IF EXISTS integration_read_git_arguments ON project_merger_git_arguments;
+            DROP TRIGGER IF EXISTS integration_read_git_output ON project_merger_git_output;",
+include_str!("../../../postgres/current/integration_lookup.sql"),
+"INSERT INTO integration_merger_commands(integration,command_id)
+            SELECT i.sequence,e.command_id FROM factory_merger_executions e
+            JOIN command_agents a ON a.command_id=e.command_id AND a.role='merger'
+            JOIN project_integrations i ON i.project_id=e.project_id
+              AND split_part(factory_native_text(substring(a.prompt_utf8 FROM 1 FOR 48)), ' ', 1)
+                    ='factory_personal_merge='||i.sequence::text
+            WHERE NOT EXISTS (SELECT 1 FROM integration_merger_commands own WHERE own.command_id=e.command_id)
+            ON CONFLICT(command_id) DO NOTHING"])),
+    (199, Step::Batches(&[include_str!("../../../postgres/current/scoped_owners.sql")])),
+    (200, Step::Batches(&["ALTER TABLE projects ADD COLUMN cross_project_logs boolean NOT NULL DEFAULT false",
+HISTORY])),
+    (201, Step::Batches(&["ALTER TABLE tickets ADD COLUMN keep_active boolean NOT NULL DEFAULT false",
+include_str!("../../../postgres/current/archived_intents.sql")])),
+    (202, Step::Batches(&[include_str!("../../../postgres/current/archive_body_source.sql")])),
+    (203, Step::Batches(&[include_str!("../../../postgres/204_chat_admin_history.sql")])),
+    (204, Step::Batches(&[include_str!("../../../postgres/current/release_tag.sql")])),
+    (205, Step::Batches(&[include_str!("../../../postgres/current/direct_feedback.sql")])),
+];
 
 const STEPS: &[(u32, &str)] = &[
     (166, include_str!("../../../postgres/167_intent_inputs.sql")),

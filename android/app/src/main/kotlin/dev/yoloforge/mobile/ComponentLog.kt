@@ -1,6 +1,5 @@
 package dev.yoloforge.mobile
 
-import java.io.IOException
 import java.io.Writer
 import java.time.Instant
 import java.time.ZoneId
@@ -17,31 +16,34 @@ import org.json.JSONObject
 /** Factory history for the current sign-in and persistent local app diagnostics. */
 internal class ComponentLog {
     data class Source(val key: String, val label: String) {
-        fun key() = key
-        fun label() = label
         override fun toString() = label
     }
 
-    data class Entry(val time: Long, val source: String, val message: String, val sequence: Long, val category: String) {
-        fun time() = time
-        fun source() = source
-        fun message() = message
-        fun sequence() = sequence
-        fun category() = category
-    }
+    data class Entry(
+        val time: Long,
+        val source: String,
+        val message: String,
+        val sequence: Long,
+        val category: String,
+    )
 
-    data class Export(val rows: List<Entry>, val names: Map<String, String>, val anonymized: Boolean) {
-        fun rows() = rows
-        fun names() = names
-        fun anonymized() = anonymized
+    data class Export(
+        val rows: List<Entry>,
+        val names: Map<String, String>,
+        val anonymized: Boolean,
+    ) {
         fun fileName() = if (anonymized) "yoloforge-log-anonymized.txt" else "yoloforge-log.txt"
 
-        @Throws(IOException::class)
         fun writeTo(out: Writer) {
             val zone = ZoneId.systemDefault()
             for (row in rows) {
                 if (anonymized) {
-                    val component = when (row.source) { GUI -> GUI; FACTORY -> FACTORY; else -> "Runner" }
+                    val component =
+                        when (row.source) {
+                            GUI -> GUI
+                            FACTORY -> FACTORY
+                            else -> "Runner"
+                        }
                     out.write("[$component]  ${row.category}")
                 } else out.write(rawLine(row, names[row.source], zone))
                 out.write('\n'.code)
@@ -55,7 +57,9 @@ internal class ComponentLog {
     private val runners = TreeMap<String, String>()
     private val gui = ArrayDeque<Entry>()
     private var initialized = false
-    private var before = 0L
+    var before = 0L
+        private set
+
     private var latest = 0L
     private var guiSequence = 0L
     private var persistGui: (Entry) -> Unit = {}
@@ -63,17 +67,20 @@ internal class ComponentLog {
     private var serverRows: List<Entry>? = null
     private var cachedEntries: List<Entry>? = null
     private var cachedSelection: String? = null
-    @JvmField var selected: String = ALL
+    var selected: String = ALL
 
     constructor()
-    constructor(persist: (Entry) -> Unit) { persistGui = persist }
+
+    constructor(persist: (Entry) -> Unit) {
+        persistGui = persist
+    }
+
     constructor(previous: ComponentLog) {
         gui.addAll(previous.gui)
         guiSequence = previous.guiSequence
         persistGui = previous.persistGui
     }
 
-    fun before() = before
     fun latestPath() = if (initialized) "/v1/events?after=$latest" else "/v1/events/history"
 
     fun accept(result: JSONObject, history: Boolean): Boolean {
@@ -113,8 +120,14 @@ internal class ComponentLog {
 
     fun gui(message: String, vararg secrets: String?) {
         while (gui.size >= LOCAL_LIMIT) gui.removeLast()
-        val row = Entry(System.currentTimeMillis(), GUI, AppLogPrivacy.clean(message, secrets.filterNotNull()),
-            ++guiSequence, "log.message")
+        val row =
+            Entry(
+                System.currentTimeMillis(),
+                GUI,
+                AppLogPrivacy.clean(message, secrets.filterNotNull()),
+                ++guiSequence,
+                "log.message",
+            )
         gui.addFirst(row)
         persistGui(row)
         if (cachedSelection == ALL || cachedSelection == GUI) cachedEntries = null
@@ -130,13 +143,16 @@ internal class ComponentLog {
     }
 
     fun sources(): List<Source> {
-        cachedSources?.let { return it }
+        cachedSources?.let {
+            return it
+        }
         val ids = TreeMap(runners)
         for (source in eventsBySource.keys) if (source.startsWith(RUNNER)) {
             val id = source.substring(RUNNER.length)
             ids.putIfAbsent(id, id)
         }
-        val values = arrayListOf(Source(ALL, "Alle Komponenten"), Source(GUI, GUI), Source(FACTORY, FACTORY))
+        val values =
+            arrayListOf(Source(ALL, "Alle Komponenten"), Source(GUI, GUI), Source(FACTORY, FACTORY))
         ids.forEach { (id, name) -> values.add(Source(RUNNER + id, "Runner · $name")) }
         return Collections.unmodifiableList(values).also { cachedSources = it }
     }
@@ -164,8 +180,11 @@ internal class ComponentLog {
     /** GUI-only updates never copy the full server history on the UI thread. */
     private class MergedRows(private val server: List<Entry>, private val local: List<Entry>) :
         AbstractList<Entry>(), RandomAccess {
-        private val positions = IntArray(local.size) { index -> indexOf(server, local[index]).inv() + index }
-        override val size get() = server.size + local.size
+        private val positions =
+            IntArray(local.size) { index -> indexOf(server, local[index]).inv() + index }
+        override val size
+            get() = server.size + local.size
+
         override fun get(index: Int): Entry {
             val position = positions.binarySearch(index)
             return if (position >= 0) local[position] else server[index - position.inv()]
@@ -179,16 +198,18 @@ internal class ComponentLog {
         const val LOCAL_LIMIT = 2000
         private const val RUNNER = "runner:"
         private val TIME = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm:ss", Locale.ROOT)
-        private val NEWEST = compareByDescending<Entry> { it.time }
-            .thenBy { it.source != GUI }.thenByDescending { it.sequence }
+        private val NEWEST =
+            compareByDescending<Entry> { it.time }
+                .thenBy { it.source != GUI }
+                .thenByDescending { it.sequence }
 
-        @JvmStatic
         fun rawLine(row: Entry, sourceName: String?, zone: ZoneId): String {
-            val stamp = if (row.time == 0L) "—" else TIME.format(Instant.ofEpochMilli(row.time).atZone(zone))
+            val stamp =
+                if (row.time == 0L) "—"
+                else TIME.format(Instant.ofEpochMilli(row.time).atZone(zone))
             return "$stamp  [$sourceName]  ${row.message}"
         }
 
-        @JvmStatic
         fun indexOf(rows: List<Entry>, entry: Entry) = Collections.binarySearch(rows, entry, NEWEST)
 
         private fun entry(event: JSONObject, sequence: Long): Entry {
@@ -199,15 +220,17 @@ internal class ComponentLog {
             var description = kind
             if (kind == "command.created") description = "Auftrag eingeplant"
             else if (kind == "command.updated") {
-                description = when (state) {
-                    "accepted" -> "Auftrag angenommen"
-                    "succeeded" -> "Auftrag abgeschlossen"
-                    "failed" -> "Auftrag fehlgeschlagen"
-                    else -> kind
-                }
-                if (description != kind) try {
-                    source = RUNNER + UUID.fromString(IntentFlow.field(payload, "runner_id"))
-                } catch (_: IllegalArgumentException) { }
+                description =
+                    when (state) {
+                        "accepted" -> "Auftrag angenommen"
+                        "succeeded" -> "Auftrag abgeschlossen"
+                        "failed" -> "Auftrag fehlgeschlagen"
+                        else -> kind
+                    }
+                if (description != kind)
+                    try {
+                        source = RUNNER + UUID.fromString(IntentFlow.field(payload, "runner_id"))
+                    } catch (_: IllegalArgumentException) {}
             }
             val parts = arrayListOf(description)
             val command = IntentFlow.field(payload, "kind")
@@ -215,21 +238,34 @@ internal class ComponentLog {
             if (kind.startsWith("command.") && command.isNotEmpty()) parts.add(command)
             if (phase.isNotEmpty()) parts.add(phase)
             parts.add(IntentFlow.field(event, "aggregate_id"))
-            return Entry(event.optLong("created_unix_ms"), source, parts.joinToString(" · "), sequence,
-                anonymousEvent(kind, state))
+            return Entry(
+                event.optLong("created_unix_ms"),
+                source,
+                parts.joinToString(" · "),
+                sequence,
+                anonymousEvent(kind, state),
+            )
         }
 
         // Keep in sync with the desktop projection. Never export arbitrary event fields.
-        private fun anonymousEvent(kind: String, state: String): String = when (kind) {
-            "command.updated" -> when (state) {
-                "accepted" -> "command.accepted"
-                "succeeded" -> "command.succeeded"
-                "failed" -> "command.failed"
-                else -> "command.updated"
+        private fun anonymousEvent(kind: String, state: String): String =
+            when (kind) {
+                "command.updated" ->
+                    when (state) {
+                        "accepted" -> "command.accepted"
+                        "succeeded" -> "command.succeeded"
+                        "failed" -> "command.failed"
+                        else -> "command.updated"
+                    }
+                "command.created",
+                "project.created",
+                "project.updated",
+                "project.sync",
+                "ticket.created",
+                "ticket.updated",
+                "question.created",
+                "question.updated" -> kind
+                else -> "factory.event"
             }
-            "command.created", "project.created", "project.updated", "project.sync",
-            "ticket.created", "ticket.updated", "question.created", "question.updated" -> kind
-            else -> "factory.event"
-        }
     }
 }

@@ -9,14 +9,17 @@ pub fn session_choice(
     let padding = 10.0;
     let width = ui.available_width();
     let pill = status.map(|(text, color)| {
-        let galley =
-            ui.painter()
-                .layout_no_wrap(text.to_string(), egui::FontId::proportional(11.5), Color32::WHITE);
+        let galley = ui.painter().layout_no_wrap(
+            text.to_string(),
+            egui::FontId::proportional(11.5),
+            Color32::WHITE,
+        );
         let size = galley.size() + egui::vec2(32.0, 8.0);
         (galley, size, color, labeled_status_icon(text, color))
     });
     let title_width =
-        (width - 2.0 * padding - pill.as_ref().map_or(0.0, |(_, size, _, _)| size.x + 12.0)).max(1.0);
+        (width - 2.0 * padding - pill.as_ref().map_or(0.0, |(_, size, _, _)| size.x + 12.0))
+            .max(1.0);
     let galley = ui.painter().layout(
         title.to_string(),
         egui::TextStyle::Body.resolve(ui.style()),
@@ -71,19 +74,26 @@ pub fn session_choice(
         .galley(title_rect.min, galley, ui.visuals().text_color());
     let _pill_rect = pill.map(|(galley, size, color, glyph)| {
         let pill_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - padding - size.x, if title_lines == 1 {
-                rect.center().y - size.y / 2.0
-            } else {
-                rect.top() + padding
-            }),
+            egui::pos2(
+                rect.right() - padding - size.x,
+                if title_lines == 1 {
+                    rect.center().y - size.y / 2.0
+                } else {
+                    rect.top() + padding
+                },
+            ),
             size,
         );
-        ui.painter().rect_filled(
+        ui.painter()
+            .rect_filled(pill_rect, (size.y / 2.0).round() as u8, pill_fill(color));
+        paint_status_contents(
+            ui.painter(),
             pill_rect,
-            (size.y / 2.0).round() as u8,
-            pill_fill(color),
+            24.0,
+            galley,
+            Some((14.0, color, 0.0, glyph)),
+            false,
         );
-        paint_status_contents(ui.painter(), pill_rect, 24.0, galley, Some((14.0, color, 0.0, glyph)), false);
         pill_rect
     });
     #[cfg(test)]

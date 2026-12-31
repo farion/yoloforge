@@ -40,10 +40,22 @@ pub(in super::super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()
         );
     }
 
-    tx.execute("DELETE FROM question_payloads WHERE command_id=?1", [&command])?;
-    tx.execute("DELETE FROM question_snapshot_items WHERE command_id=?1", [&command])?;
-    tx.execute("DELETE FROM question_replies WHERE command_id=?1", [&command])?;
-    tx.execute("DELETE FROM question_snapshots WHERE command_id=?1", [&command])?;
+    tx.execute(
+        "DELETE FROM question_payloads WHERE command_id=?1",
+        [&command],
+    )?;
+    tx.execute(
+        "DELETE FROM question_snapshot_items WHERE command_id=?1",
+        [&command],
+    )?;
+    tx.execute(
+        "DELETE FROM question_replies WHERE command_id=?1",
+        [&command],
+    )?;
+    tx.execute(
+        "DELETE FROM question_snapshots WHERE command_id=?1",
+        [&command],
+    )?;
 
     if let Some(snapshot) = &record.question_snapshot {
         tx.execute(
@@ -87,7 +99,10 @@ pub(in super::super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()
         let answer = match &question.answer {
             None => None,
             Some(value) => Some(parse_answer(value).with_context(|| {
-                format!("Command {command}, reply {request}, question {}", question.id)
+                format!(
+                    "Command {command}, reply {request}, question {}",
+                    question.id
+                )
             })?),
         };
         tx.execute(
@@ -135,9 +150,9 @@ pub(in super::super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()
         "Command {command}: reply receipt count changed during storage"
     );
     for (request, receipt) in &record.replies {
-        let restored = replies
-            .get(request)
-            .with_context(|| format!("Command {command}, reply {request}: receipt missing after storage"))?;
+        let restored = replies.get(request).with_context(|| {
+            format!("Command {command}, reply {request}: receipt missing after storage")
+        })?;
         ensure!(
             exact(restored)? == exact(receipt)?,
             "Command {command}, reply {request}: receipt is not losslessly representable; extend the typed adapter before saving"
@@ -169,7 +184,12 @@ pub(super) fn save_payload(
     session: &str,
     raw: &serde_json::Value,
 ) -> Result<i64> {
-    let what = || format!("Command {command}, question {external_id} ({})", kind_name(kind));
+    let what = || {
+        format!(
+            "Command {command}, question {external_id} ({})",
+            kind_name(kind)
+        )
+    };
     let payload = NativeQuestionPayload::from_wire(raw)
         .map_err(|error| anyhow::anyhow!("{}: {error}", what()))?;
     if let Some(id) = &payload.id {
@@ -281,7 +301,11 @@ pub(super) fn save_payload(
     Ok(payload_id)
 }
 
-pub(super) fn save_fields(tx: &Transaction<'_>, payload_id: i64, fields: &[NativeFormField]) -> Result<()> {
+pub(super) fn save_fields(
+    tx: &Transaction<'_>,
+    payload_id: i64,
+    fields: &[NativeFormField],
+) -> Result<()> {
     for (field_position, field) in fields.iter().enumerate() {
         let field_position = field_position as i64;
         let (default, default_selections) = match &field.default {
@@ -291,8 +315,18 @@ pub(super) fn save_fields(tx: &Transaction<'_>, payload_id: i64, fields: &[Nativ
                 (scalar, selections)
             }
         };
-        let minimum = field.minimum.as_ref().map(native_number).transpose()?.unwrap_or_default();
-        let maximum = field.maximum.as_ref().map(native_number).transpose()?.unwrap_or_default();
+        let minimum = field
+            .minimum
+            .as_ref()
+            .map(native_number)
+            .transpose()?
+            .unwrap_or_default();
+        let maximum = field
+            .maximum
+            .as_ref()
+            .map(native_number)
+            .transpose()?
+            .unwrap_or_default();
         tx.execute(
             "INSERT INTO question_form_fields(payload_id,field_position,field_key,field_type,title,
                 description,required,hidden,conditions_present,string_format,min_length,max_length,
@@ -397,7 +431,12 @@ pub(super) fn save_fields(tx: &Transaction<'_>, payload_id: i64, fields: &[Nativ
             tx.execute(
                 "INSERT INTO question_form_default_selections(payload_id,field_position,
                     selection_position,selection) VALUES(?1,?2,?3,?4)",
-                params![payload_id, field_position, selection_position as i64, selection],
+                params![
+                    payload_id,
+                    field_position,
+                    selection_position as i64,
+                    selection
+                ],
             )?;
         }
     }
@@ -506,7 +545,13 @@ pub(super) fn save_reply_answer(
             tx.execute(
                 "INSERT INTO question_reply_answer_selections(command_id,request_id,field_key,
                     selection_position,selection) VALUES(?1,?2,?3,?4,?5)",
-                params![command, request, field_key, selection_position as i64, selection],
+                params![
+                    command,
+                    request,
+                    field_key,
+                    selection_position as i64,
+                    selection
+                ],
             )?;
         }
     }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Refresh pinned, offline Swagger UI assets; verify the complete npm archive."""
+
 import base64
 import hashlib
 import io
@@ -9,7 +10,9 @@ import urllib.request
 from pathlib import Path
 
 VERSION = "5.31.0"
-INTEGRITY = "zSUTIck02fSga6rc0RZP3b7J7wgHXwLea8ZjgLA3Vgnb8QeOl3Wou2/j5QkzSGeoz6HusP/coYuJl33aQxQZpg=="
+INTEGRITY = (
+    "zSUTIck02fSga6rc0RZP3b7J7wgHXwLea8ZjgLA3Vgnb8QeOl3Wou2/j5QkzSGeoz6HusP/coYuJl33aQxQZpg=="
+)
 HERE = Path(__file__).resolve().parent
 
 
@@ -23,7 +26,14 @@ def main():
     target.mkdir(exist_ok=True)
     checksums = {}
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as package:
-        for name in ("swagger-ui.css", "swagger-ui-bundle.js", "swagger-ui-standalone-preset.js", "favicon-32x32.png", "LICENSE", "NOTICE"):
+        for name in (
+            "swagger-ui.css",
+            "swagger-ui-bundle.js",
+            "swagger-ui-standalone-preset.js",
+            "favicon-32x32.png",
+            "LICENSE",
+            "NOTICE",
+        ):
             member = package.extractfile("package/" + name)
             if member is None:
                 raise SystemExit(f"Missing package asset: {name}")

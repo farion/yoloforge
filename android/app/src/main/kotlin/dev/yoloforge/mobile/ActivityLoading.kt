@@ -1,15 +1,13 @@
 package dev.yoloforge.mobile
 
-import android.content.Intent
 import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentSessionContext.read
-import dev.yoloforge.mobile.MainActivity.Work
 import dev.yoloforge.mobile.ProjectUsage.read
 import org.json.JSONArray
 import org.json.JSONObject
-import androidx.lifecycle.lifecycleScope
 
 internal fun MainActivity.loading(active: Boolean) {
     if (loading != null) {
@@ -27,20 +25,20 @@ internal fun MainActivity.cancelNavigationLoad() {
     }
 }
 
-internal fun MainActivity.navigationRead(read: Work) {
+internal fun MainActivity.navigationRead(read: () -> Unit) {
     cancelNavigationLoad()
     val load = NavigationLoad()
     navigationLoad = load
     val started = generation
-    load.start(lifecycleScope, Runnable {
+    load.start(lifecycleScope) {
         try {
-            read.run()
+            read()
         } catch (failure: Exception) {
-            if (!load.cancelled()) ui(Runnable ui@{ if (generation == started) message(failure.message) })
+            if (!load.cancelled()) ui { if (generation == started) message(failure.message) }
         } finally {
-            ui(Runnable ui@{ if (navigationLoad == load) navigationLoad = null })
+            ui { if (navigationLoad == load) navigationLoad = null }
         }
-    })
+    }
 }
 
 fun MainActivity.loading(reason: String?) {
@@ -61,54 +59,65 @@ internal fun contentSkeletonKind(title: String?): ContentSkeleton.Kind =
     when (title) {
         "Intents" -> ContentSkeleton.Kind.INTENTS
         "Chats" -> ContentSkeleton.Kind.CHATS
-        "Overview", "Projektaktivität" -> ContentSkeleton.Kind.OVERVIEW
+        "Overview",
+        "Projektaktivität" -> ContentSkeleton.Kind.OVERVIEW
         "Infrastructure" -> ContentSkeleton.Kind.INFRASTRUCTURE
         "Agenten" -> ContentSkeleton.Kind.AGENTS
         "Synchronisierung" -> ContentSkeleton.Kind.CARDS
         "Projekteinstellungen" -> ContentSkeleton.Kind.FORM
-        "OpenCode", "Intent", "Archiv", "Log" -> ContentSkeleton.Kind.HISTORY
+        "OpenCode",
+        "Intent",
+        "Archiv",
+        "Log" -> ContentSkeleton.Kind.HISTORY
         else -> ContentSkeleton.Kind.ROWS
     }
 
 internal fun MainActivity.message(value: String?) {
     loading(false)
-    if (value == null || !value.isEmpty()) toast(if (value == null) "Verbindung fehlgeschlagen." else value)
+    if (value == null || !value.isEmpty())
+        toast(if (value == null) "Verbindung fehlgeschlagen." else value)
 }
 
 internal fun MainActivity.toast(value: String?) {
     if (value == null || value.isEmpty()) return
-    ui(Runnable ui@{
+    ui {
         recordGuiLog(componentLog, value)
         Toast.makeText(this, value, Toast.LENGTH_LONG).show()
-    })
+    }
 }
 
-internal fun MainActivity.background(work: Work) {
+internal fun MainActivity.background(work: () -> Unit) {
     val started = generation
-    NavigationLoad(FactoryOperations.reads).start(lifecycleScope, Runnable {
+    NavigationLoad(FactoryOperations.reads).start(lifecycleScope) {
         try {
-            work.run()
+            work()
         } catch (e: Exception) {
-            ui(Runnable ui@{ if (generation == started) message(e.message) })
+            ui { if (generation == started) message(e.message) }
         }
-    })
+    }
 }
 
 /** Outbox writes must finish even when their initiating Activity is destroyed. */
-internal fun MainActivity.durableWork(work: Work) {
+internal fun MainActivity.durableWork(work: () -> Unit) {
     val started = generation
-    check(FactoryOperations.mutations.submit({ failure ->
-            ui(Runnable { if (generation == started) message(failure.message) })
-    }) { work.run() }) { "Mutation queue unavailable" }
+    check(
+        FactoryOperations.mutations.submit({ failure ->
+            ui { if (generation == started) message(failure.message) }
+        }) {
+            work()
+        }
+    ) {
+        "Mutation queue unavailable"
+    }
 }
 
-internal fun MainActivity.previewRead(work: Work) {
-    NavigationLoad(FactoryOperations.previews).start(lifecycleScope, Runnable { work.run() })
+internal fun MainActivity.previewRead(work: () -> Unit) {
+    NavigationLoad(FactoryOperations.previews).start(lifecycleScope) { work() }
 }
 
-internal fun MainActivity.ui(action: Runnable) {
-    val delivery = NavigationLoad.Companion.delivery(action)
-    runOnUiThread(Runnable runOnUiThread@{ if (!isDestroyed()) delivery.run() })
+internal fun MainActivity.ui(action: () -> Unit) {
+    val delivery = NavigationLoad.delivery(action)
+    runOnUiThread { if (!isDestroyed()) delivery() }
 }
 
 internal fun MainActivity.recordGuiLog(log: ComponentLog, line: String) {
@@ -118,9 +127,8 @@ internal fun MainActivity.recordGuiLog(log: ComponentLog, line: String) {
 }
 
 internal fun MainActivity.array(key: String?): JSONArray {
-    return if (snapshot == null) JSONArray() else if (snapshot!!.optJSONArray(key) == null) JSONArray() else snapshot!!.optJSONArray(
-        key
-    )
+    return if (snapshot == null) JSONArray()
+    else if (snapshot!!.optJSONArray(key) == null) JSONArray() else snapshot!!.optJSONArray(key)
 }
 
 internal fun MainActivity.find(key: String?, id: String?): JSONObject? {

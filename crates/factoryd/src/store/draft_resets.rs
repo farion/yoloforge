@@ -2,30 +2,51 @@
 use super::*;
 
 pub(super) fn retired(tx: &Connection, stream: StreamId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM draft_resets WHERE stream_id=$1)",
-        [stream.to_string()], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM draft_resets WHERE stream_id=$1)",
+        [stream.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 pub(super) fn require_not_resetting(tx: &Connection, ticket: TicketId) -> Result<()> {
-    let pending = tx.query_row("SELECT EXISTS(SELECT 1 FROM draft_resets WHERE ticket_id=$1 AND completed=0)",
-        [ticket.to_string()], |row| row.get::<_, bool>(0))?;
-    if pending { return Err(StoreError::WorkConflict); }
+    let pending = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM draft_resets WHERE ticket_id=$1 AND completed=0)",
+        [ticket.to_string()],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if pending {
+        return Err(StoreError::WorkConflict);
+    }
     Ok(())
 }
 
 fn load_ticket(tx: &Transaction<'_>, id: TicketId) -> Result<Ticket> {
-    super::relational::select_tickets(tx,
+    super::relational::select_tickets(
+        tx,
         "SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
          WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        [id.to_string()])?.pop().ok_or(StoreError::NotFound)
+        [id.to_string()],
+    )?
+    .pop()
+    .ok_or(StoreError::NotFound)
 }
 
 impl Store {
-    pub fn return_intent_to_draft(&self, id: TicketId, body: ReturnIntentToDraft) -> Result<DraftReset> {
+    pub fn return_intent_to_draft(
+        &self,
+        id: TicketId,
+        body: ReturnIntentToDraft,
+    ) -> Result<DraftReset> {
         self.return_intent_to_draft_with_mergers(id, body, &[])
     }
 
-    pub(crate) fn return_intent_to_draft_with_mergers(&self, id: TicketId, body: ReturnIntentToDraft, supported: &[RunnerId]) -> Result<DraftReset> {
+    pub(crate) fn return_intent_to_draft_with_mergers(
+        &self,
+        id: TicketId,
+        body: ReturnIntentToDraft,
+        supported: &[RunnerId],
+    ) -> Result<DraftReset> {
         let result = self.mutate(body.request_id, &format!("task.return_to_draft/{id}"), &body, |tx| {
             let mut ticket = load_ticket(tx, id)?;
             if body.expected_revision != ticket.revision {
@@ -111,13 +132,17 @@ impl Store {
             event(tx, "intent.draft_reset_requested", id.to_string(), &reset)?;
             Ok(reset)
         });
-        if result.is_ok() { self.wake_scheduler(); }
+        if result.is_ok() {
+            self.wake_scheduler();
+        }
         result
     }
 
     pub fn pending_draft_reset(&self, runner: RunnerId) -> Result<Option<DraftReset>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         Ok(super::workflow_storage::query_draft_resets(
             &db,
             "SELECT d.request_id,d.ticket_id,d.command_id,d.root_id,d.stream_id,
@@ -127,14 +152,21 @@ impl Store {
                AND s.ownership_epoch=d.ownership_epoch
              ORDER BY d.rowid NULLS FIRST LIMIT 1",
             [runner.to_string()],
-        )?.pop().map(|(d, _)| d))
+        )?
+        .pop()
+        .map(|(d, _)| d))
     }
 
     pub fn confirm_draft_reset(&self, runner: RunnerId, request: RequestId) -> Result<Ticket> {
         self.confirm_draft_reset_with_mergers(runner, request, false)
     }
 
-    pub(crate) fn confirm_draft_reset_with_mergers(&self, runner: RunnerId, request: RequestId, mergers: bool) -> Result<Ticket> {
+    pub(crate) fn confirm_draft_reset_with_mergers(
+        &self,
+        runner: RunnerId,
+        request: RequestId,
+        mergers: bool,
+    ) -> Result<Ticket> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (reset, completed) = super::workflow_storage::query_draft_resets(
@@ -143,13 +175,20 @@ impl Store {
                 ownership_epoch::text AS ownership_epoch,completed<>0 AS is_completed
              FROM draft_resets WHERE request_id=$1 AND runner_id=$2",
             params![request.to_string(), runner.to_string()],
-        )?.pop().ok_or(StoreError::NotFound)?;
-        if !mergers && !reset.merger_commands.is_empty() { return Err(StoreError::WorkConflict); }
+        )?
+        .pop()
+        .ok_or(StoreError::NotFound)?;
+        if !mergers && !reset.merger_commands.is_empty() {
+            return Err(StoreError::WorkConflict);
+        }
         let mut ticket = load_ticket(&tx, reset.ticket_id)?;
         if !completed {
             let mut owner = super::work::stream(&tx, reset.stream_id)?;
-            if owner.runner_id != runner || owner.ownership_epoch != reset.ownership_epoch
-                || ticket.execution_command != Some(reset.command_id) || ticket.status != TicketState::RecoveryQueued {
+            if owner.runner_id != runner
+                || owner.ownership_epoch != reset.ownership_epoch
+                || ticket.execution_command != Some(reset.command_id)
+                || ticket.status != TicketState::RecoveryQueued
+            {
                 return Err(StoreError::WorkConflict);
             }
             detach(&tx, &mut owner, ticket.id)?;
@@ -161,8 +200,16 @@ impl Store {
             ticket.session_prompt_request = None;
             ticket.routing_note = "Entwurf — noch nicht freigegeben".into();
             super::scheduler::save_ticket(&tx, &mut ticket)?;
-            tx.execute("UPDATE draft_resets SET completed=1 WHERE request_id=$1", [request.to_string()])?;
-            event(&tx, "intent.returned_to_draft", ticket.id.to_string(), &ticket)?;
+            tx.execute(
+                "UPDATE draft_resets SET completed=1 WHERE request_id=$1",
+                [request.to_string()],
+            )?;
+            event(
+                &tx,
+                "intent.returned_to_draft",
+                ticket.id.to_string(),
+                &ticket,
+            )?;
         }
         tx.commit()?;
         self.wake_scheduler();
@@ -175,45 +222,83 @@ fn save_closure(tx: &Transaction<'_>, closure: &SessionClosure) -> Result<()> {
     Ok(())
 }
 
-fn later_mergers(tx: &Transaction<'_>, original: &RunnerCommand, supported: &[RunnerId]) -> Result<Vec<CommandId>> {
-    let later = super::command_storage::select(tx, "SELECT id FROM commands WHERE stream_id=$1
+fn later_mergers(
+    tx: &Transaction<'_>,
+    original: &RunnerCommand,
+    supported: &[RunnerId],
+) -> Result<Vec<CommandId>> {
+    let later = super::command_storage::select(
+        tx,
+        "SELECT id FROM commands WHERE stream_id=$1
         AND rowid>(SELECT rowid FROM commands WHERE id=$2) ORDER BY rowid NULLS FIRST,id",
-        params![original.stream_id.to_string(), original.id.to_string()])?;
+        params![original.stream_id.to_string(), original.id.to_string()],
+    )?;
     let mut sources = std::collections::BTreeSet::from([original.id]);
     let mut mergers = Vec::new();
     for command in later {
-        if !supported.contains(&original.runner_id) { return Err(StoreError::WorkConflict); }
-        if command.kind != CommandKind::RunAgent || !matches!(command.state, CommandState::Failed | CommandState::Succeeded)
-            || command.runner_id != original.runner_id || command.ownership_epoch != original.ownership_epoch
+        if !supported.contains(&original.runner_id) {
+            return Err(StoreError::WorkConflict);
+        }
+        if command.kind != CommandKind::RunAgent
+            || !matches!(
+                command.state,
+                CommandState::Failed | CommandState::Succeeded
+            )
+            || command.runner_id != original.runner_id
+            || command.ownership_epoch != original.ownership_epoch
         {
             return Err(StoreError::WorkConflict);
         }
-        let spec = command.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+        let spec = command
+            .agent_spec
+            .as_ref()
+            .ok_or(StoreError::WorkConflict)?;
         if spec.role == MERGER_ROLE && !spec.read_only && command.session_root() == command.id {
-            let source = spec.prompt.lines().next().and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
-                .and_then(|id| id.parse::<CommandId>().ok()).ok_or(StoreError::WorkConflict)?;
-            if !sources.contains(&source) { return Err(StoreError::WorkConflict); }
+            let source = spec
+                .prompt
+                .lines()
+                .next()
+                .and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
+                .and_then(|id| id.parse::<CommandId>().ok())
+                .ok_or(StoreError::WorkConflict)?;
+            if !sources.contains(&source) {
+                return Err(StoreError::WorkConflict);
+            }
             mergers.push(command.id);
-        } else if mergers.is_empty() && spec.role.is_empty() && !spec.read_only && !command.requires_target_git()
+        } else if mergers.is_empty()
+            && spec.role.is_empty()
+            && !spec.read_only
+            && !command.requires_target_git()
             && command.session_root() == original.session_root()
-            && tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
-                AND final_scan_complete)", [command.id.to_string()], |r| r.get::<_, bool>(0))?
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
+                AND final_scan_complete)",
+                [command.id.to_string()],
+                |r| r.get::<_, bool>(0),
+            )?
         {
             sources.insert(command.id);
         } else {
             return Err(StoreError::WorkConflict);
         }
     }
-    if mergers.is_empty() && sources.len() > 1 { return Err(StoreError::WorkConflict); }
+    if mergers.is_empty() && sources.len() > 1 {
+        return Err(StoreError::WorkConflict);
+    }
     Ok(mergers)
 }
 
 fn detach(tx: &Transaction<'_>, owner: &mut Workstream, ticket: TicketId) -> Result<()> {
     owner.ticket_ids.retain(|id| *id != ticket);
-    tx.execute("DELETE FROM stream_tickets WHERE stream_id=$1 AND ticket_id=$2",
-        params![owner.id.to_string(), ticket.to_string()])?;
+    tx.execute(
+        "DELETE FROM stream_tickets WHERE stream_id=$1 AND ticket_id=$2",
+        params![owner.id.to_string(), ticket.to_string()],
+    )?;
     for table in ["scheduler_runs", "task_routing", "task_edits"] {
-        tx.execute(&format!("DELETE FROM {table} WHERE ticket_id=$1"), [ticket.to_string()])?;
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE ticket_id=$1"),
+            [ticket.to_string()],
+        )?;
     }
     Ok(())
 }

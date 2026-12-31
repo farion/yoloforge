@@ -37,5 +37,10 @@ fn desktop_shared_settings_keep_each_windows_restorable_tabs_and_selection() {
     data.leave(&second, 2);
     data.enter(&mut first);
     assert!(first.workspace_projects_to_reopen().is_empty());
-    assert_eq!(App::project_window(&egui::Context::default(), &first, other).tabs.len(), 2);
+    assert_eq!(
+        App::project_window(&egui::Context::default(), &first, other)
+            .tabs
+            .len(),
+        2
+    );
 }

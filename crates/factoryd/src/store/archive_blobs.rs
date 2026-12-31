@@ -46,7 +46,7 @@ impl Store {
         }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let command = super::work::command_access(&tx, id, runner, body.ownership_epoch,true)?;
+        let command = super::work::command_access(&tx, id, runner, body.ownership_epoch, true)?;
         if command.kind != CommandKind::RunAgent
             || command.state == CommandState::Pending
             || super::project_agents::deleting(&tx, command.session_root())?
@@ -78,7 +78,9 @@ impl Store {
         if !referenced {
             return Err(StoreError::WorkConflict);
         }
-        let (received, complete) = if let Some((saved, received, complete)) = super::archive_state_storage::blob_progress(&tx, id, &file.sha256)? {
+        let (received, complete) = if let Some((saved, received, complete)) =
+            super::archive_state_storage::blob_progress(&tx, id, &file.sha256)?
+        {
             if saved != *file {
                 return Err(StoreError::RequestConflict);
             }
@@ -142,8 +144,12 @@ impl Store {
 
     pub fn archive_blobs(&self, id: CommandId, through: Option<u64>) -> Result<ArchiveBlobIndex> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        Ok(ArchiveBlobIndex { files: super::archive_state_storage::completed_blobs(&db, id, through)? })
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        Ok(ArchiveBlobIndex {
+            files: super::archive_state_storage::completed_blobs(&db, id, through)?,
+        })
     }
     pub fn archive_blob_chunk(
         &self,
@@ -156,7 +162,9 @@ impl Store {
             return Err(StoreError::Invalid("Invalid chunk offset"));
         }
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let (file, bytes) = super::archive_state_storage::completed_chunk(&db, id, sha256, offset)?
             .ok_or(StoreError::NotFound)?;
         Ok(ArchiveBlobChunk::new(file, offset, &bytes))

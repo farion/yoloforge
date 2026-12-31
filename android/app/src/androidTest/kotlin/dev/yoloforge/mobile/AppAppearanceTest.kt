@@ -1,17 +1,16 @@
 package dev.yoloforge.mobile
 
-import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.widget.TextView
-import android.graphics.Canvas
 import android.graphics.drawable.InsetDrawable
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,7 +24,7 @@ class AppAppearanceTest : AppFlowFixture() {
     @Test
     fun conversationStartsWithSkeletonInsteadOfPromptInvitation() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.runOnMainSync(Runnable {
+        instrumentation.runOnMainSync({
             val viewport = ConversationViewport(instrumentation.getTargetContext())
             val loading = viewport.getChildAt(1)
             assertTrue(loading is ContentSkeleton)
@@ -37,7 +36,6 @@ class AppAppearanceTest : AppFlowFixture() {
             viewport.showLoading(true)
             assertEquals(View.VISIBLE.toLong(), loading.getVisibility().toLong())
             assertEquals(View.GONE.toLong(), viewport.startPanel.getVisibility().toLong())
-
         })
     }
 
@@ -45,19 +43,25 @@ class AppAppearanceTest : AppFlowFixture() {
     fun pillsKeepWhiteTextAndIconsForEveryStatusColor() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.getTargetContext()
-        instrumentation.runOnMainSync(Runnable {
+        instrumentation.runOnMainSync({
             val status = FactoryStyle.statusPill(context, "Status", FactoryStyle.BLUE)
-            for (color in intArrayOf(
-                FactoryStyle.GREEN, FactoryStyle.BLUE, FactoryStyle.PURPLE,
-                FactoryStyle.AMBER, FactoryStyle.RED, FactoryStyle.MUTED
-            )) {
+            for (color in
+                intArrayOf(
+                    FactoryStyle.GREEN,
+                    FactoryStyle.BLUE,
+                    FactoryStyle.PURPLE,
+                    FactoryStyle.AMBER,
+                    FactoryStyle.RED,
+                    FactoryStyle.MUTED,
+                )) {
                 assertWhitePill(FactoryStyle.pill(context, "Pill", color), color, false)
                 assertWhitePill(FactoryStyle.statusPill(context, "Status", color), color, true)
                 FactoryStyle.updateStatusPill(status, "Neuer Status", color)
                 assertWhitePill(status, color, true)
                 assertWhitePill(
                     FactoryStyle.intentCardStatusPill(context, "INT-1", "Status", color),
-                    color, color != FactoryStyle.MUTED
+                    color,
+                    color != FactoryStyle.MUTED,
                 )
             }
             for (phase in IntentFlow.PhaseStatus.values()) {
@@ -65,19 +69,16 @@ class AppAppearanceTest : AppFlowFixture() {
                 assertWhitePill(status, phase.color, phase.icon != 0)
             }
             assertWhiteDrawable(
-                FactoryStyle.intentCardAcceptAction(
-                    context,
-                    R.drawable.ic_check_circle, "Accept"
-                ).getDrawable()
+                FactoryStyle.intentCardAcceptAction(context, R.drawable.ic_check_circle, "Accept")
+                    .getDrawable()
             )
-
         })
     }
 
     @Test
     fun acceptanceActionSitsOutsideCardAtFullHeightOnPhoneAndDesktopWidths() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.runOnMainSync(Runnable {
+        instrumentation.runOnMainSync({
             val context = instrumentation.getTargetContext()
             for (width in intArrayOf(320, 960)) {
                 val list = LinearLayout(context)
@@ -87,11 +88,12 @@ class AppAppearanceTest : AppFlowFixture() {
                 val params = LinearLayout.LayoutParams(-1, -2)
                 params.bottomMargin = FactoryStyle.dp(context, 10)
                 list.addView(card, params)
-                val action = FactoryStyle.intentCardAcceptAction(
-                    context,
-                    R.drawable.ic_check_circle,
-                    "Accept"
-                )
+                val action =
+                    FactoryStyle.intentCardAcceptAction(
+                        context,
+                        R.drawable.ic_check_circle,
+                        "Accept",
+                    )
                 val background = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
                 action.getBackground().setBounds(0, 0, 48, 48)
                 action.getBackground().draw(Canvas(background))
@@ -109,9 +111,9 @@ class AppAppearanceTest : AppFlowFixture() {
                 list.measure(
                     View.MeasureSpec.makeMeasureSpec(
                         FactoryStyle.dp(context, width),
-                        View.MeasureSpec.EXACTLY
+                        View.MeasureSpec.EXACTLY,
                     ),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
                 )
                 list.layout(0, 0, list.getMeasuredWidth(), list.getMeasuredHeight())
                 assertSame(card.getParent(), action.getParent())
@@ -119,11 +121,11 @@ class AppAppearanceTest : AppFlowFixture() {
                 assertSame(list, row.getParent())
                 assertEquals(
                     FactoryStyle.dp(context, 10).toLong(),
-                    (row.getLayoutParams() as LinearLayout.LayoutParams).bottomMargin.toLong()
+                    (row.getLayoutParams() as LinearLayout.LayoutParams).bottomMargin.toLong(),
                 )
                 assertEquals(
                     FactoryStyle.dp(context, 8).toLong(),
-                    (action.getLeft() - card.getRight()).toLong()
+                    (action.getLeft() - card.getRight()).toLong(),
                 )
                 assertEquals(FactoryStyle.dp(context, 48).toLong(), action.getWidth().toLong())
                 assertEquals(card.getHeight().toLong(), action.getHeight().toLong())
@@ -137,18 +139,17 @@ class AppAppearanceTest : AppFlowFixture() {
                 assertTrue(accepted.get())
                 assertFalse(opened.get())
             }
-
         })
     }
 
     @Test
     fun intentTitleUsesAStaticPlaceholderUntilGenerated() {
         val task = JSONObject().put("prompt", "Original prompt")
-        assertEquals("Intent wird bearbeitet...", MainActivity.intentTitle(task))
+        assertEquals("Intent wird bearbeitet...", IntentText.title(task))
         task.put("intent_title_requested_unix_ms", System.currentTimeMillis())
-        assertEquals("Intent wird bearbeitet...", MainActivity.intentTitle(task))
+        assertEquals("Intent wird bearbeitet...", IntentText.title(task))
         task.put("intent_title", "Originalauftrag zusammenfassen")
-        assertEquals("Originalauftrag zusammenfassen", MainActivity.intentTitle(task))
+        assertEquals("Originalauftrag zusammenfassen", IntentText.title(task))
     }
 
     @Test
@@ -175,7 +176,7 @@ class AppAppearanceTest : AppFlowFixture() {
 
     @Test
     fun actionButtonsKeepAHitAreaTallerThanTheirBackground() {
-        instrument.runOnMainSync(Runnable {
+        instrument.runOnMainSync({
             val context = instrument.getTargetContext()
             for (label in arrayOf<String>("Neuer Prompt", "Intents", "Projekt pausieren")) {
                 val button = FactoryStyle.button(context, label, label == "Neuer Prompt")
@@ -191,25 +192,28 @@ class AppAppearanceTest : AppFlowFixture() {
                 assertEquals(FactoryStyle.dp(context, 6).toLong(), visible.top.toLong())
                 assertEquals(visible.top.toLong(), (height - visible.bottom).toLong())
                 assertTrue(
-                    (visible.height() - button.getLayout()
-                        .getHeight()) / 2 < button.getPaddingStart()
+                    (visible.height() - button.getLayout().getHeight()) / 2 <
+                        button.getPaddingStart()
                 )
             }
-
         })
     }
 
     private fun assertWhitePill(pill: TextView, color: Int, hasIcon: Boolean) {
         assertEquals(Color.WHITE.toLong(), pill.getCurrentTextColor().toLong())
-        val expectedFill = (-0x1000000 or (((color shr 16 and 255) * 45 + 32 * 55) / 100 shl 16)
-                or (((color shr 8 and 255) * 45 + 51 * 55) / 100 shl 8) or ((color and 255) * 45 + 75 * 55) / 100)
+        val expectedFill =
+            (-0x1000000 or
+                (((color shr 16 and 255) * 45 + 32 * 55) / 100 shl 16) or
+                (((color shr 8 and 255) * 45 + 51 * 55) / 100 shl 8) or
+                ((color and 255) * 45 + 75 * 55) / 100)
         assertEquals(
-            expectedFill.toLong(), requireNotNull((pill.getBackground() as GradientDrawable)
-                .getColor()).getDefaultColor().toLong()
+            expectedFill.toLong(),
+            requireNotNull((pill.getBackground() as GradientDrawable).getColor())
+                .getDefaultColor()
+                .toLong(),
         )
         val icon = pill.getCompoundDrawablesRelative()[0]
-        if (hasIcon) assertWhiteDrawable(icon)
-        else assertNull(icon)
+        if (hasIcon) assertWhiteDrawable(icon) else assertNull(icon)
     }
 
     private fun assertWhiteDrawable(icon: Drawable?) {
@@ -231,4 +235,3 @@ class AppAppearanceTest : AppFlowFixture() {
         assertTrue("Icon must contain visible white pixels", opaquePixels > 0)
     }
 }
-

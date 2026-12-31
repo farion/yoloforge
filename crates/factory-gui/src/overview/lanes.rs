@@ -38,22 +38,36 @@ pub(super) fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
     let runner_wait = crate::model::intent_runner_wait_description(s, ticket);
     let waiting = ticket.status.requires_attention()
         && (ticket.status.permits("answer") || ticket.status.permits("implement"));
-    let failure = (!waiting && ticket.status.requires_attention()
+    let failure = (!waiting
+        && ticket.status.requires_attention()
         && matches!(ticket.status.tone(), "warning" | "error"))
-        .then(|| task_display_status(s, ticket));
-    let command_active = runner_wait.is_none() && ticket.status.pill_status() == "working"
-        && !waiting && failure.is_none() && command.is_some_and(|c|
-        c.state == CommandState::Accepted);
+    .then(|| task_display_status(s, ticket));
+    let command_active = runner_wait.is_none()
+        && ticket.status.pill_status() == "working"
+        && !waiting
+        && failure.is_none()
+        && command.is_some_and(|c| c.state == CommandState::Accepted);
     let running = command_active && command.is_some_and(|c| agent_running(s, c));
     let analyzing = intent_analyzing(ticket) && ticket.status.pill_status() == "working";
     let offline = crate::runner_status::Offline::intent_with_run(s, ticket, command);
-    Card { ticket, command, offline, stage, waiting, failure, active: command_active || (analyzing && runner_wait.is_none()),
-        working: (running || analyzing) && runner_wait.is_none(), success: false, runner_wait }
+    Card {
+        ticket,
+        command,
+        offline,
+        stage,
+        waiting,
+        failure,
+        active: command_active || (analyzing && runner_wait.is_none()),
+        working: (running || analyzing) && runner_wait.is_none(),
+        success: false,
+        runner_wait,
+    }
 }
 
 impl Card<'_> {
     pub(super) fn has_continuous_animation(&self) -> bool {
-        self.active || self.waiting
+        self.active
+            || self.waiting
             || self.runner_wait.is_none() && self.ticket.status.pill_status() == "working"
     }
 
@@ -63,9 +77,14 @@ impl Card<'_> {
 
     pub(super) fn attention_at(&self, now: u64) -> FactoryAttention {
         if self.runner_wait.is_some() {
-            return if TicketState::WaitingRunner.presentation_status(self.ticket.state_changed_unix_ms, now) == "waiting" {
+            return if TicketState::WaitingRunner
+                .presentation_status(self.ticket.state_changed_unix_ms, now)
+                == "waiting"
+            {
                 FactoryAttention::WaitingNormal
-            } else { FactoryAttention::Waiting };
+            } else {
+                FactoryAttention::Waiting
+            };
         }
         match self.ticket.status.pill_status() {
             "error" => FactoryAttention::Blocked,
@@ -73,14 +92,22 @@ impl Card<'_> {
             "user" => FactoryAttention::Questions,
             "working" => FactoryAttention::Working,
             "ready" => FactoryAttention::Completed,
-            _ if self.ticket.status.presentation_status(self.ticket.state_changed_unix_ms, now) == "waiting" =>
-                FactoryAttention::WaitingNormal,
+            _ if self
+                .ticket
+                .status
+                .presentation_status(self.ticket.state_changed_unix_ms, now)
+                == "waiting" =>
+            {
+                FactoryAttention::WaitingNormal
+            }
             _ => FactoryAttention::Waiting,
         }
     }
 
     pub(super) fn merge_activity(&self) -> Option<&'static str> {
-        if self.runner_wait.is_some() { return None; }
+        if self.runner_wait.is_some() {
+            return None;
+        }
         let command = self.command?;
         if command.state != CommandState::Accepted {
             return None;
@@ -91,7 +118,9 @@ impl Card<'_> {
             let progress = command.agent_progress.as_ref()?;
             match progress.phase {
                 AgentPhase::Running => Some(crate::tr!("Merger bearbeitet einen Konflikt")),
-                AgentPhase::Finalizing if progress.summary == MERGER_GIT_RECHECK => Some(crate::tr!("Git prüft die Lösung erneut")),
+                AgentPhase::Finalizing if progress.summary == MERGER_GIT_RECHECK => {
+                    Some(crate::tr!("Git prüft die Lösung erneut"))
+                }
                 _ => None,
             }
         } else {
@@ -120,8 +149,13 @@ impl Card<'_> {
 
     pub(super) fn color(&self, _s: &Snapshot) -> Color32 {
         crate::views::intent_wait_color(
-            if self.runner_wait.is_some() { TicketState::WaitingRunner } else { self.ticket.status },
-            self.ticket.state_changed_unix_ms)
+            if self.runner_wait.is_some() {
+                TicketState::WaitingRunner
+            } else {
+                self.ticket.status
+            },
+            self.ticket.state_changed_unix_ms,
+        )
     }
 
     pub(super) fn status(&self, s: &Snapshot) -> &'static str {
@@ -137,12 +171,23 @@ pub(crate) fn intent_status_label(s: &Snapshot, ticket: &Ticket) -> Cow<'static,
     task_display_status(s, ticket).into()
 }
 
-pub(crate) fn intent_card_appearance<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> (Color32, Color32, bool, crate::runner_status::Offline<'a>) {
+pub(crate) fn intent_card_appearance<'a>(
+    s: &'a Snapshot,
+    ticket: &'a Ticket,
+) -> (Color32, Color32, bool, crate::runner_status::Offline<'a>) {
     let c = card(s, ticket);
-    (c.color(s), card_border_color(s, &c, false, 0), c.working, c.offline)
+    (
+        c.color(s),
+        card_border_color(s, &c, false, 0),
+        c.working,
+        c.offline,
+    )
 }
 
-pub(crate) fn intent_milestones(ticket: &Ticket, offline: crate::runner_status::Offline) -> design::IntentMilestones {
+pub(crate) fn intent_milestones(
+    ticket: &Ticket,
+    offline: crate::runner_status::Offline,
+) -> design::IntentMilestones {
     design::IntentMilestones::new(ticket.status, false).with_runner(offline)
 }
 
@@ -204,7 +249,9 @@ pub(super) fn flow_cards<'a>(
     s.tickets.iter().filter_map(move |ticket| {
         if ticket.status.visible_overview_column().is_none()
             || project.is_some_and(|p| p != ticket.project_id)
-            || s.projects.iter().any(|p| p.id == ticket.project_id && p.deleted)
+            || s.projects
+                .iter()
+                .any(|p| p.id == ticket.project_id && p.deleted)
         {
             return None;
         }
@@ -212,7 +259,11 @@ pub(super) fn flow_cards<'a>(
     })
 }
 
-pub(super) fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> [Lane<'a>; 4] {
+pub(super) fn lanes<'a>(
+    s: &'a Snapshot,
+    state: &FlowState,
+    project: Option<ProjectId>,
+) -> [Lane<'a>; 4] {
     let mut result = [
         Lane {
             key: "routing".into(),
@@ -244,13 +295,16 @@ pub(super) fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<Proj
         },
     ];
     for card in flow_cards(s, project) {
-        if state.hidden.contains(&card.ticket.id) { continue; }
+        if state.hidden.contains(&card.ticket.id) {
+            continue;
+        }
         result[card.stage as usize].cards.push(card);
     }
     for lane in &mut result {
         if lane.stage == Stage::Result {
             // Show the newest results first with a stable order for equal timestamps.
-            lane.cards.sort_by_key(|c| std::cmp::Reverse((c.ticket.created_unix_ms, c.ticket.id)));
+            lane.cards
+                .sort_by_key(|c| std::cmp::Reverse((c.ticket.created_unix_ms, c.ticket.id)));
             continue;
         }
         lane.cards.sort_by_key(|c| {

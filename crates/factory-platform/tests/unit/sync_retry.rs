@@ -9,5 +9,7 @@ fn retry_is_staggered_bounded_and_resettable() {
     }
     retry.reset();
     assert_eq!(retry.delay(200), Duration::from_millis(1100));
-    for _ in 0..100 { assert!(retry.delay(u32::MAX) <= Duration::from_secs(60)); }
+    for _ in 0..100 {
+        assert!(retry.delay(u32::MAX) <= Duration::from_secs(60));
+    }
 }

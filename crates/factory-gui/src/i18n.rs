@@ -1,7 +1,10 @@
 //! UI language is a local preference. Never translate user content or API values.
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/i18n/support/imports_3.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/i18n/support/imports_3.rs"
+));
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -45,7 +48,10 @@ impl Language {
 #[cfg(not(test))]
 static GERMAN: AtomicBool = AtomicBool::new(false);
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/i18n/support/thread_local.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/i18n/support/thread_local.rs"
+));
 
 pub fn is_german() -> bool {
     #[cfg(test)]

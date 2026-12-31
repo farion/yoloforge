@@ -15,17 +15,31 @@ async fn historical_messages_in_current_projection_keep_all_content_and_native_p
     ];
     let response = json!({"data":messages,"cursor":{"next":null},
         "positions":{"msg_old_user":7,"msg_old_assistant":8}});
-    let router = Router::new().route("/api/session/ses_history/message",
-        get(move || { let response = response.clone(); async { Json(response) } }));
+    let router = Router::new().route(
+        "/api/session/ses_history/message",
+        get(move || {
+            let response = response.clone();
+            async { Json(response) }
+        }),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = OpenCodeClient::from_credentials(
-        format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
+        format!("http://{}", listener.local_addr().unwrap()),
+        "test".into(),
+    )
+    .unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let (mut archived, next) = client.archive_page("ses_history", None).await.unwrap();
     assert!(next.is_none());
     for (index, message) in archived.iter_mut().enumerate() {
-        assert_eq!(factory_core::conversation_order::unwrap(message).unwrap(), Some(7 + index as u64));
+        assert_eq!(
+            factory_core::conversation_order::unwrap(message).unwrap(),
+            Some(7 + index as u64)
+        );
     }
-    assert_eq!(archived, messages, "No history age or old identity may discard normalized native content");
+    assert_eq!(
+        archived, messages,
+        "No history age or old identity may discard normalized native content"
+    );
     server.abort();
 }

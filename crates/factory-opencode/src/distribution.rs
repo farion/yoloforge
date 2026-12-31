@@ -36,11 +36,16 @@ pub async fn binary(runtime_dir: &Path, explicit: Option<&Path>) -> Result<PathB
     let (arch, checksum) = artifact()?;
     let dir = runtime_dir.join(format!("distribution-{VERSION}-{arch}"));
     factory_platform::private_dir(&dir)?;
-    let target = dir.join(if cfg!(windows) { "opencode.exe" } else { "opencode" });
+    let target = dir.join(if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    });
     match fs::symlink_metadata(&target) {
         Ok(meta) => {
             ensure!(
-                meta.is_file() && factory_platform::is_executable(&target)
+                meta.is_file()
+                    && factory_platform::is_executable(&target)
                     && factory_platform::ensure_private(&target).is_ok(),
                 "Ungültige OpenCode-Datei im Cache: {}",
                 target.display()
@@ -58,9 +63,7 @@ pub async fn binary(runtime_dir: &Path, explicit: Option<&Path>) -> Result<PathB
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(180))
         .build()?;
-    let url = format!(
-        "https://registry.npmjs.org/@opencode/cli-{arch}/-/cli-{arch}-{VERSION}.tgz"
-    );
+    let url = format!("https://registry.npmjs.org/@opencode/cli-{arch}/-/cli-{arch}-{VERSION}.tgz");
     let mut response = client
         .get(url)
         .send()
@@ -91,19 +94,30 @@ pub async fn binary(runtime_dir: &Path, explicit: Option<&Path>) -> Result<PathB
 /// Extract one verified regular member without trusting archive-supplied paths.
 fn extract(archive: &tempfile::NamedTempFile, dir: &Path, target: &Path) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    let member = if cfg!(windows) { "package/bin/opencode.exe" } else { "package/bin/opencode" };
+    let member = if cfg!(windows) {
+        "package/bin/opencode.exe"
+    } else {
+        "package/bin/opencode"
+    };
     let mut input = tar::Archive::new(flate2::read::GzDecoder::new(archive.reopen()?));
     let mut found = false;
     for entry in input.entries()? {
         let mut entry = entry?;
         if entry.path()?.as_ref() == Path::new(member) {
-            ensure!(!found && entry.header().entry_type().is_file() && entry.size() <= 512 * 1024 * 1024,
-                "OpenCode-Archiv ungültig");
+            ensure!(
+                !found
+                    && entry.header().entry_type().is_file()
+                    && entry.size() <= 512 * 1024 * 1024,
+                "OpenCode-Archiv ungültig"
+            );
             std::io::copy(&mut entry, &mut file)?;
             found = true;
         }
     }
-    ensure!(found && file.as_file().metadata()?.len() > 0, "OpenCode-Binary fehlt im Archiv");
+    ensure!(
+        found && file.as_file().metadata()?.len() > 0,
+        "OpenCode-Binary fehlt im Archiv"
+    );
     factory_platform::set_private_executable(file.path())?;
     file.as_file().sync_all()?;
     file.persist(target)?;

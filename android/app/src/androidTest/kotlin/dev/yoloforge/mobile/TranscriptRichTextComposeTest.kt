@@ -6,11 +6,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.*
 import org.junit.Rule
@@ -23,13 +23,25 @@ class TranscriptRichTextComposeTest {
     fun localAndWebLinksRequireExplicitClickAndKeepOriginalTargetsAcrossRecomposition() {
         val calls = mutableListOf<String>()
         val state = mutableStateOf(0)
-        val runs = TranscriptMarkdown.styled("Die Datei [`Bericht`](docs/new%20report.md#L4) [Website](https://example.com)")
+        val runs =
+            TranscriptMarkdown.styled(
+                "Die Datei [`Bericht`](docs/new%20report.md#L4) [Website](https://example.com)"
+            )
         compose.setContent {
             state.value
-            CompositionLocalProvider(LocalUriHandler provides object : UriHandler {
-                override fun openUri(uri: String) { calls.add("web:$uri") }
-            }) {
-                YoloTheme { TranscriptRichText(listOf(RichTranscriptBlock.Prose(runs))) { calls.add("file:$it") } }
+            CompositionLocalProvider(
+                LocalUriHandler provides
+                    object : UriHandler {
+                        override fun openUri(uri: String) {
+                            calls.add("web:$uri")
+                        }
+                    }
+            ) {
+                YoloTheme {
+                    TranscriptRichText(listOf(RichTranscriptBlock.Prose(runs))) {
+                        calls.add("file:$it")
+                    }
+                }
             }
         }
         compose.runOnIdle { state.value++ }
@@ -42,16 +54,25 @@ class TranscriptRichTextComposeTest {
 
     @Test
     fun tableValuesAndNumberedDiffAreAvailableInComposeSemantics() {
-        val row = TranscriptDocument.TableRow(listOf(
-            TranscriptMarkdown.styled("Datei") to TranscriptMarkdown.styled("src/main.kt"),
-            TranscriptMarkdown.styled("Status") to TranscriptMarkdown.styled("unverändert"),
-        ))
+        val row =
+            TranscriptDocument.TableRow(
+                listOf(
+                    TranscriptMarkdown.styled("Datei") to TranscriptMarkdown.styled("src/main.kt"),
+                    TranscriptMarkdown.styled("Status") to TranscriptMarkdown.styled("unverändert"),
+                )
+            )
         compose.setContent {
             YoloTheme {
-                TranscriptRichText(listOf(
-                    RichTranscriptBlock.TableRow(row.cells),
-                    RichTranscriptBlock.Code(TranscriptCode.project("@@ -8 +9 @@\n-before\n+after", "diff", true), FactoryStyle.TEXT, true),
-                ))
+                TranscriptRichText(
+                    listOf(
+                        RichTranscriptBlock.TableRow(row.cells),
+                        RichTranscriptBlock.Code(
+                            TranscriptCode.project("@@ -8 +9 @@\n-before\n+after", "diff", true),
+                            FactoryStyle.TEXT,
+                            true,
+                        ),
+                    )
+                )
             }
         }
         compose.onNodeWithText("Datei: src/main.kt").assertExists()

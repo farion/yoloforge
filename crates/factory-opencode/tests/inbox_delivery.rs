@@ -1,5 +1,10 @@
-use axum::{extract::State, http::StatusCode, response::IntoResponse,
-    routing::{get, patch, post}, Json, Router};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, patch, post},
+    Json, Router,
+};
 use factory_opencode::OpenCodeClient;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -61,38 +66,71 @@ async fn staged_chat_delivery_and_restart_recovery_obey_native_transitions() {
             }))
             .with_state(native.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
+        let client = OpenCodeClient::from_credentials(
+            format!("http://{}", listener.local_addr().unwrap()),
+            "test".into(),
+        )
+        .unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         if scenario == "new" {
-            assert!(client.reconcile_staged_prompt("ses_chat", "msg_chat", "hello", &[], &[], true).await.unwrap());
+            assert!(client
+                .reconcile_staged_prompt("ses_chat", "msg_chat", "hello", &[], &[], true)
+                .await
+                .unwrap());
         } else {
-            client.stage_materialized_prompt("ses_chat", "msg_chat", "hello", &[], &[]).await.unwrap();
+            client
+                .stage_materialized_prompt("ses_chat", "msg_chat", "hello", &[], &[])
+                .await
+                .unwrap();
         }
         {
             let mut n = native.lock().unwrap();
-            assert_eq!(n.item.as_ref().unwrap()["delivery"], "queue", "Staging must permit queue -> steer");
-            assert_eq!(n.wakes, 0, "Cancellation must remain possible before execution");
+            assert_eq!(
+                n.item.as_ref().unwrap()["delivery"],
+                "queue",
+                "Staging must permit queue -> steer"
+            );
+            assert_eq!(
+                n.wakes, 0,
+                "Cancellation must remain possible before execution"
+            );
             if scenario == "legacy_steer" {
                 let item = n.item.as_mut().unwrap();
                 item["delivery"] = json!("steer");
-                item["payload"]["files"] = json!([{"uri":"data:text/plain;base64,dGVzdA==","name":"note.txt"}]);
+                item["payload"]["files"] =
+                    json!([{"uri":"data:text/plain;base64,dGVzdA==","name":"note.txt"}]);
                 item["payload"]["metadata"] = json!({"custom":"preserved"});
             }
-            if scenario == "consumed" { n.item = None; }
+            if scenario == "consumed" {
+                n.item = None;
+            }
         }
         let result = client.steer_inbox_prompt("ses_chat", "msg_chat").await;
         if scenario == "denied" {
             assert!(result.unwrap_err().to_string().contains("403"));
         } else {
-            assert_eq!(result.unwrap(), !matches!(scenario, "consumed" | "patch_race"));
+            assert_eq!(
+                result.unwrap(),
+                !matches!(scenario, "consumed" | "patch_race")
+            );
             if matches!(scenario, "new" | "legacy_steer") {
-                assert!(client.steer_inbox_prompt("ses_chat", "msg_chat").await.unwrap());
-                assert_eq!(native.lock().unwrap().wakes, 2, "Restart wakes the existing input");
+                assert!(client
+                    .steer_inbox_prompt("ses_chat", "msg_chat")
+                    .await
+                    .unwrap());
+                assert_eq!(
+                    native.lock().unwrap().wakes,
+                    2,
+                    "Restart wakes the existing input"
+                );
             }
         }
         let n = native.lock().unwrap();
         assert_eq!(n.admissions, 1, "Never create a replacement prompt");
-        assert_eq!(n.patches, usize::from(matches!(scenario, "new" | "patch_race" | "denied")));
+        assert_eq!(
+            n.patches,
+            usize::from(matches!(scenario, "new" | "patch_race" | "denied"))
+        );
         server.abort();
     }
 }

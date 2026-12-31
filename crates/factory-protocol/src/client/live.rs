@@ -1,7 +1,7 @@
 use super::*;
 // An archive batch carries up to 8 MiB of native JSON, plus its SSE/window
 // envelope and position keys. The old header-only feed bound was 2 MiB.
-const MAX_EVENT_FRAME_BYTES:usize=9*1024*1024;
+const MAX_EVENT_FRAME_BYTES: usize = 9 * 1024 * 1024;
 pub struct EventFeed {
     response: reqwest::Response,
     buffer: Vec<u8>,
@@ -52,7 +52,7 @@ fn frame(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
     buffer.drain(..index + len);
     Some(value)
 }
-fn fields(bytes:&[u8])->Result<(Option<u64>,Option<String>,String),ClientError> {
+fn fields(bytes: &[u8]) -> Result<(Option<u64>, Option<String>, String), ClientError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ClientError::InvalidResponse)?;
     let mut id = None;
     let mut event = None;
@@ -64,13 +64,15 @@ fn fields(bytes:&[u8])->Result<(Option<u64>,Option<String>,String),ClientError> 
         if let Some(value) = line.strip_prefix("data:") {
             data.push(value.strip_prefix(' ').unwrap_or(value));
         }
-        if let Some(value)=line.strip_prefix("event:") {event=Some(value.trim().to_owned());}
+        if let Some(value) = line.strip_prefix("event:") {
+            event = Some(value.trim().to_owned());
+        }
     }
-    Ok((id,event,data.join("\n")))
+    Ok((id, event, data.join("\n")))
 }
 
 fn parse(bytes: &[u8], cursor: u64) -> Result<Option<FactoryEvent>, ClientError> {
-    let (id,_,data)=fields(bytes)?;
+    let (id, _, data) = fields(bytes)?;
     if data.is_empty() {
         return Ok(None);
     }
@@ -82,33 +84,53 @@ fn parse(bytes: &[u8], cursor: u64) -> Result<Option<FactoryEvent>, ClientError>
     Ok(Some(event))
 }
 
-fn queue_frame<T:serde::de::DeserializeOwned>(bytes:&[u8],path:&str)->Result<Option<T>,ClientError> {
-    let (_,event,data)=fields(bytes)?;
-    if data.is_empty() {return Ok(None);}
-    if event.as_deref()==Some("error") {
+fn queue_frame<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    path: &str,
+) -> Result<Option<T>, ClientError> {
+    let (_, event, data) = fields(bytes)?;
+    if data.is_empty() {
+        return Ok(None);
+    }
+    if event.as_deref() == Some("error") {
         #[derive(serde::Deserialize)]
-        struct Failure {status:u16,error:ApiError}
-        let failure:Failure=serde_json::from_str(&data).map_err(|_|ClientError::InvalidResponse)?;
-        let detail=http_failure_detail(path,Some(&failure.error));
-        let current_revision=failure.error.current_revision;
-        let code=failure.error.code;
+        struct Failure {
+            status: u16,
+            error: ApiError,
+        }
+        let failure: Failure =
+            serde_json::from_str(&data).map_err(|_| ClientError::InvalidResponse)?;
+        let detail = http_failure_detail(path, Some(&failure.error));
+        let current_revision = failure.error.current_revision;
+        let code = failure.error.code;
         return Err(ClientError::Http {
-            status:reqwest::StatusCode::from_u16(failure.status).map_err(|_|ClientError::InvalidResponse)?,
-            code:Some(code),current_revision,
-            detail:Some(detail),
+            status: reqwest::StatusCode::from_u16(failure.status)
+                .map_err(|_| ClientError::InvalidResponse)?,
+            code: Some(code),
+            current_revision,
+            detail: Some(detail),
         });
     }
-    serde_json::from_str(&data).map(Some).map_err(|_|ClientError::InvalidResponse)
+    serde_json::from_str(&data)
+        .map(Some)
+        .map_err(|_| ClientError::InvalidResponse)
 }
 
-pub(super) async fn queue_value<T:serde::de::DeserializeOwned>(mut response:reqwest::Response)->Result<T,ClientError> {
-    let mut buffer=Vec::new();
-    let path=response.url().path().to_owned();
+pub(super) async fn queue_value<T: serde::de::DeserializeOwned>(
+    mut response: reqwest::Response,
+) -> Result<T, ClientError> {
+    let mut buffer = Vec::new();
+    let path = response.url().path().to_owned();
     loop {
-        while let Some(bytes)=frame(&mut buffer) {
-            if let Some(value)=queue_frame(&bytes,&path)? {return Ok(value);}
+        while let Some(bytes) = frame(&mut buffer) {
+            if let Some(value) = queue_frame(&bytes, &path)? {
+                return Ok(value);
+            }
         }
-        let chunk=response.chunk().await.map_err(ClientError::request)?
+        let chunk = response
+            .chunk()
+            .await
+            .map_err(ClientError::request)?
             .ok_or(ClientError::InvalidResponse)?;
         // As with the JSON queue response, payload size is governed by the
         // existing command limits, not the smaller event-history frame limit.
@@ -125,12 +147,7 @@ impl EventFeed {
                 }
                 continue;
             }
-            let Some(chunk) = self
-                .response
-                .chunk()
-                .await
-                .map_err(ClientError::request)?
-            else {
+            let Some(chunk) = self.response.chunk().await.map_err(ClientError::request)? else {
                 return if self.buffer.is_empty() {
                     Ok(None)
                 } else {
@@ -145,11 +162,11 @@ impl EventFeed {
     }
 }
 #[cfg(test)]
-#[path = "../../tests/unit/client/live/tests.rs"]
-mod tests;
-#[cfg(test)]
 #[path = "../../tests/unit/client/live/queue_tests.rs"]
 mod queue_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/client/live/stream_timeout_tests.rs"]
 mod stream_timeout_tests;
+#[cfg(test)]
+#[path = "../../tests/unit/client/live/tests.rs"]
+mod tests;

@@ -4,6 +4,7 @@
 The input contains field paths, tool names, kinds and counts, never payloads.
 This complements (does not replace) the transactional migration's value checks.
 """
+
 import argparse
 import runpy
 import sys
@@ -21,9 +22,12 @@ finally:
     sys.argv = argv
 
 kinds = {
-    "Text": {"text", "null"}, "Number": {"int", "uint", "float", "null"},
-    "Bool": {"bool", "null"}, "Object": {"object", "null"},
-    "Array": {"array", "null"}, "ObjectText": {"object", "text", "null"},
+    "Text": {"text", "null"},
+    "Number": {"int", "uint", "float", "null"},
+    "Bool": {"bool", "null"},
+    "Object": {"object", "null"},
+    "Array": {"array", "null"},
+    "ObjectText": {"object", "text", "null"},
     "ObjectNumber": {"object", "int", "uint", "float", "null"},
     "NumberText": {"text", "int", "uint", "float", "null"},
 }
@@ -48,17 +52,20 @@ for line in args.inventory.read_text().splitlines():
     total += int(count)
     if tool != "-":
         tool_names.add(tool)
-        parts=path.split(".")
-        if len(parts)>2 and parts[:2] in [["content","[]"],["parts","[]"]] \
-                and parts[2] not in contract["tool_header_fields"]:
-            if kind not in {"object","array","text","int","uint","float","bool","null"}:
-                unknown.append((path,tool,kind,count))
+        parts = path.split(".")
+        if (
+            len(parts) > 2
+            and parts[:2] in [["content", "[]"], ["parts", "[]"]]
+            and parts[2] not in contract["tool_header_fields"]
+        ):
+            if kind not in {"object", "array", "text", "int", "uint", "float", "bool", "null"}:
+                unknown.append((path, tool, kind, count))
             continue
     # Native message metadata is an open object; only its root object/null
     # shape is fixed. Descendants share the codec's typed value contract.
     if path.startswith("metadata."):
-        if kind not in {"object","array","text","int","uint","float","bool","null"}:
-            unknown.append((path,tool,kind,count))
+        if kind not in {"object", "array", "text", "int", "uint", "float", "bool", "null"}:
+            unknown.append((path, tool, kind, count))
         continue
     if kind not in expected.get(path, set()):
         unknown.append((path, tool, kind, count))
@@ -67,4 +74,6 @@ for row in unknown:
     print("UNSUPPORTED " + "|".join(row))
 if unknown:
     raise SystemExit(f"{len(unknown)} unsupported path/type combinations")
-print("All observed envelope fields, open message metadata and schema-independent tool payloads are supported.")
+print(
+    "All observed envelope fields, open message metadata and schema-independent tool payloads are supported."
+)

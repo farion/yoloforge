@@ -15,7 +15,8 @@ internal object IntentText {
         val prompt = IntentFlow.field(intent, "prompt")
         if (prompt.trim { it <= ' ' }.isNotEmpty()) return prompt
         val description = IntentFlow.field(intent, "description")
-        return if (description.trim { it <= ' ' }.isEmpty()) IntentFlow.field(intent, "title") else description
+        return if (description.trim { it <= ' ' }.isEmpty()) IntentFlow.field(intent, "title")
+        else description
     }
 
     fun title(intent: JSONObject): String {

@@ -15,16 +15,23 @@ import org.junit.Test
 class ProjectConfigurationComposeTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun settingsKeepLastInputWhenValidationFailsAndDoNotSubmitOnRecomposition() {
+    @Test
+    fun settingsKeepLastInputWhenValidationFailsAndDoNotSubmitOnRecomposition() {
         val state = ProjectEditorState(JSONObject("""{"repository":"repo","base_branch":"main"}"""))
         val saved = ArrayList<JSONObject>()
-        compose.setContent { YoloTheme { Column {
-            ProjectEditorScreen(state) {}
-            CollectionAction("Speichern") { state.body("request", 4)?.let(saved::add) }
-        } } }
+        compose.setContent {
+            YoloTheme {
+                Column {
+                    ProjectEditorScreen(state) {}
+                    CollectionAction("Speichern") { state.body("request", 4)?.let(saved::add) }
+                }
+            }
+        }
         compose.onNodeWithText("Speichern").performClick()
         compose.onNodeWithText("Projektname fehlt.").assertExists()
-        compose.onNodeWithContentDescription("Name des Projekts").performTextReplacement("Letzter Name")
+        compose
+            .onNodeWithContentDescription("Name des Projekts")
+            .performTextReplacement("Letzter Name")
         compose.onNodeWithContentDescription("z. B. PROJ").performTextReplacement("test")
         compose.runOnIdle { assertTrue(saved.isEmpty()) }
         compose.onNodeWithText("Speichern").performClick()
@@ -34,7 +41,8 @@ class ProjectConfigurationComposeTest {
         }
     }
 
-    @Test fun localImportStaysExplicitlyUnavailableAndCreateRequiresARealClick() {
+    @Test
+    fun localImportStaysExplicitlyUnavailableAndCreateRequiresARealClick() {
         var creates = 0
         compose.setContent { YoloTheme { ProjectAddScreen { creates++ } } }
         compose.onNodeWithText("Lokalen Ordner importieren").assertIsNotEnabled()

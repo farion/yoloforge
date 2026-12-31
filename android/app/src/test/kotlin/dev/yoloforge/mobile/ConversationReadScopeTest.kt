@@ -24,7 +24,9 @@ class ConversationReadScopeTest {
             reads.submit { fail("Closed conversation started read") }
             reads.close()
             runCurrent()
-        } finally { parent.cancel() }
+        } finally {
+            parent.cancel()
+        }
     }
 
     @Test
@@ -47,8 +49,11 @@ class ConversationReadScopeTest {
         try {
             reads.submit {
                 started.countDown()
-                try { CountDownLatch(1).await() }
-                catch (_: InterruptedException) { stopped.countDown() }
+                try {
+                    CountDownLatch(1).await()
+                } catch (_: InterruptedException) {
+                    stopped.countDown()
+                }
             }
             assertTrue(started.await(2, TimeUnit.SECONDS))
             reads.submit { queued.set(true) }

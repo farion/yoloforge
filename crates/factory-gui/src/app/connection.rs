@@ -2,27 +2,47 @@ use super::*;
 
 impl App {
     pub(crate) fn load_question_details(&mut self, question: &Question, retry: bool) {
-        let Some(index)=self.tabs.iter().position(|tab|
-            tab.archive_in_phase(self.snapshot.as_deref(),question.command_id)) else {return;};
-        self.load_question_details_for_tab(index,question,retry);
+        let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.archive_in_phase(self.snapshot.as_deref(), question.command_id))
+        else {
+            return;
+        };
+        self.load_question_details_for_tab(index, question, retry);
     }
 
-    pub(crate) fn load_question_details_for_tab(&mut self, index: usize, question: &Question, retry: bool) {
-        let Some(tab)=self.tabs.get_mut(index) else {return;};
-        if retry {tab.question_details_failed=false;}
-        if tab.question_details_failed || !tab.question_details_loading.is_empty() {return;}
-        let mut ids=vec![question.id];
-        if let Some(snapshot)=&self.snapshot {
+    pub(crate) fn load_question_details_for_tab(
+        &mut self,
+        index: usize,
+        question: &Question,
+        retry: bool,
+    ) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        if retry {
+            tab.question_details_failed = false;
+        }
+        if tab.question_details_failed || !tab.question_details_loading.is_empty() {
+            return;
+        }
+        let mut ids = vec![question.id];
+        if let Some(snapshot) = &self.snapshot {
             for q in &snapshot.questions {
-                if ids.len()>=25 {break;}
-                if q.id!=question.id && question_metadata_only(q)
-                    && tab.archive_in_phase(Some(snapshot),q.command_id) {
+                if ids.len() >= 25 {
+                    break;
+                }
+                if q.id != question.id
+                    && question_metadata_only(q)
+                    && tab.archive_in_phase(Some(snapshot), q.command_id)
+                {
                     ids.push(q.id);
                 }
             }
         }
         tab.question_details_loading.extend(ids.iter().copied());
-        self.backend.session_questions(tab.root,ids);
+        self.backend.session_questions(tab.root, ids);
     }
 
     pub fn new(
@@ -35,7 +55,13 @@ impl App {
     }
 
     pub(crate) fn project_window(ctx: &egui::Context, source: &App, project: ProjectId) -> Self {
-        Self::new_impl(ctx, source.server.clone(), None, None, Some((source, project)))
+        Self::new_impl(
+            ctx,
+            source.server.clone(),
+            None,
+            None,
+            Some((source, project)),
+        )
     }
 
     pub(super) fn new_impl(
@@ -47,23 +73,31 @@ impl App {
     ) -> Self {
         configure_style(ctx);
         egui_extras::install_image_loaders(ctx);
+        #[cfg(test)]
+        let use_defaults = crate::persistence::use_default_test_settings();
+        #[cfg(not(test))]
+        let use_defaults = false;
         let loaded = if let Some((source, _)) = source {
             Ok(source.settings.clone())
-        } else if cfg!(test) {
+        } else if use_defaults {
             Ok(Settings::default())
         } else {
             crate::persistence::load_settings()
         };
         let settings_load_failed = loaded.is_err();
         let mut settings = Settings::from_startup(&loaded);
-        if source.is_some() { settings.page = Page::default(); }
+        if source.is_some() {
+            settings.page = Page::default();
+        }
         let mut remembered_local = None;
-        let connection_load_failed = if settings_load_failed || cfg!(test) || source.is_some() {
+        let connection_load_failed = if settings_load_failed || use_defaults || source.is_some() {
             false
         } else {
             match crate::persistence::load_remembered_factory() {
                 Ok(Some(connection)) => {
-                    if let crate::persistence::RememberedConnection::Connected(profile) = &connection {
+                    if let crate::persistence::RememberedConnection::Connected(profile) =
+                        &connection
+                    {
                         remembered_local = Some(profile.starts_local());
                     }
                     settings.apply_remembered_factory(connection);
@@ -74,16 +108,27 @@ impl App {
             }
         };
         #[cfg(test)]
-        let settings = Settings { language: crate::i18n::Language::German, ..settings };
+        let settings = Settings {
+            language: crate::i18n::Language::German,
+            ..settings
+        };
         crate::i18n::set_language(settings.language);
         let explicit = !server.is_empty();
         let server = settings.startup_server(server);
         let stored_credential = settings.credential_for(&server).cloned();
-        let backend = source.map_or_else(|| Backend::new(ctx.clone()),
-            |(source, project)| source.backend.project_window(ctx.clone(), project));
-        let next_request = settings.pending.iter().map(|r| r.id)
-            .chain(settings.merger_submissions.iter().map(|s|s.local_request))
-            .chain(settings.project_saves.iter().map(|s| s.request())).max().unwrap_or(0) + 1;
+        let backend = source.map_or_else(
+            || Backend::new(ctx.clone()),
+            |(source, project)| source.backend.project_window(ctx.clone(), project),
+        );
+        let next_request = settings
+            .pending
+            .iter()
+            .map(|r| r.id)
+            .chain(settings.merger_submissions.iter().map(|s| s.local_request))
+            .chain(settings.project_saves.iter().map(|s| s.request()))
+            .max()
+            .unwrap_or(0)
+            + 1;
         let mut app = Self {
             project_window_request: None,
             native_project_windows: source.is_some(),
@@ -99,7 +144,7 @@ impl App {
             local_copy_error_toasts: Default::default(),
             header_presence: None,
             local_copy_picker: None,
-            local_copy_generation:0,
+            local_copy_generation: 0,
             session_prompts: BTreeMap::new(),
             last_chat: None,
             chat_creation: None,
@@ -240,14 +285,18 @@ impl App {
         }
         app.restore_startup_workspace();
         if connection_load_failed {
-            app.notice(crate::tr!("Gespeicherte Factory-Verbindung konnte nicht geladen werden."));
+            app.notice(crate::tr!(
+                "Gespeicherte Factory-Verbindung konnte nicht geladen werden."
+            ));
         }
         if !cfg!(test) {
             match crate::local_runners::load() {
                 Ok(runners) => app.local_runners = runners,
                 Err(e) => {
                     app.error = Some(e.to_string());
-                    app.notice_error(crate::tr!("Gespeicherte lokale Runner konnten nicht geladen werden."));
+                    app.notice_error(crate::tr!(
+                        "Gespeicherte lokale Runner konnten nicht geladen werden."
+                    ));
                 }
             }
         }
@@ -256,7 +305,9 @@ impl App {
         }
         let (token, credential_file) = match (
             explicit.then(|| std::env::var("FACTORY_TOKEN")).transpose(),
-            explicit.then(|| std::env::var_os("FACTORY_TOKEN_FILE")).flatten(),
+            explicit
+                .then(|| std::env::var_os("FACTORY_TOKEN_FILE"))
+                .flatten(),
         ) {
             (Ok(Some(token)), None) => (Some(token), None),
             (Ok(None) | Err(_), source) => {
@@ -264,19 +315,22 @@ impl App {
                     Some(path) => (Some(std::path::PathBuf::from(path)), false),
                     None => (stored_credential, true),
                 };
-                let token = file.as_ref().and_then(|path| {
-                    match std::fs::read_to_string(path) {
+                let token = file
+                    .as_ref()
+                    .and_then(|path| match std::fs::read_to_string(path) {
                         Ok(token) => Some(token.trim_end_matches(['\r', '\n']).to_owned()),
                         Err(_) => {
-                            app.notice_error(crate::tr!("Gespeichertes Zugangstoken konnte nicht gelesen werden."));
+                            app.notice_error(crate::tr!(
+                                "Gespeichertes Zugangstoken konnte nicht gelesen werden."
+                            ));
                             None
                         }
-                    }
-                });
+                    });
                 (token, if keep_path { file } else { None })
             }
             (Ok(Some(_)), Some(_)) => {
-                let error = crate::tr!("Nur FACTORY_TOKEN oder FACTORY_TOKEN_FILE setzen, nicht beides.");
+                let error =
+                    crate::tr!("Nur FACTORY_TOKEN oder FACTORY_TOKEN_FILE setzen, nicht beides.");
                 app.error = Some(error.into());
                 app.notice_error(error);
                 (None, None)
@@ -288,12 +342,17 @@ impl App {
             }
             if let Err(error) = app.connect_with_credential(server, token, credential_file) {
                 app.error = Some(error);
-                app.notice_error(crate::tr!("Factory-Verbindung konnte nicht eingerichtet werden."));
+                app.notice_error(crate::tr!(
+                    "Factory-Verbindung konnte nicht eingerichtet werden."
+                ));
                 app.dialog = Some(Dialog::connection(app.server.clone()));
             }
         } else {
-            app.dialog = Some(if server.is_empty() { Dialog::Onboarding }
-                else { Dialog::connection(server) });
+            app.dialog = Some(if server.is_empty() {
+                Dialog::Onboarding
+            } else {
+                Dialog::connection(server)
+            });
         }
         app
     }
@@ -305,14 +364,20 @@ impl App {
     }
 
     pub(super) fn connect_with_credential(
-        &mut self, server: String, token: String, credential_file: Option<std::path::PathBuf>,
+        &mut self,
+        server: String,
+        token: String,
+        credential_file: Option<std::path::PathBuf>,
     ) -> Result<(), String> {
         if self.connection_active() {
             return Err(crate::tr!("Bitte zuerst die bestehende Verbindung trennen.").into());
         }
         if let Err(error) = self.backend.connect(&server, &token) {
             let error = error.to_string();
-            self.record_gui_log(Severity::Error, format!("Factory connection setup failed: {error}"));
+            self.record_gui_log(
+                Severity::Error,
+                format!("Factory connection setup failed: {error}"),
+            );
             return Err(error);
         }
         if let Some(settings) = self.factory_settings.take() {
@@ -340,14 +405,14 @@ impl App {
         self.intent_archive = Default::default();
         self.intent_archive_refs.clear();
         self.kept_active_intents.clear();
-        self.desktop_window=None;
-        self.desktop_view_error=None;
-        self.activity_counts=None;
-        self.direct_counts=None;
-        self.desktop_cached_pages=0;
+        self.desktop_window = None;
+        self.desktop_view_error = None;
+        self.activity_counts = None;
+        self.direct_counts = None;
+        self.desktop_cached_pages = 0;
         self.desktop_pages.clear();
         self.desktop_attachments.clear();
-        self.navigation_counts=None;
+        self.navigation_counts = None;
         self.project_picker.clear();
         self.indexed_contexts.clear();
         self.offline_restart_revisions.clear();
@@ -381,7 +446,9 @@ impl App {
         self.tabs.clear();
         self.queued_session_prompts.clear();
         self.reported_session_failures.clear();
-        for (_, composer) in std::mem::take(&mut self.session_prompts) { composer.persist(self); }
+        for (_, composer) in std::mem::take(&mut self.session_prompts) {
+            composer.persist(self);
+        }
         self.active_tab = 0;
         self.detail = None;
         self.responses.clear();
@@ -414,16 +481,21 @@ impl App {
         save_token: impl FnOnce(&str, &str) -> anyhow::Result<std::path::PathBuf>,
         save_connection: impl FnOnce(&crate::persistence::RememberedFactory) -> anyhow::Result<()>,
     ) -> anyhow::Result<bool> {
-        let Some(credential) = self.pending_credential.take() else { return Ok(false); };
+        let Some(credential) = self.pending_credential.take() else {
+            return Ok(false);
+        };
         let path = match credential {
             ConnectionCredential::Existing(path) => path,
             ConnectionCredential::New(token) => save_token(&self.server, &token)?,
         };
         save_connection(&crate::persistence::RememberedFactory {
             local: Some(self.local_startup.is_some()),
-            server: self.server.clone(), credential_file: path.clone(),
+            server: self.server.clone(),
+            credential_file: path.clone(),
         })?;
-        if self.settings.server == self.server && self.settings.credential_file.as_ref() == Some(&path) {
+        if self.settings.server == self.server
+            && self.settings.credential_file.as_ref() == Some(&path)
+        {
             return Ok(false);
         }
         self.settings.server = self.server.clone();
@@ -436,13 +508,18 @@ impl App {
     }
 
     pub fn runner_removed(&self, id: RunnerId) -> bool {
-        self.local_runners.iter().any(|runner|
-            runner.id == id && runner.server == self.server && runner.removed)
+        self.local_runners
+            .iter()
+            .any(|runner| runner.id == id && runner.server == self.server && runner.removed)
     }
 
     pub fn manage_local_runners(&mut self, action: crate::local_runners::Action) {
-        let local_restart=matches!(&action,crate::local_runners::Action::Restart {..});
-        if self.local_runners_busy || (!local_restart && (!self.online || !self.backend.is_connected())) { return; }
+        let local_restart = matches!(&action, crate::local_runners::Action::Restart { .. });
+        if self.local_runners_busy
+            || (!local_restart && (!self.online || !self.backend.is_connected()))
+        {
+            return;
+        }
         self.local_runners_busy = true;
         self.restoring_local_runners = matches!(&action, crate::local_runners::Action::Restore);
         if let crate::local_runners::Action::Restart { id, .. } = &action {
@@ -457,7 +534,9 @@ impl App {
         if !self.online || !self.backend.is_connected() || self.local_runners_busy {
             return false;
         }
-        let Some(at) = self.restore_local_runners_at else { return false; };
+        let Some(at) = self.restore_local_runners_at else {
+            return false;
+        };
         if at > now {
             self.schedule_tick(at);
             return false;
@@ -471,8 +550,13 @@ impl App {
         self.local_startup = None;
         if !cfg!(test) {
             if let Err(error) = crate::persistence::save_disconnected_factory() {
-                self.record_gui_log(Severity::Error, format!("Could not save disconnected Factory preference: {error:#}"));
-                self.notice_error(crate::tr!("Trennen konnte nicht für den nächsten Start gespeichert werden."));
+                self.record_gui_log(
+                    Severity::Error,
+                    format!("Could not save disconnected Factory preference: {error:#}"),
+                );
+                self.notice_error(crate::tr!(
+                    "Trennen konnte nicht für den nächsten Start gespeichert werden."
+                ));
             }
         }
         egui::Popup::close_all(self.backend.context());

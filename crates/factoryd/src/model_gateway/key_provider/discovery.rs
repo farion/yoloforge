@@ -84,7 +84,9 @@ pub(super) fn opencode_console_models(payload: &Value) -> Vec<String> {
                 || model["id"] != id.as_str()
                 || id.is_empty()
                 || id.len() > 200
-                || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
             {
                 return None;
             }
@@ -96,7 +98,11 @@ pub(super) fn opencode_console_models(payload: &Value) -> Vec<String> {
         .collect();
     // When this is the first access, the first model becomes Factory's default.
     models.sort_unstable_by(|(a, price_a), (b, price_b)| price_a.total_cmp(price_b).then(a.cmp(b)));
-    models.into_iter().take(256).map(|(id, _)| id.clone()).collect()
+    models
+        .into_iter()
+        .take(256)
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 pub(super) async fn discover(

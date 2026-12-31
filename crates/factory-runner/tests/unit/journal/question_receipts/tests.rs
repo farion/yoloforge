@@ -50,7 +50,10 @@ fn store(journal: &Journal, record: &Record) -> Result<()> {
 fn restore(
     journal: &Journal,
     record: &Record,
-) -> Result<(Option<Vec<ExternalQuestion>>, BTreeMap<RequestId, crate::questions::Receipt>)> {
+) -> Result<(
+    Option<Vec<ExternalQuestion>>,
+    BTreeMap<RequestId, crate::questions::Receipt>,
+)> {
     load(&journal.db, record.command.id)
 }
 
@@ -165,7 +168,9 @@ fn snapshot_roundtrip_preserves_order_nul_u64_and_empty_versus_missing() {
         .unwrap();
     assert!(columns.iter().any(|name| name == "native_id_present"));
     assert!(columns.iter().any(|name| name == "native_session_present"));
-    assert!(!columns.iter().any(|name| name == "native_id" || name == "native_session"));
+    assert!(!columns
+        .iter()
+        .any(|name| name == "native_id" || name == "native_session"));
     let empty = ExternalQuestion {
         external_id: "empty".into(),
         kind: QuestionKind::Form,
@@ -179,7 +184,10 @@ fn snapshot_roundtrip_preserves_order_nul_u64_and_empty_versus_missing() {
     store(&journal, &record).unwrap();
     assert_eq!(restore(&journal, &record).unwrap().0, Some(Vec::new()));
     record.question_snapshot = None;
-    assert!(store(&journal, &record).is_err(), "A committed snapshot cannot disappear");
+    assert!(
+        store(&journal, &record).is_err(),
+        "A committed snapshot cannot disappear"
+    );
 }
 
 #[test]
@@ -234,7 +242,10 @@ fn unsupported_payload_attribute_names_command_and_question_and_rolls_back() {
     }]);
     let error = store(&journal, &record).unwrap_err().to_string();
     assert!(error.contains(&record.command.id.to_string()), "{error}");
-    assert!(error.contains("form_ext") && error.contains("future_native"), "{error}");
+    assert!(
+        error.contains("form_ext") && error.contains("future_native"),
+        "{error}"
+    );
     assert_eq!(restore(&journal, &record).unwrap().0, None);
 }
 
@@ -269,7 +280,9 @@ fn stale_saves_cannot_remove_or_rewrite_committed_snapshot_and_replies() {
         kind: QuestionKind::Form,
         payload: native_payload("form_ext", &session),
     }]);
-    record.replies.insert(request, receipt(&record, request, "form_ext", &session));
+    record
+        .replies
+        .insert(request, receipt(&record, request, "form_ext", &session));
     store(&journal, &record).unwrap();
 
     let mut removed_snapshot = record.clone();
@@ -320,7 +333,10 @@ fn child_write_failure_rolls_back_the_whole_command() {
         payload: native_payload("form_ext", &session),
     }]);
     assert!(store(&journal, &changed).is_err());
-    journal.db.execute_batch("DROP TRIGGER fail_option").unwrap();
+    journal
+        .db
+        .execute_batch("DROP TRIGGER fail_option")
+        .unwrap();
     assert_eq!(restore(&journal, &record).unwrap().0, original);
 }
 
@@ -361,12 +377,21 @@ fn metadata_disk_reopen_preserves_presence_nul_and_immutable_receipts() {
     ] {
         let request = RequestId::new();
         let external = request.to_string();
-        record.question_snapshot.as_mut().unwrap().push(ExternalQuestion {
-            external_id: external.clone(), kind: QuestionKind::Form, payload: payload.clone(),
-        });
-        let mut reply = serde_json::to_value(receipt(&record, request, &external, &session)).unwrap();
+        record
+            .question_snapshot
+            .as_mut()
+            .unwrap()
+            .push(ExternalQuestion {
+                external_id: external.clone(),
+                kind: QuestionKind::Form,
+                payload: payload.clone(),
+            });
+        let mut reply =
+            serde_json::to_value(receipt(&record, request, &external, &session)).unwrap();
         reply["question"]["external"]["payload"] = payload;
-        record.replies.insert(request, serde_json::from_value(reply).unwrap());
+        record
+            .replies
+            .insert(request, serde_json::from_value(reply).unwrap());
     }
     store(&journal, &record).unwrap();
     for (request, original) in &record.replies {
@@ -377,14 +402,22 @@ fn metadata_disk_reopen_preserves_presence_nul_and_immutable_receipts() {
             let mut changed = record.clone();
             let mut reply = serde_json::to_value(original).unwrap();
             reply["question"]["external"]["payload"]["metadata"] = metadata;
-            changed.replies.insert(*request, serde_json::from_value(reply).unwrap());
-            assert!(store(&journal, &changed).unwrap_err().to_string().contains("restore the original receipt"));
+            changed
+                .replies
+                .insert(*request, serde_json::from_value(reply).unwrap());
+            assert!(store(&journal, &changed)
+                .unwrap_err()
+                .to_string()
+                .contains("restore the original receipt"));
         }
     }
     drop(journal);
     let db = Connection::open(dir.path().join("journal")).unwrap();
     let (snapshot, replies) = load(&db, record.command.id).unwrap();
-    assert_eq!(exact(&snapshot).unwrap(), exact(&record.question_snapshot).unwrap());
+    assert_eq!(
+        exact(&snapshot).unwrap(),
+        exact(&record.question_snapshot).unwrap()
+    );
     assert_eq!(exact(&replies).unwrap(), exact(&record.replies).unwrap());
     for assignment in [
         "metadata_tool_present=0",
@@ -414,12 +447,16 @@ fn signed_zero_survives_disk_reopen_in_every_numeric_slot() {
         "state":{"status":"answered","answer":{"negative":-0.0,"positive":0.0}}
     });
     record.question_snapshot = Some(vec![ExternalQuestion {
-        external_id: "zeros".into(), kind: QuestionKind::Form, payload: payload.clone(),
+        external_id: "zeros".into(),
+        kind: QuestionKind::Form,
+        payload: payload.clone(),
     }]);
     let mut reply = serde_json::to_value(receipt(&record, request, "zeros", &session)).unwrap();
     reply["question"]["external"]["payload"] = payload;
     reply["question"]["answer"] = serde_json::json!({"negative":-0.0,"positive":0.0});
-    record.replies.insert(request, serde_json::from_value(reply).unwrap());
+    record
+        .replies
+        .insert(request, serde_json::from_value(reply).unwrap());
     store(&journal, &record).unwrap();
     for path in [
         "/question/external/payload/fields/0/default",
@@ -432,17 +469,23 @@ fn signed_zero_survives_disk_reopen_in_every_numeric_slot() {
         let mut changed = record.clone();
         let mut reply = serde_json::to_value(&changed.replies[&request]).unwrap();
         *reply.pointer_mut(path).unwrap() = serde_json::json!(0.0);
-        changed.replies.insert(request, serde_json::from_value(reply).unwrap());
+        changed
+            .replies
+            .insert(request, serde_json::from_value(reply).unwrap());
         let error = store(&journal, &changed).unwrap_err();
-        assert!(error.to_string().contains("restore the original receipt"), "{path}: {error:#}");
+        assert!(
+            error.to_string().contains("restore the original receipt"),
+            "{path}: {error:#}"
+        );
     }
     drop(journal);
     let db = Connection::open(dir.path().join("journal")).unwrap();
     let (snapshot, replies) = load(&db, record.command.id).unwrap();
     let actual = serde_json::json!({"snapshot":snapshot,"replies":replies});
-    let expected = serde_json::json!({"snapshot":record.question_snapshot,"replies":record.replies});
+    let expected =
+        serde_json::json!({"snapshot":record.question_snapshot,"replies":record.replies});
     assert_eq!(actual.to_string(), expected.to_string());
-    fn check(actual: &serde_json::Value, expected: &serde_json::Value, counts: &mut [usize;2]) {
+    fn check(actual: &serde_json::Value, expected: &serde_json::Value, counts: &mut [usize; 2]) {
         match expected {
             serde_json::Value::Number(n) => {
                 let expected = n.as_f64().unwrap();
@@ -454,15 +497,19 @@ fn signed_zero_survives_disk_reopen_in_every_numeric_slot() {
                 }
             }
             serde_json::Value::Object(fields) => {
-                for (key, value) in fields { check(&actual[key], value, counts); }
+                for (key, value) in fields {
+                    check(&actual[key], value, counts);
+                }
             }
             serde_json::Value::Array(items) => {
-                for (index, value) in items.iter().enumerate() { check(&actual[index], value, counts); }
+                for (index, value) in items.iter().enumerate() {
+                    check(&actual[index], value, counts);
+                }
             }
             _ => {}
         }
     }
-    let mut counts = [0;2];
+    let mut counts = [0; 2];
     check(&actual, &expected, &mut counts);
     assert!(counts[0] >= 11 && counts[1] >= 11, "{counts:?}");
     for (table, prefix) in [
@@ -491,11 +538,19 @@ fn traced(_event: rusqlite::trace::TraceEvent<'_>) {
 
 fn measured(journal: &mut Journal, record: &Record) -> usize {
     TRACED_STATEMENTS.with(|count| count.set(0));
-    journal.db.trace_v2(rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT, Some(traced));
+    journal.db.trace_v2(
+        rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(traced),
+    );
     let (snapshot, replies) = load(&journal.db, record.command.id).unwrap();
-    journal.db.trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
+    journal
+        .db
+        .trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
     assert_eq!(snapshot, record.question_snapshot);
-    assert_eq!(serde_json::to_value(replies).unwrap(), serde_json::to_value(&record.replies).unwrap());
+    assert_eq!(
+        serde_json::to_value(replies).unwrap(),
+        serde_json::to_value(&record.replies).unwrap()
+    );
     TRACED_STATEMENTS.with(|count| count.get())
 }
 
@@ -517,11 +572,15 @@ fn sqlite_trace_proves_query_count_is_fixed_per_command_not_per_question_or_rece
     let one = measured(&mut journal, &record);
     for position in 0..9 {
         let external = format!("form_{position}");
-        record.question_snapshot.as_mut().unwrap().push(ExternalQuestion {
-            external_id: external.clone(),
-            kind: QuestionKind::Form,
-            payload: native_payload(&external, &session),
-        });
+        record
+            .question_snapshot
+            .as_mut()
+            .unwrap()
+            .push(ExternalQuestion {
+                external_id: external.clone(),
+                kind: QuestionKind::Form,
+                payload: native_payload(&external, &session),
+            });
         let request = RequestId::new();
         record
             .replies
@@ -529,6 +588,9 @@ fn sqlite_trace_proves_query_count_is_fixed_per_command_not_per_question_or_rece
     }
     store(&journal, &record).unwrap();
     let many = measured(&mut journal, &record);
-    assert_eq!(one, many, "query count must not grow with questions or receipts");
+    assert_eq!(
+        one, many,
+        "query count must not grow with questions or receipts"
+    );
     assert_eq!(many, 16, "one SQLite statement per typed relation");
 }

@@ -448,7 +448,8 @@ fn failed_supersession_rolls_back_both_notes_and_request_receipt() {
     db.execute_batch("CREATE FUNCTION fail_supersede_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$; CREATE TRIGGER fail_supersede BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind='knowledge.superseded') EXECUTE FUNCTION fail_supersede_fn();").unwrap();
     assert!(store.create_knowledge(replacement.clone()).is_err());
     assert_eq!(store.knowledge(p.id).unwrap(), vec![original.clone()]);
-    db.execute_batch("DROP TRIGGER fail_supersede ON events").unwrap();
+    db.execute_batch("DROP TRIGGER fail_supersede ON events")
+        .unwrap();
     let winner = store.create_knowledge(replacement.clone()).unwrap();
     assert_eq!(store.create_knowledge(replacement).unwrap(), winner);
     assert_eq!(winner.supersedes, Some(original.id));

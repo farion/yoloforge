@@ -6,7 +6,7 @@ fn stateless_engineer_history_is_project_scoped_without_copying_or_discarding_le
     assert!(ENGINEER_ARCHIVE_SOURCES.contains("a.role='release-agent'"));
     assert!(ENGINEER_ARCHIVE_SOURCES.contains("project_agent_session_deletions"));
     assert!(ENGINEER_ARCHIVE_SOURCES.ends_with("UNION SELECT $1"));
-    for destructive in ["INSERT","DELETE","UPDATE"] {
+    for destructive in ["INSERT", "DELETE", "UPDATE"] {
         assert!(!ENGINEER_ARCHIVE_SOURCES.contains(destructive));
     }
 }

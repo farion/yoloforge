@@ -19,30 +19,49 @@ import androidx.compose.ui.unit.dp
 
 /** Header slot is only a placement boundary; the project logo and tooltip are Compose. */
 internal class HeaderProjectIdentityView(context: Context) : AbstractComposeView(context) {
-    private data class Identity(val bitmap: Bitmap?, val name: String?, val key: String, val tooltip: String)
+    private data class Identity(
+        val bitmap: Bitmap?,
+        val name: String?,
+        val key: String,
+        val tooltip: String,
+    )
+
     private var identity by mutableStateOf<Identity?>(null)
-    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
+
+    init {
+        setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
+    }
 
     fun show(bitmap: Bitmap?, name: String?, key: String, tooltip: String) {
         identity = Identity(bitmap, name, key, tooltip)
     }
 
-    fun textBlocks(): List<String> = identity?.let {
-        listOf("Projektlogo: ${it.name}")
-    } ?: emptyList()
+    fun textBlocks(): List<String> =
+        identity?.let { listOf("Projektlogo: ${it.name}") } ?: emptyList()
 
-    @Composable override fun Content() {
+    @Composable
+    override fun Content() {
         identity?.let { state ->
-            YoloTheme { HeaderProjectIdentityScreen(state.bitmap, state.name, state.key, state.tooltip) }
+            YoloTheme {
+                HeaderProjectIdentityScreen(state.bitmap, state.name, state.key, state.tooltip)
+            }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun HeaderProjectIdentityScreen(bitmap: Bitmap?, name: String?, key: String, tooltip: String) {
+internal fun HeaderProjectIdentityScreen(
+    bitmap: Bitmap?,
+    name: String?,
+    key: String,
+    tooltip: String,
+) {
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        positionProvider =
+            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
         tooltip = { PlainTooltip { Text(tooltip) } },
         state = rememberTooltipState(),
     ) {

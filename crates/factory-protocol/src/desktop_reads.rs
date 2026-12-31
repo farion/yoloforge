@@ -258,12 +258,24 @@ pub struct IntentDocument {
 }
 
 impl IntentDocument {
-    pub fn is_complete(&self)->bool {
-        self.payload.id==self.context.intent.id && self.context.next_before.is_none()
-            && self.inputs.next_before.is_none() && self.history.next_before.is_none()
-            && self.context.commands.iter().filter(|c|c.kind==factory_core::CommandKind::RunAgent
-                && c.state!=factory_core::CommandState::Pending).all(|c|
-                    self.archives.get(&c.id).is_some_and(|page|page.next_before.is_none() && !page.more_newer))
+    pub fn is_complete(&self) -> bool {
+        self.payload.id == self.context.intent.id
+            && self.context.next_before.is_none()
+            && self.inputs.next_before.is_none()
+            && self.history.next_before.is_none()
+            && self
+                .context
+                .commands
+                .iter()
+                .filter(|c| {
+                    c.kind == factory_core::CommandKind::RunAgent
+                        && c.state != factory_core::CommandState::Pending
+                })
+                .all(|c| {
+                    self.archives
+                        .get(&c.id)
+                        .is_some_and(|page| page.next_before.is_none() && !page.more_newer)
+                })
     }
 }
 
@@ -302,12 +314,25 @@ pub struct IntentIntegrationStep {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IntentIntegrationEvent {
-    Git { operation: String, exit_code: Option<i32>, spawn_failed: bool },
+    Git {
+        operation: String,
+        exit_code: Option<i32>,
+        spawn_failed: bool,
+    },
     Conflict,
-    Agent { state: factory_core::CommandState },
-    Candidate { commit: String },
-    Validation { state: String, commit: String },
-    Integrated { commit: String },
+    Agent {
+        state: factory_core::CommandState,
+    },
+    Candidate {
+        commit: String,
+    },
+    Validation {
+        state: String,
+        commit: String,
+    },
+    Integrated {
+        commit: String,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -424,8 +449,8 @@ pub struct ActivityCounts {
 /// Project-wide navigation totals, never counts of the current list page.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NavigationCounts {
-    #[serde(default,skip_serializing_if="Option::is_none")]
-    pub sync_revision:Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_revision: Option<u64>,
     #[serde(default)]
     pub overview_attention: Option<OverviewAttention>,
     /// The legacy `questions` indicator is for acceptance rather than a question.
@@ -480,7 +505,13 @@ impl DirectsAttention {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/desktop_reads/support/directs_attention_preserves_work_and_questions_independently.rs"));
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum OverviewAttention { Completed, Waiting, Working, Questions, Blocked }
+pub enum OverviewAttention {
+    Completed,
+    Waiting,
+    Working,
+    Questions,
+    Blocked,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectPickerEntry {
     /// Presence of .factory/validate.sh in the selected project's confirmed Git
@@ -512,7 +543,10 @@ pub fn view_response_limit(view: &str) -> Option<usize> {
     (view != "overview").then_some(RESPONSE_LIMIT)
 }
 
-pub fn encode_view_response(response: &ViewResponse, view: &str) -> Result<Vec<u8>, ResponseEncodingError> {
+pub fn encode_view_response(
+    response: &ViewResponse,
+    view: &str,
+) -> Result<Vec<u8>, ResponseEncodingError> {
     let bytes = serde_json::to_vec(response).map_err(ResponseEncodingError::InvalidJson)?;
     if view_response_limit(view).is_some_and(|limit| bytes.len() > limit) {
         return Err(ResponseEncodingError::TooLarge(bytes.len()));
@@ -523,43 +557,101 @@ pub fn encode_view_response(response: &ViewResponse, view: &str) -> Result<Vec<u
 /// Shrink an already computed Intent page without rerunning SQL, navigation or
 /// token evaluation. The keyset edge follows the retained rows in either direction.
 pub fn shrink_intent_page(response: &mut ViewResponse, reverse: bool) -> bool {
-    if response.rows.len() <= 1 {return false;}
-    let keep=response.rows.len()/2;
-    if reverse {response.rows.drain(..response.rows.len()-keep);} else {response.rows.truncate(keep);}
-    let edge=if reverse {response.rows.first()} else {response.rows.last()}.unwrap();
-    let cursor=Some(PageCursor {sort_key:edge.created_unix_ms,id:edge.id.to_string()});
-    if reverse {response.previous=cursor;} else {response.next=cursor;}
-    let tickets=response.rows.iter().map(|row|row.id).collect::<std::collections::BTreeSet<_>>();
-    let snapshot=&mut response.snapshot;
-    let mut commands=response.rows.iter().flat_map(|row|[row.execution_command,row.requested_session])
+    if response.rows.len() <= 1 {
+        return false;
+    }
+    let keep = response.rows.len() / 2;
+    if reverse {
+        response.rows.drain(..response.rows.len() - keep);
+    } else {
+        response.rows.truncate(keep);
+    }
+    let edge = if reverse {
+        response.rows.first()
+    } else {
+        response.rows.last()
+    }
+    .unwrap();
+    let cursor = Some(PageCursor {
+        sort_key: edge.created_unix_ms,
+        id: edge.id.to_string(),
+    });
+    if reverse {
+        response.previous = cursor;
+    } else {
+        response.next = cursor;
+    }
+    let tickets = response
+        .rows
+        .iter()
+        .map(|row| row.id)
+        .collect::<std::collections::BTreeSet<_>>();
+    let snapshot = &mut response.snapshot;
+    let mut commands = response
+        .rows
+        .iter()
+        .flat_map(|row| [row.execution_command, row.requested_session])
         .flatten()
         .collect::<std::collections::BTreeSet<_>>();
     // Reviewers and the previous turn are part of the retained Intent's context.
     for command in &snapshot.commands {
-        if command.agent_spec.as_ref().and_then(|spec|spec.review_of).is_some_and(|id|tickets.contains(&id)) {
+        if command
+            .agent_spec
+            .as_ref()
+            .and_then(|spec| spec.review_of)
+            .is_some_and(|id| tickets.contains(&id))
+        {
             commands.insert(command.id);
         }
     }
     loop {
-        let before=commands.len();
+        let before = commands.len();
         for command in &snapshot.commands {
             if commands.contains(&command.id) {
-                if let Some(continuation)=command.agent_spec.as_ref().and_then(|spec|spec.continuation.as_ref()) {
+                if let Some(continuation) = command
+                    .agent_spec
+                    .as_ref()
+                    .and_then(|spec| spec.continuation.as_ref())
+                {
                     commands.insert(continuation.previous_command_id);
                 }
             }
         }
-        if before==commands.len() {break;}
+        if before == commands.len() {
+            break;
+        }
     }
-    snapshot.commands.retain(|command|commands.contains(&command.id));
-    let streams=snapshot.commands.iter().map(|command|command.stream_id).collect::<std::collections::BTreeSet<_>>();
-    snapshot.streams.retain(|stream|streams.contains(&stream.id));
-    snapshot.questions.retain(|question|commands.contains(&question.command_id));
-    snapshot.prompt_deliveries.retain(|delivery|commands.contains(&delivery.command_id));
-    snapshot.token_totals.by_execution.retain(|id,_|commands.contains(id));
-    snapshot.token_totals.by_intent.retain(|id,_|tickets.contains(id));
-    snapshot.intent_line_counts.retain(|id,_|tickets.contains(id));
-    snapshot.intent_session_activity.retain(|id,_|tickets.contains(id));
+    snapshot
+        .commands
+        .retain(|command| commands.contains(&command.id));
+    let streams = snapshot
+        .commands
+        .iter()
+        .map(|command| command.stream_id)
+        .collect::<std::collections::BTreeSet<_>>();
+    snapshot
+        .streams
+        .retain(|stream| streams.contains(&stream.id));
+    snapshot
+        .questions
+        .retain(|question| commands.contains(&question.command_id));
+    snapshot
+        .prompt_deliveries
+        .retain(|delivery| commands.contains(&delivery.command_id));
+    snapshot
+        .token_totals
+        .by_execution
+        .retain(|id, _| commands.contains(id));
+    snapshot
+        .token_totals
+        .by_intent
+        .retain(|id, _| tickets.contains(id));
+    snapshot
+        .intent_line_counts
+        .retain(|id, _| tickets.contains(id));
+    snapshot
+        .intent_session_activity
+        .retain(|id, _| tickets.contains(id));
     true
 }
 

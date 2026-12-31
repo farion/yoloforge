@@ -45,7 +45,10 @@ pub struct Attempt {
 }
 
 fn config(args: &Args, stream: StreamId) -> Result<Config> {
-    ensure!(cfg!(target_os = "linux"), "Container containment requires a Linux runner; no weaker isolation fallback is allowed");
+    ensure!(
+        cfg!(target_os = "linux"),
+        "Container containment requires a Linux runner; no weaker isolation fallback is allowed"
+    );
     let path = args
         .containment
         .as_ref()
@@ -555,8 +558,10 @@ pub async fn ready(record: &Record, args: &Args) -> Result<()> {
     }
     Ok(())
 }
-fn freezer_write_required(attempted:bool,observed:bool,requested:bool)->Result<bool> {
-    if observed==requested {return Ok(false);}
+fn freezer_write_required(attempted: bool, observed: bool, requested: bool) -> Result<bool> {
+    if observed == requested {
+        return Ok(false);
+    }
     ensure!(!attempted,
         "Der Container meldet Paused={observed}, angefordert wurde Paused={requested}; der Runner liest denselben bereits gesendeten Steuerungsschritt erneut");
     Ok(true)
@@ -596,7 +601,11 @@ async fn transition(
     let observed = v["State"]["Paused"]
         .as_bool()
         .context("Freezer state missing")?;
-    if freezer_write_required(record.container_actions.contains_key(&control.request_id),observed,frozen)? {
+    if freezer_write_required(
+        record.container_actions.contains_key(&control.request_id),
+        observed,
+        frozen,
+    )? {
         record.container_actions.insert(
             control.request_id,
             Attempt {
@@ -615,14 +624,18 @@ async fn transition(
         v = current(record, args)
             .await?
             .context("Runtime disappeared")?;
-        if v["State"]["Paused"]!=frozen {
-            if let Err(error)=attempted {
-                return Err(error).context("Der angeforderte Docker-Steuerungsschritt ist fehlgeschlagen");
+        if v["State"]["Paused"] != frozen {
+            if let Err(error) = attempted {
+                return Err(error)
+                    .context("Der angeforderte Docker-Steuerungsschritt ist fehlgeschlagen");
             }
         }
     }
-    ensure!(v["State"]["Paused"] == frozen,
-        "Der Container meldet Paused={}, angefordert wurde Paused={frozen}",v["State"]["Paused"]);
+    ensure!(
+        v["State"]["Paused"] == frozen,
+        "Der Container meldet Paused={}, angefordert wurde Paused={frozen}",
+        v["State"]["Paused"]
+    );
     // Even an already-satisfied control must never issue a later write on state drift.
     if let std::collections::btree_map::Entry::Vacant(entry) =
         record.container_actions.entry(control.request_id)
@@ -667,7 +680,7 @@ pub async fn control(
     else {
         return Ok(false);
     };
-    let mut failure=None;
+    let mut failure = None;
     let (state, summary, proof) = match transition(journal, record, args, &control).await {
         Ok(proof) if proof.frozen => (
             PauseState::Frozen,
@@ -680,14 +693,19 @@ pub async fn control(
             Some(proof),
         ),
         Err(error) => {
-            let detail=format!("Container-Steuerung: {error:#}").split_whitespace().collect::<Vec<_>>().join(" ");
-            let mut short=detail.clone();
-            let mut end=short.len().min(240);
-            while !short.is_char_boundary(end) {end-=1;}
+            let detail = format!("Container-Steuerung: {error:#}")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut short = detail.clone();
+            let mut end = short.len().min(240);
+            while !short.is_char_boundary(end) {
+                end -= 1;
+            }
             short.truncate(end);
-            failure=Some(detail);
-            (PauseState::InterruptUnverified,short,None)
-        },
+            failure = Some(detail);
+            (PauseState::InterruptUnverified, short, None)
+        }
     };
     let reported = factory
         .report_control(
@@ -740,14 +758,24 @@ pub async fn control(
         }
     }
     reported?;
-    if let Some(summary)=failure {
-        factory.observe_agent_report(record.command.runner_id,registration,record.command.id,
-            &factory_protocol::ObserveAgentReport {
-                ownership_epoch:record.command.ownership_epoch,
-                recovery:Some(factory_protocol::AgentRecoveryAction::ControlFailure),
-                progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
-                    phase:AgentPhase::Unknown,summary},
-            }).await?;
+    if let Some(summary) = failure {
+        factory
+            .observe_agent_report(
+                record.command.runner_id,
+                registration,
+                record.command.id,
+                &factory_protocol::ObserveAgentReport {
+                    ownership_epoch: record.command.ownership_epoch,
+                    recovery: Some(factory_protocol::AgentRecoveryAction::ControlFailure),
+                    progress: AgentProgress {
+                        session_id: record.command.session_id(),
+                        message_id: agent_message_id(record.command.id),
+                        phase: AgentPhase::Unknown,
+                        summary,
+                    },
+                },
+            )
+            .await?;
     }
     Ok(true)
 }

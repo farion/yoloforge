@@ -1,11 +1,22 @@
 use super::*;
 
-pub(super) fn promote_reviewed_checkout(j: &Journal, id: CommandId, plan: &mut Plan, reference: &str, explicit_git: bool, reviewed: bool) -> Result<()> {
-    let _sync_lock=factory_platform::checkout::lock(plan.target.to_str()
-        .context("Checkout path is not UTF-8")?)?;
+pub(super) fn promote_reviewed_checkout(
+    j: &Journal,
+    id: CommandId,
+    plan: &mut Plan,
+    reference: &str,
+    explicit_git: bool,
+    reviewed: bool,
+) -> Result<()> {
+    let _sync_lock = factory_platform::checkout::lock(
+        plan.target.to_str().context("Checkout path is not UTF-8")?,
+    )?;
     #[cfg(unix)]
     if cfg!(test) && reviewed && !explicit_git && plan.checkout_preview.is_some() {
-        let index = PathBuf::from(git(&plan.target, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
+        let index = PathBuf::from(git(
+            &plan.target,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        )?);
         recover_checkout_lock(&index.with_file_name("index.lock"))?;
     }
     if cfg!(test) && reviewed && !explicit_git {
@@ -16,13 +27,21 @@ pub(super) fn promote_reviewed_checkout(j: &Journal, id: CommandId, plan: &mut P
         }
     }
     let pinned = plan.clone();
-    promote_local(&pinned.target, &pinned.repository, &pinned, reference, explicit_git, reviewed, |layers| {
-        if plan.checkout_preview.as_ref() != Some(layers) {
-            plan.checkout_preview = Some(layers.clone());
-            save(j, id, plan)?;
-        }
-        Ok(())
-    })
+    promote_local(
+        &pinned.target,
+        &pinned.repository,
+        &pinned,
+        reference,
+        explicit_git,
+        reviewed,
+        |layers| {
+            if plan.checkout_preview.as_ref() != Some(layers) {
+                plan.checkout_preview = Some(layers.clone());
+                save(j, id, plan)?;
+            }
+            Ok(())
+        },
+    )
 }
 
 /// Complete a publication whose working files are already installed. Never
@@ -35,26 +54,43 @@ pub(super) fn finish_applied_checkout(plan: &Plan, layers: &LocalLayers) -> Resu
     }
     let (index, work, _) = tracked_checkout_layers(target, &plan.parent)?;
     let boundary = layers.boundary(&plan.parent, &plan.commit, &plan.parent, &index, &work);
-    if !matches!(boundary, CheckoutBoundary::WorkApplied | CheckoutBoundary::IndexApplied) {
+    if !matches!(
+        boundary,
+        CheckoutBoundary::WorkApplied | CheckoutBoundary::IndexApplied
+    ) {
         return Ok(false);
     }
     let install_index = boundary == CheckoutBoundary::WorkApplied;
-    let prepared = install_index.then(|| layers.prepare_indexes(target)).transpose()?;
-    let index_path = PathBuf::from(git(target, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
+    let prepared = install_index
+        .then(|| layers.prepare_indexes(target))
+        .transpose()?;
+    let index_path = PathBuf::from(git(
+        target,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?);
     let lock = index_path.with_file_name("index.lock");
     let (mut guard, mut file) = lock_checkout_index(&lock)?;
     let copied = tempfile::NamedTempFile::new()?;
     fs::copy(&index_path, copied.path())?;
     let copied_path = git_path(copied.path())?;
     let env = [("GIT_INDEX_FILE", copied_path.as_ref())];
-    let saved = git_env(target, &["stash", "create", "Factory checkout recovery verification"], &env)?;
-    ensure!(!saved.is_empty()
-        && git(target, &["rev-parse", &format!("{saved}^1")])? == plan.parent
-        && git(target, &["rev-parse", &format!("{saved}^2^{{tree}}")])? == index
-        && git(target, &["rev-parse", &format!("{saved}^{{tree}}")])? == layers.unstaged,
-        "Lokale Änderungen haben sich seit der Wiederaufnahmeprüfung geändert.");
+    let saved = git_env(
+        target,
+        &["stash", "create", "Factory checkout recovery verification"],
+        &env,
+    )?;
+    ensure!(
+        !saved.is_empty()
+            && git(target, &["rev-parse", &format!("{saved}^1")])? == plan.parent
+            && git(target, &["rev-parse", &format!("{saved}^2^{{tree}}")])? == index
+            && git(target, &["rev-parse", &format!("{saved}^{{tree}}")])? == layers.unstaged,
+        "Lokale Änderungen haben sich seit der Wiederaufnahmeprüfung geändert."
+    );
     target_at(target, &plan.branch, &plan.parent)?;
-    git(target, &["merge-base", "--is-ancestor", &plan.parent, &plan.commit])?;
+    git(
+        target,
+        &["merge-base", "--is-ancestor", &plan.parent, &plan.commit],
+    )?;
     if let Some(prepared) = prepared {
         file.write_all(&fs::read(prepared.path().join("staged"))?)?;
         file.sync_all()?;
@@ -62,15 +98,27 @@ pub(super) fn finish_applied_checkout(plan: &Plan, layers: &LocalLayers) -> Resu
         fs::rename(&lock, &index_path)?;
         guard.path = None;
     }
-    git(target, &["update-ref", &format!("refs/heads/{}", plan.branch), &plan.commit, &plan.parent])?;
+    git(
+        target,
+        &[
+            "update-ref",
+            &format!("refs/heads/{}", plan.branch),
+            &plan.commit,
+            &plan.parent,
+        ],
+    )?;
     Ok(true)
 }
 
 impl Drop for CheckoutIndexLock {
     fn drop(&mut self) {
-        if let Some(lock) = self.path.take() { let _ = fs::remove_file(lock); }
+        if let Some(lock) = self.path.take() {
+            let _ = fs::remove_file(lock);
+        }
         #[cfg(unix)]
-        if let Some(proof) = self.proof.take() { let _ = fs::remove_file(proof); }
+        if let Some(proof) = self.proof.take() {
+            let _ = fs::remove_file(proof);
+        }
     }
 }
 
@@ -82,8 +130,12 @@ pub(super) fn checkout_lock_proof(path: &Path) -> PathBuf {
 #[cfg(unix)]
 pub(super) fn matches_checkout_lock(path: &Path, file: &fs::File) -> bool {
     use std::os::unix::fs::MetadataExt;
-    fs::symlink_metadata(path).ok().zip(file.metadata().ok()).is_some_and(|(path, file)|
-        path.is_file() && path.ino() == file.ino() && path.dev() == file.dev())
+    fs::symlink_metadata(path)
+        .ok()
+        .zip(file.metadata().ok())
+        .is_some_and(|(path, file)| {
+            path.is_file() && path.ino() == file.ino() && path.dev() == file.dev()
+        })
 }
 
 #[cfg(unix)]
@@ -94,7 +146,8 @@ pub(super) fn recover_checkout_lock(path: &Path) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    fs2::FileExt::try_lock_exclusive(&file).context("Ein Factory-Checkout-Update läuft bereits.")?;
+    fs2::FileExt::try_lock_exclusive(&file)
+        .context("Ein Factory-Checkout-Update läuft bereits.")?;
     if matches_checkout_lock(&proof, &file) {
         if matches_checkout_lock(path, &file) {
             fs::remove_file(path)?;
@@ -109,32 +162,66 @@ pub(super) fn lock_checkout_index(path: &Path) -> Result<(CheckoutIndexLock, fs:
     {
         use std::os::unix::fs::OpenOptionsExt;
         let proof = checkout_lock_proof(path);
-        let lease = fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&proof)?;
+        let lease = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&proof)?;
         fs2::FileExt::try_lock_exclusive(&lease)?;
-        ensure!(matches_checkout_lock(&proof, &lease), "Factory-Indexsperre wurde zwischenzeitlich ersetzt.");
-        let mut guard = CheckoutIndexLock { path: None, proof: Some(proof.clone()), _lease: lease };
-        fs::hard_link(&proof, path).context("Der lokale Git-Index ist gesperrt; Factory versucht es erneut.")?;
+        ensure!(
+            matches_checkout_lock(&proof, &lease),
+            "Factory-Indexsperre wurde zwischenzeitlich ersetzt."
+        );
+        let mut guard = CheckoutIndexLock {
+            path: None,
+            proof: Some(proof.clone()),
+            _lease: lease,
+        };
+        fs::hard_link(&proof, path)
+            .context("Der lokale Git-Index ist gesperrt; Factory versucht es erneut.")?;
         guard.path = Some(path.to_path_buf());
         let file = guard._lease.try_clone()?;
         Ok((guard, file))
     }
     #[cfg(not(unix))]
     {
-    let file = fs::OpenOptions::new().write(true).create_new(true).open(path)
-        .context("Der lokale Git-Index ist gesperrt; Factory versucht es erneut.")?;
-    Ok((CheckoutIndexLock { path: Some(path.to_path_buf()) }, file))
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .context("Der lokale Git-Index ist gesperrt; Factory versucht es erneut.")?;
+        Ok((
+            CheckoutIndexLock {
+                path: Some(path.to_path_buf()),
+            },
+            file,
+        ))
     }
 }
 
-pub(super) fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str, explicit_git: bool, reviewed: bool,
+pub(super) fn promote_local(
+    target: &Path,
+    repository: &Path,
+    plan: &Plan,
+    reference: &str,
+    explicit_git: bool,
+    reviewed: bool,
     mut record_preview: impl FnMut(&LocalLayers) -> Result<()>,
 ) -> Result<()> {
     let base = format!("refs/heads/{}", plan.branch);
-    let target_head = git(target, &["rev-parse", if reviewed { &base } else { "HEAD" }])?;
-    let target_checked_out = git(target, &["symbolic-ref", "-q", "HEAD"]).ok().as_deref() == Some(&base);
+    let target_head = git(
+        target,
+        &["rev-parse", if reviewed { &base } else { "HEAD" }],
+    )?;
+    let target_checked_out =
+        git(target, &["symbolic-ref", "-q", "HEAD"]).ok().as_deref() == Some(&base);
     if reviewed && !target_checked_out {
         if target_head != plan.commit {
-            ensure!(target_head == plan.parent, "Target branch advanced during reviewed publication");
+            ensure!(
+                target_head == plan.parent,
+                "Target branch advanced during reviewed publication"
+            );
             // This is a non-forced fetch: Git refuses non-fast-forwards and
             // refuses any branch checked out in any linked worktree.
             git(target, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
@@ -169,8 +256,12 @@ pub(super) fn promote_local(target: &Path, repository: &Path, plan: &Plan, refer
                                 let indexes = layers.prepare_indexes(target)?;
                                 layers.recheck(target, &plan.parent, &plan.commit)?;
                                 record_preview(&layers)?;
-                                let reviewed_tree = git(target, &["rev-parse", &format!("{}^{{tree}}", plan.commit)])?;
-                                let staged_diff = git(target, &["diff", "--cached", "--name-only", "-z", "--"])?;
+                                let reviewed_tree = git(
+                                    target,
+                                    &["rev-parse", &format!("{}^{{tree}}", plan.commit)],
+                                )?;
+                                let staged_diff =
+                                    git(target, &["diff", "--cached", "--name-only", "-z", "--"])?;
                                 // Git's autostash reapplies unstaged edits, but
                                 // does not reliably preserve staging. Do not
                                 // use it when the real index contains edits.
@@ -195,7 +286,11 @@ pub(super) fn promote_local(target: &Path, repository: &Path, plan: &Plan, refer
                 target,
                 &[
                     "-c",
-                    if autostash { "merge.autoStash=true" } else { "merge.autoStash=false" },
+                    if autostash {
+                        "merge.autoStash=true"
+                    } else {
+                        "merge.autoStash=false"
+                    },
                     "-c",
                     "submodule.recurse=false",
                     "merge",
@@ -211,8 +306,11 @@ pub(super) fn promote_local(target: &Path, repository: &Path, plan: &Plan, refer
             "Target branch changed during publication"
         );
     }
-    git(&target, &["merge-base", "--is-ancestor", &plan.commit, &base])
-        .context("Target branch does not contain the published result")?;
+    git(
+        &target,
+        &["merge-base", "--is-ancestor", &plan.commit, &base],
+    )
+    .context("Target branch does not contain the published result")?;
     let current = git(&repository, &["rev-parse", &base])?;
     if current != plan.commit {
         ensure!(

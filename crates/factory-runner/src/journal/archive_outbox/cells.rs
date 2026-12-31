@@ -102,7 +102,9 @@ pub(super) fn cell_number(row: &Row<'_>, name: &str) -> rusqlite::Result<Value> 
     }
     if let Some(value) = row.get::<_, Option<String>>(format!("{name}_unsigned").as_str())? {
         return Ok(Value::from(
-            value.parse::<u64>().map_err(|_| rusqlite::Error::InvalidQuery)?,
+            value
+                .parse::<u64>()
+                .map_err(|_| rusqlite::Error::InvalidQuery)?,
         ));
     }
     let mut real: f64 = row.get(format!("{name}_real").as_str())?;

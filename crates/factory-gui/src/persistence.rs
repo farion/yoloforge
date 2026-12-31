@@ -9,8 +9,8 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-mod format;
 mod bridge;
+mod format;
 pub(crate) mod workspace;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -24,7 +24,7 @@ pub struct Settings {
     /// Historical delivery journal imported by the bridge, never an executable outbox.
     pub bridge_retired_delivery: Option<serde_json::Value>,
     pub local_copies: Vec<LocalCopy>,
-    pub local_copy_migrations: std::collections::BTreeSet<(String,ProjectId)>,
+    pub local_copy_migrations: std::collections::BTreeSet<(String, ProjectId)>,
     pub merger_drafts: Vec<MergerDraft>,
     pub merger_submissions: Vec<MergerSubmission>,
     pub language: crate::i18n::Language,
@@ -87,12 +87,18 @@ pub struct MergerSubmission {
     pub command: Option<CommandId>,
 }
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/retired_sidebar_pages_restore_to_their_replacements.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/persistence/support/retired_sidebar_pages_restore_to_their_replacements.rs"
+));
 impl Settings {
     pub(crate) fn from_startup(loaded: &Result<Self>) -> Self {
         match loaded {
             Ok(settings) => settings.clone(),
-            Err(error) => Self { load_error: Some(format!("{error:#}")), ..Self::default() },
+            Err(error) => Self {
+                load_error: Some(format!("{error:#}")),
+                ..Self::default()
+            },
         }
     }
 
@@ -228,18 +234,34 @@ impl TaskDraft {
             local.implementer = fresh.implementer.clone();
             local.reasoning = fresh.reasoning.clone();
         }
-        if local.local_mcps.is_none() { local.local_mcps = fresh.local_mcps.clone(); }
+        if local.local_mcps.is_none() {
+            local.local_mcps = fresh.local_mcps.clone();
+        }
         let content = local.content_digest();
-        let same = content == fresh.content_digest() && local.implementer == fresh.implementer && local.reasoning == fresh.reasoning;
-        let unchanged = self.base.as_ref().is_some_and(|base|
-            base.content == content && (!self.model_loaded
-                || base.model_known && base.implementer == self.implementer && base.reasoning == self.reasoning));
-        let server_unchanged = self.base.as_ref().is_some_and(|base|
-            base.content == fresh.content_digest() && (if base.model_known {
-                base.implementer == fresh.implementer && base.reasoning == fresh.reasoning
-            } else { !self.model_loaded }));
-        if same || unchanged { return Some(fresh.clone()); }
-        if !server_unchanged { return None; }
+        let same = content == fresh.content_digest()
+            && local.implementer == fresh.implementer
+            && local.reasoning == fresh.reasoning;
+        let unchanged = self.base.as_ref().is_some_and(|base| {
+            base.content == content
+                && (!self.model_loaded
+                    || base.model_known
+                        && base.implementer == self.implementer
+                        && base.reasoning == self.reasoning)
+        });
+        let server_unchanged = self.base.as_ref().is_some_and(|base| {
+            base.content == fresh.content_digest()
+                && (if base.model_known {
+                    base.implementer == fresh.implementer && base.reasoning == fresh.reasoning
+                } else {
+                    !self.model_loaded
+                })
+        });
+        if same || unchanged {
+            return Some(fresh.clone());
+        }
+        if !server_unchanged {
+            return None;
+        }
         local.revision = fresh.revision;
         local.base = fresh.base.clone();
         local.edit_token = fresh.edit_token;
@@ -250,9 +272,17 @@ impl TaskDraft {
 
     pub fn content_digest(&self) -> String {
         let mut hash = Sha256::new();
-        serde_json::to_writer(&mut hash, &(
-            &self.prompt, &self.images, &self.files, self.requested_session, &self.local_mcps,
-        )).expect("draft content is serializable");
+        serde_json::to_writer(
+            &mut hash,
+            &(
+                &self.prompt,
+                &self.images,
+                &self.files,
+                self.requested_session,
+                &self.local_mcps,
+            ),
+        )
+        .expect("draft content is serializable");
         if self.include_project_knowledge {
             hash.update(b"include-project-knowledge");
         }
@@ -272,16 +302,21 @@ pub fn data_dir() -> Result<PathBuf> {
     return test_data_dir();
     #[cfg(not(test))]
     {
-    let dirs = directories::ProjectDirs::from("de", "yoloforge", "YoloForge")
-        .context(crate::tr!("Kein Benutzerverzeichnis verfügbar"))?;
-    let path = dirs.data_local_dir().to_path_buf();
-    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
-    factory_platform::private_dir(&path)?;
-    Ok(path)
+        let dirs = directories::ProjectDirs::from("de", "yoloforge", "YoloForge")
+            .context(crate::tr!("Kein Benutzerverzeichnis verfügbar"))?;
+        let path = dirs.data_local_dir().to_path_buf();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        factory_platform::private_dir(&path)?;
+        Ok(path)
     }
 }
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/test_data_dir.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/persistence/support/test_data_dir.rs"
+));
 pub fn load_settings() -> Result<Settings> {
     format::load_settings_in(&data_dir()?)
 }
@@ -326,7 +361,10 @@ fn read_remembered_factory(directory: &Path) -> Result<Option<RememberedConnecti
 }
 
 pub(crate) fn save_remembered_factory(connection: &RememberedFactory) -> Result<()> {
-    write_remembered_factory(&data_dir()?, &RememberedConnection::Connected(connection.clone()))
+    write_remembered_factory(
+        &data_dir()?,
+        &RememberedConnection::Connected(connection.clone()),
+    )
 }
 
 pub(crate) fn save_local_factory_choice() -> Result<()> {
@@ -375,12 +413,20 @@ fn desktop_client_id_in(directory: &Path) -> Result<RequestId> {
         fs::read_to_string(&path)?
             .trim()
             .parse()
-            .context(crate::tr!("Gespeicherte Desktop-ID ist ungültig; Datei wurde nicht verändert"))
+            .context(crate::tr!(
+                "Gespeicherte Desktop-ID ist ungültig; Datei wurde nicht verändert"
+            ))
     };
     match fs::read_to_string(&path) {
-        Ok(id) => return id.trim().parse().context(crate::tr!("Gespeicherte Desktop-ID ist ungültig; Datei wurde nicht verändert")),
+        Ok(id) => {
+            return id.trim().parse().context(crate::tr!(
+                "Gespeicherte Desktop-ID ist ungültig; Datei wurde nicht verändert"
+            ))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context(crate::tr!("Desktop-ID konnte nicht gelesen werden")),
+        Err(error) => {
+            return Err(error).context(crate::tr!("Desktop-ID konnte nicht gelesen werden"))
+        }
     }
     format::validate_before_identity_or_token_write(directory)?;
     let id = RequestId::new();
@@ -393,7 +439,9 @@ fn desktop_client_id_in(directory: &Path) -> Result<RequestId> {
             Ok(id)
         }
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => read(),
-        Err(error) => Err(error).context(crate::tr!("Desktop-ID konnte nicht dauerhaft gespeichert werden")),
+        Err(error) => Err(error).context(crate::tr!(
+            "Desktop-ID konnte nicht dauerhaft gespeichert werden"
+        )),
     }
 }
 pub fn save_settings(settings: &Settings) -> Result<()> {
@@ -409,19 +457,28 @@ pub fn save_connection_token(server: &str, token: &str) -> Result<PathBuf> {
 }
 
 fn save_connection_token_in(directory: &Path, server: &str, token: &str) -> Result<PathBuf> {
-    if let Some(parent) = directory.parent() { fs::create_dir_all(parent)?; }
+    if let Some(parent) = directory.parent() {
+        fs::create_dir_all(parent)?;
+    }
     factory_platform::private_dir(directory)?;
-    let path = directory.join(format!("connection-{:x}.token", Sha256::digest(server.as_bytes())));
+    let path = directory.join(format!(
+        "connection-{:x}.token",
+        Sha256::digest(server.as_bytes())
+    ));
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     factory_platform::private_file(temporary.path())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        temporary.as_file().set_permissions(fs::Permissions::from_mode(0o600))?;
+        temporary
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
     }
     temporary.write_all(token.as_bytes())?;
     temporary.as_file().sync_all()?;
-    temporary.persist(&path).context(crate::tr!("Zugangstoken konnte nicht gespeichert werden"))?;
+    temporary
+        .persist(&path)
+        .context(crate::tr!("Zugangstoken konnte nicht gespeichert werden"))?;
     factory_platform::sync_dir(directory)?;
     Ok(path)
 }
@@ -434,9 +491,9 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(path)
-        .context(crate::tr!("Datei existiert bereits oder kann nicht angelegt werden"))?;
+    let mut file = options.open(path).context(crate::tr!(
+        "Datei existiert bereits oder kann nicht angelegt werden"
+    ))?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
@@ -454,22 +511,38 @@ pub async fn download_file(
         .iter()
         .find(|f| f.sha256 == hash)
         .context(crate::tr!("Datei nicht mehr verfügbar"))?;
-    download_archive_bytes(client,command,meta,name,false).await
+    download_archive_bytes(client, command, meta, name, false).await
 }
 
-pub async fn download_archive_bytes(client: &FactoryClient, command: CommandId, meta: &ArchiveBlob, name: &str, child: bool) -> Result<String> {
-    let hash=&meta.sha256;
+pub async fn download_archive_bytes(
+    client: &FactoryClient,
+    command: CommandId,
+    meta: &ArchiveBlob,
+    name: &str,
+    child: bool,
+) -> Result<String> {
+    let hash = &meta.sha256;
     ensure!(
         meta.bytes <= ARCHIVE_BLOB_LIMIT,
         crate::tr!("Datei überschreitet Exportgrenze")
     );
     let mut bytes = Vec::new();
     while (bytes.len() as u64) < meta.bytes {
-        let chunk = if child { client.subagent_asset_chunk(command, hash, bytes.len() as u64).await? }
-            else { client.archive_file_chunk(command, hash, bytes.len() as u64).await? };
+        let chunk = if child {
+            client
+                .subagent_asset_chunk(command, hash, bytes.len() as u64)
+                .await?
+        } else {
+            client
+                .archive_file_chunk(command, hash, bytes.len() as u64)
+                .await?
+        };
         ensure!(
-            (if child {chunk.file.sha256==*hash && chunk.file.bytes==meta.bytes} else {chunk.file==*meta})
-                && chunk.offset == bytes.len() as u64,
+            (if child {
+                chunk.file.sha256 == *hash && chunk.file.bytes == meta.bytes
+            } else {
+                chunk.file == *meta
+            }) && chunk.offset == bytes.len() as u64,
             crate::tr!("Dateiidentität verändert")
         );
         let data = chunk.bytes().map_err(anyhow::Error::msg)?;
@@ -514,94 +587,10 @@ pub struct LocalConnection {
 pub const LOCAL_FACTORY_URL: &str = "http://127.0.0.1:17433";
 include!(concat!(env!("OUT_DIR"), "/factory_runtime.rs"));
 
-fn unpack_runtime(runtime: &[(&str, &[u8])], cache: &Path) -> Result<PathBuf> {
-    let entries: Vec<_> = runtime.iter().map(|(name, payload)| (*name, *payload, Sha256::digest(payload))).collect();
-    let mut fingerprint = Sha256::new();
-    for (_, _, digest) in &entries { fingerprint.update(digest); }
-    factory_platform::private_dir(cache)?;
-    let destination = cache.join(format!("{:x}", fingerprint.finalize()));
-    factory_platform::private_dir(&destination)?;
-    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
-        .open(destination.join("extract.lock"))?;
-    lock.lock()?;
-    for (name, payload, digest) in entries {
-        let size = payload.len() as u64;
-        let path = destination.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        let present = factory_platform::is_executable(&path);
-        if present && factory_platform::ensure_private(&path).is_ok() {
-            let mut existing = fs::File::open(&path)?;
-            let mut hash = Sha256::new();
-            if existing.metadata()?.len() == size && std::io::copy(&mut existing, &mut hash)? == size
-                && hash.finalize() == digest
-            {
-                continue;
-            }
-        }
-        let mut file = tempfile::NamedTempFile::new_in(&destination)?;
-        file.write_all(payload)?;
-        file.as_file().sync_all()?;
-        factory_platform::set_private_executable(file.path())?;
-        file.persist(&path)?;
-    }
-    Ok(destination)
-}
-
-pub(crate) fn verify_local_runtime(cache: &Path) -> Result<()> {
-    ensure!(EMBEDDED_RUNTIME.len() == 3, "Keine eingebettete Factory-Laufzeit");
-    let directory = unpack_runtime(EMBEDDED_RUNTIME, cache)?;
-    for (name, _) in EMBEDDED_RUNTIME {
-        ensure!(std::process::Command::new(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
-            .arg("--version").status()?.success(), "{name} --version fehlgeschlagen");
-    }
-    Ok(())
-}
-
-pub(crate) fn companion_binary(name: &str) -> Result<PathBuf> {
-    static RUNTIME: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-    let gui = std::env::current_exe()?;
-    if !EMBEDDED_RUNTIME.is_empty() {
-        let mut cached = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
-        if cached.is_none() {
-            *cached = Some(unpack_runtime(EMBEDDED_RUNTIME, &data_dir()?.join("runtime"))?);
-        }
-        let directory = cached.as_ref().expect("initialized runtime path");
-        return Ok(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)));
-    }
-    // Never execute Cargo outputs on Windows: the running image would prevent
-    // Cargo from replacing it on the next build. Reuse immutable runtime copies
-    // so an already running service can keep its version while a new one builds.
-    let directory = gui.parent().context(crate::tr!("Programmverzeichnis fehlt"))?;
-    let source = directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    #[cfg(windows)]
-    return development_companion(&source, name, &data_dir()?.join("runtime-development"));
-    #[cfg(not(windows))]
-    Ok(source)
-}
-
-#[cfg(any(windows, test))]
-fn development_companion(source: &Path, name: &str, cache: &Path) -> Result<PathBuf> {
-    let payload = match fs::read(source) {
-        Ok(payload) => payload,
-        // Optional OpenCode can still use the override or managed download;
-        // callers retain their existing error for missing required binaries.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(source.to_path_buf()),
-        Err(error) => return Err(error.into()),
-    };
-    factory_platform::private_dir(cache)?;
-    let directory = unpack_runtime(&[(name, &payload)], &cache.join(name))?;
-    Ok(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
-}
-
-/// Release packages use their included runtime. Cargo development builds can
-/// still fall back to the existing explicit override or managed download.
-pub(crate) fn configure_bundled_opencode(command: &mut std::process::Command) -> Result<()> {
-    let binary = companion_binary("opencode")?;
-    if binary.is_file() {
-        command.env("FACTORY_OPENCODE_BIN", binary);
-    }
-    Ok(())
-}
-
+mod runtime;
+#[cfg(test)]
+use runtime::development_companion;
+pub(crate) use runtime::{companion_binary, configure_bundled_opencode, verify_local_runtime};
 type OwnedChildren = std::collections::BTreeMap<String, std::process::Child>;
 static LOCAL_CHILDREN: std::sync::Mutex<Option<OwnedChildren>> =
     std::sync::Mutex::new(Some(std::collections::BTreeMap::new()));
@@ -609,17 +598,24 @@ static LOCAL_CHILDREN: std::sync::Mutex<Option<OwnedChildren>> =
 pub(crate) struct LocalServicesGuard;
 impl Drop for LocalServicesGuard {
     fn drop(&mut self) {
-        let children = LOCAL_CHILDREN.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let children = LOCAL_CHILDREN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
         stop_owned(children.unwrap_or_default());
     }
 }
 
 fn stop_owned(mut children: OwnedChildren) {
-    for child in children.values_mut() { drop(child.stdin.take()); }
+    for child in children.values_mut() {
+        drop(child.stdin.take());
+    }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while !children.is_empty() && std::time::Instant::now() < deadline {
         children.retain(|_, child| !matches!(child.try_wait(), Ok(Some(_))));
-        if !children.is_empty() { std::thread::sleep(std::time::Duration::from_millis(25)); }
+        if !children.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
     }
     for mut child in children.into_values() {
         let _ = child.kill();
@@ -631,19 +627,30 @@ pub(crate) fn spawn_owned(name: String, command: &mut std::process::Command) -> 
     let mut local = LOCAL_CHILDREN.lock().unwrap_or_else(|p| p.into_inner());
     let children = local.as_mut().context("YoloForge wird beendet")?;
     if name != "factoryd" {
-        ensure!(children.contains_key("factoryd"), "Lokale Factory zuerst in dieser GUI starten");
+        ensure!(
+            children.contains_key("factoryd"),
+            "Lokale Factory zuerst in dieser GUI starten"
+        );
     }
     if let Some(child) = children.get_mut(&name) {
-        ensure!(child.try_wait()?.is_some(), "Lokaler Dienst wird bereits von dieser GUI verwaltet");
+        ensure!(
+            child.try_wait()?.is_some(),
+            "Lokaler Dienst wird bereits von dieser GUI verwaltet"
+        );
     }
-    let child = command.stdin(std::process::Stdio::piped())
-        .env(factory_platform::GUI_LIFETIME_PIPE, "1").spawn()?;
+    let child = command
+        .stdin(std::process::Stdio::piped())
+        .env(factory_platform::GUI_LIFETIME_PIPE, "1")
+        .spawn()?;
     children.insert(name, child);
     Ok(())
 }
 
 pub(crate) fn owns_local_runner(id: RunnerId, pid: u32) -> bool {
-    LOCAL_CHILDREN.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
+    LOCAL_CHILDREN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_mut()
         .and_then(|children| children.get_mut(&id.to_string()))
         .is_some_and(|child| child.id() == pid && matches!(child.try_wait(), Ok(None)))
 }
@@ -654,17 +661,28 @@ struct LocalStartup(bool);
 impl Drop for LocalStartup {
     fn drop(&mut self) {
         if self.0 {
-            let children = LOCAL_CHILDREN.lock().unwrap_or_else(|p| p.into_inner())
-                .as_mut().map(std::mem::take).unwrap_or_default();
+            let children = LOCAL_CHILDREN
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_mut()
+                .map(std::mem::take)
+                .unwrap_or_default();
             stop_owned(children);
         }
     }
 }
 
 fn factoryd_arguments(root: &Path, claude_login: Option<&Path>) -> Vec<String> {
-    let mut arguments = vec!["--listen".into(), "127.0.0.1:17433".into(),
-        "--database".into(), root.join("factory.sqlite3").display().to_string()];
-    if let Some(login) = claude_login.filter(|login| login.is_absolute()).and_then(Path::to_str) {
+    let mut arguments = vec![
+        "--listen".into(),
+        "127.0.0.1:17433".into(),
+        "--database".into(),
+        root.join("factory.sqlite3").display().to_string(),
+    ];
+    if let Some(login) = claude_login
+        .filter(|login| login.is_absolute())
+        .and_then(Path::to_str)
+    {
         arguments.extend(["--claude-agent-config-dir".into(), login.into()]);
     }
     arguments
@@ -681,12 +699,20 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
     // Older installations used ordinary mkdir permissions. This directory is
     // application-owned; tighten only its own permissions, never its contents.
     factory_platform::repair_private_dir(&root)?;
-    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
         .open(root.join("gui-start.lock"))?;
-    lock.try_lock().context("Die lokale Factory wird bereits gestartet")?;
+    lock.try_lock()
+        .context("Die lokale Factory wird bereits gestartet")?;
     let owned = {
         let mut local = LOCAL_CHILDREN.lock().unwrap_or_else(|p| p.into_inner());
-        match local.as_mut().and_then(|children| children.get_mut("factoryd")) {
+        match local
+            .as_mut()
+            .and_then(|children| children.get_mut("factoryd"))
+        {
             Some(child) => child.try_wait()?.is_none(),
             None => false,
         }
@@ -704,7 +730,10 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
     let client = FactoryClient::new_desktop(&server, &token, desktop_client_id()?)?;
     let start = |binary: &str, arguments: &[String]| -> Result<()> {
         let executable = companion_binary(binary)?;
-        ensure!(executable.is_file(), crate::tr!("Eingebettete Factory-Laufzeit fehlt: {}", binary));
+        ensure!(
+            executable.is_file(),
+            crate::tr!("Eingebettete Factory-Laufzeit fehlt: {}", binary)
+        );
         let log = OpenOptions::new()
             .append(true)
             .create(true)
@@ -736,7 +765,10 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
         // Do not adopt a standalone server or leave it running on GUI exit.
         std::net::TcpListener::bind(("127.0.0.1", 17433)).context(
             crate::tr!("Port 17433 ist bereits belegt. Eine ältere lokale Factory bitte gezielt beenden; fremde Prozesse werden nicht verändert."))?;
-        start("factoryd", &factoryd_arguments(&root, settings.local_factory_claude_login.as_deref()))?;
+        start(
+            "factoryd",
+            &factoryd_arguments(&root, settings.local_factory_claude_login.as_deref()),
+        )?;
         startup.0 = true;
         let mut ready = false;
         for _ in 0..30 {
@@ -746,7 +778,13 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
             }
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         }
-        ensure!(ready, crate::tr!("Lokaler Server startet nicht. Diagnose: {}", root.join("factoryd.log").display()));
+        ensure!(
+            ready,
+            crate::tr!(
+                "Lokaler Server startet nicht. Diagnose: {}",
+                root.join("factoryd.log").display()
+            )
+        );
     }
     progress(Step::Access);
     client.desktop_view(&factory_protocol::desktop_reads::ViewQuery {
@@ -757,7 +795,9 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
     progress(Step::Runner);
     let runner_result = crate::local_runners::ensure_builtin(&client, &server, &root).await;
     let runner_ready = runner_result.is_ok();
-    let runner_error = runner_result.err().and_then(crate::local_runners::builtin_start_error);
+    let runner_error = runner_result
+        .err()
+        .and_then(crate::local_runners::builtin_start_error);
     startup.0 = false;
     Ok(LocalConnection {
         runner_ready,

@@ -25,22 +25,37 @@ import org.robolectric.annotation.GraphicsMode
 class ComposerFooterSpacingTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun statusHasBreathingRoomAndBothSendModesKeepActionsCompact() {
+    @Test
+    fun statusHasBreathingRoomAndBothSendModesKeepActionsCompact() {
         val split = mutableStateOf(false)
         val calls = mutableListOf<String>()
-        compose.setContent { YoloTheme {
-            Column(Modifier.width(360.dp)) {
-                ConversationActivityScreen(ConversationActivityState(
-                    "Wartet auf Abnahme", FactoryStyle.PURPLE, "Laptop", true, true,
-                ))
-                ComposerActions(ComposerUiState(sendLabel = "Request rework", deliveryMenu = split.value),
-                    send = { calls.add(it) }, attach = { calls.add("attach") },
-                    navigation = { SessionNavigationContent(SessionFamilyNavigation(), {}, {}, {}) })
+        compose.setContent {
+            YoloTheme {
+                Column(Modifier.width(360.dp)) {
+                    ConversationActivityScreen(
+                        ConversationActivityState(
+                            "Wartet auf Abnahme",
+                            FactoryStyle.PURPLE,
+                            "Laptop",
+                            true,
+                            true,
+                        )
+                    )
+                    ComposerActions(
+                        ComposerUiState(sendLabel = "Request rework", deliveryMenu = split.value),
+                        send = { calls.add(it) },
+                        attach = { calls.add("attach") },
+                        navigation = {
+                            SessionNavigationContent(SessionFamilyNavigation(), {}, {}, {})
+                        },
+                    )
+                }
             }
-        } }
+        }
         for (splitSend in listOf(false, true)) {
             compose.runOnIdle { split.value = splitSend }
-            val statusRow = compose.onNodeWithTag("conversation-activity").getUnclippedBoundsInRoot()
+            val statusRow =
+                compose.onNodeWithTag("conversation-activity").getUnclippedBoundsInRoot()
             val status = compose.onNodeWithText("Wartet auf Abnahme").getUnclippedBoundsInRoot()
             val actions = compose.onNodeWithTag("prompt-actions").getUnclippedBoundsInRoot()
             val group = compose.onNodeWithTag("prompt-send-group").getUnclippedBoundsInRoot()

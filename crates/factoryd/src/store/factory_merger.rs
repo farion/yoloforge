@@ -2,18 +2,18 @@
 //! The compatibility actor ID is never registered as
 //! a device or Runner; native sessions and archives remain ordinary commands.
 use super::*;
-use std::{path::PathBuf,collections::BTreeMap};
+use std::{collections::BTreeMap, path::PathBuf};
 
 pub fn actor() -> RunnerId {
     FACTORY_EXECUTOR_ID.parse().expect("Factory actor ID")
 }
 
 fn retry_after_ms(blocker: Option<&str>, now: u64) -> u64 {
-    let delay=match blocker {
-        Some("claude_agent_unconfigured")=>60_000,
-        Some("execution_idle")=>30_000,
-        Some(_)=>5_000,
-        None=>return 0,
+    let delay = match blocker {
+        Some("claude_agent_unconfigured") => 60_000,
+        Some("execution_idle") => 30_000,
+        Some(_) => 5_000,
+        None => return 0,
     };
     now.saturating_add(delay)
 }
@@ -22,7 +22,17 @@ fn retry_after_ms(blocker: Option<&str>, now: u64) -> u64 {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/factory_merger/support/stateless_native_result_grace_is_durable_and_automatic.rs"));
 
 pub(super) fn blocker_requires_input(code: &str) -> bool {
-    !matches!(code, "opencode_unavailable" | "prompt_unconfirmed" | "workspace_failed" | "archive_failed" | "busy" | "execution_idle" | "agent_failed" | "internal_failure")
+    !matches!(
+        code,
+        "opencode_unavailable"
+            | "prompt_unconfirmed"
+            | "workspace_failed"
+            | "archive_failed"
+            | "busy"
+            | "execution_idle"
+            | "agent_failed"
+            | "internal_failure"
+    )
 }
 
 #[cfg(test)]
@@ -44,14 +54,19 @@ pub(super) fn blocker_reason(code: &str) -> &'static str {
 }
 
 fn integration_observed(db: &Transaction<'_>, project: &str, command: CommandId) -> Result<()> {
-    let rows=db.prepare("SELECT sequence FROM project_integrations
+    let rows = db
+        .prepare(
+            "SELECT sequence FROM project_integrations
         WHERE project_id=$1 AND status<>'integrated'
-          AND (merger_command=$2 OR merger_prepare=$2) ORDER BY sequence")?
-        .query_map(params![project,command.to_string()],|r|r.get::<_,u64>(0))?
+          AND (merger_command=$2 OR merger_prepare=$2) ORDER BY sequence",
+        )?
+        .query_map(params![project, command.to_string()], |r| {
+            r.get::<_, u64>(0)
+        })?
         .collect::<pg::Result<Vec<_>>>()?;
-    let project=project.parse().map_err(|_|StoreError::Internal)?;
+    let project = project.parse().map_err(|_| StoreError::Internal)?;
     for sequence in rows {
-        super::intent_state::integration_transition(db,project,sequence)?;
+        super::intent_state::integration_transition(db, project, sequence)?;
     }
     Ok(())
 }
@@ -59,29 +74,44 @@ fn integration_observed(db: &Transaction<'_>, project: &str, command: CommandId)
 // A retry gets the preceding diagnosis. If the same pinned repair returns
 // the same failed Git check again, a timer is not a new repair instruction.
 fn repeated_git_failure(db: &Connection, current: &RunnerCommand) -> Result<bool> {
-    let Some((sequence,_,_))=personal_merger(current) else {return Ok(false)};
-    let previous=db.query_row("SELECT c.id FROM integration_merger_commands h
+    let Some((sequence, _, _)) = personal_merger(current) else {
+        return Ok(false);
+    };
+    let previous = db
+        .query_row(
+            "SELECT c.id FROM integration_merger_commands h
         JOIN commands c ON c.id=h.command_id WHERE h.integration=$1 AND c.id<>$2
-        ORDER BY c.rowid DESC LIMIT 1",params![sequence,current.id.to_string()],
-        |r|r.get::<_,String>(0)).optional()?;
-    let Some(id)=previous else {return Ok(false)};
-    let prior=super::command_storage::load(db,id.parse().map_err(|_|StoreError::Internal)?)?;
-    Ok(same_failed_check(current,&prior))
+        ORDER BY c.rowid DESC LIMIT 1",
+            params![sequence, current.id.to_string()],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    let Some(id) = previous else { return Ok(false) };
+    let prior = super::command_storage::load(db, id.parse().map_err(|_| StoreError::Internal)?)?;
+    Ok(same_failed_check(current, &prior))
 }
 
 fn same_failed_check(current: &RunnerCommand, prior: &RunnerCommand) -> bool {
-    current.state==CommandState::Failed && prior.state==CommandState::Failed
-        && personal_merger(current).is_some() && personal_merger(current)==personal_merger(prior)
+    current.state == CommandState::Failed
+        && prior.state == CommandState::Failed
+        && personal_merger(current).is_some()
+        && personal_merger(current) == personal_merger(prior)
         && matches!((&current.result,&prior.result),
             (Some(CommandOutput::Agent{agent:a}),Some(CommandOutput::Agent{agent:b}))
                 if a.phase==AgentPhase::Failed && b.phase==AgentPhase::Failed && a.summary==b.summary)
 }
 
-fn personal_result_needs_publication(status: &str, owner: Option<&str>, command: &str) -> Result<bool> {
+fn personal_result_needs_publication(
+    status: &str,
+    owner: Option<&str>,
+    command: &str,
+) -> Result<bool> {
     // Another submission may already have integrated this source while its
     // native Merger turn was running. Retire that turn, not the integration:
     // never turn an integrated row back into a proposal or validate it again.
-    if status == "integrated" { return Ok(false); }
+    if status == "integrated" {
+        return Ok(false);
+    }
     if matches!(status, "conflict" | "proposed") && owner == Some(command) {
         return Ok(true);
     }
@@ -92,18 +122,35 @@ fn personal_result_needs_publication(status: &str, owner: Option<&str>, command:
 #[path = "../../tests/unit/store/factory_merger/tests.rs"]
 mod tests;
 
-fn valid_takeover_observation(receipt: &factory_protocol::project_sync::AdoptEmptyMerger, now: u64) -> bool {
-    receipt.observed_ms<=now && now.saturating_sub(receipt.observed_ms)<=600_000
-        && valid_git_oid(&receipt.head) && PathBuf::from(&receipt.directory).is_absolute()
+fn valid_takeover_observation(
+    receipt: &factory_protocol::project_sync::AdoptEmptyMerger,
+    now: u64,
+) -> bool {
+    receipt.observed_ms <= now
+        && now.saturating_sub(receipt.observed_ms) <= 600_000
+        && valid_git_oid(&receipt.head)
+        && PathBuf::from(&receipt.directory).is_absolute()
 }
 
-fn legacy_identity_matches(command: &RunnerCommand, prepare: &RunnerCommand, session: &str) -> bool {
-    command.runner_id!=actor() && command.kind==CommandKind::RunAgent
-        && command.state==CommandState::Accepted && command.session_root()==command.id
-        && command.agent_spec.as_ref().is_some_and(|agent|agent.role==MERGER_ROLE)
-        && command.session_id()==session && prepare.kind==CommandKind::PrepareWorkspace
-        && prepare.state==CommandState::Succeeded && prepare.runner_id==command.runner_id
-        && prepare.stream_id==command.stream_id && prepare.ownership_epoch==command.ownership_epoch
+fn legacy_identity_matches(
+    command: &RunnerCommand,
+    prepare: &RunnerCommand,
+    session: &str,
+) -> bool {
+    command.runner_id != actor()
+        && command.kind == CommandKind::RunAgent
+        && command.state == CommandState::Accepted
+        && command.session_root() == command.id
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|agent| agent.role == MERGER_ROLE)
+        && command.session_id() == session
+        && prepare.kind == CommandKind::PrepareWorkspace
+        && prepare.state == CommandState::Succeeded
+        && prepare.runner_id == command.runner_id
+        && prepare.stream_id == command.stream_id
+        && prepare.ownership_epoch == command.ownership_epoch
 }
 
 pub struct Execution {
@@ -120,68 +167,119 @@ pub struct Execution {
 }
 
 pub(super) fn schedule_prepare(db: &Transaction<'_>, project: ProjectId) -> Result<()> {
-    let head=super::project_sync::confirmed_checkout_base(db,project)?;
-    let project_record=super::relational::load_project(db,project)?;
-    let mut owner=Store::create_stream_in(db,&CreateStream {
-        request_id:RequestId::new(),project_id:project,runner_id:actor(),
-        goal:"Project Merger".into(),ticket_ids:vec![],
-    })?;
-    let command=RunnerCommand {
-        id:CommandId::new(),intent_key:None,stream_id:owner.id,runner_id:actor(),
-        ownership_epoch:owner.ownership_epoch,kind:CommandKind::PrepareWorkspace,
-        state:CommandState::Pending,result:None,agent_spec:None,agent_progress:None,
-        created_unix_ms:crate::unix_ms(),
-        workspace_spec:Some(WorkspaceSpec {
-            project_id:project,branch:owner.branch.clone(),base_branch:project_record.base_branch,
-            checkpoint:None,target_git:None,setup:Some(ProjectSetup {
-                repository_source:format!("{SYNC_REPOSITORY_PREFIX}{head}"),runner_id:actor(),
-                repository_path:String::new(),service_registration:String::new(),harness:None,
+    let head = super::project_sync::confirmed_checkout_base(db, project)?;
+    let project_record = super::relational::load_project(db, project)?;
+    let mut owner = Store::create_stream_in(
+        db,
+        &CreateStream {
+            request_id: RequestId::new(),
+            project_id: project,
+            runner_id: actor(),
+            goal: "Project Merger".into(),
+            ticket_ids: vec![],
+        },
+    )?;
+    let command = RunnerCommand {
+        id: CommandId::new(),
+        intent_key: None,
+        stream_id: owner.id,
+        runner_id: actor(),
+        ownership_epoch: owner.ownership_epoch,
+        kind: CommandKind::PrepareWorkspace,
+        state: CommandState::Pending,
+        result: None,
+        agent_spec: None,
+        agent_progress: None,
+        created_unix_ms: crate::unix_ms(),
+        workspace_spec: Some(WorkspaceSpec {
+            project_id: project,
+            branch: owner.branch.clone(),
+            base_branch: project_record.base_branch,
+            checkpoint: None,
+            target_git: None,
+            setup: Some(ProjectSetup {
+                repository_source: format!("{SYNC_REPOSITORY_PREFIX}{head}"),
+                runner_id: actor(),
+                repository_path: String::new(),
+                service_registration: String::new(),
+                harness: None,
             }),
         }),
     };
-    super::command_storage::insert(db,&command)?;
-    event(db,"command.created",command.id.to_string(),&command)?;
-    super::work::save_stream(db,&mut owner,StreamState::Queued)?;
-    db.execute("INSERT INTO project_mergers(project_id,stream_id,prepare_id) VALUES($1,$2,$3)
+    super::command_storage::insert(db, &command)?;
+    event(db, "command.created", command.id.to_string(), &command)?;
+    super::work::save_stream(db, &mut owner, StreamState::Queued)?;
+    db.execute(
+        "INSERT INTO project_mergers(project_id,stream_id,prepare_id) VALUES($1,$2,$3)
         ON CONFLICT(project_id) DO UPDATE SET stream_id=excluded.stream_id,
         prepare_id=excluded.prepare_id,command_id=NULL",
-        params![project.to_string(),owner.id.to_string(),command.id.to_string()])?;
-    db.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
-        VALUES($1,$2,'')",params![command.id.to_string(),project.to_string()])?;
+        params![
+            project.to_string(),
+            owner.id.to_string(),
+            command.id.to_string()
+        ],
+    )?;
+    db.execute(
+        "INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
+        VALUES($1,$2,'')",
+        params![command.id.to_string(), project.to_string()],
+    )?;
     Ok(())
 }
 
 pub(super) fn track(db: &Transaction<'_>, project: ProjectId, command: CommandId) -> Result<()> {
-    db.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
+    db.execute(
+        "INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
         SELECT $1,$2,workspace_path FROM project_mergers m JOIN factory_merger_executions e
         ON e.command_id=m.prepare_id WHERE m.project_id=$2",
-        params![command.to_string(),project.to_string()])?;
+        params![command.to_string(), project.to_string()],
+    )?;
     Ok(())
 }
 
 impl Store {
     /// Only migrate the Factory's own registered directories. A historical
     /// runner path or a workspace with a live agent must never be adopted.
-    pub fn idle_merger_directories(&self)->Result<Vec<(PathBuf,PathBuf,String)>> {
-        let mut lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=lease.read_transaction()?;
-        let rows=db.prepare("SELECT m.project_id,c.stream_id,e.workspace_path,w.branch
+    pub fn idle_merger_directories(&self) -> Result<Vec<(PathBuf, PathBuf, String)>> {
+        let mut lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = lease.read_transaction()?;
+        let rows = db
+            .prepare(
+                "SELECT m.project_id,c.stream_id,e.workspace_path,w.branch
             FROM project_mergers m JOIN commands c ON c.id=m.prepare_id
             JOIN command_workspaces w ON w.command_id=c.id
             JOIN factory_merger_executions e ON e.command_id=c.id
             WHERE c.state='succeeded' AND NOT EXISTS (SELECT 1 FROM commands active
-                WHERE active.stream_id=c.stream_id AND active.state IN ('pending','accepted'))")?
-            .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
-                r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        Ok(rows.into_iter().filter_map(|(project,stream,path,branch)|{
-            let directory=self.2.join("factory-merger-workspaces").join(&project).join(&stream);
-            (directory==PathBuf::from(path) && branch==format!("factory/{stream}"))
-                .then(||(self.2.join(project),directory,branch))
-        }).collect())
+                WHERE active.stream_id=c.stream_id AND active.state IN ('pending','accepted'))",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<pg::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(project, stream, path, branch)| {
+                let directory = self
+                    .2
+                    .join("factory-merger-workspaces")
+                    .join(&project)
+                    .join(&stream);
+                (directory == PathBuf::from(path) && branch == format!("factory/{stream}"))
+                    .then(|| (self.2.join(project), directory, branch))
+            })
+            .collect())
     }
 
-    pub(crate) fn adopt_empty_merger(&self, project: ProjectId,
-        receipt: factory_protocol::project_sync::AdoptEmptyMerger) -> Result<()> {
+    pub(crate) fn adopt_empty_merger(
+        &self,
+        project: ProjectId,
+        receipt: factory_protocol::project_sync::AdoptEmptyMerger,
+    ) -> Result<()> {
         self.mutate(receipt.request_id,&format!("project.merger.adopt/{project}"),&receipt,|db| {
             let now=crate::unix_ms();
             if !valid_takeover_observation(&receipt,now) {
@@ -235,17 +333,19 @@ impl Store {
     /// One bounded batch. No global command history or native messages are read.
     /// Only actual retry/cleanup deadlines can wake an empty native executor.
     /// New jobs and changed inputs use the existing committed event channel.
-    pub fn factory_session_wakeup(&self)->std::sync::Arc<tokio::sync::Notify> {
+    pub fn factory_session_wakeup(&self) -> std::sync::Arc<tokio::sync::Notify> {
         self.command_wakeup(actor())
     }
 
-    pub fn factory_session_cleanup_wakeup(&self)->std::sync::Arc<tokio::sync::Notify> {
+    pub fn factory_session_cleanup_wakeup(&self) -> std::sync::Arc<tokio::sync::Notify> {
         self.0.work_wakeups.background("queue:session")
     }
 
-    pub fn factory_session_deadline(&self,orchestrator:bool)->Result<Option<u64>> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
+    pub fn factory_session_deadline(&self, orchestrator: bool) -> Result<Option<u64>> {
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         Ok(db.query_row("SELECT min(due) FROM (
             SELECT greatest(e.retry_after_ms,COALESCE(retry.retry_after_ms,0)) AS due
             FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
@@ -270,10 +370,16 @@ impl Store {
                 factory_protocol::releases::AGENT_WORKSPACE,crate::unix_ms()],|r|r.get(0))?)
     }
 
-    pub fn factory_session_executions(&self, after: Option<(u64,String)>, orchestrator: bool) -> Result<Vec<Execution>> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        let (after_row,after_id)=after.unwrap_or_default();
+    pub fn factory_session_executions(
+        &self,
+        after: Option<(u64, String)>,
+        orchestrator: bool,
+    ) -> Result<Vec<Execution>> {
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        let (after_row, after_id) = after.unwrap_or_default();
         let records=db.prepare("SELECT e.command_id,e.workspace_path,e.archive_cursor,
             COALESCE(a.revision,0)::text,e.prompt_admitted,e.project_id,c.stream_id,COALESCE(a.final_scan_complete,false),e.prompt_attempted,c.rowid,
               COALESCE(e.blocker='execution_idle',false)
@@ -298,119 +404,207 @@ impl Store {
                 r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?.parse::<u64>().map_err(|_|pg::Error::Conversion)?,r.get::<_,bool>(4)?,
                 r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,u64>(9)?,r.get::<_,bool>(10)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
-        let ids=records.iter().map(|r|r.0.parse().map_err(|_|StoreError::Internal))
+        let ids = records
+            .iter()
+            .map(|r| r.0.parse().map_err(|_| StoreError::Internal))
             .collect::<Result<Vec<CommandId>>>()?;
-        let commands=super::command_storage::for_ids(&db,&ids)?.into_iter()
-            .map(|c|(c.id.to_string(),c)).collect::<BTreeMap<_,_>>();
-        records.into_iter().map(|(id,path,cursor,revision,admitted,project,stream,complete,attempted,rowid,settlement_ready)| {
-            let command=commands.get(&id).cloned().ok_or(StoreError::Internal)?;
-            let directory=if super::factory_orchestrator::is_command(&command) {
-                // OpenCode's location is a technical configuration namespace,
-                // not a project workspace. No repository is copied or prepared.
-                let profile=&command.agent_spec.as_ref().ok_or(StoreError::Internal)?.profile;
-                let key=format!("{:x}",Sha256::digest(serde_json::to_vec(profile)?));
-                self.2.join("factory-control").join(key)
-            } else if path.is_empty() {
-                self.2.join("factory-merger-workspaces").join(project.clone()).join(stream)
-            } else {PathBuf::from(path)};
-            Ok(Execution {command,directory,repository:self.2.join(project),
-                archive_cursor:cursor,archive_revision:revision,prompt_admitted:admitted,
-                prompt_attempted:attempted,archive_complete:complete,settlement_ready,rowid})
-        }).collect()
+        let commands = super::command_storage::for_ids(&db, &ids)?
+            .into_iter()
+            .map(|c| (c.id.to_string(), c))
+            .collect::<BTreeMap<_, _>>();
+        records
+            .into_iter()
+            .map(
+                |(
+                    id,
+                    path,
+                    cursor,
+                    revision,
+                    admitted,
+                    project,
+                    stream,
+                    complete,
+                    attempted,
+                    rowid,
+                    settlement_ready,
+                )| {
+                    let command = commands.get(&id).cloned().ok_or(StoreError::Internal)?;
+                    let directory = if super::factory_orchestrator::is_command(&command) {
+                        // OpenCode's location is a technical configuration namespace,
+                        // not a project workspace. No repository is copied or prepared.
+                        let profile = &command
+                            .agent_spec
+                            .as_ref()
+                            .ok_or(StoreError::Internal)?
+                            .profile;
+                        let key = format!("{:x}", Sha256::digest(serde_json::to_vec(profile)?));
+                        self.2.join("factory-control").join(key)
+                    } else if path.is_empty() {
+                        self.2
+                            .join("factory-merger-workspaces")
+                            .join(project.clone())
+                            .join(stream)
+                    } else {
+                        PathBuf::from(path)
+                    };
+                    Ok(Execution {
+                        command,
+                        directory,
+                        repository: self.2.join(project),
+                        archive_cursor: cursor,
+                        archive_revision: revision,
+                        prompt_admitted: admitted,
+                        prompt_attempted: attempted,
+                        archive_complete: complete,
+                        settlement_ready,
+                        rowid,
+                    })
+                },
+            )
+            .collect()
     }
 
     pub fn factory_merger_started(&self, id: CommandId, path: &str) -> Result<()> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let mut command=super::command_storage::load(&db,id)?;
-        if command.runner_id!=actor() || !matches!(command.state,CommandState::Pending|CommandState::Accepted) {
-            return Err(StoreError::WorkConflict);
-        }
-        command.state=CommandState::Accepted;
-        super::work::save_command(&db,&command,"accepted")?;
-        let mut owner=super::work::stream(&db,command.stream_id)?;
-        super::work::save_stream(&db,&mut owner,StreamState::Running)?;
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
+        let mut command = super::command_storage::load(&db, id)?;
+        accept_merger(&mut command)?;
+        super::work::save_command(&db, &command, "accepted")?;
+        let mut owner = super::work::stream(&db, command.stream_id)?;
+        super::work::save_stream(&db, &mut owner, StreamState::Running)?;
         db.execute("UPDATE factory_merger_executions SET workspace_path=$1,blocker=NULL WHERE command_id=$2",
             params![path,id.to_string()])?;
         // Clearing the previous blocker starts recovery, not a successful
         // integration. Publish that transition atomically with the new owner.
-        integration_observed(&db,&owner.project_id.to_string(),id)?;
+        integration_observed(&db, &owner.project_id.to_string(), id)?;
         db.commit()?;
         Ok(())
     }
 
-    pub fn factory_merger_receipt(&self, id: CommandId, admitted: bool,
-        cursor: Option<&str>, blocker: Option<&str>) -> Result<()> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let project=db.query_row("SELECT project_id FROM factory_merger_executions
-            WHERE command_id=$1 FOR UPDATE",[id.to_string()],
-            |r|r.get::<_,String>(0))?;
-        db.execute("UPDATE factory_merger_executions SET prompt_admitted=prompt_admitted OR $1,
+    pub fn factory_merger_receipt(
+        &self,
+        id: CommandId,
+        admitted: bool,
+        cursor: Option<&str>,
+        blocker: Option<&str>,
+    ) -> Result<()> {
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
+        let project = db.query_row(
+            "SELECT project_id FROM factory_merger_executions
+            WHERE command_id=$1 FOR UPDATE",
+            [id.to_string()],
+            |r| r.get::<_, String>(0),
+        )?;
+        db.execute(
+            "UPDATE factory_merger_executions SET prompt_admitted=prompt_admitted OR $1,
             archive_cursor=$2,blocker=CASE WHEN blocker='git_failed' THEN blocker ELSE $3 END,
             retry_after_ms=$4 WHERE command_id=$5",
-            params![admitted,cursor,blocker,retry_after_ms(blocker,crate::unix_ms()),id.to_string()])?;
+            params![
+                admitted,
+                cursor,
+                blocker,
+                retry_after_ms(blocker, crate::unix_ms()),
+                id.to_string()
+            ],
+        )?;
         // Also repairs pre-update commands with an already-recorded blocker,
         // within the retry's write transaction, never in the UI read path.
-        integration_observed(&db,&project,id)?;
+        integration_observed(&db, &project, id)?;
         db.commit()?;
         Ok(())
     }
 
     pub fn factory_merger_prompt_attempt(&self, id: CommandId) -> Result<()> {
-        let db=self.0.get().map_err(|_|StoreError::Internal)?;
-        db.execute("UPDATE factory_merger_executions SET prompt_attempted=true WHERE command_id=$1",
-            [id.to_string()])?;
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
+        db.execute(
+            "UPDATE factory_merger_executions SET prompt_attempted=true WHERE command_id=$1",
+            [id.to_string()],
+        )?;
         Ok(())
     }
 
-    pub fn factory_merger_progress(&self, id: CommandId, phase: AgentPhase, summary: &str) -> Result<()> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let mut command=super::command_storage::load(&db,id)?;
-        if command.runner_id!=actor() || command.state!=CommandState::Accepted {return Err(StoreError::WorkConflict);}
-        let next=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(id),phase,summary:summary.into()};
-        if command.agent_progress.as_ref()!=Some(&next) {
-            command.agent_progress=Some(next);
-            super::work::save_command(&db,&command,"accepted")?;
-            let mut owner=super::work::stream(&db,command.stream_id)?;
-            let status=match phase {
-                AgentPhase::WaitingInput=>StreamState::WaitingInput,
-                AgentPhase::Unknown=>StreamState::Blocked,
-                _=>StreamState::Running,
+    pub fn factory_merger_progress(
+        &self,
+        id: CommandId,
+        phase: AgentPhase,
+        summary: &str,
+    ) -> Result<()> {
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
+        let mut command = super::command_storage::load(&db, id)?;
+        if command.runner_id != actor() || command.state != CommandState::Accepted {
+            return Err(StoreError::WorkConflict);
+        }
+        let next = AgentProgress {
+            session_id: command.session_id(),
+            message_id: agent_message_id(id),
+            phase,
+            summary: summary.into(),
+        };
+        if command.agent_progress.as_ref() != Some(&next) {
+            command.agent_progress = Some(next);
+            super::work::save_command(&db, &command, "accepted")?;
+            let mut owner = super::work::stream(&db, command.stream_id)?;
+            let status = match phase {
+                AgentPhase::WaitingInput => StreamState::WaitingInput,
+                AgentPhase::Unknown => StreamState::Blocked,
+                _ => StreamState::Running,
             };
-            if owner.status!=status {super::work::save_stream(&db,&mut owner,status)?;}
+            if owner.status != status {
+                super::work::save_stream(&db, &mut owner, status)?;
+            }
         }
         db.commit()?;
         Ok(())
     }
 
-    pub fn factory_merger_finished(&self, id: CommandId, output: CommandOutput,
-        result_oid: Option<&str>) -> Result<()> {
-        self.finish_merger(id,output,result_oid,false)
+    pub fn factory_merger_finished(
+        &self,
+        id: CommandId,
+        output: CommandOutput,
+        result_oid: Option<&str>,
+    ) -> Result<()> {
+        self.finish_merger(id, output, result_oid, false)
     }
 
     pub fn factory_merger_git_failure(&self, id: CommandId, agent: AgentProgress) -> Result<()> {
-        self.finish_merger(id,CommandOutput::Agent {agent},None,true)
+        self.finish_merger(id, CommandOutput::Agent { agent }, None, true)
     }
 
-    fn finish_merger(&self, id: CommandId, output: CommandOutput,
-        result_oid: Option<&str>, git_failure: bool) -> Result<()> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let mut command=super::command_storage::load(&db,id)?;
-        if command.runner_id!=actor() || command.state!=CommandState::Accepted {return Err(StoreError::WorkConflict);}
-        if db.query_row("SELECT EXISTS(SELECT 1 FROM session_interrupts WHERE command_id=$1 AND NOT settled)",
-            [id.to_string()], |r|r.get::<_,bool>(0))? { return Err(StoreError::WorkConflict); }
-        if let Some(oid)=result_oid {
-            if !valid_git_oid(oid) {return Err(StoreError::Invalid("Invalid Merger result"));}
-            let project=super::work::stream(&db,command.stream_id)?.project_id;
-            let sequence=if let Some((sequence,base,source))=personal_merger(&command) {
-                let (status,owner)=db.query_row("SELECT status,merger_command FROM project_integrations
+    fn finish_merger(
+        &self,
+        id: CommandId,
+        output: CommandOutput,
+        result_oid: Option<&str>,
+        git_failure: bool,
+    ) -> Result<()> {
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
+        let mut command = super::command_storage::load(&db, id)?;
+        if command.runner_id != actor() || command.state != CommandState::Accepted {
+            return Err(StoreError::WorkConflict);
+        }
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_interrupts WHERE command_id=$1 AND NOT settled)",
+            [id.to_string()],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(StoreError::WorkConflict);
+        }
+        if let Some(oid) = result_oid {
+            if !valid_git_oid(oid) {
+                return Err(StoreError::Invalid("Invalid Merger result"));
+            }
+            let project = super::work::stream(&db, command.stream_id)?.project_id;
+            let sequence = if let Some((sequence, base, source)) = personal_merger(&command) {
+                let (status, owner) = db.query_row(
+                    "SELECT status,merger_command FROM project_integrations
                     WHERE project_id=$1 AND sequence=$2 FOR UPDATE",
-                    params![project.to_string(),sequence],
-                    |r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?)))?;
-                if !personal_result_needs_publication(&status,owner.as_deref(),&id.to_string())? {
+                    params![project.to_string(), sequence],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+                )?;
+                if !personal_result_needs_publication(&status, owner.as_deref(), &id.to_string())? {
                     0
                 } else {
                     if db.execute("UPDATE project_integrations i SET status='proposed',resolution_oid=$1
@@ -424,48 +618,83 @@ impl Store {
                         params![oid,project.to_string(),sequence,base,source,id.to_string()])?!=1 {
                         return Err(StoreError::WorkConflict);
                     }
-                    if oid==source {
+                    if oid == source {
                         // A tooling/cache repair may intentionally leave Git unchanged.
                         // Run the exact candidate again rather than stranding the proposal.
-                        super::project_checks::retry_failed_candidate(&db,sequence,oid)?;
+                        super::project_checks::retry_failed_candidate(&db, sequence, oid)?;
                     }
-                    super::project_checks::queue(&db,sequence,oid)?;
+                    super::project_checks::queue(&db, sequence, oid)?;
                     sequence
                 }
-            } else if project_merger_base(&command)==Some(oid) {
+            } else if project_merger_base(&command) == Some(oid) {
                 // A diagnosis without changes must not add a redundant integration.
                 0
             } else {
-                let source=format!("merger/{id}");
-                db.execute("INSERT INTO project_integrations(project_id,source,command_id,oid)
+                let source = format!("merger/{id}");
+                db.execute(
+                    "INSERT INTO project_integrations(project_id,source,command_id,oid)
                     VALUES($1,$2,$3,$4) ON CONFLICT(project_id,source,oid) DO NOTHING",
-                    params![project.to_string(),source,id.to_string(),oid])?;
-                db.query_row("SELECT sequence FROM project_integrations WHERE command_id=$1",
-                    [id.to_string()],|r|r.get(0))?
+                    params![project.to_string(), source, id.to_string(), oid],
+                )?;
+                db.query_row(
+                    "SELECT sequence FROM project_integrations WHERE command_id=$1",
+                    [id.to_string()],
+                    |r| r.get(0),
+                )?
             };
-            if sequence!=0 {
-                super::git_journal::milestone(&db,project,sequence,
-                    factory_protocol::project_sync::MergerIntegrationStep::Handoff,oid,None,None)?;
-                super::sync_targets::changed(&db,project)?;
+            if sequence != 0 {
+                super::git_journal::milestone(
+                    &db,
+                    project,
+                    sequence,
+                    factory_protocol::project_sync::MergerIntegrationStep::Handoff,
+                    oid,
+                    None,
+                    None,
+                )?;
+                super::sync_targets::changed(&db, project)?;
             }
         }
-        let succeeded=matches!(&output,CommandOutput::Workspace {..})
+        let succeeded = matches!(&output, CommandOutput::Workspace { .. })
             || matches!(&output,CommandOutput::Agent {agent} if agent.phase==AgentPhase::Succeeded);
-        command.state=if succeeded {CommandState::Succeeded} else {CommandState::Failed};
-        command.agent_progress=match &output {CommandOutput::Agent {agent}=>Some(agent.clone()),_=>None};
-        command.result=Some(output);
-        super::work::save_command(&db,&command,if succeeded {"succeeded"} else {"failed"})?;
-        let mut owner=super::work::stream(&db,command.stream_id)?;
-        super::work::save_stream(&db,&mut owner,if succeeded {StreamState::Completed} else {StreamState::Blocked})?;
+        command.state = if succeeded {
+            CommandState::Succeeded
+        } else {
+            CommandState::Failed
+        };
+        command.agent_progress = match &output {
+            CommandOutput::Agent { agent } => Some(agent.clone()),
+            _ => None,
+        };
+        command.result = Some(output);
+        super::work::save_command(
+            &db,
+            &command,
+            if succeeded { "succeeded" } else { "failed" },
+        )?;
+        let mut owner = super::work::stream(&db, command.stream_id)?;
+        super::work::save_stream(
+            &db,
+            &mut owner,
+            if succeeded {
+                StreamState::Completed
+            } else {
+                StreamState::Blocked
+            },
+        )?;
         // Final archival traverses every message again, including revisions of
         // assistant steps that were first observed while still streaming.
-        let blocker=if git_failure && repeated_git_failure(&db,&command)? {Some("git_failed")} else {None};
+        let blocker = if git_failure && repeated_git_failure(&db, &command)? {
+            Some("git_failed")
+        } else {
+            None
+        };
         db.execute("UPDATE factory_merger_executions SET blocker=$2,retry_after_ms=0,archive_cursor=NULL WHERE command_id=$1",
             params![id.to_string(),blocker])?;
-        let project=owner.project_id.to_string();
-        integration_observed(&db,&project,id)?;
+        let project = owner.project_id.to_string();
+        integration_observed(&db, &project, id)?;
         if super::factory_engineer::is_factory(&command) {
-            super::directs::completed(&db,&command)?;
+            super::directs::completed(&db, &command)?;
         }
         db.commit()?;
         self.wake_scheduler();
@@ -473,11 +702,34 @@ impl Store {
     }
 
     pub fn factory_merger_latest_prompt(&self, command: CommandId) -> Result<Option<RequestId>> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        db.query_row("SELECT request_id FROM project_merger_prompts
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        db.query_row(
+            "SELECT request_id FROM project_merger_prompts
             WHERE command_id=$1 AND native_queued ORDER BY sequence DESC LIMIT 1",
-            [command.to_string()],|r|r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion))
-            .optional().map_err(Into::into)
+            [command.to_string()],
+            |r| {
+                r.get::<_, String>(0)?
+                    .parse()
+                    .map_err(|_| pg::Error::Conversion)
+            },
+        )
+        .optional()
+        .map_err(Into::into)
     }
+}
+
+fn accept_merger(command: &mut RunnerCommand) -> Result<()> {
+    if command.runner_id != actor()
+        || !matches!(
+            command.state,
+            CommandState::Pending | CommandState::Accepted
+        )
+    {
+        return Err(StoreError::WorkConflict);
+    }
+    command.state = CommandState::Accepted;
+    Ok(())
 }

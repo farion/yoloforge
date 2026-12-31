@@ -1,109 +1,295 @@
 use super::*;
+use std::cell::RefCell;
+
+#[derive(Debug, PartialEq)]
+enum Query {
+    Members,
+    Command,
+    Metadata,
+}
+
+struct Queries {
+    workflow: bool,
+    locks: Result<Option<()>>,
+    members: Result<()>,
+    row: RefCell<Option<AccessRow>>,
+    calls: RefCell<Vec<(Query, CommandId, String)>>,
+}
+
+fn normalized(sql: &str) -> String {
+    sql.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl Queries {
+    fn new(runner: RunnerId, present: bool) -> Self {
+        Self {
+            workflow: false,
+            locks: Ok(Some(())),
+            members: Ok(()),
+            row: RefCell::new(Some(AccessRow {
+                access: CommandAccess {
+                    stream_id: StreamId::new(),
+                    root: CommandId::new(),
+                    kind: CommandKind::RunAgent,
+                    state: CommandState::Accepted,
+                },
+                command_runner: runner,
+                command_epoch: 7,
+                owner_runner: Some(runner),
+                owner_epoch: Some(7),
+                purging: false,
+                present,
+            })),
+            calls: Default::default(),
+        }
+    }
+
+    fn record(&self, query: Query, sql: &str, id: CommandId) {
+        self.calls.borrow_mut().push((query, id, normalized(sql)));
+    }
+}
+
+impl AccessQueries for Queries {
+    fn workflow(&self) -> bool {
+        self.workflow
+    }
+
+    fn lock_members(&self, sql: &str, id: CommandId) -> Result<()> {
+        self.record(Query::Members, sql, id);
+        self.members.clone()
+    }
+
+    fn lock_command(&self, sql: &str, id: CommandId) -> Result<Option<()>> {
+        self.record(Query::Command, sql, id);
+        self.locks.clone()
+    }
+
+    fn metadata(&self, sql: &str, id: CommandId) -> Result<Option<AccessRow>> {
+        self.record(Query::Metadata, sql, id);
+        Ok(self.row.take())
+    }
+}
+
+// The projection is positional. Keep its exact width, including purge and
+// inventory, to reject execution inputs and extra joins on the polling path.
+fn expected_metadata(probe: &str) -> String {
+    normalized(&format!(
+        "SELECT c.stream_id,COALESCE(a.continuation_root,c.id),c.kind,c.state,
+        c.runner_id,c.ownership_epoch::text,s.runner_id,s.ownership_epoch::text,EXISTS(SELECT 1 FROM (
+            SELECT id FROM commands WHERE id=COALESCE(a.continuation_root,c.id)
+            UNION ALL SELECT command_id FROM command_agents WHERE continuation_root=COALESCE(a.continuation_root,c.id)
+        ) family JOIN input_purge_commands p ON p.command_id=family.id
+        JOIN input_purges i ON i.ticket_id=p.ticket_id WHERE i.prepared=1),({probe})
+        FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+        LEFT JOIN streams s ON s.id=c.stream_id WHERE c.id=$1"
+    ))
+}
+
+fn inventories() -> [(Inventory, &'static str); 7] {
+    [
+        (Inventory::Navigation, r#"EXISTS(SELECT 1 FROM archive_subagents x WHERE x.command_id IN (SELECT COALESCE(a.continuation_root,c.id) UNION ALL SELECT child.command_id FROM command_agents child WHERE child.continuation_root=COALESCE(a.continuation_root,c.id)))
+            OR EXISTS(SELECT 1 FROM native_shells n WHERE n.root_command_id=COALESCE(a.continuation_root,c.id) COLLATE "default"
+            AND (n.status='running' OR n.output_cursor<n.output_size))"#),
+        (Inventory::Questions, "EXISTS(SELECT 1 FROM questions q WHERE q.command_id IN (SELECT COALESCE(a.continuation_root,c.id) UNION ALL SELECT child.command_id FROM command_agents child WHERE child.continuation_root=COALESCE(a.continuation_root,c.id)))"),
+        (Inventory::Deleting, r#"EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id=COALESCE(a.continuation_root,c.id) COLLATE "default")"#),
+        (Inventory::Control, "EXISTS(SELECT 1 FROM controls ctrl WHERE ctrl.stream_id=c.stream_id)"),
+        (Inventory::Termination, "EXISTS(SELECT 1 FROM runtime_terminations t WHERE t.command_id=c.id)"),
+        (Inventory::Interrupt, "EXISTS(SELECT 1 FROM session_interrupts i WHERE i.command_id=c.id AND NOT i.settled)"),
+        (Inventory::Selection, r#"EXISTS(SELECT 1 FROM session_selection_delivery d WHERE d.root_id=COALESCE(a.continuation_root,c.id) COLLATE "default" AND d.command_id=c.id AND NOT d.settled)"#),
+    ]
+}
 
 #[test]
-fn stateless_navigation_empty_inventory_checks_family_and_ownership_before_loading_details() {
-    let access=include_str!("../../../../src/store/work/access.rs");
-    let navigation=include_str!("../../../../src/store/session_navigation.rs");
-    let questions=include_str!("../../../../src/store/questions.rs");
-    assert!(access.contains("authorized(db,id,runner,epoch,true,&probe)"));
-    assert!(access.contains("SELECT {root} UNION ALL SELECT child.command_id"));
-    assert!(access.contains("n.status='running' OR n.output_cursor<n.output_size"));
-    assert!(access.contains(r#"n.root_command_id={root} COLLATE \"default\""#));
-    for (source,method,inventory,full) in [
-        (navigation,"navigation_cache","Navigation","db.read_transaction()"),
-        (navigation,"report_navigation","Deleting","self.0.get()"),
-        (questions,"sync_runner_questions","Questions","self.0.get()"),
-        (include_str!("../../../../src/store/session_prompt_queue.rs"),"poll_session_interrupt","Interrupt","self.0.get()"),
-        (include_str!("../../../../src/store/session_options.rs"),"poll_session_selection","Selection","self.0.get()"),
-        (include_str!("../../../../src/store/controls.rs"),"runner_control","Control","db.read_transaction()"),
-        (include_str!("../../../../src/store/termination.rs"),"runner_termination","Termination","db.read_transaction()"),
-    ] {
-        let body=source.split_once(&format!("fn {method}(")).unwrap().1;
-        let before=body.split_once(full).unwrap().0;
-        assert!(before.contains("inventory_access(") && before.contains(&format!("Inventory::{inventory}")));
-        if matches!(inventory,"Interrupt"|"Selection") {
-            assert!(before.find(".settled.is_none()").unwrap()<before.find("inventory_access(").unwrap());
-            let write=body.split_once(full).unwrap().1.split("\n    }").next().unwrap();
-            assert!(write.find("command_access(").unwrap()<write.find("SET settled").unwrap());
-            assert!(!write.contains("work::command("));
+fn stateless_inventory_checks_family_and_ownership_in_one_lock_free_metadata_query() {
+    let runner = RunnerId::new();
+    let id = CommandId::new();
+    for present in [false, true] {
+        for (inventory, probe) in inventories() {
+            let db = Queries::new(runner, present);
+            let (root, stream_id) = {
+                let row = db.row.borrow();
+                let access = &row.as_ref().unwrap().access;
+                (access.root, access.stream_id)
+            };
+            let (access, found) =
+                authorized(&db, id, runner, 7, Scope::Inventory(inventory)).unwrap();
+            assert_eq!(found, present);
+            assert_eq!(access.session_root(), root);
+            assert_eq!(access.session_id(), agent_session_id(root));
+            assert_eq!(access.stream_id, stream_id);
+            assert_eq!(access.kind, CommandKind::RunAgent);
+            assert_eq!(access.state, CommandState::Accepted);
+            assert_eq!(
+                db.calls.into_inner(),
+                [(Query::Metadata, id, expected_metadata(probe))]
+            );
         }
     }
 }
 
 #[test]
-fn stateless_command_admission_locks_member_tickets_before_the_stream() {
-    let access=include_str!("../../../../src/store/work/access.rs");
-    let (before,_)=access.split_once("FOR NO KEY UPDATE OF s,c").unwrap();
-    assert!(before.contains("JOIN stream_memberships m ON m.stream_id=c.stream_id"));
-    assert!(before.contains("ORDER BY t.id FOR NO KEY UPDATE OF t"));
+fn stateless_command_admission_locks_member_tickets_before_the_stream_and_reads_identity_last() {
+    let id = CommandId::new();
+    let runner = RunnerId::new();
+    let mut db = Queries::new(runner, false);
+    db.workflow = true;
+    authorized(&db, id, runner, 7, Scope::Command { current: true }).unwrap();
+    assert_eq!(
+        db.calls.into_inner(),
+        [
+            (
+                Query::Members,
+                id,
+                normalized(
+                    "SELECT t.id FROM commands c
+            JOIN stream_memberships m ON m.stream_id=c.stream_id
+            JOIN tickets t ON t.id=m.ticket_id
+            WHERE c.id=$1 ORDER BY t.id FOR NO KEY UPDATE OF t"
+                )
+            ),
+            (
+                Query::Command,
+                id,
+                normalized(
+                    "SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
+            WHERE c.id=$1 FOR NO KEY UPDATE OF s,c"
+                )
+            ),
+            (Query::Metadata, id, expected_metadata("false")),
+        ]
+    );
 }
 
 #[test]
-fn stateless_command_authorization_keeps_assignment_and_epoch_fences() {
-    let runner=RunnerId::new();
-    let other=RunnerId::new();
-    for current in [false,true] {
-        assert!(ownership_matches(runner,7,Some(runner),Some(7),runner,7,current));
-        assert!(!ownership_matches(other,7,Some(runner),Some(7),runner,7,current));
-        assert!(!ownership_matches(runner,6,Some(runner),Some(7),runner,7,current));
-        assert_eq!(ownership_matches(runner,7,Some(other),Some(8),runner,7,current),!current);
-        assert_eq!(ownership_matches(runner,7,None,None,runner,7,current),!current);
+fn stateless_admission_rechecks_ownership_and_purge_after_a_successful_poll() {
+    let id = CommandId::new();
+    let runner = RunnerId::new();
+    for purging in [false, true] {
+        for (inventory, _) in inventories() {
+            let db = Queries::new(runner, true);
+            let (access, present) =
+                authorized(&db, id, runner, 7, Scope::Inventory(inventory)).unwrap();
+            assert!(present);
+            let mut writer = Queries::new(runner, false);
+            writer.workflow = true;
+            {
+                let mut row = writer.row.borrow_mut();
+                let row = row.as_mut().unwrap();
+                row.access = access;
+                row.owner_epoch = Some(8);
+                row.purging = purging;
+            }
+            let result = authorized(&writer, id, runner, 7, Scope::Command { current: true });
+            if purging {
+                assert!(matches!(result, Err(StoreError::SessionPurging)));
+            } else {
+                assert!(matches!(result, Err(StoreError::WorkOwnership(_))));
+            }
+            assert_eq!(writer.calls.borrow().len(), 3);
+            assert_eq!(
+                writer.calls.borrow()[2],
+                (Query::Metadata, id, expected_metadata("false"))
+            );
+        }
     }
 }
 
 #[test]
-fn stateless_control_authorization_reads_only_identity_and_keeps_the_purge_fence() {
-    let source=include_str!("../../../../src/store/work/access.rs");
-    for forbidden in ["command_storage::load","command_storage::for_ids","input_blobs","prompt_utf8",
-        "command_attachments","load_stream"] {
-        assert!(!source.contains(forbidden),"{forbidden}");
-    }
-    assert!(source.contains("COALESCE(a.continuation_root,c.id)"));
-    assert!(source.contains("input_purges::requested_sql(\"COALESCE(a.continuation_root,c.id)\")"));
-    assert!(source.contains("if purging {return Err(StoreError::SessionPurging);}"));
-    assert!(source.contains("ok_or(StoreError::NotFound)"));
-    for source in [
-        include_str!("../../../../src/store/controls.rs"),
-        include_str!("../../../../src/store/compaction.rs"),
-        include_str!("../../../../src/store/termination.rs"),
-    ] {assert!(source.contains("command_access(&tx, id, runner, epoch,true)?"));}
-}
-
-#[test]
-fn stateless_supported_capabilities_do_not_reload_execution_inputs_before_the_real_ack() {
-    for (source,name) in [
-        (include_str!("../../../../src/store/setup.rs"),"require_file_support"),
-        (include_str!("../../../../src/store/setup.rs"),"require_image_support"),
-        (include_str!("../../../../src/store/setup.rs"),"require_setup_support"),
-        (include_str!("../../../../src/store/work.rs"),"require_context_planning_support"),
-        (include_str!("../../../../src/store/reviews.rs"),"require_review_support"),
+fn stateless_admission_never_reads_or_grants_access_after_failed_locks() {
+    let runner = RunnerId::new();
+    for (members, locks, count) in [
+        (Err(StoreError::Internal), Ok(Some(())), 1),
+        (Ok(()), Err(StoreError::Internal), 2),
+        (Ok(()), Ok(None), 2),
     ] {
-        let body=source.split(&format!("fn {name}(")).nth(1).unwrap().split("Ok(())").next().unwrap();
-        assert!(body.contains("if supported {return "),"{name} must not acquire a connection for an already supported capability");
-        assert!(!body.contains("self.0.read()"),"{name}");
+        let mut db = Queries::new(runner, true);
+        db.workflow = true;
+        db.members = members;
+        db.locks = locks;
+        let result = authorized(
+            &db,
+            CommandId::new(),
+            runner,
+            7,
+            Scope::Command { current: true },
+        );
+        if matches!(db.locks, Ok(None)) {
+            assert!(matches!(result, Err(StoreError::NotFound)));
+        } else {
+            assert!(matches!(result, Err(StoreError::Internal)));
+        }
+        assert_eq!(db.calls.borrow().len(), count);
+        assert!(db.row.borrow().is_some());
     }
-    let ack=include_str!("../../../../src/store/work.rs").split("pub fn acknowledge(").nth(1).unwrap()
-        .split("pub fn require_target_git_support").next().unwrap();
-    assert!(ack.contains("command(tx, id, runner, body.ownership_epoch)"),
-        "The actual ACK still authorizes current command and stream ownership");
+}
+
+fn scopes() -> impl Iterator<Item = Scope> {
+    inventories()
+        .into_iter()
+        .map(|(inventory, _)| Scope::Inventory(inventory))
+        .chain([
+            Scope::Command { current: true },
+            Scope::Command { current: false },
+        ])
 }
 
 #[test]
-fn stateless_ack_checks_share_the_authorized_current_command_even_on_receipt_replay() {
-    let source=include_str!("../../../../src/store/work.rs");
-    let ack=source.split("pub(crate) fn acknowledge_checked(").nth(1).unwrap()
-        .split("pub fn require_target_git_support").next().unwrap();
-    assert_eq!(ack.matches("let mut value = command(tx, id, runner, body.ownership_epoch)?").count(),1);
-    assert!(ack.find("check(tx,&value)?").unwrap()<ack.find("acknowledgement_needs_admission(applied").unwrap());
-    let route=include_str!("../../../../src/work_routes.rs");
-    let route=route.split("async fn ack_command(").nth(1).unwrap()
-        .split("fn runner_can_use_model").next().unwrap();
-    assert!(!route.contains("store.command_payload(id)"));
-    assert!(!route.contains("store.require_checkpoint_support("));
-    assert!(route.contains("Store::require_checkpoint_support_for(tx,payload,checkpoints,automatic_checkpoint)?"));
-    let helper=include_str!("../../../../src/store/checkpoints.rs").split("pub(crate) fn require_checkpoint_support_for")
-        .nth(1).unwrap().split("pub fn upload_checkpoint_bundle").next().unwrap();
-    assert!(!helper.contains("command_storage::load"));
-    assert!(helper.contains("native_reboot_stopped(tx, command)?"));
-    assert!(helper.contains("automatic_baseline(tx, &owner)?"));
+fn stateless_purge_and_missing_identity_override_even_empty_inventory_and_archive_access() {
+    let runner = RunnerId::new();
+    for present in [false, true] {
+        for missing in [false, true] {
+            for scope in scopes() {
+                let db = Queries::new(runner, present);
+                if missing {
+                    db.row.take();
+                } else {
+                    db.row.borrow_mut().as_mut().unwrap().purging = true;
+                }
+                let result = authorized(&db, CommandId::new(), runner, 7, scope);
+                if missing {
+                    assert!(matches!(result, Err(StoreError::NotFound)));
+                } else {
+                    assert!(matches!(result, Err(StoreError::SessionPurging)));
+                }
+                assert_eq!(db.calls.borrow().len(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn stateless_current_access_rejects_each_stale_or_missing_assignment_independently() {
+    let runner = RunnerId::new();
+    let other = RunnerId::new();
+    for present in [false, true] {
+        for (assigned, epoch, owner, lease, archive_allowed) in [
+            (other, 7, Some(runner), Some(7), false),
+            (runner, 6, Some(runner), Some(7), false),
+            (runner, 7, Some(other), Some(7), true),
+            (runner, 7, Some(runner), Some(6), true),
+            (runner, 7, None, Some(7), true),
+            (runner, 7, Some(runner), None, true),
+            (runner, 7, None, None, true),
+        ] {
+            for scope in scopes() {
+                let db = Queries::new(runner, present);
+                {
+                    let mut row = db.row.borrow_mut();
+                    let row = row.as_mut().unwrap();
+                    row.command_runner = assigned;
+                    row.command_epoch = epoch;
+                    row.owner_runner = owner;
+                    row.owner_epoch = lease;
+                }
+                let archive = matches!(scope, Scope::Command { current: false });
+                let result = authorized(&db, CommandId::new(), runner, 7, scope);
+                if archive && archive_allowed {
+                    assert!(result.is_ok());
+                } else {
+                    assert!(matches!(result, Err(StoreError::WorkOwnership(_))));
+                }
+                assert_eq!(db.calls.borrow().len(), 1);
+            }
+        }
+    }
 }

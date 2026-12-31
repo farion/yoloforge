@@ -2,27 +2,51 @@ use super::*;
 
 const SYNC_CONFLICT_NOTE: &str = "Ein Gitkonflikt in der Projektsynchronisierung verhindert einen gemeinsamen Ausgangsstand für neue Aufträge.";
 
-fn synchronization_blocker(sync:&factory_protocol::project_sync::State, capacity_full:bool)->(TicketState,String) {
+fn synchronization_blocker(
+    sync: &factory_protocol::project_sync::State,
+    capacity_full: bool,
+) -> (TicketState, String) {
     if sync.head.is_none() && !sync.conflict.is_empty() {
-        return (TicketState::SourceGitConflict,format!("{}; betroffene Git-Stände: {}.",
-            SYNC_CONFLICT_NOTE.trim_end_matches('.'),sync.conflict.join(", ")));
+        return (
+            TicketState::SourceGitConflict,
+            format!(
+                "{}; betroffene Git-Stände: {}.",
+                SYNC_CONFLICT_NOTE.trim_end_matches('.'),
+                sync.conflict.join(", ")
+            ),
+        );
     }
     if !sync.blocked.is_empty() {
-        return (TicketState::SourceUnavailable,format!("Die Projektsynchronisierung meldet: {}",
-            sync.blocked.iter().map(|(runner,cause)|format!("{runner}: {cause}")).collect::<Vec<_>>().join("; ")));
+        return (
+            TicketState::SourceUnavailable,
+            format!(
+                "Die Projektsynchronisierung meldet: {}",
+                sync.blocked
+                    .iter()
+                    .map(|(runner, cause)| format!("{runner}: {cause}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        );
     }
     if capacity_full {
-        return (TicketState::WaitingCapacity,TicketState::WaitingCapacity.explanation(true).into());
+        return (
+            TicketState::WaitingCapacity,
+            TicketState::WaitingCapacity.explanation(true).into(),
+        );
     }
     (TicketState::WaitingSynchronization,
         "Die Runner synchronisieren den Projektstand; die Factory startet den Intent automatisch, sobald eine aktuelle Projektkopie bereitsteht.".into())
 }
 
-fn assignment_blocker(sync:Option<&factory_protocol::project_sync::State>, any_runner:bool,
-    capacity_full:bool)->(TicketState,String) {
-    if let Some(sync)=sync {
+fn assignment_blocker(
+    sync: Option<&factory_protocol::project_sync::State>,
+    any_runner: bool,
+    capacity_full: bool,
+) -> (TicketState, String) {
+    if let Some(sync) = sync {
         if any_runner || sync.head.is_none() || !sync.conflict.is_empty() {
-            return synchronization_blocker(sync,capacity_full);
+            return synchronization_blocker(sync, capacity_full);
         }
     }
     (TicketState::WaitingRunner,
@@ -32,11 +56,11 @@ fn assignment_blocker(sync:Option<&factory_protocol::project_sync::State>, any_r
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/scheduler/support/stateless_no_intents_waits_for_an_execution_runner_with_or_without_project_sync.rs"));
 use std::collections::{BTreeMap, BTreeSet};
+mod capacity;
 mod logic;
 mod tick;
-mod capacity;
-use capacity::*;
 pub(super) use capacity::capacity_available;
+use capacity::*;
 
 // Follow only the proposed dependency closure. UNION (not UNION ALL) also
 // terminates for an already-corrupt cycle without loading historical inputs.
@@ -56,7 +80,7 @@ const DEPENDENCIES_READY_SQL: &str = "NOT EXISTS(
     WHERE d.ticket_id=t.id AND (dependency.id IS NULL OR dependency.project_id<>t.project_id OR factory_intent_lifecycle(dependency.status)<>'done'))";
 const WORK_PAGE_SIZE: usize = 32;
 
-#[derive(Clone,Debug)]
+#[derive(Clone, Debug)]
 struct ReadyIntent {
     id: TicketId,
     ordinary: bool,
@@ -79,17 +103,39 @@ fn ready_page_sql() -> String {
 
 fn ready_intent_row(row: &pg::Row) -> pg::Result<ReadyIntent> {
     Ok(ReadyIntent {
-        id:row.get::<_,String>("id")?.parse().map_err(|_|pg::Error::Conversion)?,
-        ordinary:row.get("ordinary")?,inverse_priority:row.get("inverse_priority")?,
-        created_ms:row.get("created_ms")?,assigned:row.get("assigned")?,
+        id: row
+            .get::<_, String>("id")?
+            .parse()
+            .map_err(|_| pg::Error::Conversion)?,
+        ordinary: row.get("ordinary")?,
+        inverse_priority: row.get("inverse_priority")?,
+        created_ms: row.get("created_ms")?,
+        assigned: row.get("assigned")?,
     })
 }
 
-fn ready_page(tx: &Transaction<'_>, project: ProjectId, priority: &BTreeSet<TicketId>, before: Option<&ReadyIntent>, slots: usize) -> Result<Vec<ReadyIntent>> {
-    let mut statement=tx.prepare(&ready_page_sql())?;
-    Ok(statement.query_map(params![project.to_string(),priority.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        before.map(|c|c.ordinary),before.map(|c|c.inverse_priority),before.map(|c|c.created_ms),
-        before.map(|c|c.id.to_string()),slots.clamp(1,WORK_PAGE_SIZE),slots>0],ready_intent_row)?
+fn ready_page(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    priority: &BTreeSet<TicketId>,
+    before: Option<&ReadyIntent>,
+    slots: usize,
+) -> Result<Vec<ReadyIntent>> {
+    let mut statement = tx.prepare(&ready_page_sql())?;
+    Ok(statement
+        .query_map(
+            params![
+                project.to_string(),
+                priority.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                before.map(|c| c.ordinary),
+                before.map(|c| c.inverse_priority),
+                before.map(|c| c.created_ms),
+                before.map(|c| c.id.to_string()),
+                slots.clamp(1, WORK_PAGE_SIZE),
+                slots > 0
+            ],
+            ready_intent_row,
+        )?
         .collect::<pg::Result<Vec<_>>>()?)
 }
 
@@ -97,45 +143,74 @@ fn ready_page(tx: &Transaction<'_>, project: ProjectId, priority: &BTreeSet<Tick
 #[path = "../../tests/unit/store/scheduler/relational_scheduler_query_tests.rs"]
 mod relational_scheduler_query_tests;
 pub(super) fn policy(tx: &Transaction<'_>, id: ProjectId) -> Result<Option<SchedulerPolicy>> {
-    super::scheduler_policy::load(tx,id)
+    super::scheduler_policy::load(tx, id)
 }
 fn save_policy(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
-    super::scheduler_policy::save(tx,p)?;
+    super::scheduler_policy::save(tx, p)?;
     event(tx, "scheduler.policy", p.project_id.to_string(), p)
 }
 
-fn live_runner_hardware(tx: &Transaction<'_>, since: u64) -> Result<BTreeMap<RunnerId, (logic::Hardware, bool, u64)>> {
+fn live_runner_hardware(
+    tx: &Transaction<'_>,
+    since: u64,
+) -> Result<BTreeMap<RunnerId, (logic::Hardware, bool, u64)>> {
     let now = super::super::unix_ms();
     let mut statement = tx.prepare("SELECT l.runner_id,l.logical_cpus,l.memory_bytes,l.checkpoint,l.host_cpu_percent,l.cpu_captured_ms
         FROM live_automatic_runners l WHERE l.seen_ms>=$1
           AND NOT EXISTS(SELECT 1 FROM runner_identities i WHERE i.id=l.runner_id AND i.no_intents)")?;
-    statement.query_map([since], |row| {
-        Ok((row.get::<_, String>(0)?, logic::Hardware { cpus: row.get(1)?, memory: row.get(2)? }, row.get::<_, bool>(3)?,
-            logic::cpu_pressure(row.get(4)?, row.get(5)?, now)))
-    })?.map(|row| {
-        let (id, hardware, checkpoint, cpu) = row?;
-        Ok((id.parse().map_err(|_| StoreError::Internal)?, (hardware, checkpoint, cpu)))
-    }).collect()
+    statement
+        .query_map([since], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                logic::Hardware {
+                    cpus: row.get(1)?,
+                    memory: row.get(2)?,
+                },
+                row.get::<_, bool>(3)?,
+                logic::cpu_pressure(row.get(4)?, row.get(5)?, now),
+            ))
+        })?
+        .map(|row| {
+            let (id, hardware, checkpoint, cpu) = row?;
+            Ok((
+                id.parse().map_err(|_| StoreError::Internal)?,
+                (hardware, checkpoint, cpu),
+            ))
+        })
+        .collect()
 }
 
-fn strongest_runner(eligible: Vec<RunnerId>, live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
-    counts: &BTreeMap<RunnerId, logic::Load>) -> Option<RunnerId> {
+fn strongest_runner(
+    eligible: Vec<RunnerId>,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
+    counts: &BTreeMap<RunnerId, logic::Load>,
+) -> Option<RunnerId> {
     logic::strongest(eligible.into_iter().map(|id| {
-        (id, live.get(&id).map_or_else(logic::Hardware::default, |v| v.0), counts.get(&id).copied().unwrap_or_default(),
-            live.get(&id).map_or(0, |v| v.2))
+        (
+            id,
+            live.get(&id).map_or_else(logic::Hardware::default, |v| v.0),
+            counts.get(&id).copied().unwrap_or_default(),
+            live.get(&id).map_or(0, |v| v.2),
+        )
     }))
 }
 fn bind_project_runner(project: &mut Project, runner: RunnerId) {
-    let binding = project.runner_bindings.entry(runner).or_insert_with(|| ProjectLocation {
-        repository_path: String::new(),
-        service_registration: String::new(),
-    });
+    let binding = project
+        .runner_bindings
+        .entry(runner)
+        .or_insert_with(|| ProjectLocation {
+            repository_path: String::new(),
+            service_registration: String::new(),
+        });
     project.setup = Some(ProjectSetup {
         runner_id: runner,
         repository_source: project.repository.clone(),
         repository_path: binding.repository_path.clone(),
         service_registration: binding.service_registration.clone(),
-        harness: project.setup.as_ref().and_then(|setup| setup.harness.clone()),
+        harness: project
+            .setup
+            .as_ref()
+            .and_then(|setup| setup.harness.clone()),
     });
 }
 
@@ -150,40 +225,59 @@ pub(super) fn activate_prompts(tx: &Transaction<'_>, id: ProjectId) -> Result<()
     Ok(())
 }
 pub(super) fn save_ticket(tx: &Transaction<'_>, t: &mut Ticket) -> Result<()> {
-    super::intent_state::refine(tx,t)?;
-    save_refined_ticket(tx,t)
+    super::intent_state::refine(tx, t)?;
+    save_refined_ticket(tx, t)
 }
 
-pub(super) fn save_refined_ticket(tx:&Transaction<'_>,t:&mut Ticket)->Result<()> {
+pub(super) fn save_refined_ticket(tx: &Transaction<'_>, t: &mut Ticket) -> Result<()> {
     t.revision.0 += 1;
     t.updated_unix_ms = super::super::unix_ms();
-    super::relational::save_ticket_header(tx,t)?;
+    super::relational::save_ticket_header(tx, t)?;
     event(tx, "ticket.updated", t.id.to_string(), t)
 }
 fn latest_command(tx: &Transaction<'_>, stream: StreamId) -> Result<RunnerCommand> {
-    super::command_storage::select(tx,"SELECT id FROM commands WHERE stream_id=$1
-        ORDER BY rowid DESC NULLS LAST,id DESC LIMIT 1",[stream.to_string()])?.pop().ok_or(StoreError::NotFound)
+    super::command_storage::select(
+        tx,
+        "SELECT id FROM commands WHERE stream_id=$1
+        ORDER BY rowid DESC NULLS LAST,id DESC LIMIT 1",
+        [stream.to_string()],
+    )?
+    .pop()
+    .ok_or(StoreError::NotFound)
 }
 
 fn checkpoint_runner_ready(tx: &Transaction<'_>, runner: RunnerId, since: u64) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM live_automatic_runners
         WHERE runner_id=$1 AND seen_ms>=$2 AND checkpoint=1)",
-        params![runner.to_string(), since], |row| row.get(0))?)
+        params![runner.to_string(), since],
+        |row| row.get(0),
+    )?)
 }
 
-fn failover_target(tx: &Transaction<'_>, source: RunnerId, ticket: &Ticket, since: u64) -> Result<Option<RunnerId>> {
+fn failover_target(
+    tx: &Transaction<'_>,
+    source: RunnerId,
+    ticket: &Ticket,
+    since: u64,
+) -> Result<Option<RunnerId>> {
     let live = live_runner_hardware(tx, since)?;
     automatic_target(tx, Some(source), ticket, &live, &runner_load(tx)?)
 }
 
 fn automatic_target(
-    tx: &Transaction<'_>, exclude: Option<RunnerId>, ticket: &Ticket,
-    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>, counts: &BTreeMap<RunnerId, logic::Load>,
+    tx: &Transaction<'_>,
+    exclude: Option<RunnerId>,
+    ticket: &Ticket,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
+    counts: &BTreeMap<RunnerId, logic::Load>,
 ) -> Result<Option<RunnerId>> {
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
     let mut eligible = Vec::new();
     for (&id, &(_, checkpoint, _)) in live {
-        if Some(id) == exclude || !checkpoint { continue; }
+        if Some(id) == exclude || !checkpoint {
+            continue;
+        }
         if !local_only || super::models::claude_ticket_ready(tx, ticket, id)? {
             eligible.push(id);
         }
@@ -192,26 +286,35 @@ fn automatic_target(
 }
 
 fn restart_on_runner(
-    tx: &Transaction<'_>, mut owner: Workstream, ticket: &Ticket, checkpoint: Option<&RunnerCommand>,
-    pending: Option<RunnerCommand>, target: RunnerId,
+    tx: &Transaction<'_>,
+    mut owner: Workstream,
+    ticket: &Ticket,
+    checkpoint: Option<&RunnerCommand>,
+    pending: Option<RunnerCommand>,
+    target: RunnerId,
 ) -> Result<bool> {
-    if super::models::ticket_requires_local(tx, ticket)? && !super::models::claude_ticket_ready(tx, ticket, target)? {
+    if super::models::ticket_requires_local(tx, ticket)?
+        && !super::models::claude_ticket_ready(tx, ticket, target)?
+    {
         return Ok(false);
     }
     let import = match checkpoint {
         Some(checkpoint) => match &checkpoint.result {
-        Some(CommandOutput::Checkpoint { checkpoint: artifact })
-            if checkpoint.state == CommandState::Succeeded
+            Some(CommandOutput::Checkpoint {
+                checkpoint: artifact,
+            }) if checkpoint.state == CommandState::Succeeded
                 && checkpoint.runner_id == owner.runner_id
                 && checkpoint.ownership_epoch == owner.ownership_epoch =>
-        {
-            super::checkpoints::verify_bundle(tx, checkpoint.id, artifact)?;
-            Some(CheckpointImport {
-                command_id: checkpoint.id, commit: artifact.commit.clone(),
-                bundle_sha256: artifact.bundle_sha256.clone(), bundle_bytes: artifact.bundle_bytes,
-            })
-        }
-        _ => return Ok(false),
+            {
+                super::checkpoints::verify_bundle(tx, checkpoint.id, artifact)?;
+                Some(CheckpointImport {
+                    command_id: checkpoint.id,
+                    commit: artifact.commit.clone(),
+                    bundle_sha256: artifact.bundle_sha256.clone(),
+                    bundle_bytes: artifact.bundle_bytes,
+                })
+            }
+            _ => return Ok(false),
         },
         None => None,
     };
@@ -225,7 +328,10 @@ fn restart_on_runner(
         // An acknowledgement reserves a job; it does not authorize OpenCode writes.
         let native_stopped = super::checkpoints::native_reboot_stopped(tx, &old)?;
         if !matches!(old.state, CommandState::Pending | CommandState::Accepted)
-            || !matches!(old.kind, CommandKind::RunAgent | CommandKind::PrepareWorkspace)
+            || !matches!(
+                old.kind,
+                CommandKind::RunAgent | CommandKind::PrepareWorkspace
+            )
             || (old.state == CommandState::Accepted && !native_stopped)
             || super::termination::binding(tx, old.id)?.is_some()
         {
@@ -236,216 +342,126 @@ fn restart_on_runner(
         if native_stopped {
             super::questions::close(tx, old.id)?;
             super::compaction::terminate(tx, old.id)?;
-            tx.execute("UPDATE scheduler_runs SET prompt=prompt || $1 WHERE ticket_id=$2", params![
-                embedded_prompt!("implementer/recover-runner-reboot.md"),
-                ticket.id.to_string(),
-            ])?;
-            event(tx, "scheduler.native_reboot_recovery", old.id.to_string(), &owner.id)?;
+            tx.execute(
+                "UPDATE scheduler_runs SET prompt=prompt || $1 WHERE ticket_id=$2",
+                params![
+                    embedded_prompt!("implementer/recover-runner-reboot.md"),
+                    ticket.id.to_string(),
+                ],
+            )?;
+            event(
+                tx,
+                "scheduler.native_reboot_recovery",
+                old.id.to_string(),
+                &owner.id,
+            )?;
         }
     }
     owner.runner_id = target;
-    owner.ownership_epoch = owner.ownership_epoch.checked_add(1).ok_or(StoreError::Internal)?;
+    owner.ownership_epoch = owner
+        .ownership_epoch
+        .checked_add(1)
+        .ok_or(StoreError::Internal)?;
     owner.branch = format!("factory/{}-epoch-{}", owner.id, owner.ownership_epoch);
     owner.checkpoint = import;
     super::work::save_stream(tx, &mut owner, StreamState::Idle)?;
-    let prepare = Store::enqueue_in(tx, owner.id, &EnqueueCommand {
-        request_id: RequestId::new(), expected_revision: owner.revision,
-        kind: CommandKind::PrepareWorkspace, prompt: None,
-    }, None, false)?;
-    tx.execute("UPDATE scheduler_runs SET prepare_id=$1, agent_id=NULL WHERE ticket_id=$2",
-        params![prepare.id.to_string(), ticket.id.to_string()])?;
+    let prepare = Store::enqueue_in(
+        tx,
+        owner.id,
+        &EnqueueCommand {
+            request_id: RequestId::new(),
+            expected_revision: owner.revision,
+            kind: CommandKind::PrepareWorkspace,
+            prompt: None,
+        },
+        None,
+        false,
+    )?;
+    tx.execute(
+        "UPDATE scheduler_runs SET prepare_id=$1, agent_id=NULL WHERE ticket_id=$2",
+        params![prepare.id.to_string(), ticket.id.to_string()],
+    )?;
     let mut ticket = ticket.clone();
     ticket.execution_command = Some(prepare.id);
-    ticket.status=TicketState::ImplementationPreparing;
+    ticket.status = TicketState::ImplementationPreparing;
     ticket.routing_note = if checkpoint.is_some() {
         "Bestätigter Neustart: Projektstand wird aus dem Checkpoint auf dem neuen Runner vorbereitet. Die native Session bleibt beim ursprünglichen Runner."
     } else {
         "Bestätigter Neustart: Der neue Runner verwendet seinen verfügbaren Projektstand. Nur auf dem Original-Runner vorhandene Änderungen und die native Session werden nicht übertragen."
     }.into();
     save_ticket(tx, &mut ticket)?;
-    event(tx, "scheduler.runner_failover", owner.id.to_string(), &owner)?;
+    event(
+        tx,
+        "scheduler.runner_failover",
+        owner.id.to_string(),
+        &owner,
+    )?;
     Ok(true)
 }
 
-fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticket, previous: RunnerId, since: u64) -> Result<Option<RunnerId>> {
+fn restart_source_runner(
+    tx: &Transaction<'_>,
+    project: &Project,
+    ticket: &Ticket,
+    previous: RunnerId,
+    since: u64,
+) -> Result<Option<RunnerId>> {
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
     let sync = super::project_sync::state(tx, project.id)?;
-    let mut candidates = tx.prepare("SELECT runner_id FROM live_automatic_runners l
+    let mut candidates = tx.prepare(
+        "SELECT runner_id FROM live_automatic_runners l
         WHERE runner_id<>$1 AND seen_ms>=$2
           AND NOT EXISTS(SELECT 1 FROM runner_identities i WHERE i.id=l.runner_id AND i.no_intents)
-        ORDER BY server_runner DESC,runner_id")?;
-    let rows = candidates.query_map(params![previous.to_string(),since], |r|r.get::<_,String>(0))?;
+        ORDER BY server_runner DESC,runner_id",
+    )?;
+    let rows = candidates.query_map(params![previous.to_string(), since], |r| {
+        r.get::<_, String>(0)
+    })?;
     for row in rows {
         let runner = row?.parse().map_err(|_| StoreError::Internal)?;
-        if local_only && !super::models::claude_ticket_ready(tx, ticket, runner)? { continue; }
+        if local_only && !super::models::claude_ticket_ready(tx, ticket, runner)? {
+            continue;
+        }
         let usable = if let Some(sync) = &sync {
-            if let Some(head) = &sync.head { !super::project_sync::ready(tx, project.id, Some(runner), head)?.is_empty() }
-            else { false }
+            if let Some(head) = &sync.head {
+                !super::project_sync::ready(tx, project.id, Some(runner), head)?.is_empty()
+            } else {
+                false
+            }
         } else {
-            project.runner_bindings.contains_key(&runner) && has_runner_repository_source(tx, project, runner)?
+            project.runner_bindings.contains_key(&runner)
+                && has_runner_repository_source(tx, project, runner)?
         };
-        if usable { return Ok(Some(runner)); }
+        if usable {
+            return Ok(Some(runner));
+        }
     }
     Ok(None)
 }
 
-pub(super) fn offline_restart_available(db: &Connection, ticket: &factory_protocol::desktop_reads::IntentRow) -> Result<bool> {
-    if !logic::offline_restart_eligible(ticket.draft, ticket.execution_command.is_some(), ticket.status) {
+pub(super) fn offline_restart_available(
+    db: &Connection,
+    ticket: &factory_protocol::desktop_reads::IntentRow,
+) -> Result<bool> {
+    if !logic::offline_restart_eligible(
+        ticket.draft,
+        ticket.execution_command.is_some(),
+        ticket.status,
+    ) {
         return Ok(false);
     }
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN streams s ON s.id=r.stream_id
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN streams s ON s.id=r.stream_id
         JOIN automatic_runner_contacts a ON a.runner_id=s.runner_id
         WHERE r.ticket_id=$1 AND a.seen_ms<$2)",
-        params![ticket.id.to_string(), super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS)], |r|r.get(0))?)
+        params![
+            ticket.id.to_string(),
+            super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS)
+        ],
+        |r| r.get(0),
+    )?)
 }
 
-impl Store {
-    pub fn restart_offline_intent(&self, id: TicketId, body: factory_protocol::desktop_reads::RestartOffline) -> Result<Ticket> {
-        let result = self.mutate(body.request_id, &format!("intent.restart_offline/{id}"), &body, |tx| {
-            let ticket = super::relational::load_ticket(tx, id)?;
-            let visible: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM active_projects p WHERE p.id=$1)
-                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=$2)",
-                params![ticket.project_id.to_string(), id.to_string()], |r|r.get(0))?;
-            if ticket.revision != body.expected_revision || !visible {
-                return Err(StoreError::WorkConflict);
-            }
-            let project = super::relational::load_project(tx, ticket.project_id)?;
-            if project.paused {
-                return Err(StoreError::Invalid("Projekt zuerst fortsetzen."));
-            }
-            let stream: String = tx.query_row("SELECT stream_id FROM scheduler_runs WHERE ticket_id=$1",[id.to_string()],|r|r.get(0)).optional()?.ok_or(StoreError::WorkConflict)?;
-            let owner = super::work::stream(tx, stream.parse().map_err(|_| StoreError::Internal)?)?;
-            let since = super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS);
-            let offline: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM automatic_runner_contacts WHERE runner_id=$1 AND seen_ms<$2)",
-                params![owner.runner_id.to_string(),since], |r|r.get(0))?;
-            if !offline || !logic::offline_restart_eligible(ticket.draft, true, ticket.status)
-                || owner.ticket_ids.as_slice() != [ticket.id]
-                || super::manual_sessions::held(tx,owner.id)? {
-                return Err(StoreError::WorkConflict);
-            }
-            let latest = latest_command(tx,owner.id)?;
-            if latest.requires_target_git() || latest.runner_id != owner.runner_id || latest.ownership_epoch != owner.ownership_epoch {
-                return Err(StoreError::WorkConflict);
-            }
-            let checkpoint = super::checkpoints::automatic_baseline(tx,&owner)?;
-            let checkpoint_target = if checkpoint.is_some() { failover_target(tx,owner.runner_id,&ticket,since)? } else { None };
-            let (target, checkpoint) = match checkpoint_target {
-                Some(target) => (target, checkpoint.as_ref()),
-                None => (restart_source_runner(tx,&project,&ticket,owner.runner_id,since)?
-                    .ok_or(StoreError::Invalid("Kein nutzbarer Projektstand auf einem kompatiblen Ersatz-Runner. Projektquelle dort einrichten oder den Original-Runner wieder verbinden."))?, None),
-            };
-            let stopped = latest.state == CommandState::Failed
-                && super::termination::load(tx, latest.id)?.is_some_and(|t|t.state==TerminationState::Stopped && t.proof.is_some());
-            let baseline = checkpoint.is_some_and(|checkpoint| latest.id == checkpoint.id);
-            let safe = logic::restart_disposition(logic::RestartFacts {
-                kind: latest.kind, state: latest.state, baseline, stopped,
-                current_execution: false, reboot_stopped: false, runtime_bound: false,
-            }) == logic::RestartDisposition::Safe;
-            let pending = if safe { None } else {
-                let current_execution = latest.id == ticket.execution_command.ok_or(StoreError::WorkConflict)?;
-                let disposition = logic::restart_disposition(logic::RestartFacts {
-                    kind: latest.kind, state: latest.state, baseline, stopped, current_execution,
-                    reboot_stopped: latest.state == CommandState::Accepted
-                        && super::checkpoints::native_reboot_stopped(tx, &latest)?,
-                    runtime_bound: super::termination::binding(tx, latest.id)?.is_some(),
-                });
-                match disposition {
-                    logic::RestartDisposition::FencePending => Some(latest),
-                    _ => return Err(StoreError::Invalid("Bisherige Ausführung zuerst am Original-Runner sicher beenden.")),
-                }
-            };
-            if !restart_on_runner(tx, owner, &ticket, checkpoint, pending, target)? {
-                return Err(StoreError::WorkConflict);
-            }
-            super::relational::load_ticket(tx,ticket.id)
-        });
-        if result.is_ok() { self.wake_scheduler(); }
-        result
-    }
-}
-
-fn export_portable_results(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<()> {
-    let completed_commands = super::command_storage::select(tx, "SELECT c.id FROM scheduler_runs r
-        JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=r.agent_id
-        JOIN command_workspaces w ON w.command_id=c.id
-        WHERE t.project_id=$1 AND c.state='succeeded'
-          AND factory_intent_lifecycle(t.status) NOT IN ('validating','rework_queued','recovery_queued','cancelled')
-          AND c.kind='run_agent'
-          AND w.setup_source IN ($2,$3)
-          AND c.rowid=(SELECT MAX(latest.rowid) FROM commands latest WHERE latest.stream_id=c.stream_id)
-        ORDER BY c.rowid NULLS FIRST",
-        params![project.to_string(), CHECKPOINT_REPOSITORY, "factory:managed"])?;
-    for completed in completed_commands {
-        let owner = super::work::stream(tx, completed.stream_id)?;
-        if !checkpoint_runner_ready(tx, owner.runner_id, since)?
-            || completed.runner_id != owner.runner_id || completed.ownership_epoch != owner.ownership_epoch
-        {
-            continue;
-        }
-        if let Some(origin) = super::checkpoints::portable_result_origin(tx, &owner, &completed)? {
-            tx.execute_batch("SAVEPOINT export_project_result")?;
-            match Store::enqueue_portable_result(tx, &owner, origin) {
-                Ok(_) => {}
-                Err(StoreError::WorkConflict | StoreError::Invalid(_) | StoreError::RevisionConflict(_)) =>
-                    tx.execute_batch("ROLLBACK TO export_project_result")?,
-                Err(error) => return Err(error),
-            }
-            tx.execute_batch("RELEASE export_project_result")?;
-        }
-    }
-    Ok(())
-}
-
-fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u64) -> Result<()> {
-    let project=super::relational::load_project(tx,project_id)?;
-    let Some(source) = &project.setup else { return Ok(()); };
-    if !checkpoint_runner_ready(tx, source.runner_id, since)? {
-        return Ok(());
-    }
-    let Some(seed) = super::checkpoints::offline_project_seed(tx, &project, source)? else { return Ok(()); };
-    if !super::checkpoints::load(tx, seed.command_id)?.is_some_and(|spec| spec.project_result.is_some()) {
-        return Ok(());
-    }
-    let path = if source.repository_path.is_empty() { &source.repository_source } else { &source.repository_path };
-    if !super::work::absolute_runner_path(path) {
-        return Ok(());
-    }
-    let now = super::super::unix_ms();
-    let obsolete = super::command_storage::select(tx, "SELECT c.id FROM commands c
-        JOIN streams s ON s.id=c.stream_id JOIN command_workspaces w ON w.command_id=c.id
-        WHERE s.project_id=$1 AND c.runner_id=$2 AND c.state='pending'
-          AND w.setup_source=$3 AND w.checkpoint_command<>$4",
-        params![project.id.to_string(), source.runner_id.to_string(),
-            CHECKPOINT_RETURN, seed.command_id.to_string()])?;
-    for mut command in obsolete {
-        command.state = CommandState::Failed;
-        super::work::save_command(tx, &command, "failed")?;
-        let mut stream = super::work::stream(tx, command.stream_id)?;
-        super::work::save_stream(tx, &mut stream, StreamState::Blocked)?;
-    }
-    let already_scheduled: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-           JOIN command_workspaces w ON w.command_id=c.id
-           WHERE s.project_id=$1 AND c.runner_id=$2
-             AND w.setup_source=$3
-             AND (c.state IN ('pending','accepted') OR
-                  (w.checkpoint_command=$4
-                   AND (c.state='succeeded' OR EXISTS(SELECT 1 FROM events e
-                      WHERE e.aggregate_id=c.id AND e.kind='command.updated' AND e.created_unix_ms>$5)))))",
-        params![project.id.to_string(), source.runner_id.to_string(), CHECKPOINT_RETURN,
-            seed.command_id.to_string(), now.saturating_sub(300_000)], |row| row.get(0),
-    )?;
-    if already_scheduled {
-        return Ok(());
-    }
-    let mut stream = Store::create_stream_in(tx, &CreateStream {
-        request_id: RequestId::new(), project_id, runner_id: source.runner_id,
-        goal: "Projektstand lokal übernehmen".into(), ticket_ids: vec![],
-    })?;
-    super::checkpoints::seed_stream(tx, &mut stream, Some(&seed))?;
-    let command = Store::enqueue_portable_return(tx, &stream, path)?;
-    event(tx, "scheduler.project_return", project.id.to_string(), &command)
-}
 pub(super) fn set_limit(tx: &Transaction<'_>, id: ProjectId, limit: u8) -> Result<()> {
     if let Some(mut p) = policy(tx, id)? {
         p.max_parallel = limit;
@@ -462,29 +478,47 @@ pub(super) fn is_local_repository(repository: &str) -> bool {
 }
 
 pub(super) fn has_runner_repository_source(
-    tx: &Transaction<'_>, project: &Project, runner: RunnerId,
+    tx: &Transaction<'_>,
+    project: &Project,
+    runner: RunnerId,
 ) -> Result<bool> {
     if !is_local_repository(&project.repository)
-        || project.runner_bindings.get(&runner).is_some_and(|binding| !binding.repository_path.is_empty())
+        || project
+            .runner_bindings
+            .get(&runner)
+            .is_some_and(|binding| !binding.repository_path.is_empty())
     {
         return Ok(true);
     }
-    let registration: Option<(bool, bool)> = tx.query_row(
-        "SELECT local_source,server_runner FROM live_automatic_runners WHERE runner_id=$1",
-        [runner.to_string()], |r| Ok((r.get(0)?, r.get(1)?)),
-    ).optional()?;
+    let registration: Option<(bool, bool)> = tx
+        .query_row(
+            "SELECT local_source,server_runner FROM live_automatic_runners WHERE runner_id=$1",
+            [runner.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
     Ok(logic::repository_source_available(
-        &project.repository, false, registration,
-        project.setup.as_ref().is_none_or(|setup| setup.runner_id == runner),
+        &project.repository,
+        false,
+        registration,
+        project
+            .setup
+            .as_ref()
+            .is_none_or(|setup| setup.runner_id == runner),
     ))
 }
 
-fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy,
-    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>) -> Result<()> {
-    let mut project=super::relational::load_project(tx,policy.project_id)?;
+fn refresh_automatic_runner(
+    tx: &Transaction<'_>,
+    policy: &mut SchedulerPolicy,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
+) -> Result<()> {
+    let mut project = super::relational::load_project(tx, policy.project_id)?;
     let mut candidates = Vec::new();
     for &id in live.keys() {
-        if !has_runner_repository_source(tx, &project, id)? { continue; }
+        if !has_runner_repository_source(tx, &project, id)? {
+            continue;
+        }
         // Keep the project's source anchor while usable. Implementation
         // placement is independent and determined per Intent below.
         if policy.runner_ids.contains(&id) {
@@ -500,18 +534,30 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy,
     };
     bind_project_runner(&mut project, id);
     project.revision.0 += 1;
-    super::relational::save_project(tx,&project)?;
-    event(tx, "project.automatic_setup", project.id.to_string(), &project)?;
+    super::relational::save_project(tx, &project)?;
+    event(
+        tx,
+        "project.automatic_setup",
+        project.id.to_string(),
+        &project,
+    )?;
     policy.runner_ids = vec![id];
     policy.revision.0 += 1;
     save_policy(tx, policy)
 }
 
-fn portable_source(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<Option<(Project, ProjectSetup, bool)>> {
-    let project=super::relational::load_project(tx,project)?;
+fn portable_source(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    since: u64,
+) -> Result<Option<(Project, ProjectSetup, bool)>> {
+    let project = super::relational::load_project(tx, project)?;
     let Some(source) = project.setup.clone().filter(|source| {
-        source.repository_source == project.repository && super::work::absolute_runner_path(&project.repository)
-    }) else { return Ok(None); };
+        source.repository_source == project.repository
+            && super::work::absolute_runner_path(&project.repository)
+    }) else {
+        return Ok(None);
+    };
     let offline: bool = tx.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms>=$2)
            AND (EXISTS(SELECT 1 FROM automatic_runner_contacts WHERE runner_id=$1)
@@ -519,7 +565,8 @@ fn portable_source(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Resu
                           JOIN checkpoints cp ON cp.command_id=c.id
                           WHERE s.project_id=$3 AND c.runner_id=$1
                           AND cp.committed_only))",
-        params![source.runner_id.to_string(), since, project.id.to_string()], |row| row.get(0),
+        params![source.runner_id.to_string(), since, project.id.to_string()],
+        |row| row.get(0),
     )?;
     if offline || super::checkpoints::has_unreturned_portable_result(tx, &project, &source)? {
         Ok(Some((project, source, offline)))
@@ -533,27 +580,39 @@ fn portable_source(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Resu
 mod automatic_runner_tests;
 
 impl Store {
-    
-
-    
-
     pub(crate) fn observe_runner_hardware(
-        &self, id: RunnerId, ready: bool, local_source: bool, checkpoint: bool, server_runner: bool,
-        merger:bool, resources: Option<&factory_core::resources::ResourceUsage>,
+        &self,
+        id: RunnerId,
+        ready: bool,
+        local_source: bool,
+        checkpoint: bool,
+        server_runner: bool,
+        merger: bool,
+        resources: Option<&factory_core::resources::ResourceUsage>,
     ) -> Result<()> {
         let mut connection = self.0.observation().map_err(|_| StoreError::Internal)?;
         let db = connection.observation_transaction()?;
-        if super::runner_identities::is_removed(&db, id)? { return Ok(()); }
+        if super::runner_identities::is_removed(&db, id)? {
+            return Ok(());
+        }
         let now = super::super::unix_ms();
-        db.execute("INSERT INTO automatic_runner_contacts(runner_id,seen_ms) VALUES($1,$2)
+        db.execute(
+            "INSERT INTO automatic_runner_contacts(runner_id,seen_ms) VALUES($1,$2)
             ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
-             params![id.to_string(), now])?;
-        super::sync_targets::observe_merger_worker(&db,id,merger)?;
-        let cpus = resources.and_then(|sample| sample.logical_cpus).unwrap_or(0);
-        let memory = resources.map_or(0, |sample| sample.host_memory_total_bytes.min(i64::MAX as u64));
+            params![id.to_string(), now],
+        )?;
+        super::sync_targets::observe_merger_worker(&db, id, merger)?;
+        let cpus = resources
+            .and_then(|sample| sample.logical_cpus)
+            .unwrap_or(0);
+        let memory = resources.map_or(0, |sample| {
+            sample.host_memory_total_bytes.min(i64::MAX as u64)
+        });
         // The heartbeat already stamps accepted telemetry with the server clock.
         // Preserve that timestamp even when a later heartbeat reuses its sample.
-        let host_cpu = resources.and_then(|sample| sample.host_cpu_percent).map(f64::from);
+        let host_cpu = resources
+            .and_then(|sample| sample.host_cpu_percent)
+            .map(f64::from);
         let cpu_captured = resources.map(|sample| sample.captured_unix_ms);
         let previously_ready: Option<(bool, bool, bool, u32, u64)> = db.query_row(
             "SELECT local_source,checkpoint,server_runner,logical_cpus,memory_bytes FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2",
@@ -568,23 +627,29 @@ impl Store {
                     host_cpu_percent=excluded.host_cpu_percent,cpu_captured_ms=excluded.cpu_captured_ms",
                 params![id.to_string(), now, local_source, checkpoint, server_runner, cpus, memory, host_cpu, cpu_captured])?;
         } else {
-            db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
+            db.execute(
+                "DELETE FROM live_automatic_runners WHERE runner_id=$1",
+                [id.to_string()],
+            )?;
         }
-        if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
-            runner_inputs_changed(&db,id)?;
+        if previously_ready
+            != ready.then_some((local_source, checkpoint, server_runner, cpus, memory))
+        {
+            runner_inputs_changed(&db, id)?;
         }
         db.commit()?;
-        if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
+        if previously_ready
+            != ready.then_some((local_source, checkpoint, server_runner, cpus, memory))
+        {
             self.wake_scheduler();
         }
         Ok(())
     }
-
 }
 
 include!("scheduler/runner_recovery.rs");
 
-pub(super) fn runner_inputs_changed(tx:&Transaction<'_>, runner:RunnerId)->Result<()> {
+pub(super) fn runner_inputs_changed(tx: &Transaction<'_>, runner: RunnerId) -> Result<()> {
     tx.wake_runner_on_commit(runner);
     tx.execute("WITH affected AS (
         SELECT s.project_id FROM commands c JOIN streams s ON s.id=c.stream_id
@@ -619,59 +684,63 @@ impl Store {
             b.request_id,
             &format!("scheduler.configure/{id}"),
             &b,
-            |tx| Self::set_scheduler_in(tx,id,&b),
+            |tx| Self::set_scheduler_in(tx, id, &b),
         )
     }
-    pub(super) fn set_scheduler_in(tx: &Transaction<'_>, id: ProjectId, b: &SetScheduler) -> Result<SchedulerPolicy> {
-                let exists: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
-                    [id.to_string()],
-                    |r| r.get(0),
-                )?;
-                if !exists {
-                    return Err(StoreError::NotFound);
-                }
-                if b.enabled {
-                    let project=super::relational::load_project(tx,id)?;
-                    if let Some(model) = super::models::role_selection(tx, id, "implementer")? {
-                        super::models::require_available(tx, &model)?;
-                    } else if project.setup.is_none()
-                        || !project.profile.provider_id.is_empty()
-                        || !project.profile.model_id.is_empty()
-                    {
-                        line(&project.profile.provider_id, 120)?;
-                        line(&project.profile.model_id, 200)?;
-                    }
-                }
-                if b.runner_ids.is_empty()
-                    || b.runner_ids.len() > 16
-                    || b.runner_ids.iter().collect::<BTreeSet<_>>().len() != b.runner_ids.len()
-                    || !(1..=16).contains(&b.max_parallel)
-                {
-                    return Err(StoreError::Invalid(
-                        "Scheduler needs 1..16 unique runners and parallelism 1..16",
-                    ));
-                }
-                let previous = policy(tx, id)?.map_or(Revision(0), |p| p.revision);
-                if previous != b.expected_revision {
-                    return Err(StoreError::RevisionConflict(previous));
-                }
-                let p = SchedulerPolicy {
-                    project_id: id,
-                    revision: Revision(previous.0 + 1),
-                    enabled: b.enabled,
-                    runner_ids: b.runner_ids.clone(),
-                    max_parallel: b.max_parallel,
-                };
-                save_policy(tx, &p)?;
-                let mut project=super::relational::load_project(tx,id)?;
-                if project.max_sessions != p.max_parallel {
-                    project.max_sessions = p.max_parallel;
-                    project.revision.0 += 1;
-                    super::relational::save_project(tx,&project)?;
-                    event(tx, "project.session_limit", id.to_string(), &project)?;
-                }
-                Ok(p)
+    pub(super) fn set_scheduler_in(
+        tx: &Transaction<'_>,
+        id: ProjectId,
+        b: &SetScheduler,
+    ) -> Result<SchedulerPolicy> {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
+            [id.to_string()],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Err(StoreError::NotFound);
+        }
+        if b.enabled {
+            let project = super::relational::load_project(tx, id)?;
+            if let Some(model) = super::models::role_selection(tx, id, "implementer")? {
+                super::models::require_available(tx, &model)?;
+            } else if project.setup.is_none()
+                || !project.profile.provider_id.is_empty()
+                || !project.profile.model_id.is_empty()
+            {
+                line(&project.profile.provider_id, 120)?;
+                line(&project.profile.model_id, 200)?;
+            }
+        }
+        if b.runner_ids.is_empty()
+            || b.runner_ids.len() > 16
+            || b.runner_ids.iter().collect::<BTreeSet<_>>().len() != b.runner_ids.len()
+            || !(1..=16).contains(&b.max_parallel)
+        {
+            return Err(StoreError::Invalid(
+                "Scheduler needs 1..16 unique runners and parallelism 1..16",
+            ));
+        }
+        let previous = policy(tx, id)?.map_or(Revision(0), |p| p.revision);
+        if previous != b.expected_revision {
+            return Err(StoreError::RevisionConflict(previous));
+        }
+        let p = SchedulerPolicy {
+            project_id: id,
+            revision: Revision(previous.0 + 1),
+            enabled: b.enabled,
+            runner_ids: b.runner_ids.clone(),
+            max_parallel: b.max_parallel,
+        };
+        save_policy(tx, &p)?;
+        let mut project = super::relational::load_project(tx, id)?;
+        if project.max_sessions != p.max_parallel {
+            project.max_sessions = p.max_parallel;
+            project.revision.0 += 1;
+            super::relational::save_project(tx, &project)?;
+            event(tx, "project.session_limit", id.to_string(), &project)?;
+        }
+        Ok(p)
     }
     pub fn set_dependencies(&self, id: TicketId, b: SetDependencies) -> Result<Ticket> {
         self.mutate(
@@ -679,7 +748,7 @@ impl Store {
             &format!("ticket.dependencies/{id}"),
             &b,
             |tx| {
-                let mut t=super::relational::load_ticket(tx,id)?;
+                let mut t = super::relational::load_ticket(tx, id)?;
                 if t.revision != b.expected_revision {
                     return Err(StoreError::RevisionConflict(t.revision));
                 }
@@ -696,14 +765,28 @@ impl Store {
                 if assigned {
                     return Err(StoreError::WorkConflict);
                 }
-                let (cycle,foreign_dependency):(bool,bool)=tx.query_row(DEPENDENCY_CHECK_SQL,
-                    params![b.depends_on.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                        t.project_id.to_string(),id.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-                if cycle {return Err(StoreError::Invalid("Dependency cycle"));}
-                if foreign_dependency {return Err(StoreError::Invalid(
-                    "Dependencies must belong to the same project"));}
+                let (cycle, foreign_dependency): (bool, bool) = tx.query_row(
+                    DEPENDENCY_CHECK_SQL,
+                    params![
+                        b.depends_on
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>(),
+                        t.project_id.to_string(),
+                        id.to_string()
+                    ],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if cycle {
+                    return Err(StoreError::Invalid("Dependency cycle"));
+                }
+                if foreign_dependency {
+                    return Err(StoreError::Invalid(
+                        "Dependencies must belong to the same project",
+                    ));
+                }
                 t.depends_on = b.depends_on.clone();
-                super::relational::replace_ticket_dependencies(tx,&t)?;
+                super::relational::replace_ticket_dependencies(tx, &t)?;
                 save_ticket(tx, &mut t)?;
                 Ok(t)
             },
@@ -713,11 +796,18 @@ impl Store {
         self.scheduler_tick_in(None)
     }
 
-    pub(crate) fn scheduler_project_tick(&self, project:ProjectId)->Result<()> {
+    pub(crate) fn scheduler_project_tick(&self, project: ProjectId) -> Result<()> {
         self.scheduler_tick_in(Some(project))
     }
-
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/scheduler/support/impl_Store.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/store/scheduler/support/impl_Store.rs"
+));
+
+mod restarts;
+use restarts::*;
+
+mod dispatch;

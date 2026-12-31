@@ -33,8 +33,12 @@ import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
 
 /** Prepared-data-only reader, refreshed by the existing foreground event feed. */
-internal class StatisticsDialog(context: Context, kind: String, private val id: String, private val api: Api) :
-    OutputDialogWindow(context, "Statistik", "Schließen", 720) {
+internal class StatisticsDialog(
+    context: Context,
+    kind: String,
+    private val id: String,
+    private val api: Api,
+) : OutputDialogWindow(context, "Statistik", "Schließen", 720) {
     private val path = "/v1/${if (kind == "intent") "tickets" else "directs"}/$id/statistics"
     private val reads = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var result by mutableStateOf<JSONObject?>(null)
@@ -44,10 +48,15 @@ internal class StatisticsDialog(context: Context, kind: String, private val id: 
     private var dirty = false
 
     init {
-        replaceContent(ComposeView(context).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-            setContent { YoloTheme { Content() } }
-        }, false)
+        replaceContent(
+            ComposeView(context).apply {
+                setViewCompositionStrategy(
+                    ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+                )
+                setContent { YoloTheme { Content() } }
+            },
+            false,
+        )
         setOnDismissListener { reads.cancel() }
         show()
         refresh()
@@ -58,7 +67,9 @@ internal class StatisticsDialog(context: Context, kind: String, private val id: 
         if (loading) dirty = true else refresh()
     }
 
-    fun close() { dismiss() }
+    fun close() {
+        dismiss()
+    }
 
     private fun refresh() {
         if (!isShowing) return
@@ -88,37 +99,69 @@ internal class StatisticsDialog(context: Context, kind: String, private val id: 
     private fun Content() {
         SelectionContainer {
             Column {
-                Text("Nur gemessene Werte. Fehlende Messwerte sind keine Nullwerte.", color = Color(FactoryStyle.TEXT))
-                Text("Beobachtete Anfragedauer ist keine Modellrechenzeit. Gemeldete Kosten sind keine Rechnung.",
-                    color = Color(FactoryStyle.TEXT))
+                Text(
+                    "Nur gemessene Werte. Fehlende Messwerte sind keine Nullwerte.",
+                    color = Color(FactoryStyle.TEXT),
+                )
+                Text(
+                    "Beobachtete Anfragedauer ist keine Modellrechenzeit. Gemeldete Kosten sind keine Rechnung.",
+                    color = Color(FactoryStyle.TEXT),
+                )
                 failure?.let { Text(it, color = Color(FactoryStyle.RED)) }
                 if (result == null && failure == null) {
-                    Box(Modifier.fillMaxWidth().height(240.dp)) { SkeletonScreen(ContentSkeleton.Kind.ROWS) }
+                    Box(Modifier.fillMaxWidth().height(240.dp)) {
+                        SkeletonScreen(ContentSkeleton.Kind.ROWS)
+                    }
                 }
                 val rows = result?.optJSONArray("rows")
-                if (result != null) for (section in StatisticsData.SECTIONS) {
-                    Text(section[1], Modifier.padding(top = 16.dp, bottom = 8.dp),
-                        color = Color(FactoryStyle.TEXT), fontSize = 17.sp)
-                    Metric(section[2], StatisticsData.find(rows, section[0], section[2]))
-                    val open = section[0] in expanded
-                    val description = stringResource(R.string.statistics_section_details, section[1])
-                    TextButton(onClick = {
-                        expanded = if (open) expanded - section[0] else expanded + section[0]
-                    }, modifier = Modifier.semantics { contentDescription = description }) {
-                        Text(stringResource(if (open) R.string.statistics_details_expanded else R.string.statistics_details_collapsed))
-                    }
-                    if (open) {
-                        for (metric in StatisticsData.metrics(section[0])) {
-                            if (metric != section[2]) Metric(metric, StatisticsData.find(rows, section[0], metric))
+                if (result != null)
+                    for (section in StatisticsData.SECTIONS) {
+                        Text(
+                            section[1],
+                            Modifier.padding(top = 16.dp, bottom = 8.dp),
+                            color = Color(FactoryStyle.TEXT),
+                            fontSize = 17.sp,
+                        )
+                        Metric(section[2], StatisticsData.find(rows, section[0], section[2]))
+                        val open = section[0] in expanded
+                        val description =
+                            stringResource(R.string.statistics_section_details, section[1])
+                        TextButton(
+                            onClick = {
+                                expanded =
+                                    if (open) expanded - section[0] else expanded + section[0]
+                            },
+                            modifier = Modifier.semantics { contentDescription = description },
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (open) R.string.statistics_details_expanded
+                                    else R.string.statistics_details_collapsed
+                                )
+                            )
                         }
-                        if (rows != null) for (i in 0 until rows.length()) {
-                            val row = rows.optJSONObject(i) ?: continue
-                            if (row.optString("section") != section[0] || row.optString("dimension").isEmpty()) continue
-                            Text(StatisticsData.dimension(row.optString("dimension")), color = Color(FactoryStyle.TEXT), fontSize = 12.sp)
-                            Metric(row.optString("metric"), row)
+                        if (open) {
+                            for (metric in StatisticsData.metrics(section[0])) {
+                                if (metric != section[2])
+                                    Metric(metric, StatisticsData.find(rows, section[0], metric))
+                            }
+                            if (rows != null)
+                                for (i in 0 until rows.length()) {
+                                    val row = rows.optJSONObject(i) ?: continue
+                                    if (
+                                        row.optString("section") != section[0] ||
+                                            row.optString("dimension").isEmpty()
+                                    )
+                                        continue
+                                    Text(
+                                        StatisticsData.dimension(row.optString("dimension")),
+                                        color = Color(FactoryStyle.TEXT),
+                                        fontSize = 12.sp,
+                                    )
+                                    Metric(row.optString("metric"), row)
+                                }
                         }
                     }
-                }
             }
         }
     }
@@ -126,7 +169,12 @@ internal class StatisticsDialog(context: Context, kind: String, private val id: 
     @Composable
     private fun Metric(metric: String, record: JSONObject?) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            Text(StatisticsData.label(metric), Modifier.weight(1f), color = Color(FactoryStyle.TEXT), fontSize = 14.sp)
+            Text(
+                StatisticsData.label(metric),
+                Modifier.weight(1f),
+                color = Color(FactoryStyle.TEXT),
+                fontSize = 14.sp,
+            )
             Text(StatisticsData.value(record), color = Color(FactoryStyle.TEXT), fontSize = 14.sp)
         }
     }

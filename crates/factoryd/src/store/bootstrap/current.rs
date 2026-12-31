@@ -66,13 +66,19 @@ pub(super) const SQL: &str = concat!(
     include_str!("../../../postgres/current/integration_lookup.sql"),
 );
 
+pub(super) const INSTALL: &[&str] = &[
+    SQL,
+    native::SQL,
+    include_str!("../../../postgres/current/archive_body_source.sql"),
+    history::SQL,
+    include_str!("../../../postgres/196_targeted_work.sql"),
+    include_str!("../../../postgres/196_purge_inputs.sql"),
+    include_str!("../../../postgres/current/scoped_owners.sql"),
+];
+
 pub(super) fn install(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(SQL)?;
-    tx.execute_batch(native::SQL)?;
-    tx.execute_batch(include_str!("../../../postgres/current/archive_body_source.sql"))?;
-    tx.execute_batch(history::SQL)?;
-    tx.execute_batch(include_str!("../../../postgres/196_targeted_work.sql"))?;
-    tx.execute_batch(include_str!("../../../postgres/196_purge_inputs.sql"))?;
-    tx.execute_batch(include_str!("../../../postgres/current/scoped_owners.sql"))?;
+    for batch in INSTALL {
+        tx.execute_batch(batch)?;
+    }
     Ok(())
 }

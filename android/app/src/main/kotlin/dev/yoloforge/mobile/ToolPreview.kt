@@ -4,13 +4,19 @@ package dev.yoloforge.mobile
 internal class ToolPreview(private val limited: Boolean) {
     private var lines = 20
     private var units = 4096
-    @JvmField var cut = false
+    var cut = false
 
     fun take(text: String): String {
         if (text.isEmpty() || cut) return ""
         if (!limited) return text
         var max = minOf(units, text.length)
-        if (max > 0 && max < text.length && Character.isHighSurrogate(text[max - 1]) && Character.isLowSurrogate(text[max])) max--
+        if (
+            max > 0 &&
+                max < text.length &&
+                Character.isHighSurrogate(text[max - 1]) &&
+                Character.isLowSurrogate(text[max])
+        )
+            max--
         var end = 0
         while (end < max && lines > 0) {
             while (end < max) if (text[end++] == '\n') break

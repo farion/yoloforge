@@ -3,8 +3,10 @@ package dev.yoloforge.mobile
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Details have independent failures: a missing settings response must not
- * discard native history, receipts, or a successfully loaded original prompt. */
+/**
+ * Details have independent failures: a missing settings response must not discard native history,
+ * receipts, or a successfully loaded original prompt.
+ */
 internal data class IntentHistoryDetails(
     val payload: JSONObject? = null,
     val settings: JSONObject? = null,
@@ -13,7 +15,8 @@ internal data class IntentHistoryDetails(
     val errors: Map<String, String> = emptyMap(),
 ) {
     fun refresh(
-        revision: Long, force: Boolean,
+        revision: Long,
+        force: Boolean,
         payloadRead: () -> JSONObject,
         settingsRead: () -> JSONObject?,
         mcpRead: () -> JSONArray,
@@ -34,12 +37,17 @@ internal data class IntentHistoryDetails(
                 errors[key] = failure.message ?: failure.javaClass.simpleName
             }
         }
-        if (force || payload == null || payload!!.optLong("revision") < revision) read("prompt") { payload = payloadRead() }
-        if (force || !unavailable && (settings == null || settings!!.optLong("revision") < revision)) read("settings") {
-            settings = settingsRead()
-            unavailable = settings == null
-        }
-        if (settings?.optJSONArray("local_mcps")?.length()?.let { it > 0 } == true && (force || mcps == null)) {
+        if (force || payload == null || payload.optLong("revision") < revision)
+            read("prompt") { payload = payloadRead() }
+        if (force || !unavailable && (settings == null || settings.optLong("revision") < revision))
+            read("settings") {
+                settings = settingsRead()
+                unavailable = settings == null
+            }
+        if (
+            settings?.optJSONArray("local_mcps")?.length()?.let { it > 0 } == true &&
+                (force || mcps == null)
+        ) {
             read("mcps") { mcps = mcpRead() }
         }
         return IntentHistoryDetails(payload, settings, mcps, unavailable, errors)

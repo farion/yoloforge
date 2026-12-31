@@ -9,11 +9,16 @@ pub fn multiline(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
 }
 
 pub fn input_hint(text: &str) -> RichText {
-    RichText::new(text).color(Color32::from_rgb(116, 124, 138)).italics()
+    RichText::new(text)
+        .color(Color32::from_rgb(116, 124, 138))
+        .italics()
 }
 
 pub(super) fn peon_prompt_hints() -> [&'static str; 2] {
-    [crate::tr!("Arbeit, Arbeit!"), crate::tr!("Was soll getan werden?")]
+    [
+        crate::tr!("Arbeit, Arbeit!"),
+        crate::tr!("Was soll getan werden?"),
+    ]
 }
 
 pub(super) fn peon_prompt_hint(ui: &egui::Ui) -> &'static str {
@@ -28,23 +33,54 @@ pub(super) fn peon_prompt_hint(ui: &egui::Ui) -> &'static str {
 
 /// OpenCode-like composer. The editor grows with its content; the surrounding
 /// dialog owns scrolling, so this never creates a second scroll area.
-pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usize, history: &[&str]) -> (egui::Response, bool) {
-    let response = task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui), egui::Modifiers::SHIFT, Some(history));
+pub fn task_prompt_with_history(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    rows: usize,
+    history: &[&str],
+) -> (egui::Response, bool) {
+    let response = task_prompt_buffer(
+        ui,
+        text,
+        rows,
+        peon_prompt_hint(ui),
+        egui::Modifiers::SHIFT,
+        Some(history),
+    );
     prompt_submit(ui, response)
 }
 
-pub(super) fn prompt_history_keys(ui: &egui::Ui, id: egui::Id, text: &mut dyn egui::TextBuffer, history: &[&str]) -> bool {
-    use egui::{text::{CCursor, CCursorRange}, Event, Key};
+pub(super) fn prompt_history_keys(
+    ui: &egui::Ui,
+    id: egui::Id,
+    text: &mut dyn egui::TextBuffer,
+    history: &[&str],
+) -> bool {
+    use egui::{
+        text::{CCursor, CCursorRange},
+        Event, Key,
+    };
     let history_id = id.with("prompt-history");
     let mut changed = false;
-    if ui.is_enabled() && ui.memory(|m| m.has_focus(id) && m.allows_interaction(ui.layer_id()))
-        && !ui.data(|d| d.get_temp::<bool>(id.with("prompt-ime-composing")).unwrap_or(false))
+    if ui.is_enabled()
+        && ui.memory(|m| m.has_focus(id) && m.allows_interaction(ui.layer_id()))
+        && !ui.data(|d| {
+            d.get_temp::<bool>(id.with("prompt-ime-composing"))
+                .unwrap_or(false)
+        })
         && !ui.input(|i| i.events.iter().any(|event| matches!(event, Event::Ime(_))))
     {
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-        let has_selection = state.cursor.char_range().is_some_and(|range| !range.is_empty());
-        let mut cursor = state.cursor.char_range().map_or_else(|| CCursor::new(text.as_str().chars().count()), |r| r.primary);
-        let mut recall = ui.data(|d| d.get_temp::<PromptHistoryCursor>(history_id))
+        let has_selection = state
+            .cursor
+            .char_range()
+            .is_some_and(|range| !range.is_empty());
+        let mut cursor = state.cursor.char_range().map_or_else(
+            || CCursor::new(text.as_str().chars().count()),
+            |r| r.primary,
+        );
+        let mut recall = ui
+            .data(|d| d.get_temp::<PromptHistoryCursor>(history_id))
             .filter(|r| r.recalled == text.as_str() && r.index < history.len());
         let mut moved = false;
         // Use the same width, font and layout as the TextEdit below, including soft wraps.
@@ -53,35 +89,69 @@ pub(super) fn prompt_history_keys(ui: &egui::Ui, id: egui::Id, text: &mut dyn eg
         let mut events = ui.input_mut(|input| std::mem::take(&mut input.events));
         events.retain(|event| {
             // Once egui needs to process an event, its cursor/text may differ from ours.
-            if editor_has_input { return true; }
-            editor_has_input = matches!(event, Event::Text(_) | Event::Paste(_) | Event::Cut
-                | Event::PointerButton { pressed: true, .. } | Event::Key { pressed: true, .. });
-            let Event::Key { key, pressed: true, modifiers, .. } = event else { return true; };
+            if editor_has_input {
+                return true;
+            }
+            editor_has_input = matches!(
+                event,
+                Event::Text(_)
+                    | Event::Paste(_)
+                    | Event::Cut
+                    | Event::PointerButton { pressed: true, .. }
+                    | Event::Key { pressed: true, .. }
+            );
+            let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
             if modifiers.ctrl && !modifiers.shift && !modifiers.alt && !modifiers.mac_cmd {
                 let value = text.as_str();
-                let byte = value.char_indices().nth(cursor.index).map_or(value.len(), |(i, _)| i);
+                let byte = value
+                    .char_indices()
+                    .nth(cursor.index)
+                    .map_or(value.len(), |(i, _)| i);
                 let target = match key {
                     // Select-all belongs to TextEdit, including when history is enabled.
                     Key::E => value[byte..].find('\n').map_or(value.len(), |i| byte + i),
                     _ => return true,
                 };
                 cursor = CCursor::new(text.as_str()[..target].chars().count());
-            } else if *modifiers == egui::Modifiers::NONE && !history.is_empty() && !has_selection
-                && (matches!(key, Key::ArrowUp) || matches!(key, Key::ArrowDown) && recall.is_some())
+            } else if *modifiers == egui::Modifiers::NONE
+                && !history.is_empty()
+                && !has_selection
+                && (matches!(key, Key::ArrowUp)
+                    || matches!(key, Key::ArrowDown) && recall.is_some())
             {
                 let job = egui::text::LayoutJob::simple(
-                    text.as_str().to_owned(), prompt_font(),
-                    ui.visuals().override_text_color.unwrap_or_else(|| ui.visuals().widgets.inactive.text_color()),
+                    text.as_str().to_owned(),
+                    prompt_font(),
+                    ui.visuals()
+                        .override_text_color
+                        .unwrap_or_else(|| ui.visuals().widgets.inactive.text_color()),
                     wrap_width,
                 );
                 let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
                 let row = galley.layout_from_cursor(cursor).row;
                 match key {
                     Key::ArrowUp if row == 0 => {
-                        let index = recall.as_ref().map_or(history.len(), |r| r.index).saturating_sub(1);
-                        let draft = recall.take().map_or_else(|| text.as_str().to_owned(), |r| r.draft);
+                        let index = recall
+                            .as_ref()
+                            .map_or(history.len(), |r| r.index)
+                            .saturating_sub(1);
+                        let draft = recall
+                            .take()
+                            .map_or_else(|| text.as_str().to_owned(), |r| r.draft);
                         text.replace_with(history[index]);
-                        recall = Some(PromptHistoryCursor { index, draft, recalled: history[index].to_owned() });
+                        recall = Some(PromptHistoryCursor {
+                            index,
+                            draft,
+                            recalled: history[index].to_owned(),
+                        });
                     }
                     Key::ArrowDown if row + 1 >= galley.rows.len() => {
                         let mut r = recall.take().unwrap();
@@ -98,7 +168,9 @@ pub(super) fn prompt_history_keys(ui: &egui::Ui, id: egui::Id, text: &mut dyn eg
                 }
                 cursor = CCursor::new(text.as_str().chars().count());
                 changed = true;
-            } else { return true; }
+            } else {
+                return true;
+            }
             moved = true;
             editor_has_input = false;
             false
@@ -108,31 +180,53 @@ pub(super) fn prompt_history_keys(ui: &egui::Ui, id: egui::Id, text: &mut dyn eg
             state.cursor.set_char_range(Some(CCursorRange::one(cursor)));
             state.store(ui.ctx(), id);
             ui.data_mut(|d| {
-                if let Some(recall) = recall { d.insert_temp(history_id, recall); }
-                else { d.remove::<PromptHistoryCursor>(history_id); }
+                if let Some(recall) = recall {
+                    d.insert_temp(history_id, recall);
+                } else {
+                    d.remove::<PromptHistoryCursor>(history_id);
+                }
             });
         }
     }
     changed
 }
 
-pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String, blocked: Option<&'static str>) -> (egui::Response, bool) {
+pub fn question_answer_editor(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    blocked: Option<&'static str>,
+) -> (egui::Response, bool) {
     answer_prompt(ui, text, 2, blocked)
 }
 
-pub(crate) fn answer_prompt(ui: &mut egui::Ui, text: &mut String, rows: usize, blocked: Option<&'static str>) -> (egui::Response, bool) {
+pub(crate) fn answer_prompt(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    rows: usize,
+    blocked: Option<&'static str>,
+) -> (egui::Response, bool) {
     action_scope(ui, blocked, |ui| {
-        let hint = if blocked.is_none() { crate::tr!("Antwort eingeben …") } else { "" };
+        let hint = if blocked.is_none() {
+            crate::tr!("Antwort eingeben …")
+        } else {
+            ""
+        };
         let response = task_prompt_buffer(ui, text, rows, hint, egui::Modifiers::SHIFT, None);
         let response = action_tooltip(ui, response, None);
         prompt_submit(ui, response)
-    }).inner
+    })
+    .inner
 }
 
 pub(super) fn prompt_submit(ui: &mut egui::Ui, response: egui::Response) -> (egui::Response, bool) {
     let ime_id = response.id.with("prompt-ime-composing");
-    let was_composing = ui.data(|data| data.get_temp::<bool>(ime_id)).unwrap_or(false);
-    if !response.enabled() || !response.has_focus() || !ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+    let was_composing = ui
+        .data(|data| data.get_temp::<bool>(ime_id))
+        .unwrap_or(false);
+    if !response.enabled()
+        || !response.has_focus()
+        || !ui.memory(|m| m.allows_interaction(ui.layer_id()))
+    {
         if was_composing {
             ui.data_mut(|data| data.remove::<bool>(ime_id));
         }
@@ -150,7 +244,14 @@ pub(super) fn prompt_submit(ui: &mut egui::Ui, response: egui::Response) -> (egu
         let mut submit = false;
         if !was_composing && !ime_event {
             input.events.retain(|event| {
-                if let egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat, modifiers, .. } = event {
+                if let egui::Event::Key {
+                    key: egui::Key::Enter,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } = event
+                {
                     if *modifiers == egui::Modifiers::NONE {
                         submit |= !repeat;
                         return false;
@@ -169,7 +270,14 @@ pub(super) fn prompt_submit(ui: &mut egui::Ui, response: egui::Response) -> (egu
 
 pub fn task_prompt_read_only(ui: &mut egui::Ui, text: &str, rows: usize) -> egui::Response {
     let mut buffer = text;
-    task_prompt_buffer(ui, &mut buffer, rows, peon_prompt_hint(ui), egui::Modifiers::NONE, None)
+    task_prompt_buffer(
+        ui,
+        &mut buffer,
+        rows,
+        peon_prompt_hint(ui),
+        egui::Modifiers::NONE,
+        None,
+    )
 }
 
 pub(super) fn prompt_background(rect: egui::Rect) -> egui::Shape {
@@ -201,7 +309,8 @@ pub fn task_prompt_preview(ui: &mut egui::Ui, text: &str, rows: usize) {
             let galley = ui.painter().layout_job(job);
             ui.add(egui::Label::new(galley).selectable(false));
         });
-    ui.painter().set(background, prompt_background(panel.response.rect));
+    ui.painter()
+        .set(background, prompt_background(panel.response.rect));
 }
 
 pub(super) fn prompt_font() -> egui::FontId {
@@ -229,7 +338,8 @@ pub(super) fn task_prompt_buffer(
             ui.set_min_width((width - 24.0).max(1.0));
             let height = crate::conversation::line_height(ui);
             ui.add_space((height - INPUT_MARGIN.top as f32).max(0.0));
-            let changed = history.is_some_and(|history| prompt_history_keys(ui, editor_id, text, history));
+            let changed =
+                history.is_some_and(|history| prompt_history_keys(ui, editor_id, text, history));
             let mut response = multiline(text)
                 .id(editor_id)
                 .interactive(ui.is_enabled())
@@ -238,20 +348,25 @@ pub(super) fn task_prompt_buffer(
                 .hint_text(input_hint(hint))
                 .desired_rows(rows)
                 .desired_width(f32::INFINITY)
-                .return_key(egui::KeyboardShortcut::new(newline_modifiers, egui::Key::Enter))
+                .return_key(egui::KeyboardShortcut::new(
+                    newline_modifiers,
+                    egui::Key::Enter,
+                ))
                 .show(ui)
                 .response;
-            if changed { response.mark_changed(); }
+            if changed {
+                response.mark_changed();
+            }
             editor = Some(response);
             ui.add_space(height);
         });
-    ui.painter().set(background, prompt_background(panel.response.rect));
+    ui.painter()
+        .set(background, prompt_background(panel.response.rect));
     let response = editor.expect("Prompt editor rendered");
     #[cfg(test)]
-    ui.ctx()
-        .data_mut(|data| {
-            data.insert_temp(egui::Id::new("test-task-prompt"), response.rect);
-            data.insert_temp(egui::Id::new("test-task-prompt-id"), response.id);
-        });
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new("test-task-prompt"), response.rect);
+        data.insert_temp(egui::Id::new("test-task-prompt-id"), response.id);
+    });
     response
 }

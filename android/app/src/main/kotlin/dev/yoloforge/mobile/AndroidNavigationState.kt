@@ -5,7 +5,6 @@ import org.json.JSONObject
 
 /** Bundle is a boundary only. The saved format remains readable from Java-era Activity state. */
 internal object AndroidNavigationState {
-    @JvmStatic
     fun snapshot(state: Bundle): NavigationSnapshot {
         val source = JSONObject()
         for (key in strings) state.getString(key)?.let { source.put(key, it) }
@@ -14,13 +13,17 @@ internal object AndroidNavigationState {
         }
         source.put("overviewStage", state.getInt("overviewStage"))
         source.put("archiveAfter", state.getLong("archiveAfter"))
-        if (state.containsKey("archiveRevision")) source.put("archiveRevision", state.getLong("archiveRevision"))
-        state.getIntArray("overviewScrollY")?.let { source.put("overviewScrollY", org.json.JSONArray(it.toList())) }
-        state.getBooleanArray("overviewExpanded")?.let { source.put("overviewExpanded", org.json.JSONArray(it.toList())) }
+        if (state.containsKey("archiveRevision"))
+            source.put("archiveRevision", state.getLong("archiveRevision"))
+        state.getIntArray("overviewScrollY")?.let {
+            source.put("overviewScrollY", org.json.JSONArray(it.toList()))
+        }
+        state.getBooleanArray("overviewExpanded")?.let {
+            source.put("overviewExpanded", org.json.JSONArray(it.toList()))
+        }
         return NavigationSnapshot.fromLegacyJson(source)
     }
 
-    @JvmStatic
     fun normalize(state: Bundle): Bundle = applySnapshot(Bundle(state), snapshot(state))
 
     fun bundle(snapshot: NavigationSnapshot): Bundle = applySnapshot(Bundle(), snapshot)
@@ -29,7 +32,8 @@ internal object AndroidNavigationState {
         val normalized = snapshot.toLegacyJson()
         return state.apply {
             for (key in strings) {
-                if (normalized.isNull(key)) remove(key) else putString(key, normalized.getString(key))
+                if (normalized.isNull(key)) remove(key)
+                else putString(key, normalized.getString(key))
             }
             for (key in flags) putBoolean(key, normalized.optBoolean(key))
             putInt("overviewStage", snapshot.overviewStage)
@@ -41,12 +45,29 @@ internal object AndroidNavigationState {
         }
     }
 
-    private val strings = listOf(
-        "section", "factory", "project", "openTicket", "openRun", "openDirect",
-        "releaseDetail", "editIntent", "archive", "viewQuery", "settingsPage", "sessionPane",
-    )
-    private val flags = listOf(
-        "connectionDetails", "compose", "sessionArchive", "overviewPreview", "overviewSession",
-        "restoreConversation", "sessionIntegrator",
-    )
+    private val strings =
+        listOf(
+            "section",
+            "factory",
+            "project",
+            "openTicket",
+            "openRun",
+            "openDirect",
+            "releaseDetail",
+            "editIntent",
+            "archive",
+            "viewQuery",
+            "settingsPage",
+            "sessionPane",
+        )
+    private val flags =
+        listOf(
+            "connectionDetails",
+            "compose",
+            "sessionArchive",
+            "overviewPreview",
+            "overviewSession",
+            "restoreConversation",
+            "sessionIntegrator",
+        )
 }

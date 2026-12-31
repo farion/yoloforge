@@ -1,5 +1,8 @@
 use super::*;
-use std::{sync::atomic::{AtomicUsize, Ordering}, time::Duration};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
 #[tokio::test]
 async fn mcp_registration_survives_dispatch_pass_and_stops_with_runner_cycle() {
@@ -12,35 +15,54 @@ async fn mcp_registration_survives_dispatch_pass_and_stops_with_runner_cycle() {
                 started.send(()).unwrap();
                 std::future::pending::<()>().await;
             })
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         resume.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(2), ready).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), ready)
+            .await
+            .unwrap()
+            .unwrap();
         Ok(task)
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert!(task.await.unwrap_err().is_cancelled());
 }
 
 #[tokio::test]
 async fn completion_wakes_only_after_the_join_result_is_available_and_survives_late_subscription() {
-    let early=Arc::new(Notify::new());
-    let task=spawn(async {17});
+    let early = Arc::new(Notify::new());
+    let task = spawn(async { 17 });
     task.notify_when_finished(&early);
-    tokio::time::timeout(Duration::from_secs(1),early.notified()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), early.notified())
+        .await
+        .unwrap();
     assert!(task.is_finished());
-    let late=Arc::new(Notify::new());
+    let late = Arc::new(Notify::new());
     task.notify_when_finished(&late);
-    tokio::time::timeout(Duration::from_millis(50),late.notified()).await.unwrap();
-    assert_eq!(task.await.unwrap(),17);
+    tokio::time::timeout(Duration::from_millis(50), late.notified())
+        .await
+        .unwrap();
+    assert_eq!(task.await.unwrap(), 17);
 }
 
 struct Active(Arc<AtomicUsize>);
 impl Drop for Active {
-    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[test]
 fn shutdown_joins_blocking_timer_work_before_runtime_drop_on_every_exit() {
-    for exit in ["dispatch error", "registration change", "GUI end", "SIGTERM", "Ctrl+C"] {
+    for exit in [
+        "dispatch error",
+        "registration change",
+        "GUI end",
+        "SIGTERM",
+        "Ctrl+C",
+    ] {
         let active = Arc::new(AtomicUsize::new(0));
         let counter = active.clone();
         crate::runtime::run(move || async move {
@@ -94,7 +116,9 @@ fn shutdown_joins_blocking_timer_work_before_runtime_drop_on_every_exit() {
     }
 }
 
-fn active_count(active: &Arc<AtomicUsize>) -> usize { active.load(Ordering::SeqCst) }
+fn active_count(active: &Arc<AtomicUsize>) -> usize {
+    active.load(Ordering::SeqCst)
+}
 
 #[tokio::test]
 async fn repeated_cycles_join_all_descendants_and_release_timer_futures() {
@@ -113,7 +137,8 @@ async fn repeated_cycles_join_all_descendants_and_release_timer_futures() {
                         std::future::poll_fn(|cx| {
                             assert!(timer.as_mut().poll(cx).is_pending());
                             Poll::Ready(())
-                        }).await;
+                        })
+                        .await;
                         entered.send(()).unwrap();
                         timer.await;
                     });
@@ -121,14 +146,17 @@ async fn repeated_cycles_join_all_descendants_and_release_timer_futures() {
                 });
                 started.await.unwrap();
                 Ok(())
-            }).await?;
+            })
+            .await?;
             assert_eq!(active_count(&active), 0);
             let group = CURRENT.with(Arc::clone);
             let state = group.state.lock().unwrap();
             assert!(state.tasks.is_empty() && state.children.is_empty());
         }
         Ok(())
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -151,7 +179,8 @@ async fn repeated_maintenance_and_interrupt_cycles_leave_no_blocking_jobs() {
                         std::future::poll_fn(|cx| {
                             assert!(timer.as_mut().poll(cx).is_pending());
                             Poll::Ready(())
-                        }).await;
+                        })
+                        .await;
                         entered.send(()).unwrap();
                         tokio::select! { _ = cancelled => (), _ = timer => () }
                     });
@@ -161,7 +190,9 @@ async fn repeated_maintenance_and_interrupt_cycles_leave_no_blocking_jobs() {
             assert_eq!(active_count(&active), 2);
             drop(stops);
             Ok(())
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(active_count(&active), 0);
     }
 }
@@ -186,7 +217,9 @@ async fn joining_a_replaced_task_also_joins_its_descendants() {
         assert!(task.await.unwrap_err().is_cancelled());
         assert_eq!(active_count(&active), 0);
         Ok(())
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -197,11 +230,15 @@ async fn descendant_panic_interrupts_a_still_running_parent_and_drains_it() {
         spawn(async move {
             worker_active.fetch_add(1, Ordering::SeqCst);
             let _active = Active(worker_active);
-            spawn(async { panic!("descendant failure"); });
+            spawn(async {
+                panic!("descendant failure");
+            });
             std::future::pending::<()>().await;
         });
         std::future::pending::<Result<()>>().await
-    }).await.unwrap_err();
+    })
+    .await
+    .unwrap_err();
     assert!(format!("{error:#}").contains("descendant failure"));
     assert_eq!(active_count(&active), 0);
 }
@@ -213,10 +250,14 @@ async fn detached_panics_fail_the_scope_instead_of_being_lost() {
             if blocking {
                 drop(spawn_blocking(|| panic!("blocking failure")));
             } else {
-                drop(spawn(async { panic!("async failure"); }));
+                drop(spawn(async {
+                    panic!("async failure");
+                }));
             }
             std::future::pending::<Result<()>>().await
-        }).await.unwrap_err();
+        })
+        .await
+        .unwrap_err();
         assert!(format!("{error:#}").contains("failure"));
     }
 }

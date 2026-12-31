@@ -1,25 +1,47 @@
 use super::*;
 
 const MERGER_POLICY_MARKER: &str = "factory_merge_policy=pinned-target-v2";
-const OLD_MERGER_PREFLIGHT: &str = "Merger konnte nicht starten: Projektordner enthaelt eigene Aenderungen; nichts ueberschrieben";
+const OLD_MERGER_PREFLIGHT: &str =
+    "Merger konnte nicht starten: Projektordner enthaelt eigene Aenderungen; nichts ueberschrieben";
 
 /// The Merger may only publish through this path if its parent is an approved
 /// publication command and that exact source has a Reviewer or operator approval.
-pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Result<Option<(RunnerCommand, RunnerCommand)>> {
-    let Some(spec) = command.agent_spec.as_ref() else { return Ok(None) };
+pub(super) fn reviewed_source(
+    tx: &Connection,
+    command: &RunnerCommand,
+) -> Result<Option<(RunnerCommand, RunnerCommand)>> {
+    let Some(spec) = command.agent_spec.as_ref() else {
+        return Ok(None);
+    };
     let approval = if direct_merge_source(command).is_some() {
         command.clone()
     } else if spec.role == MERGER_ROLE {
-        let Some(parent) = spec.prompt.lines().next().and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
-            .and_then(|id| id.parse::<CommandId>().ok()) else { return Ok(None) };
+        let Some(parent) = spec
+            .prompt
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
+            .and_then(|id| id.parse::<CommandId>().ok())
+        else {
+            return Ok(None);
+        };
         let Some(found) = super::command_storage::select(
             tx,
             "SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
              WHERE c.id=$1 AND c.stream_id=$2 AND a.role=$3 AND a.direct_merge_prompt",
-            params![parent.to_string(), command.stream_id.to_string(), MERGER_ROLE],
-        )?.pop() else { return Ok(None) };
+            params![
+                parent.to_string(),
+                command.stream_id.to_string(),
+                MERGER_ROLE
+            ],
+        )?
+        .pop() else {
+            return Ok(None);
+        };
         found
-    } else { return Ok(None) };
+    } else {
+        return Ok(None);
+    };
     let Some(source) = direct_merge_source(&approval) else {
         return Ok(None);
     };
@@ -39,7 +61,9 @@ pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Resul
               AND e.command_id=$3))",
         params![source.to_string(), command.stream_id.to_string(), approval.id.to_string()],
     )?.pop();
-    Ok(approved.filter(implementation_complete).map(|s| (approval, s)))
+    Ok(approved
+        .filter(implementation_complete)
+        .map(|s| (approval, s)))
 }
 
 fn failed_merger_attempts(tx: &Connection, stream: StreamId, source: CommandId) -> Result<u32> {
@@ -70,8 +94,8 @@ fn failed_merger_attempts(tx: &Connection, stream: StreamId, source: CommandId) 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/merger/support/counts_failed_agent_merges_not_direct_integration_or_confirmed_merges.rs"));
 
-fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
-    let scope=crate::background::project_scope(project,"t.project_id");
+fn reviewed_delivery(tx: &Transaction<'_>, project: Option<ProjectId>) -> Result<()> {
+    let scope = crate::background::project_scope(project, "t.project_id");
     let rows = {
         let mut stmt = tx.prepare(&format!("SELECT t.id,c.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
             JOIN commands c ON c.id=t.execution_command
@@ -85,16 +109,33 @@ fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<(
                AND t.status<>$2 AND t.status NOT IN ('state_unresolved','legacy_factory_confirmed')
                AND COALESCE(scan.next_ms,0)<=$1
              ORDER BY COALESCE(scan.next_ms,0),c.rowid NULLS FIRST,c.id LIMIT 16"))?;
-        let rows = stmt.query_map(params![crate::unix_ms(),TicketState::MergerExhausted.code()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map(
+            params![crate::unix_ms(), TicketState::MergerExhausted.code()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?;
         rows.collect::<pg::Result<Vec<_>>>()?
     };
-    let ids=rows.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-    let cmd_ids=rows.iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
-    let latest_commands=super::command_storage::for_ids(tx,&cmd_ids)?;
-    for (latest,mut ticket) in latest_commands.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
-        super::delivery::defer(tx,ticket.id,"main-confirmation")?;
-        if ticket.status == TicketState::MergerExhausted { continue; }
-        let summary = match &latest.result { Some(CommandOutput::Agent { agent }) => agent.summary.as_str(), _ => "" };
+    let ids = rows
+        .iter()
+        .map(|(id, _)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<TicketId>>>()?;
+    let cmd_ids = rows
+        .iter()
+        .map(|(_, id)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<CommandId>>>()?;
+    let latest_commands = super::command_storage::for_ids(tx, &cmd_ids)?;
+    for (latest, mut ticket) in latest_commands
+        .into_iter()
+        .zip(super::relational::tickets_for_ids(tx, &ids)?)
+    {
+        super::delivery::defer(tx, ticket.id, "main-confirmation")?;
+        if ticket.status == TicketState::MergerExhausted {
+            continue;
+        }
+        let summary = match &latest.result {
+            Some(CommandOutput::Agent { agent }) => agent.summary.as_str(),
+            _ => "",
+        };
         if review_snapshot_retry_pending(&latest)
             && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=$1 AND r.agent_id=$2)",
                 params![ticket.id.to_string(), latest.id.to_string()], |r| r.get::<_, bool>(0))?
@@ -113,35 +154,50 @@ fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<(
             }
             continue;
         }
-        let Some((approval, source)) = reviewed_source(tx, &latest)? else { continue };
+        let Some((approval, source)) = reviewed_source(tx, &latest)? else {
+            continue;
+        };
         let owner = super::work::stream(tx, latest.stream_id)?;
-        if owner.runner_id != source.runner_id || owner.ownership_epoch != source.ownership_epoch
-            || owner.runner_id != latest.runner_id || owner.ownership_epoch != latest.ownership_epoch
-        { continue; }
+        if owner.runner_id != source.runner_id
+            || owner.ownership_epoch != source.ownership_epoch
+            || owner.runner_id != latest.runner_id
+            || owner.ownership_epoch != latest.ownership_epoch
+        {
+            continue;
+        }
         use factory_protocol::project_sync::IntegrationStatus;
         let integration = super::project_integrations::intent_entry(tx, source.id)?;
         if let Some(row) = &integration {
             if row.status == IntegrationStatus::Integrated {
                 if row.factory_integrated() {
-                    super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, INTEGRATION_CONFIRMED_NOTE)?;
+                    super::tasks::set_publication_state(
+                        tx,
+                        &owner,
+                        latest.id,
+                        TicketState::Done,
+                        INTEGRATION_CONFIRMED_NOTE,
+                    )?;
                     super::delivery::clear(tx, ticket.id, "integration")?;
-                    super::delivery::clear(tx,ticket.id,"main-confirmation")?;
+                    super::delivery::clear(tx, ticket.id, "main-confirmation")?;
                 } else {
-                    let reason=row.delivery_reason.clone().ok_or(StoreError::Internal)?;
-                    let state=TicketState::TargetMainPending;
-                    if ticket.status!=state {
-                        ticket.status=state;
-                        ticket.routing_note=reason.clone();
-                        super::scheduler::save_ticket(tx,&mut ticket)?;
+                    let reason = row.delivery_reason.clone().ok_or(StoreError::Internal)?;
+                    let state = TicketState::TargetMainPending;
+                    if ticket.status != state {
+                        ticket.status = state;
+                        ticket.routing_note = reason.clone();
+                        super::scheduler::save_ticket(tx, &mut ticket)?;
                     }
                     if row.blocker.is_some() {
-                        super::desktop::require_intent_attention(tx,&ticket,&reason)?;
+                        super::desktop::require_intent_attention(tx, &ticket, &reason)?;
                     }
                 }
                 continue;
             }
-            let state=super::intent_state::integration_state(row);
-            let reason=row.delivery_reason.clone().unwrap_or_else(||state.explanation(true).into());
+            let state = super::intent_state::integration_state(row);
+            let reason = row
+                .delivery_reason
+                .clone()
+                .unwrap_or_else(|| state.explanation(true).into());
             if ticket.status != state || ticket.routing_note != reason {
                 ticket.status = state;
                 ticket.routing_note = reason;
@@ -150,7 +206,7 @@ fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<(
             if row.status == IntegrationStatus::Proposed {
                 continue;
             }
-            if row.blocker.as_deref()==Some("git_failed") {
+            if row.blocker.as_deref() == Some("git_failed") {
                 super::desktop::require_intent_attention(tx,&ticket,
                     "Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; der gespeicherte Stand wird automatisch erneut versucht.")?;
             }
@@ -158,14 +214,23 @@ fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<(
             // the originating Intent's runner/worktree.
             continue;
         }
-        if super::sessions::closed(tx,source.session_root())? {continue;}
+        if super::sessions::closed(tx, source.session_root())? {
+            continue;
+        }
         if publication_was_confirmed(summary) && latest.state == CommandState::Succeeded {
-            super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")?;
+            super::tasks::set_publication_state(
+                tx,
+                &owner,
+                latest.id,
+                TicketState::Done,
+                "Ergebnis auf dem Zielbranch bestätigt.",
+            )?;
             super::delivery::clear(tx, ticket.id, "integration")?;
             continue;
         }
         if failed_merger_attempts(tx, latest.stream_id, source.id)? >= 1
-            && !super::agent_policy::available(tx,super::agent_policy::Repair::Intent(ticket.id))? {
+            && !super::agent_policy::available(tx, super::agent_policy::Repair::Intent(ticket.id))?
+        {
             ticket.status = TicketState::MergerExhausted;
             ticket.routing_note = MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
@@ -179,26 +244,36 @@ fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<(
             super::delivery::clear(tx, ticket.id, "integration")?;
         }
         let note = INTEGRATION_RETRY_NOTE;
-        let state=TicketState::IntegrationRetry;
+        let state = TicketState::IntegrationRetry;
         if ticket.status != state {
             ticket.status = state;
             ticket.routing_note = note.into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
         }
-        if !super::delivery::ready(tx, ticket.id, "integration")? { continue; }
+        if !super::delivery::ready(tx, ticket.id, "integration")? {
+            continue;
+        }
         super::delivery::defer(tx, ticket.id, "integration")?;
         // Compatibility with completed delivery commands from older runners
         // and local-checkout publication. New runners retain technical failures
         // in the original command. Only the recorded conflict outcome may
         // authorize a content-resolution turn, never arbitrary diagnostic text.
-        let merge=tx.query_row("SELECT COALESCE(publication_conflict,false)
+        let merge = tx
+            .query_row(
+                "SELECT COALESCE(publication_conflict,false)
             FROM command_results WHERE command_id=$1",
-            [latest.id.to_string()],|r|r.get::<_,bool>(0)).optional()?.unwrap_or(false);
-        if merge && !super::agent_policy::available(tx,super::agent_policy::Repair::Intent(ticket.id))? {
-            ticket.status=TicketState::MergerExhausted;
-            ticket.routing_note=MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
-            super::scheduler::save_ticket(tx,&mut ticket)?;
-            super::desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;
+                [latest.id.to_string()],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if merge
+            && !super::agent_policy::available(tx, super::agent_policy::Repair::Intent(ticket.id))?
+        {
+            ticket.status = TicketState::MergerExhausted;
+            ticket.routing_note = MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
             continue;
         }
         let (model, prompt) = if merge {
@@ -208,57 +283,123 @@ fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<(
                 Err(error) => return Err(error),
             };
             // Retry in the same worktree, against a newly pinned target.
-            let diagnosis: String = summary.split("\n\nAgentenergebnis:").next().unwrap_or("")
-                .chars().filter(|c| !c.is_control() || *c == '\n').take(2048).collect();
+            let diagnosis: String = summary
+                .split("\n\nAgentenergebnis:")
+                .next()
+                .unwrap_or("")
+                .chars()
+                .filter(|c| !c.is_control() || *c == '\n')
+                .take(2048)
+                .collect();
             (model, format!("{MERGE_PARENT_PREFIX}{}\n{MERGER_RECOVERY_PROMPT_MARKER}\n{REVIEWED_MERGER_POLICY}\n{}",
                 approval.id, embedded_prompt!("merger/retry-reviewed-delivery.md", diagnosis = diagnosis)))
         } else {
             (None, format!("{DIRECT_MERGE_PREFIX}{}", source.id))
         };
         tx.execute_batch("SAVEPOINT reviewed_delivery")?;
-        match Store::enqueue_reviewed_delivery(tx, &owner, &EnqueueCommand {
-            request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent, prompt: Some(prompt),
-        }, model.as_ref(), &source, &ticket.key) {
+        match Store::enqueue_reviewed_delivery(
+            tx,
+            &owner,
+            &EnqueueCommand {
+                request_id: RequestId::new(),
+                expected_revision: owner.revision,
+                kind: CommandKind::RunAgent,
+                prompt: Some(prompt),
+            },
+            model.as_ref(),
+            &source,
+            &ticket.key,
+        ) {
             Ok(mut next) => {
-                if merge {super::agent_policy::claim(tx,super::agent_policy::Repair::Intent(ticket.id),next.id)?;}
+                if merge {
+                    super::agent_policy::claim(
+                        tx,
+                        super::agent_policy::Repair::Intent(ticket.id),
+                        next.id,
+                    )?;
+                }
                 if !merge {
                     // A direct retry has a new command ID. Carry forward only
                     // an approval already bound to the same immutable source.
-                    let prior_seq: Option<u64> = tx.query_row("SELECT sequence FROM events
+                    let prior_seq: Option<u64> = tx
+                        .query_row(
+                            "SELECT sequence FROM events
                         WHERE kind='publication.manually_approved' AND aggregate_id=$1
                           AND command_id=$2 AND source_command_id=$3
                         ORDER BY sequence DESC NULLS LAST LIMIT 1",
-                        params![ticket.id.to_string(), approval.id.to_string(), source.id.to_string()], |r| r.get(0)).optional()?;
+                            params![
+                                ticket.id.to_string(),
+                                approval.id.to_string(),
+                                source.id.to_string()
+                            ],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
                     if let Some(seq) = prior_seq {
-                        let mut evidence = super::structured_storage::event_payloads_by_sequences(tx, &[seq])?
-                            .remove(&seq)
-                            .ok_or(StoreError::Internal)?;
+                        let mut evidence =
+                            super::structured_storage::event_payloads_by_sequences(tx, &[seq])?
+                                .remove(&seq)
+                                .ok_or(StoreError::Internal)?;
                         evidence["command_id"] = serde_json::json!(next.id);
                         evidence["retry_of"] = serde_json::json!(approval.id);
-                        event(tx, "publication.manually_approved", ticket.id.to_string(), &evidence)?;
+                        event(
+                            tx,
+                            "publication.manually_approved",
+                            ticket.id.to_string(),
+                            &evidence,
+                        )?;
                     }
                 }
                 if merge {
-                    next.agent_spec.as_mut().ok_or(StoreError::Internal)?.prompt.push_str(&embedded_prompt!(
-                        "merger/reviewed-delivery-refs.md", approval_id = approval.id, command_id = next.id));
+                    next.agent_spec
+                        .as_mut()
+                        .ok_or(StoreError::Internal)?
+                        .prompt
+                        .push_str(&embedded_prompt!(
+                            "merger/reviewed-delivery-refs.md",
+                            approval_id = approval.id,
+                            command_id = next.id
+                        ));
                 }
                 if merge {
                     super::work::save_command(tx, &next, "pending")?;
                 }
-                tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
-                    params![next.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
+                tx.execute(
+                    "UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
+                    params![
+                        next.id.to_string(),
+                        ticket.id.to_string(),
+                        latest.id.to_string()
+                    ],
+                )?;
                 ticket.execution_command = Some(next.id);
                 ticket.status = TicketState::IntegrationQueued;
-                ticket.routing_note = if merge { "Merger gleicht den geprüften Stand mit dem Zielbranch ab." }
-                    else { "Übernahme des geprüften Stands eingereiht." }.into();
+                ticket.routing_note = if merge {
+                    "Merger gleicht den geprüften Stand mit dem Zielbranch ab."
+                } else {
+                    "Übernahme des geprüften Stands eingereiht."
+                }
+                .into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
-                event(tx, "publication.retry_queued", ticket.id.to_string(), &serde_json::json!({
-                    "previous_command":latest.id, "command_id":next.id, "source_command_id":source.id, "merger":merge,
-                }))?;
+                event(
+                    tx,
+                    "publication.retry_queued",
+                    ticket.id.to_string(),
+                    &serde_json::json!({
+                        "previous_command":latest.id, "command_id":next.id, "source_command_id":source.id, "merger":merge,
+                    }),
+                )?;
             }
-            Err(error @ (StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_))) => {
+            Err(
+                error @ (StoreError::WorkConflict
+                | StoreError::RevisionConflict(_)
+                | StoreError::Invalid(_)),
+            ) => {
                 tx.execute_batch("ROLLBACK TO reviewed_delivery")?;
-                eprintln!("Reviewed delivery deferred for {} ({}): {error:?}", ticket.key, latest.id);
+                eprintln!(
+                    "Reviewed delivery deferred for {} ({}): {error:?}",
+                    ticket.key, latest.id
+                );
             }
             Err(error) => return Err(error),
         }
@@ -269,7 +410,7 @@ fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<(
 
 /// Retire commands the new runner cannot execute. Never rewrite an accepted
 /// command: its former runner may already have touched Git.
-fn retire_removed_pending_commands(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
+fn retire_removed_pending_commands(tx: &Transaction<'_>, project: Option<ProjectId>) -> Result<()> {
     let commands = super::command_storage::select(
         tx,
         &format!("SELECT c.id FROM commands c LEFT JOIN command_agents ca ON ca.command_id=c.id
@@ -280,7 +421,9 @@ fn retire_removed_pending_commands(tx: &Transaction<'_>,project:Option<ProjectId
     )?;
     for mut command in commands {
         let mut owner = super::work::stream(tx, command.stream_id)?;
-        let replacement = command.agent_spec.as_ref()
+        let replacement = command
+            .agent_spec
+            .as_ref()
             .filter(|spec| spec.role == APPROVED_PUBLICATION_ROLE)
             .and_then(|spec| spec.prompt.parse::<CommandId>().ok());
         command.state = CommandState::Failed;
@@ -295,7 +438,13 @@ fn retire_removed_pending_commands(tx: &Transaction<'_>,project:Option<ProjectId
         super::work::save_stream(tx, &mut owner, StreamState::Blocked)?;
         if replacement.is_none() || reviewed_source(tx, &command)?.is_none() {
             let note = "Alter Git-Auftrag entfernt. Lösung: Den vorhandenen Arbeitsstand in einem neuen Intent zur Prüfung einreichen.";
-            super::tasks::set_publication_state(tx, &owner, command.id, TicketState::RecoveryQueued, note)?;
+            super::tasks::set_publication_state(
+                tx,
+                &owner,
+                command.id,
+                TicketState::RecoveryQueued,
+                note,
+            )?;
             super::desktop::require_execution_attention(tx, &owner, command.id, note)?;
         }
     }
@@ -307,35 +456,63 @@ fn uncommitted_result_prefix() -> String {
 }
 
 fn attempted_current_recovery(command: &RunnerCommand) -> bool {
-    is_merger_recovery(command) && command.agent_spec.as_ref().is_some_and(|spec|
-        spec.prompt.lines().any(|line| line == MERGER_POLICY_MARKER))
+    is_merger_recovery(command)
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|spec| spec.prompt.lines().any(|line| line == MERGER_POLICY_MARKER))
 }
 
 pub(super) fn can_recover(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<bool> {
-    if attempted_current_recovery(command) { return Ok(false); }
-    let Some(CommandOutput::Agent { agent }) = &command.result else { return Ok(false); };
+    if attempted_current_recovery(command) {
+        return Ok(false);
+    }
+    let Some(CommandOutput::Agent { agent }) = &command.result else {
+        return Ok(false);
+    };
     if agent.summary.starts_with(&uncommitted_result_prefix()) {
         return Ok(true);
     }
     if agent.summary == OLD_MERGER_PREFLIGHT {
-        return Ok(!tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_bindings WHERE command_id=$1)",
-            [command.id.to_string()], |row| row.get::<_, bool>(0))?);
+        return Ok(!tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runtime_bindings WHERE command_id=$1)",
+            [command.id.to_string()],
+            |row| row.get::<_, bool>(0),
+        )?);
     }
     Ok(false)
 }
 
-pub(super) fn publication_attention_reason(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<Option<&'static str>> {
-    if command.agent_spec.as_ref().is_some_and(|s| s.defer_publication || s.role == APPROVED_PUBLICATION_ROLE)
+pub(super) fn publication_attention_reason(
+    tx: &Transaction<'_>,
+    command: &RunnerCommand,
+) -> Result<Option<&'static str>> {
+    if command
+        .agent_spec
+        .as_ref()
+        .is_some_and(|s| s.defer_publication || s.role == APPROVED_PUBLICATION_ROLE)
         || reviewed_source(tx, command)?.is_some()
-    { return Ok(None); }
-    let Some(CommandOutput::Agent { agent }) = &command.result else { return Ok(None); };
-    let merger = command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE);
-    if merger && !publication_was_confirmed(&agent.summary) {
-        if can_recover(tx, command)? { return Ok(None); }
-        return Ok(Some("Merger hat die Übernahme nicht abgeschlossen; Änderungen bleiben erhalten."));
+    {
+        return Ok(None);
     }
-    Ok((publication_was_blocked(&agent.summary) && !agent.summary.starts_with(PUBLICATION_CONFLICT_PREFIX))
-        .then_some("Die Übernahme in den Zielbranch ist blockiert. Der Arbeitsstand bleibt erhalten."))
+    let Some(CommandOutput::Agent { agent }) = &command.result else {
+        return Ok(None);
+    };
+    let merger = command
+        .agent_spec
+        .as_ref()
+        .is_some_and(|spec| spec.role == MERGER_ROLE);
+    if merger && !publication_was_confirmed(&agent.summary) {
+        if can_recover(tx, command)? {
+            return Ok(None);
+        }
+        return Ok(Some(
+            "Merger hat die Übernahme nicht abgeschlossen; Änderungen bleiben erhalten.",
+        ));
+    }
+    Ok((publication_was_blocked(&agent.summary)
+        && !agent.summary.starts_with(PUBLICATION_CONFLICT_PREFIX))
+    .then_some("Die Übernahme in den Zielbranch ist blockiert. Der Arbeitsstand bleibt erhalten."))
 }
 
 fn find_existing_publication_problems(tx: &Transaction<'_>) -> Result<()> {
@@ -359,13 +536,24 @@ fn find_existing_publication_problems(tx: &Transaction<'_>) -> Result<()> {
            AND NOT EXISTS(SELECT 1 FROM events e WHERE e.kind=$2 AND e.aggregate_id=t.id
                 AND e.command_id=c.id)",
     )?;
-    let rows = query.query_map(params![MERGER_ROLE, INTENT_ATTENTION_EVENT],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+    let rows = query
+        .query_map(params![MERGER_ROLE, INTENT_ATTENTION_EVENT], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
         .collect::<pg::Result<Vec<_>>>()?;
-    let ids=rows.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-    let cmd_ids=rows.iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
-    let commands=super::command_storage::for_ids(tx,&cmd_ids)?;
-    for (command,ticket) in commands.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
+    let ids = rows
+        .iter()
+        .map(|(id, _)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<TicketId>>>()?;
+    let cmd_ids = rows
+        .iter()
+        .map(|(_, id)| id.parse().map_err(|_| StoreError::Internal))
+        .collect::<Result<Vec<CommandId>>>()?;
+    let commands = super::command_storage::for_ids(tx, &cmd_ids)?;
+    for (command, ticket) in commands
+        .into_iter()
+        .zip(super::relational::tickets_for_ids(tx, &ids)?)
+    {
         let superseded_conflict = matches!(&command.result, Some(CommandOutput::Agent { agent })
             if agent.summary.starts_with(PUBLICATION_CONFLICT_PREFIX))
             && tx.query_row("SELECT EXISTS(SELECT 1 FROM commands m JOIN command_agents ma ON ma.command_id=m.id
@@ -378,7 +566,7 @@ fn find_existing_publication_problems(tx: &Transaction<'_>) -> Result<()> {
             publication_attention_reason(tx, &command)?
         };
         if let Some(reason) = reason {
-            super::desktop::require_intent_attention(tx,&ticket,reason)?;
+            super::desktop::require_intent_attention(tx, &ticket, reason)?;
         }
     }
     Ok(())
@@ -415,16 +603,16 @@ impl Store {
         self.merger_tick_in(None)
     }
 
-    pub(crate) fn merger_project_tick(&self,project:ProjectId)->Result<()> {
+    pub(crate) fn merger_project_tick(&self, project: ProjectId) -> Result<()> {
         self.merger_tick_in(Some(project))
     }
 
-    fn merger_tick_in(&self,project:Option<ProjectId>)->Result<()> {
+    fn merger_tick_in(&self, project: Option<ProjectId>) -> Result<()> {
         let mut db = self.0.background("orchestration")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        retire_removed_pending_commands(&tx,project)?;
-        reviewed_delivery(&tx,project)?;
-        let scope=crate::background::project_scope(project,"s.project_id");
+        retire_removed_pending_commands(&tx, project)?;
+        reviewed_delivery(&tx, project)?;
+        let scope = crate::background::project_scope(project, "s.project_id");
         let rows = super::command_storage::select(
             &tx,
             &format!("SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
@@ -454,17 +642,33 @@ impl Store {
             params![MERGER_ROLE, APPROVED_PUBLICATION_ROLE],
         )?;
         for latest in rows {
-            if reviewed_source(&tx, &latest)?.is_some() { continue; }
-            if tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=$1)",
-                [latest.id.to_string()], |r| r.get::<_, bool>(0))? { continue; }
-            let recovery = latest.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE);
+            if reviewed_source(&tx, &latest)?.is_some() {
+                continue;
+            }
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=$1)",
+                [latest.id.to_string()],
+                |r| r.get::<_, bool>(0),
+            )? {
+                continue;
+            }
+            let recovery = latest
+                .agent_spec
+                .as_ref()
+                .is_some_and(|spec| spec.role == MERGER_ROLE);
             let original = if recovery {
                 if attempted_current_recovery(&latest) {
                     continue;
                 }
-                let Some(parent) = latest.agent_spec.as_ref().and_then(|spec| spec.prompt.lines().next())
+                let Some(parent) = latest
+                    .agent_spec
+                    .as_ref()
+                    .and_then(|spec| spec.prompt.lines().next())
                     .and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
-                    .and_then(|id| id.parse::<CommandId>().ok()) else { continue; };
+                    .and_then(|id| id.parse::<CommandId>().ok())
+                else {
+                    continue;
+                };
                 let Some(found) = super::command_storage::select(
                     &tx,
                     "SELECT c.id FROM commands c
@@ -481,13 +685,15 @@ impl Store {
             let owner = super::work::stream(&tx, original.stream_id)?;
             if !owns_conflict(&original, &owner)
                 || super::sessions::closed(&tx, original.session_root())?
-                || (recovery && (latest.workspace_spec != original.workspace_spec
-                    || latest.runner_id != owner.runner_id || latest.ownership_epoch != owner.ownership_epoch))
+                || (recovery
+                    && (latest.workspace_spec != original.workspace_spec
+                        || latest.runner_id != owner.runner_id
+                        || latest.ownership_epoch != owner.ownership_epoch))
             {
                 continue;
             }
             let mut tickets = Vec::new();
-            for ticket in super::relational::tickets_for_ids(&tx,&owner.ticket_ids)? {
+            for ticket in super::relational::tickets_for_ids(&tx, &owner.ticket_ids)? {
                 if ticket.execution_command == Some(latest.id)
                     && ticket.status != TicketState::Cancelled
                     && (!recovery || ticket.status.lifecycle() == TicketState::RecoveryQueued)
@@ -498,19 +704,34 @@ impl Store {
             if tickets.is_empty() {
                 continue;
             }
-            let mut allowed=true;
+            let mut allowed = true;
             for ticket in &tickets {
-                if !super::agent_policy::available(&tx,super::agent_policy::Repair::Intent(ticket.id))? {allowed=false;break;}
+                if !super::agent_policy::available(
+                    &tx,
+                    super::agent_policy::Repair::Intent(ticket.id),
+                )? {
+                    allowed = false;
+                    break;
+                }
             }
-            if !allowed {continue;}
+            if !allowed {
+                continue;
+            }
             let model = match super::models::role_selection(&tx, owner.project_id, MERGER_ROLE) {
                 Ok(Some(model)) => model,
                 Ok(None) | Err(StoreError::Invalid(_)) => continue,
                 Err(err) => return Err(err),
             };
-             let marker = if recovery { format!("{MERGER_RECOVERY_PROMPT_MARKER}\n") } else { String::new() };
-             let prompt = format!("{MERGE_PARENT_PREFIX}{}\n{marker}{MERGER_POLICY_MARKER}\n{}",
-                original.id, embedded_prompt!("merger/resolve-conflict.md", original_id = original.id));
+            let marker = if recovery {
+                format!("{MERGER_RECOVERY_PROMPT_MARKER}\n")
+            } else {
+                String::new()
+            };
+            let prompt = format!(
+                "{MERGE_PARENT_PREFIX}{}\n{marker}{MERGER_POLICY_MARKER}\n{}",
+                original.id,
+                embedded_prompt!("merger/resolve-conflict.md", original_id = original.id)
+            );
             tx.execute_batch("SAVEPOINT merge_result")?;
             let result = Store::enqueue_with_pins(
                 &tx,
@@ -527,7 +748,10 @@ impl Store {
                 Some((&Default::default(), &McpProfile::default())),
                 None,
                 false,
-                original.intent_key.as_deref().or_else(|| (tickets.len() == 1).then(|| tickets[0].key.as_str())),
+                original
+                    .intent_key
+                    .as_deref()
+                    .or_else(|| (tickets.len() == 1).then(|| tickets[0].key.as_str())),
             );
             match result {
                 Ok(merge) => {
@@ -536,7 +760,11 @@ impl Store {
                         continue;
                     }
                     for mut ticket in tickets {
-                        super::agent_policy::claim(&tx,super::agent_policy::Repair::Intent(ticket.id),merge.id)?;
+                        super::agent_policy::claim(
+                            &tx,
+                            super::agent_policy::Repair::Intent(ticket.id),
+                            merge.id,
+                        )?;
                         ticket.execution_command = Some(merge.id);
                         ticket.status = TicketState::IntegrationQueued;
                         ticket.revision.0 += 1;
@@ -544,13 +772,18 @@ impl Store {
                         ticket.routing_note = if recovery {
                             "Merger zur Wiederaufnahme eingereiht; ursprünglicher Snapshot bleibt erhalten."
                         } else { "Merger bearbeitet einen Git-Konflikt." }.into();
-                        super::relational::save_ticket_header(&tx,&mut ticket)?;
+                        super::relational::save_ticket_header(&tx, &mut ticket)?;
                         tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
                             params![merge.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
                         if recovery {
-                            event(&tx, "task.merger_recovered", ticket.id.to_string(), &serde_json::json!({
-                                "previous_command": latest.id, "command": merge.id, "snapshot_command": original.id,
-                            }))?;
+                            event(
+                                &tx,
+                                "task.merger_recovered",
+                                ticket.id.to_string(),
+                                &serde_json::json!({
+                                    "previous_command": latest.id, "command": merge.id, "snapshot_command": original.id,
+                                }),
+                            )?;
                         }
                         event(&tx, "ticket.updated", ticket.id.to_string(), &ticket)?;
                     }

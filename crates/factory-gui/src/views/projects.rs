@@ -79,7 +79,9 @@ impl App {
     }
 
     pub(crate) fn begin_project_creation(&mut self) {
-        if self.models.needs_setup() || (self.models.managed() && self.models.factory.value.is_none()) {
+        if self.models.needs_setup()
+            || (self.models.managed() && self.models.factory.value.is_none())
+        {
             crate::model_settings::open_setup(self);
         } else {
             self.project_editor(None);
@@ -89,10 +91,15 @@ impl App {
     pub(crate) fn project_editor(&mut self, project: Option<&Project>) {
         let dialog = if let Some(p) = project {
             Dialog::form(
-                crate::tr!("Allgemein"), "", "PATCH", format!("/v1/projects/{}", p.id),
+                crate::tr!("Allgemein"),
+                "",
+                "PATCH",
+                format!("/v1/projects/{}", p.id),
                 json!(UpdateProject {
                     cross_project_logs: Some(p.cross_project_logs),
-                    logo: Some(ProjectLogoUpdate { image: p.logo.clone() }),
+                    logo: Some(ProjectLogoUpdate {
+                        image: p.logo.clone()
+                    }),
                     request_id: RequestId::new(),
                     expected_revision: p.revision,
                     name: Some(p.name.clone()),
@@ -103,7 +110,10 @@ impl App {
             )
         } else {
             Dialog::form(
-                crate::tr!("Neues Projekt"), "", "POST", "/v1/projects".into(),
+                crate::tr!("Neues Projekt"),
+                "",
+                "POST",
+                "/v1/projects".into(),
                 json!(CreateProject {
                     logo: None,
                     request_id: RequestId::new(),

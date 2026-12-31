@@ -18,7 +18,10 @@ pub(super) async fn client_observations_are_authenticated_distinct_and_ephemeral
         .is_empty());
     let unauth = http
         .get(format!("{}{path}", srv.url))
-        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+        .header(
+            VERSION_HEADER,
+            factory_protocol::PROTOCOL_VERSION.to_string(),
+        )
         .header("x-factory-client-id", &id)
         .send()
         .await
@@ -51,7 +54,9 @@ pub(super) async fn client_observations_are_authenticated_distinct_and_ephemeral
         .await
         .unwrap();
     assert_eq!(observed.len(), 2);
-    assert!(observed.iter().any(|c| c.name == "Desktop" && c.operating_system.as_deref() == Some("Windows")));
+    assert!(observed
+        .iter()
+        .any(|c| c.name == "Desktop" && c.operating_system.as_deref() == Some("Windows")));
     assert!(observed.iter().any(|c| c.name == "CLI"));
     assert!(observed.iter().all(|c| c.observed_unix_ms > 0));
     // Repeated calls from the same instance update rather than duplicate it.
@@ -92,13 +97,24 @@ pub(super) async fn android_presence_reports_internet_without_a_public_source_ad
             .header("x-factory-client-id", &id)
             .header("x-factory-client-kind", "android")
     };
-    for (header, expected) in [(Some("true"), true), (None, false), (Some("invalid"), false)] {
+    for (header, expected) in [
+        (Some("true"), true),
+        (None, false),
+        (Some("invalid"), false),
+    ] {
         let mut request = android();
         if let Some(value) = header {
             request = request.header("x-factory-client-internet", value);
         }
-        let clients = request.send().await.unwrap().error_for_status().unwrap()
-            .json::<Vec<ClientPresence>>().await.unwrap();
+        let clients = request
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Vec<ClientPresence>>()
+            .await
+            .unwrap();
         assert_eq!(clients.len(), 1);
         assert_eq!(clients[0].name, "Android");
         assert_eq!(clients[0].ip, "127.0.0.1".parse().ok());
@@ -197,8 +213,8 @@ pub(super) async fn overview_uses_trusted_client_addresses_except_for_server_run
         .header("x-real-ip", "2606:4700::42")
         .json(&Heartbeat {
             issues: None,
-             claude_catalog: None,
-             claude_usage: None,
+            claude_catalog: None,
+            claude_usage: None,
             resources: None,
             registration_id: registration.registration_id,
             opencode: runner.opencode.clone(),

@@ -2,7 +2,11 @@ impl Worker {
     pub(super) fn idle_fixture() -> Self {
         let (requests, _) = mpsc::sync_channel(1);
         let (_, replies) = mpsc::sync_channel(1);
-        Self { requests, replies, cancelled: CancelToken::new() }
+        Self {
+            requests,
+            replies,
+            cancelled: CancelToken::new(),
+        }
     }
 }
 
@@ -19,5 +23,8 @@ fn image_viewer_png_strips_keep_row_order_and_stop_on_close() {
     let second = strips.render_strip(3, 5).unwrap();
     assert_eq!(&second.data()[second.data().len() - 4..], &[10, 7, 77, 255]);
     stop.cancel();
-    assert!(matches!(strips.render_strip(8, 1), Err(libviprs::EngineError::Cancelled)));
+    assert!(matches!(
+        strips.render_strip(8, 1),
+        Err(libviprs::EngineError::Cancelled)
+    ));
 }

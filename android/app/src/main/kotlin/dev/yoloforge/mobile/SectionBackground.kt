@@ -41,11 +41,19 @@ internal class SectionBackground {
         private val target = RectF()
 
         override fun onBoundsChange(bounds: Rect) {
-            val scale = maxOf(bounds.width().toFloat() / bitmap.width, bounds.height().toFloat() / bitmap.height)
+            val scale =
+                maxOf(
+                    bounds.width().toFloat() / bitmap.width,
+                    bounds.height().toFloat() / bitmap.height,
+                )
             val halfWidth = bitmap.width * scale / 2
             val halfHeight = bitmap.height * scale / 2
-            target.set(bounds.exactCenterX() - halfWidth, bounds.exactCenterY() - halfHeight,
-                bounds.exactCenterX() + halfWidth, bounds.exactCenterY() + halfHeight)
+            target.set(
+                bounds.exactCenterX() - halfWidth,
+                bounds.exactCenterY() - halfHeight,
+                bounds.exactCenterX() + halfWidth,
+                bounds.exactCenterY() + halfHeight,
+            )
         }
 
         override fun draw(canvas: Canvas) {
@@ -56,11 +64,12 @@ internal class SectionBackground {
             paint.alpha = alpha
             invalidateSelf()
         }
+
         override fun setColorFilter(colorFilter: ColorFilter?) {
             paint.colorFilter = colorFilter
             invalidateSelf()
         }
-        @Deprecated("Required by Drawable")
-        override fun getOpacity() = PixelFormat.TRANSLUCENT
+
+        @Deprecated("Required by Drawable") override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 }

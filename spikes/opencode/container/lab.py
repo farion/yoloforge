@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Disposable Docker integration lab; never mounts host OpenCode state or credentials."""
+
 import argparse
 import base64
 import concurrent.futures
@@ -23,8 +24,9 @@ LABEL = "io.yolofactory.spike"
 
 
 def run(*args, capture=True, timeout=180, input_text=None):
-    result = subprocess.run(args, capture_output=capture, text=True, timeout=timeout, cwd=ROOT,
-                            input=input_text)
+    result = subprocess.run(
+        args, capture_output=capture, text=True, timeout=timeout, cwd=ROOT, input=input_text
+    )
     if result.returncode:
         # Do not dump subprocess output: authentication tools may print credentials.
         raise RuntimeError(f"{args[0]} failed with exit code {result.returncode}")
@@ -40,9 +42,7 @@ def private_json(path, data):
 class Api:
     def __init__(self, state):
         self.url = state["url"]
-        self.auth = "Basic " + base64.b64encode(
-            ("opencode:" + state["password"]).encode()
-        ).decode()
+        self.auth = "Basic " + base64.b64encode(("opencode:" + state["password"]).encode()).decode()
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def call(self, method, path, body=None, expected=200):
@@ -101,8 +101,12 @@ def up():
     RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
     check(not (RUNTIME / "state.json").exists(), "lab already exists; use down before up")
     suffix = secrets.token_hex(6)
-    state = {"container": "yf-spike-" + suffix, "volume": "yf-spike-data-" + suffix,
-             "password": secrets.token_urlsafe(32), "label": suffix}
+    state = {
+        "container": "yf-spike-" + suffix,
+        "volume": "yf-spike-data-" + suffix,
+        "password": secrets.token_urlsafe(32),
+        "label": suffix,
+    }
     private_json(RUNTIME / "state.json", state)
     # Persist ownership metadata before provisioning so partial failures remain recoverable.
     run("docker", "volume", "create", "--label", f"{LABEL}={suffix}", state["volume"])
@@ -110,9 +114,23 @@ def up():
     fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as stream:
         stream.write("OPENCODE_PASSWORD=" + state["password"] + "\n")
-    run("docker", "run", "-d", "--name", state["container"], "--label", f"{LABEL}={suffix}",
-        "--init", "--env-file", str(env_path), "--publish", "127.0.0.1::4096",
-        "--mount", f"type=volume,source={state['volume']},target=/home/factory", IMAGE)
+    run(
+        "docker",
+        "run",
+        "-d",
+        "--name",
+        state["container"],
+        "--label",
+        f"{LABEL}={suffix}",
+        "--init",
+        "--env-file",
+        str(env_path),
+        "--publish",
+        "127.0.0.1::4096",
+        "--mount",
+        f"type=volume,source={state['volume']},target=/home/factory",
+        IMAGE,
+    )
     refresh_endpoint(state)
     Api(state).ready()
     print("Lab ready:", state["container"], state["url"])
@@ -139,8 +157,13 @@ def owned(state, kind, name):
     if result.returncode:
         return False
     obj = json.loads(result.stdout)[0]
-    labels = obj.get("Config", {}).get("Labels", {}) if kind == "container" else obj.get("Labels", {})
-    check((labels or {}).get(LABEL) == state["label"], "refusing to touch an unrelated Docker resource")
+    labels = (
+        obj.get("Config", {}).get("Labels", {}) if kind == "container" else obj.get("Labels", {})
+    )
+    check(
+        (labels or {}).get(LABEL) == state["label"],
+        "refusing to touch an unrelated Docker resource",
+    )
     return True
 
 
@@ -152,7 +175,13 @@ def down():
         run("docker", "rm", "-f", state["container"])
     if owned(state, "volume", state["volume"]):
         run("docker", "volume", "rm", state["volume"])
-    for name in ("state.json", "state.next.json", "registration.json", "registration.next.json", "server.env"):
+    for name in (
+        "state.json",
+        "state.next.json",
+        "registration.json",
+        "registration.next.json",
+        "server.env",
+    ):
         (RUNTIME / name).unlink(missing_ok=True)
     print("Removed lab container, disposable volume and local lab credentials")
 
@@ -162,60 +191,116 @@ def prepare_headless_login(state):
     # Install as the container user without rebuilding/restarting or touching credentials.
     # This directory is only put on PATH for the login CLI below.
     helper = Path(__file__).with_name("headless-open").read_text()
-    run("docker", "exec", "-i", state["container"], "sh", "-c",
+    run(
+        "docker",
+        "exec",
+        "-i",
+        state["container"],
+        "sh",
+        "-c",
         'umask 077; mkdir -p "$HOME/.local/share/factory-lab/browser" && '
         'cat > "$HOME/.local/share/factory-lab/browser/xdg-open" && '
-        'chmod 700 "$HOME/.local/share/factory-lab/browser/xdg-open"', input_text=helper)
+        'chmod 700 "$HOME/.local/share/factory-lab/browser/xdg-open"',
+        input_text=helper,
+    )
 
 
 def headless_command(*args):
-    return ["sh", "-c", 'export PATH="$HOME/.local/share/factory-lab/browser:$PATH"; exec "$@"',
-            "factory-headless-login", *args]
+    return [
+        "sh",
+        "-c",
+        'export PATH="$HOME/.local/share/factory-lab/browser:$PATH"; exec "$@"',
+        "factory-headless-login",
+        *args,
+    ]
 
 
 def lifecycle(state):
     api = Api(state)
-    session = api.call("POST", "/api/session", {
-        "title": "Factory isolated restart probe", "location": {"directory": "/home/factory/workspace"},
-        "permissions": [{"action": "factory_spike", "resource": "*", "effect": "ask"}],
-    })["data"]["id"]
+    session = api.call(
+        "POST",
+        "/api/session",
+        {
+            "title": "Factory isolated restart probe",
+            "location": {"directory": "/home/factory/workspace"},
+            "permissions": [{"action": "factory_spike", "resource": "*", "effect": "ask"}],
+        },
+    )["data"]["id"]
     base = "/api/session/" + session
-    prompt = {"id": "msg_factory_restart_" + session, "text": "Parked integration probe",
-              "resume": False, "delivery": "queue"}
+    prompt = {
+        "id": "msg_factory_restart_" + session,
+        "text": "Parked integration probe",
+        "resume": False,
+        "delivery": "queue",
+    }
     api.call("POST", base + "/prompt", prompt)
     # Concurrent identical delivery: a retry and an original request may overlap.
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         replies = list(pool.map(lambda _: api.call("POST", base + "/prompt", prompt), range(2)))
-    check(all(reply["data"]["id"] == prompt["id"] for reply in replies), "concurrent identities differ")
+    check(
+        all(reply["data"]["id"] == prompt["id"] for reply in replies),
+        "concurrent identities differ",
+    )
     changed = api.call("POST", base + "/prompt", {**prompt, "text": "Conflicting body"})
     check(changed["data"] == replies[0]["data"], "same ID with new body changed admitted prompt")
     print("OBSERVED same message ID with different body: HTTP 200, original input retained")
-    form = api.call("POST", base + "/form", {
-        "title": "Durable question", "fields": [{"key": "answer", "type": "string"}],
-    })["data"]["id"]
-    permission = api.call("POST", base + "/permission", {
-        "action": "factory_spike", "resources": ["synthetic"],
-    })["data"]["id"]
+    form = api.call(
+        "POST",
+        base + "/form",
+        {
+            "title": "Durable question",
+            "fields": [{"key": "answer", "type": "string"}],
+        },
+    )["data"]["id"]
+    permission = api.call(
+        "POST",
+        base + "/permission",
+        {
+            "action": "factory_spike",
+            "resources": ["synthetic"],
+        },
+    )["data"]["id"]
     # A session.shell call can consume parked input in 2.0.27; do not wake the
     # session while testing durability. This write is performed outside OpenCode.
-    run("docker", "exec", state["container"], "sh", "-c",
-        "printf factory-checkpoint > /home/factory/workspace/checkpoint.txt")
-    check(len(api.call("GET", base + "/inbox")["data"]) == 1,
-          "parked prompt consumed before restart by shell execution")
+    run(
+        "docker",
+        "exec",
+        state["container"],
+        "sh",
+        "-c",
+        "printf factory-checkpoint > /home/factory/workspace/checkpoint.txt",
+    )
+    check(
+        len(api.call("GET", base + "/inbox")["data"]) == 1,
+        "parked prompt consumed before restart by shell execution",
+    )
     print("PASS concurrent retry / first payload retained / checkpoint written")
 
     for action in ("restart", "kill"):
         # Restore test inputs before EACH restart so the SIGKILL case measures
         # newly pending requests, not absence inherited from the earlier restart.
         if not any(item["id"] == form for item in api.call("GET", base + "/form")["data"]):
-            api.call("POST", base + "/form", {
-                "id": form, "title": "Durable question",
-                "fields": [{"key": "answer", "type": "string"}],
-            })
-        if not any(item["id"] == permission for item in api.call("GET", base + "/permission")["data"]):
-            api.call("POST", base + "/permission", {
-                "id": permission, "action": "factory_spike", "resources": ["synthetic"],
-            })
+            api.call(
+                "POST",
+                base + "/form",
+                {
+                    "id": form,
+                    "title": "Durable question",
+                    "fields": [{"key": "answer", "type": "string"}],
+                },
+            )
+        if not any(
+            item["id"] == permission for item in api.call("GET", base + "/permission")["data"]
+        ):
+            api.call(
+                "POST",
+                base + "/permission",
+                {
+                    "id": permission,
+                    "action": "factory_spike",
+                    "resources": ["synthetic"],
+                },
+            )
         check(owned(state, "container", state["container"]), "lab container missing")
         if action == "restart":
             run("docker", "restart", "--time", "10", state["container"])
@@ -228,45 +313,75 @@ def lifecycle(state):
         api.ready()
         check(api.call("GET", base)["data"]["id"] == session, "session not restored")
         inbox = api.call("GET", base + "/inbox")["data"]
-        check(len(inbox) == 1 and inbox[0]["id"] == prompt["id"], "parked prompt lost or duplicated")
+        check(
+            len(inbox) == 1 and inbox[0]["id"] == prompt["id"], "parked prompt lost or duplicated"
+        )
         api.call("POST", base + "/prompt", prompt)
         check(len(api.call("GET", base + "/inbox")["data"]) == 1, "restart retry duplicated")
         forms = api.call("GET", base + "/form")["data"]
-        print(f"OBSERVED {action}: pending form restored={any(item['id'] == form for item in forms)}")
+        print(
+            f"OBSERVED {action}: pending form restored={any(item['id'] == form for item in forms)}"
+        )
         permissions = api.call("GET", base + "/permission")["data"]
         # Permission durability is measured rather than assumed; losing it affects resync design.
-        print(f"OBSERVED {action}: pending permission restored={any(p['id'] == permission for p in permissions)}")
-        check(run("docker", "exec", state["container"], "cat", "/home/factory/workspace/checkpoint.txt")
-              == "factory-checkpoint", "workspace checkpoint lost")
+        print(
+            f"OBSERVED {action}: pending permission restored={any(p['id'] == permission for p in permissions)}"
+        )
+        check(
+            run(
+                "docker",
+                "exec",
+                state["container"],
+                "cat",
+                "/home/factory/workspace/checkpoint.txt",
+            )
+            == "factory-checkpoint",
+            "workspace checkpoint lost",
+        )
         print(f"PASS {action}: authenticated API / session / inbox dedup / workspace persisted")
 
     forms = api.call("GET", base + "/form")["data"]
     if not any(item["id"] == form for item in forms):
         # Simulate reconstruction from a durable Factory record, not an OpenCode replay.
-        api.call("POST", base + "/form", {
-            "id": form, "title": "Reconstructed question",
-            "fields": [{"key": "answer", "type": "string"}],
-        })
+        api.call(
+            "POST",
+            base + "/form",
+            {
+                "id": form,
+                "title": "Reconstructed question",
+                "fields": [{"key": "answer", "type": "string"}],
+            },
+        )
         print("PASS missing form reconstructed from saved ID/schema")
-    api.call("POST", base + f"/form/{form}/reply", {"answer": {"answer": "after restart"}}, expected=204)
+    api.call(
+        "POST", base + f"/form/{form}/reply", {"answer": {"answer": "after restart"}}, expected=204
+    )
     api.call("DELETE", base, expected=204)
     print("PASS restored form answered; lifecycle session removed")
 
 
 def model_probe(api, model):
-    session = api.call("POST", "/api/session", {
-        "title": "Factory subscription probe",
-        "location": {"directory": "/home/factory/workspace"},
-        "model": {"providerID": "openai", "id": model},
-        "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
-    })["data"]["id"]
+    session = api.call(
+        "POST",
+        "/api/session",
+        {
+            "title": "Factory subscription probe",
+            "location": {"directory": "/home/factory/workspace"},
+            "model": {"providerID": "openai", "id": model},
+            "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
+        },
+    )["data"]["id"]
     base = "/api/session/" + session
     try:
         marker = "FACTORY_OK_" + secrets.token_hex(4)
-        api.call("POST", base + "/prompt", {
-            "id": "msg_factory_model_" + session,
-            "text": f"This is a connectivity test. Do not use any tools. Reply with exactly: {marker}",
-        })
+        api.call(
+            "POST",
+            base + "/prompt",
+            {
+                "id": "msg_factory_model_" + session,
+                "text": f"This is a connectivity test. Do not use any tools. Reply with exactly: {marker}",
+            },
+        )
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             messages = api.call("GET", base + "/message")["data"]
@@ -279,14 +394,34 @@ def model_probe(api, model):
                     if not all(c.isalnum() or c in "._-" for c in kind):
                         kind = "unknown"
                     text = str(error.get("message", "")).lower()
-                    category = next((word for word in ("unsupported", "not supported", "unauthorized",
-                                    "rate limit", "quota", "not found", "expired", "connection", "fetch")
-                                     if word in text), "unclassified")
-                    raise RuntimeError(f"model error: type={kind[:80]}, status={error.get('status')}, category={category}")
+                    category = next(
+                        (
+                            word
+                            for word in (
+                                "unsupported",
+                                "not supported",
+                                "unauthorized",
+                                "rate limit",
+                                "quota",
+                                "not found",
+                                "expired",
+                                "connection",
+                                "fetch",
+                            )
+                            if word in text
+                        ),
+                        "unclassified",
+                    )
+                    raise RuntimeError(
+                        f"model error: type={kind[:80]}, status={error.get('status')}, category={category}"
+                    )
             matched = any(
-                m.get("time", {}).get("completed") and m.get("finish") == "stop"
-                and "".join(c.get("text", "") for c in m.get("content", [])
-                            if c.get("type") == "text").strip() == marker
+                m.get("time", {}).get("completed")
+                and m.get("finish") == "stop"
+                and "".join(
+                    c.get("text", "") for c in m.get("content", []) if c.get("type") == "text"
+                ).strip()
+                == marker
                 for m in assistants
             )
             if matched and session not in api.call("GET", "/api/session/active")["data"]:
@@ -309,20 +444,28 @@ def verify_login(state, model):
     credentials = {c["id"] for c in connections if c.get("type") == "credential"}
     check(credentials, "no saved OpenAI connection; run login first")
     models = api.call("GET", "/api/model")["data"]
-    check(any(m.get("providerID") == "openai" and m.get("id") == model for m in models),
-          "requested model not offered by this server")
-    check(not api.call("GET", "/api/session/active")["data"],
-          "lab has active sessions; refusing restart test")
+    check(
+        any(m.get("providerID") == "openai" and m.get("id") == model for m in models),
+        "requested model not offered by this server",
+    )
+    check(
+        not api.call("GET", "/api/session/active")["data"],
+        "lab has active sessions; refusing restart test",
+    )
     model_probe(api, model)
-    check(not api.call("GET", "/api/session/active")["data"],
-          "lab has active sessions; refusing restart test")
+    check(
+        not api.call("GET", "/api/session/active")["data"],
+        "lab has active sessions; refusing restart test",
+    )
     run("docker", "restart", "--time", "10", state["container"])
     refresh_endpoint(state)
     api = Api(state)
     api.ready()
     restored = api.call("GET", "/api/integration/openai")["data"].get("connections", [])
-    check(credentials <= {c["id"] for c in restored if c.get("type") == "credential"},
-          "saved OpenAI connection missing after restart")
+    check(
+        credentials <= {c["id"] for c in restored if c.get("type") == "credential"},
+        "saved OpenAI connection missing after restart",
+    )
     print("PASS OpenAI credential identity persisted across container restart")
     model_probe(api, model)
     print("PASS login usable after restart; container and login volume retained")
@@ -333,25 +476,35 @@ def question_probe(state, model):
     refresh_endpoint(state)
     api = Api(state)
     api.ready()
-    session = api.call("POST", "/api/session", {
-        "title": "Factory agent question probe",
-        "agent": "build",
-        "location": {"directory": "/home/factory/workspace"},
-        "model": {"providerID": "openai", "id": model},
-        "permissions": [{"action": "*", "resource": "*", "effect": "deny"},
-                        {"action": "question", "resource": "*", "effect": "allow"}],
-    })["data"]["id"]
+    session = api.call(
+        "POST",
+        "/api/session",
+        {
+            "title": "Factory agent question probe",
+            "agent": "build",
+            "location": {"directory": "/home/factory/workspace"},
+            "model": {"providerID": "openai", "id": model},
+            "permissions": [
+                {"action": "*", "resource": "*", "effect": "deny"},
+                {"action": "question", "resource": "*", "effect": "allow"},
+            ],
+        },
+    )["data"]["id"]
     base = "/api/session/" + session
     try:
-        api.call("POST", base + "/prompt", {
-            "id": "msg_factory_question_" + session,
-            "text": "This is an integration test of your interactive question tool. "
-                    "Use that tool now to ask the user for a verification token, as one free-text question. "
-                    "Do not merely ask in your text response. Do not provide predefined answers. "
-                    "Do not use shell, files, networking or other tools. "
-                    "Wait for the tool answer, then reply with exactly VERIFIED: followed by the token, "
-                    "without spaces or any other text.",
-        })
+        api.call(
+            "POST",
+            base + "/prompt",
+            {
+                "id": "msg_factory_question_" + session,
+                "text": "This is an integration test of your interactive question tool. "
+                "Use that tool now to ask the user for a verification token, as one free-text question. "
+                "Do not merely ask in your text response. Do not provide predefined answers. "
+                "Do not use shell, files, networking or other tools. "
+                "Wait for the tool answer, then reply with exactly VERIFIED: followed by the token, "
+                "without spaces or any other text.",
+            },
+        )
         deadline = time.monotonic() + 120
         form = None
         while time.monotonic() < deadline:
@@ -377,23 +530,35 @@ def question_probe(state, model):
         else:
             raise RuntimeError("agent form does not allow the requested free-text answer")
         print("PASS agent-created form received; field type:", field["type"])
-        api.call("POST", base + f"/form/{form['id']}/reply", {
-            "answer": {field["key"]: answer},
-        }, expected=204)
+        api.call(
+            "POST",
+            base + f"/form/{form['id']}/reply",
+            {
+                "answer": {field["key"]: answer},
+            },
+            expected=204,
+        )
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             messages = api.call("GET", base + "/message")["data"]
-            check(not any(m.get("error") for m in messages), "agent failed after answering question")
+            check(
+                not any(m.get("error") for m in messages), "agent failed after answering question"
+            )
             matched = any(
-                m.get("type") == "assistant" and m.get("finish") == "stop"
+                m.get("type") == "assistant"
+                and m.get("finish") == "stop"
                 and m.get("time", {}).get("completed")
-                and "".join(c.get("text", "") for c in m.get("content", [])
-                            if c.get("type") == "text").strip() == "VERIFIED:" + token
+                and "".join(
+                    c.get("text", "") for c in m.get("content", []) if c.get("type") == "text"
+                ).strip()
+                == "VERIFIED:" + token
                 for m in messages
             )
             if matched and session not in api.call("GET", "/api/session/active")["data"]:
                 check(not api.call("GET", base + "/form")["data"], "answered form still pending")
-                print("PASS agent consumed API answer and completed with the previously unknown token")
+                print(
+                    "PASS agent consumed API answer and completed with the previously unknown token"
+                )
                 return
             time.sleep(0.5)
         raise RuntimeError("agent did not complete with the supplied token within 120 seconds")
@@ -405,8 +570,12 @@ def question_probe(state, model):
 
 def process_identity(container, pid):
     check(str(pid).isdigit() and int(pid) > 1, "invalid probe PID")
-    result = subprocess.run(["docker", "exec", container, "cat", f"/proc/{pid}/stat"],
-                            capture_output=True, text=True, timeout=10)
+    result = subprocess.run(
+        ["docker", "exec", container, "cat", f"/proc/{pid}/stat"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     if result.returncode:
         return None
     # /proc stat's command name can contain spaces or parentheses.
@@ -425,30 +594,55 @@ def interrupt_probe(state, model):
     directory = "/home/factory/workspace/factory-interrupt-" + secrets.token_hex(8)
     run("docker", "exec", container, "mkdir", directory)
     worker = Path(__file__).with_name("interrupt-worker.sh").read_text()
-    run("docker", "exec", "-i", container, "sh", "-c", 'cat > "$1/worker.sh"',
-        "factory-probe", directory, input_text=worker)
+    run(
+        "docker",
+        "exec",
+        "-i",
+        container,
+        "sh",
+        "-c",
+        'cat > "$1/worker.sh"',
+        "factory-probe",
+        directory,
+        input_text=worker,
+    )
     base = None
     identities = {}
     try:
-        session = api.call("POST", "/api/session", {
-            "title": "Factory active interrupt probe", "agent": "build",
-            "location": {"directory": directory},
-            "model": {"providerID": "openai", "id": model},
-            "permissions": [{"action": "*", "resource": "*", "effect": "deny"},
-                            {"action": "shell", "resource": "*", "effect": "allow"}],
-        })["data"]["id"]
+        session = api.call(
+            "POST",
+            "/api/session",
+            {
+                "title": "Factory active interrupt probe",
+                "agent": "build",
+                "location": {"directory": directory},
+                "model": {"providerID": "openai", "id": model},
+                "permissions": [
+                    {"action": "*", "resource": "*", "effect": "deny"},
+                    {"action": "shell", "resource": "*", "effect": "allow"},
+                ],
+            },
+        )["data"]["id"]
         base = "/api/session/" + session
-        api.call("POST", base + "/prompt", {
-            "id": "msg_factory_interrupt_" + session,
-            "text": "Integration test: invoke the shell tool once, in the foreground, with exactly "
-                    f"`sh {directory}/worker.sh`. Wait for completion; do not background it or use "
-                    "other tools. The test harness will interrupt the execution. Do not retry it.",
-        })
+        api.call(
+            "POST",
+            base + "/prompt",
+            {
+                "id": "msg_factory_interrupt_" + session,
+                "text": "Integration test: invoke the shell tool once, in the foreground, with exactly "
+                f"`sh {directory}/worker.sh`. Wait for completion; do not background it or use "
+                "other tools. The test harness will interrupt the execution. Do not retry it.",
+            },
+        )
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             for name in ("parent", "child"):
-                result = subprocess.run(["docker", "exec", container, "cat", f"{directory}/{name}.pid"],
-                                        capture_output=True, text=True, timeout=10)
+                result = subprocess.run(
+                    ["docker", "exec", container, "cat", f"{directory}/{name}.pid"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
                 if result.returncode == 0:
                     pid = result.stdout.strip()
                     identity = process_identity(container, pid)
@@ -456,12 +650,17 @@ def interrupt_probe(state, model):
                         identities[pid] = identity
             messages = api.call("GET", base + "/message")["data"]
             check(not any(m.get("error") for m in messages), "agent failed before starting worker")
-            running = any(c.get("type") == "tool" and c.get("state", {}).get("status") == "running"
-                          for m in messages for c in m.get("content", []))
+            running = any(
+                c.get("type") == "tool" and c.get("state", {}).get("status") == "running"
+                for m in messages
+                for c in m.get("content", [])
+            )
             if len(identities) == 2 and running:
                 break
             time.sleep(0.5)
-        check(len(identities) == 2 and running, "agent did not start the expected parent/child worker")
+        check(
+            len(identities) == 2 and running, "agent did not start the expected parent/child worker"
+        )
         before = run("docker", "exec", container, "cat", directory + "/heartbeat.txt")
         time.sleep(1)
         growing = run("docker", "exec", container, "cat", directory + "/heartbeat.txt")
@@ -472,7 +671,9 @@ def interrupt_probe(state, model):
         check(result.get("interrupted") is True, "active agent interrupt was not acknowledged")
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            alive = any(process_identity(container, pid) == identity for pid, identity in identities.items())
+            alive = any(
+                process_identity(container, pid) == identity for pid, identity in identities.items()
+            )
             active = session in api.call("GET", "/api/session/active")["data"]
             if not alive and not active:
                 break
@@ -480,28 +681,45 @@ def interrupt_probe(state, model):
         check(not alive and not active, "interrupt left a worker or agent execution alive")
         stopped = run("docker", "exec", container, "cat", directory + "/heartbeat.txt")
         time.sleep(2)
-        check(run("docker", "exec", container, "cat", directory + "/heartbeat.txt") == stopped,
-              "workspace writes continued after interrupt")
-        print(f"PASS interrupted=true; tracked workers gone; no writes for 2s ({time.monotonic()-started:.1f}s total)")
+        check(
+            run("docker", "exec", container, "cat", directory + "/heartbeat.txt") == stopped,
+            "workspace writes continued after interrupt",
+        )
+        print(
+            f"PASS interrupted=true; tracked workers gone; no writes for 2s ({time.monotonic() - started:.1f}s total)"
+        )
         status = api.call("GET", base)["data"]
         check(status.get("outcome") == "interrupted", "session outcome is not interrupted")
         # Explicit continuation: one fresh message, no attempt to revive the killed shell.
         marker = "RESUMED_" + secrets.token_hex(8)
-        api.call("POST", base + "/prompt", {
-            "id": "msg_factory_resume_" + session,
-            "text": "The interrupt test is complete. Do not use tools or restart the command. "
-                    f"Reply with exactly {marker}",
-        })
+        api.call(
+            "POST",
+            base + "/prompt",
+            {
+                "id": "msg_factory_resume_" + session,
+                "text": "The interrupt test is complete. Do not use tools or restart the command. "
+                f"Reply with exactly {marker}",
+            },
+        )
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             messages = api.call("GET", base + "/message")["data"]
-            matched = any(m.get("type") == "assistant" and m.get("finish") == "stop"
-                          and m.get("time", {}).get("completed")
-                          and "".join(c.get("text", "") for c in m.get("content", [])
-                                      if c.get("type") == "text").strip() == marker for m in messages)
+            matched = any(
+                m.get("type") == "assistant"
+                and m.get("finish") == "stop"
+                and m.get("time", {}).get("completed")
+                and "".join(
+                    c.get("text", "") for c in m.get("content", []) if c.get("type") == "text"
+                ).strip()
+                == marker
+                for m in messages
+            )
             if matched and session not in api.call("GET", "/api/session/active")["data"]:
-                check(run("docker", "exec", container, "cat", directory + "/heartbeat.txt") == stopped,
-                      "resume restarted the writer")
+                check(
+                    run("docker", "exec", container, "cat", directory + "/heartbeat.txt")
+                    == stopped,
+                    "resume restarted the writer",
+                )
                 print("PASS same session resumed explicitly; interrupted worker not restarted")
                 return
             time.sleep(0.5)
@@ -523,9 +741,25 @@ def interrupt_probe(state, model):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["build", "up", "test", "login", "verify-login", "verify-question", "verify-interrupt", "down"])
+    parser.add_argument(
+        "command",
+        choices=[
+            "build",
+            "up",
+            "test",
+            "login",
+            "verify-login",
+            "verify-question",
+            "verify-interrupt",
+            "down",
+        ],
+    )
     parser.add_argument("--binary", default=shutil.which("opencode"))
-    parser.add_argument("--model", default="gpt-6-astra", help="OpenAI model for live probes (real subscription usage)")
+    parser.add_argument(
+        "--model",
+        default="gpt-6-astra",
+        help="OpenAI model for live probes (real subscription usage)",
+    )
     args = parser.parse_args()
     if args.command == "build":
         check(args.binary is not None, "opencode binary required")
@@ -544,16 +778,42 @@ def main():
         state = load()
         prepare_headless_login(state)
         # User-facing interactive flow: output intentionally goes directly to the terminal.
-        run("docker", "exec", "-it", state["container"],
-            *headless_command("opencode", "auth", "login", "openai",
-                              "--server", "http://127.0.0.1:4096", "--method", "chatgpt-headless"),
-            capture=False, timeout=600)
+        run(
+            "docker",
+            "exec",
+            "-it",
+            state["container"],
+            *headless_command(
+                "opencode",
+                "auth",
+                "login",
+                "openai",
+                "--server",
+                "http://127.0.0.1:4096",
+                "--method",
+                "chatgpt-headless",
+            ),
+            capture=False,
+            timeout=600,
+        )
     else:
-        check(not (RUNTIME / "state.json").exists(), "test requires fresh lab; existing login lab will not be deleted")
+        check(
+            not (RUNTIME / "state.json").exists(),
+            "test requires fresh lab; existing login lab will not be deleted",
+        )
         try:
             state = up()
-            run("cargo", "run", "--locked", "-p", "factory-opencode-spike", "--", "inspect",
-                str(RUNTIME / "registration.json"), capture=False)
+            run(
+                "cargo",
+                "run",
+                "--locked",
+                "-p",
+                "factory-opencode-spike",
+                "--",
+                "inspect",
+                str(RUNTIME / "registration.json"),
+                capture=False,
+            )
             lifecycle(state)
         finally:
             down()

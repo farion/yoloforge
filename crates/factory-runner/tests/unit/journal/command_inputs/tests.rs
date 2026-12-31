@@ -6,8 +6,8 @@ fn database() -> Connection {
     let mut db = Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     super::super::predicates::register(&db).unwrap();
-    let tx=db.transaction().unwrap();
-    super::super::schema::install(&tx,0,"http://test",RunnerId::new()).unwrap();
+    let tx = db.transaction().unwrap();
+    super::super::schema::install(&tx, 0, "http://test", RunnerId::new()).unwrap();
     tx.commit().unwrap();
     db
 }
@@ -163,8 +163,12 @@ fn record(command: RunnerCommand, result: Option<CommandOutput>) -> Record {
 
 #[test]
 fn schema_has_typed_columns_and_no_json_or_generic_tree() {
-    let lower = DDL.lines().filter(|line|!line.trim_start().starts_with("--"))
-        .collect::<Vec<_>>().join("\n").to_ascii_lowercase();
+    let lower = DDL
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_ascii_lowercase();
     assert!(!lower.contains("json"));
     assert!(!lower.contains("payload"));
     for column in [
@@ -179,7 +183,10 @@ fn schema_has_typed_columns_and_no_json_or_generic_tree() {
         "command_agent_attachments",
         "workspace_specs",
     ] {
-        assert!(DDL.contains(column), "missing authoritative column {column}");
+        assert!(
+            DDL.contains(column),
+            "missing authoritative column {column}"
+        );
     }
 }
 
@@ -200,16 +207,31 @@ fn round_trips_every_received_field_and_keeps_result_sources_distinct() {
     assert_eq!(outcomes::load(&db, id, "local").unwrap(), local);
 
     let epoch: i64 = db
-        .query_row("SELECT ownership_epoch FROM commands WHERE id=?1", [id.to_string()], |row| row.get(0))
+        .query_row(
+            "SELECT ownership_epoch FROM commands WHERE id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
         .unwrap();
-    assert_eq!(epoch, -1, "the commands column keeps the historical signed cast");
+    assert_eq!(
+        epoch, -1,
+        "the commands column keeps the historical signed cast"
+    );
     let created: String = db
-        .query_row("SELECT created_unix_ms FROM command_inputs WHERE command_id=?1", [id.to_string()], |row| row.get(0))
+        .query_row(
+            "SELECT created_unix_ms FROM command_inputs WHERE command_id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(created, u64::MAX.to_string());
 
     let spec_id: String = db
-        .query_row("SELECT workspace_spec_id FROM command_inputs WHERE command_id=?1", [id.to_string()], |row| row.get(0))
+        .query_row(
+            "SELECT workspace_spec_id FROM command_inputs WHERE command_id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
         .unwrap();
     assert!(spec_id.starts_with("workspace-spec/"));
     assert_eq!(
@@ -238,7 +260,10 @@ fn round_trips_every_received_field_and_keeps_result_sources_distinct() {
             .collect::<rusqlite::Result<_>>()
             .unwrap()
     };
-    assert_eq!(attachments, [("file".to_string(), 0), ("image".to_string(), 0)]);
+    assert_eq!(
+        attachments,
+        [("file".to_string(), 0), ("image".to_string(), 0)]
+    );
 }
 
 #[test]
@@ -251,7 +276,12 @@ fn distinguishes_absent_and_explicitly_empty_skill_selection() {
     let tx = db.unchecked_transaction().unwrap();
     save(&tx, &record(absent.clone(), None)).unwrap();
     tx.commit().unwrap();
-    assert!(load(&db, absent.id).unwrap().agent_spec.unwrap().repo_skills.is_none());
+    assert!(load(&db, absent.id)
+        .unwrap()
+        .agent_spec
+        .unwrap()
+        .repo_skills
+        .is_none());
 
     let mut empty = full_command();
     empty.id = CommandId::new();
@@ -280,7 +310,13 @@ fn stale_save_cannot_change_immutable_inputs() {
         let mut changed = record(command.clone(), None);
         match change {
             0 => changed.command.intent_key = Some("other".into()),
-            1 => changed.command.agent_spec.as_mut().unwrap().prompt.push('x'),
+            1 => changed
+                .command
+                .agent_spec
+                .as_mut()
+                .unwrap()
+                .prompt
+                .push('x'),
             _ => changed.command.workspace_spec.as_mut().unwrap().branch = "other".into(),
         }
         let tx = db.unchecked_transaction().unwrap();
@@ -317,17 +353,31 @@ fn purge_clears_attachments_and_command_binding_but_keeps_spec_version() {
     let agent = loaded.agent_spec.as_ref().unwrap();
     assert!(agent.files.is_empty() && agent.images.is_empty());
     let attachments: i64 = db
-        .query_row("SELECT COUNT(*) FROM command_agent_attachments WHERE command_id=?1", [id.to_string()], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM command_agent_attachments WHERE command_id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(attachments, 0);
     let binding: Option<String> = db
-        .query_row("SELECT workspace_spec_id FROM command_inputs WHERE command_id=?1", [id.to_string()], |row| row.get(0))
+        .query_row(
+            "SELECT workspace_spec_id FROM command_inputs WHERE command_id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
         .unwrap();
     assert!(binding.is_none());
     assert!(load_workspace_spec(&db, &spec_id).unwrap().is_some());
 
     let mut changed = record(loaded.clone(), None);
-    changed.command.agent_spec.as_mut().unwrap().prompt.push('x');
+    changed
+        .command
+        .agent_spec
+        .as_mut()
+        .unwrap()
+        .prompt
+        .push('x');
     let tx = db.unchecked_transaction().unwrap();
     assert!(save(&tx, &changed).is_err());
     tx.rollback().unwrap();
@@ -340,7 +390,10 @@ fn workspace_spec_versions_are_content_addressed_shared_and_immutable() {
     let tx = db.unchecked_transaction().unwrap();
     let id = save_workspace_spec(&tx, Some("legacy:target-git:1"), &spec).unwrap();
     // The diagnostic key never takes part in identity.
-    assert_eq!(save_workspace_spec(&tx, Some("legacy:workspace:1"), &spec).unwrap(), id);
+    assert_eq!(
+        save_workspace_spec(&tx, Some("legacy:workspace:1"), &spec).unwrap(),
+        id
+    );
     tx.commit().unwrap();
     assert_eq!(load_workspace_spec(&db, &id).unwrap(), Some(spec.clone()));
 
@@ -388,8 +441,14 @@ fn unsupported_harness_rolls_back_without_a_spec_or_input_row() {
     let db = database();
     let mut command = full_command();
     command.id = CommandId::new();
-    command.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().harness =
-        Some(json!({"unknown": true}));
+    command
+        .workspace_spec
+        .as_mut()
+        .unwrap()
+        .setup
+        .as_mut()
+        .unwrap()
+        .harness = Some(json!({"unknown": true}));
     insert_command(&db, &command);
     let id = command.id;
     let tx = db.unchecked_transaction().unwrap();
@@ -399,7 +458,11 @@ fn unsupported_harness_rolls_back_without_a_spec_or_input_row() {
         .query_row("SELECT COUNT(*) FROM workspace_specs", [], |row| row.get(0))
         .unwrap();
     let inputs: i64 = db
-        .query_row("SELECT COUNT(*) FROM command_inputs WHERE command_id=?1", [id.to_string()], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM command_inputs WHERE command_id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!((specs, inputs), (0, 0));
 }

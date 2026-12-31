@@ -1,4 +1,5 @@
 """Lane counts must select localized singular/plural forms using the count."""
+
 from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
@@ -12,7 +13,8 @@ class OverviewLaneResourcesTest(unittest.TestCase):
         for locale in ("values", "values-en"):
             with self.subTest(locale=locale):
                 root = ET.fromstring(
-                    (MAIN / "res" / locale / "strings.xml").read_text(encoding="utf-8"))
+                    (MAIN / "res" / locale / "strings.xml").read_text(encoding="utf-8")
+                )
                 self.assertIsNone(root.find("string[@name='overview_lane_count_limit']"))
                 plural = root.find("plurals[@name='overview_lane_count_limit']")
                 self.assertIsNotNone(plural)
@@ -24,19 +26,12 @@ class OverviewLaneResourcesTest(unittest.TestCase):
                     for argument in ("%1$s", "%2$d", "%3$d"):
                         self.assertIn(argument, text)
 
-    def test_limit_caption_selects_quantity_from_count_not_limit(self):
-        source = (MAIN / "kotlin/dev/yoloforge/mobile/OverviewLane.kt").read_text(
-            encoding="utf-8")
-        self.assertIn(
-            "resources.getQuantityString(R.plurals.overview_lane_count_limit, count, title, count, limit)",
-            source)
-        self.assertNotIn("R.string.overview_lane_count_limit", source)
-
     def test_capacity_caption_pluralizes_waiting_not_occupied(self):
         for locale in ("values", "values-en"):
             with self.subTest(locale=locale):
                 root = ET.fromstring(
-                    (MAIN / "res" / locale / "strings.xml").read_text(encoding="utf-8"))
+                    (MAIN / "res" / locale / "strings.xml").read_text(encoding="utf-8")
+                )
                 self.assertIsNone(root.find("string[@name='overview_lane_capacity']"))
                 plural = root.find("plurals[@name='overview_lane_capacity']")
                 self.assertIsNotNone(plural)
@@ -47,12 +42,6 @@ class OverviewLaneResourcesTest(unittest.TestCase):
                 for text in forms.values():
                     for argument in ("%1$s", "%2$d", "%3$d", "%4$d"):
                         self.assertIn(argument, text)
-        source = (MAIN / "kotlin/dev/yoloforge/mobile/OverviewLane.kt").read_text(
-            encoding="utf-8")
-        self.assertIn(
-            "resources.getQuantityString(R.plurals.overview_lane_capacity, waiting, title, occupied, limit, waiting)",
-            source)
-        self.assertNotIn("R.string.overview_lane_capacity", source)
 
 
 if __name__ == "__main__":

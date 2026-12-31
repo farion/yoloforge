@@ -8,9 +8,14 @@ use std::{future::Future, sync::OnceLock};
 
 pub(super) fn runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    RUNTIME.get_or_init(|| tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2).thread_name("postgres-io").enable_all().build()
-        .expect("Cannot initialize PostgreSQL I/O runtime"))
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("postgres-io")
+            .enable_all()
+            .build()
+            .expect("Cannot initialize PostgreSQL I/O runtime")
+    })
 }
 
 pub(super) fn wait<F: Future>(future: F) -> F::Output {
@@ -20,8 +25,9 @@ pub(super) fn wait<F: Future>(future: F) -> F::Output {
         // task's cooperative budget: its scheduler may itself be blocked here.
         futures_executor::block_on(tokio::task::unconstrained(future))
     };
-    if tokio::runtime::Handle::try_current().is_ok_and(|handle|
-        handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread) {
+    if tokio::runtime::Handle::try_current()
+        .is_ok_and(|handle| handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+    {
         tokio::task::block_in_place(run)
     } else {
         run()

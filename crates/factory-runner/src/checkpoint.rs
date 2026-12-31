@@ -104,17 +104,25 @@ pub fn install_bundle(root: &Path, import: &CheckpointImport, bytes: &[u8]) -> R
         "Downloaded checkpoint digest differs"
     );
     fs::create_dir_all(root)?;
-    let inbox = crate::paths::group(&fs::canonicalize(root)?,".checkpoint-inbox");
+    let inbox = crate::paths::group(&fs::canonicalize(root)?, ".checkpoint-inbox");
     factory_platform::private_dir(&inbox)?;
     ensure!(
         !fs::symlink_metadata(&inbox)?.file_type().is_symlink(),
         "Checkpoint inbox is a symlink"
     );
-    persist_bytes(&inbox.join(format!("{}.bundle", crate::paths::name(root,import.command_id)?)), bytes)
+    persist_bytes(
+        &inbox.join(format!(
+            "{}.bundle",
+            crate::paths::name(root, import.command_id)?
+        )),
+        bytes,
+    )
 }
 pub fn import_objects(repository: &Path, root: &Path, import: &CheckpointImport) -> Result<String> {
-    let bundle = crate::paths::group(root,".checkpoint-inbox")
-        .join(format!("{}.bundle", crate::paths::name(root,import.command_id)?));
+    let bundle = crate::paths::group(root, ".checkpoint-inbox").join(format!(
+        "{}.bundle",
+        crate::paths::name(root, import.command_id)?
+    ));
     let (sha, size) = digest(&bundle)?;
     ensure!(
         sha == import.bundle_sha256 && size == import.bundle_bytes,
@@ -124,7 +132,11 @@ pub fn import_objects(repository: &Path, root: &Path, import: &CheckpointImport)
     let heads = git(repository, &["bundle", "list-heads", &file])?;
     let standard = format!("refs/yoloforge/checkpoints/{}", import.command_id);
     let direct = direct_snapshot_ref(import.command_id);
-    let reference = if heads == format!("{} {}", import.commit, direct) { direct } else { standard };
+    let reference = if heads == format!("{} {}", import.commit, direct) {
+        direct
+    } else {
+        standard
+    };
     ensure!(
         heads == format!("{} {}", import.commit, reference),
         "Bundle does not contain the pinned checkpoint ref"
@@ -161,13 +173,34 @@ fn direct_snapshot_ref(id: CommandId) -> String {
 
 /// Direct imports start at the reviewed tree, but their inherited changes must
 /// still be included in the new Intent's first review and publication.
-pub(crate) fn publication_base(repository: &Path, root: &Path, import: Option<&CheckpointImport>, checkout_base: String) -> Result<String> {
-    let Some(import) = import.filter(|i| i.commit == checkout_base) else { return Ok(checkout_base); };
-    let bundle = crate::paths::group(root,".checkpoint-inbox").join(format!("{}.bundle", crate::paths::name(root,import.command_id)?));
-    if !bundle.try_exists()? { return Ok(checkout_base); }
+pub(crate) fn publication_base(
+    repository: &Path,
+    root: &Path,
+    import: Option<&CheckpointImport>,
+    checkout_base: String,
+) -> Result<String> {
+    let Some(import) = import.filter(|i| i.commit == checkout_base) else {
+        return Ok(checkout_base);
+    };
+    let bundle = crate::paths::group(root, ".checkpoint-inbox").join(format!(
+        "{}.bundle",
+        crate::paths::name(root, import.command_id)?
+    ));
+    if !bundle.try_exists()? {
+        return Ok(checkout_base);
+    }
     let heads = git(repository, &["bundle", "list-heads", &git_path(&bundle)?])?;
-    if heads == format!("{} {}", import.commit, direct_snapshot_ref(import.command_id)) {
-        ensure!(digest(&bundle)? == (import.bundle_sha256.clone(), import.bundle_bytes), "Direct bundle digest differs");
+    if heads
+        == format!(
+            "{} {}",
+            import.commit,
+            direct_snapshot_ref(import.command_id)
+        )
+    {
+        ensure!(
+            digest(&bundle)? == (import.bundle_sha256.clone(), import.bundle_bytes),
+            "Direct bundle digest differs"
+        );
         return git(repository, &["rev-parse", &format!("{}^1", import.commit)]);
     }
     Ok(checkout_base)
@@ -191,7 +224,10 @@ fn persist_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 fn capture(
-    journal: &Journal, record: &mut Record, args: &Args, spec: &CheckpointSpec,
+    journal: &Journal,
+    record: &mut Record,
+    args: &Args,
+    spec: &CheckpointSpec,
 ) -> Result<GitCheckpoint> {
     capture_snapshot(journal, record, args, spec, None)
 }
@@ -217,8 +253,13 @@ fn capture_snapshot(
         );
         plan.clone()
     } else {
-        let published = if spec.committed_only && spec.project_result.is_some()
-            && record.command.workspace_spec.as_ref().and_then(|w| w.setup.as_ref())
+        let published = if spec.committed_only
+            && spec.project_result.is_some()
+            && record
+                .command
+                .workspace_spec
+                .as_ref()
+                .and_then(|w| w.setup.as_ref())
                 .is_some_and(|s| s.repository_source == "factory:managed")
         {
             crate::publication::managed_export_commit(journal, &record.command, &common)?
@@ -238,11 +279,16 @@ fn capture_snapshot(
                     published.is_some() || git(path, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
                     "Commit the intended changes in this worktree before exporting the project result"
                 );
-                git(path, &["merge-base", "--is-ancestor", &work.base_commit, &parent])
-                    .context("Result commit is not based on the imported project checkpoint")?;
+                git(
+                    path,
+                    &["merge-base", "--is-ancestor", &work.base_commit, &parent],
+                )
+                .context("Result commit is not based on the imported project checkpoint")?;
             }
             ensure!(
-                !git(path, &["ls-tree", "-r", &parent])?.lines().any(|line| line.starts_with("160000 ")),
+                !git(path, &["ls-tree", "-r", &parent])?
+                    .lines()
+                    .any(|line| line.starts_with("160000 ")),
                 "Submodules require separate checkpoints"
             );
             git(path, &["rev-parse", &format!("{parent}^{{tree}}")])?
@@ -281,20 +327,24 @@ fn capture_snapshot(
         };
         let date = format!("@{} +0000", record.command.created_unix_ms / 1000);
         let message = format!("YoloForge checkpoint {}", record.command.id);
-        let commit = if let Some(commit) = pinned_snapshot { commit.to_owned() } else { git_env(
-            path,
-            &["commit-tree", &tree, "-p", &parent, "-m", &message],
-            &[
-                ("GIT_AUTHOR_NAME", "YoloForge"),
-                ("GIT_AUTHOR_EMAIL", "checkpoint@yoloforge.invalid"),
-                ("GIT_COMMITTER_NAME", "YoloForge"),
-                ("GIT_COMMITTER_EMAIL", "checkpoint@yoloforge.invalid"),
-                ("GIT_AUTHOR_DATE", &date),
-                ("GIT_COMMITTER_DATE", &date),
-            ],
-        )? };
+        let commit = if let Some(commit) = pinned_snapshot {
+            commit.to_owned()
+        } else {
+            git_env(
+                path,
+                &["commit-tree", &tree, "-p", &parent, "-m", &message],
+                &[
+                    ("GIT_AUTHOR_NAME", "YoloForge"),
+                    ("GIT_AUTHOR_EMAIL", "checkpoint@yoloforge.invalid"),
+                    ("GIT_COMMITTER_NAME", "YoloForge"),
+                    ("GIT_COMMITTER_EMAIL", "checkpoint@yoloforge.invalid"),
+                    ("GIT_AUTHOR_DATE", &date),
+                    ("GIT_COMMITTER_DATE", &date),
+                ],
+            )?
+        };
         let directory = crate::paths::group(&fs::canonicalize(root)?, ".checkpoints")
-            .join(crate::paths::name(root,record.command.id)?);
+            .join(crate::paths::name(root, record.command.id)?);
         ensure!(
             fs::symlink_metadata(&directory).is_err(),
             "Unjournaled checkpoint directory exists"
@@ -311,8 +361,11 @@ fn capture_snapshot(
         save_plan(journal, record, &plan)?;
         plan
     };
-    let reference = if pinned_snapshot.is_some() { direct_snapshot_ref(record.command.id) }
-        else { format!("refs/yoloforge/checkpoints/{}", record.command.id) };
+    let reference = if pinned_snapshot.is_some() {
+        direct_snapshot_ref(record.command.id)
+    } else {
+        format!("refs/yoloforge/checkpoints/{}", record.command.id)
+    };
     let current = git(
         path,
         &["for-each-ref", "--format=%(objectname)", &reference],
@@ -366,7 +419,11 @@ fn capture_snapshot(
             bundle_bytes: size,
             // Legacy receipts retain their original exported manifest path.
             // New checkpoints have one authority: the relational journal.
-            manifest_path: plan.artifact.as_ref().map(|a| a.manifest_path.clone()).unwrap_or_default(),
+            manifest_path: plan
+                .artifact
+                .as_ref()
+                .map(|a| a.manifest_path.clone())
+                .unwrap_or_default(),
         };
         if let Some(previous) = &plan.artifact {
             ensure!(

@@ -3,7 +3,11 @@ use super::*;
 pub fn sessions(s: &Snapshot, project: ProjectId, controller: bool) -> Vec<RunnerCommand> {
     let mut latest = BTreeMap::new();
     for c in &s.commands {
-        if c.kind != CommandKind::RunAgent || is_direct(c) || is_merger(c) || command_project(s, c) != Some(project) {
+        if c.kind != CommandKind::RunAgent
+            || is_direct(c)
+            || is_merger(c)
+            || command_project(s, c) != Some(project)
+        {
             continue;
         }
         if c.agent_spec.as_ref().is_some_and(|a| a.read_only) != controller {
@@ -20,11 +24,17 @@ pub fn sessions(s: &Snapshot, project: ProjectId, controller: bool) -> Vec<Runne
 }
 
 pub fn is_direct(command: &RunnerCommand) -> bool {
-    command.agent_spec.as_ref().is_some_and(|a| factory_protocol::directs::is_manual_role(&a.role))
+    command
+        .agent_spec
+        .as_ref()
+        .is_some_and(|a| factory_protocol::directs::is_manual_role(&a.role))
 }
 
 pub fn is_merger(command: &RunnerCommand) -> bool {
-    command.agent_spec.as_ref().is_some_and(|a| a.role == MERGER_ROLE)
+    command
+        .agent_spec
+        .as_ref()
+        .is_some_and(|a| a.role == MERGER_ROLE)
 }
 
 pub(crate) fn merger_pending_status(s: &Snapshot, c: &RunnerCommand) -> Option<&'static str> {
@@ -34,10 +44,23 @@ pub(crate) fn merger_pending_status(s: &Snapshot, c: &RunnerCommand) -> Option<&
     let git = direct_merge_source(c).is_some();
     Some(match s.runners.iter().find(|r| r.id == c.runner_id) {
         Some(r) if r.connection == ConnectionState::Online => {
-            if is_merger_recovery(c) && !r.capabilities.iter().any(|capability| capability == MERGER_RECOVERY_CAPABILITY) {
+            if is_merger_recovery(c)
+                && !r
+                    .capabilities
+                    .iter()
+                    .any(|capability| capability == MERGER_RECOVERY_CAPABILITY)
+            {
                 crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner")
-            } else if r.capabilities.iter().any(|capability| capability == MERGER_CAPABILITY) {
-                if git { crate::tr!("Git Merge eingereiht") } else { crate::tr!("Merger eingereiht") }
+            } else if r
+                .capabilities
+                .iter()
+                .any(|capability| capability == MERGER_CAPABILITY)
+            {
+                if git {
+                    crate::tr!("Git Merge eingereiht")
+                } else {
+                    crate::tr!("Merger eingereiht")
+                }
             } else if git {
                 crate::tr!("Runner unterstützt Git Merge nicht")
             } else {
@@ -50,14 +73,21 @@ pub(crate) fn merger_pending_status(s: &Snapshot, c: &RunnerCommand) -> Option<&
 }
 
 pub(crate) fn merger_ticket<'a>(s: &'a Snapshot, c: &RunnerCommand) -> Option<&'a Ticket> {
-    is_merger(c).then(|| s.tickets.iter().find(|t| t.execution_command == Some(c.id))).flatten()
+    is_merger(c)
+        .then(|| s.tickets.iter().find(|t| t.execution_command == Some(c.id)))
+        .flatten()
 }
 
 pub(crate) fn session_role_page(c: &RunnerCommand) -> Page {
     if is_merger(c) {
         return Page::Merger;
     }
-    match c.agent_spec.as_ref().filter(|a| a.read_only).map(|a| a.role.as_str()) {
+    match c
+        .agent_spec
+        .as_ref()
+        .filter(|a| a.read_only)
+        .map(|a| a.role.as_str())
+    {
         Some("supervisor") => Page::Supervisor,
         Some("reviewer") => Page::Reviewer,
         Some("memorizer" | "orchestrator-memory") => Page::Memorizer,
@@ -67,28 +97,51 @@ pub(crate) fn session_role_page(c: &RunnerCommand) -> Page {
 }
 
 pub fn sessions_for_page(s: &Snapshot, project: ProjectId, page: Page) -> Vec<RunnerCommand> {
-    if page == Page::Sessions { return Vec::new(); }
+    if page == Page::Sessions {
+        return Vec::new();
+    }
     if page == Page::ProjectActivity {
         let mut commands = sessions_for_page(s, project, Page::Supervisor);
         commands.extend(sessions_for_page(s, project, Page::Memorizer));
-        commands.extend(sessions_for_page(s, project, Page::Orchestrator)
-            .into_iter().filter(|command| command.kind == CommandKind::RunAgent));
+        commands.extend(
+            sessions_for_page(s, project, Page::Orchestrator)
+                .into_iter()
+                .filter(|command| command.kind == CommandKind::RunAgent),
+        );
         commands.sort_by_key(|c| std::cmp::Reverse((c.created_unix_ms, c.id)));
         return commands;
     }
     if page == Page::Merger {
-        return s.commands.iter().rev().filter(|c| is_merger(c) && command_project(s, c) == Some(project)).cloned().collect();
+        return s
+            .commands
+            .iter()
+            .rev()
+            .filter(|c| is_merger(c) && command_project(s, c) == Some(project))
+            .cloned()
+            .collect();
     }
     let mut commands: Vec<_> = sessions(s, project, true)
         .into_iter()
         .filter(|c| session_role_page(c) == page)
         .collect();
     if page == Page::Orchestrator {
-        commands.extend(s.commands.iter().filter(|c| {
-            c.kind == CommandKind::PrepareWorkspace
-                && matches!(c.state, CommandState::Pending | CommandState::Accepted | CommandState::Failed)
-                && s.streams.iter().any(|w| w.id == c.stream_id && w.project_id == project && w.goal == "Orchestrator")
-        }).cloned());
+        commands.extend(
+            s.commands
+                .iter()
+                .filter(|c| {
+                    c.kind == CommandKind::PrepareWorkspace
+                        && matches!(
+                            c.state,
+                            CommandState::Pending | CommandState::Accepted | CommandState::Failed
+                        )
+                        && s.streams.iter().any(|w| {
+                            w.id == c.stream_id
+                                && w.project_id == project
+                                && w.goal == "Orchestrator"
+                        })
+                })
+                .cloned(),
+        );
         commands.sort_by_key(|c| std::cmp::Reverse(c.created_unix_ms));
     }
     commands
@@ -119,15 +172,30 @@ pub(crate) fn intent_run_stage(c: &RunnerCommand) -> &'static str {
     }
 }
 
-pub(crate) fn intent_stage_attempt(s: &Snapshot, t: &Ticket, run: &RunnerCommand, stage: &str) -> Option<usize> {
+pub(crate) fn intent_stage_attempt(
+    s: &Snapshot,
+    t: &Ticket,
+    run: &RunnerCommand,
+    stage: &str,
+) -> Option<usize> {
     if intent_run_stage(run) != stage {
         return None;
     }
     let mut seen = std::collections::HashSet::new();
-    let key = |command: &RunnerCommand| if stage == "Integrator" { command.id } else { command.session_root() };
-    intent_runs(s, t).into_iter().filter(|c| intent_run_stage(c) == stage)
-        .map(key).filter(|root| seen.insert(*root))
-        .position(|root| root == key(run)).map(|index| index + 1)
+    let key = |command: &RunnerCommand| {
+        if stage == "Integrator" {
+            command.id
+        } else {
+            command.session_root()
+        }
+    };
+    intent_runs(s, t)
+        .into_iter()
+        .filter(|c| intent_run_stage(c) == stage)
+        .map(key)
+        .filter(|root| seen.insert(*root))
+        .position(|root| root == key(run))
+        .map(|index| index + 1)
 }
 
 pub(crate) fn intent_run_summary(
@@ -137,12 +205,19 @@ pub(crate) fn intent_run_summary(
     use TaskHistoryLevel::*;
     let status = || (command_status(command).into(), None);
     if is_implementer(command) && command_publication_blocked(command) {
-        return (crate::tr!("Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen").into(), Some(Warning));
+        return (
+            crate::tr!("Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen").into(),
+            Some(Warning),
+        );
     }
-    if is_implementer(command) && matches!(&command.result, Some(CommandOutput::Agent { agent })
+    if is_implementer(command)
+        && matches!(&command.result, Some(CommandOutput::Agent { agent })
         if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX))
     {
-        return (crate::tr!("Review-Snapshot gesichert").into(), Some(Success));
+        return (
+            crate::tr!("Review-Snapshot gesichert").into(),
+            Some(Success),
+        );
     }
     if command_publication_blocked(command) || command_publication_unconfirmed(command) {
         return status();
@@ -150,7 +225,8 @@ pub(crate) fn intent_run_summary(
     let role = intent_run_role(command);
     let result = match &command.result {
         Some(CommandOutput::Agent { agent })
-            if command.state == CommandState::Succeeded && agent.phase == AgentPhase::Succeeded => {
+            if command.state == CommandState::Succeeded && agent.phase == AgentPhase::Succeeded =>
+        {
             Some(agent.summary.trim())
         }
         _ => None,
@@ -164,23 +240,36 @@ pub(crate) fn intent_run_summary(
                     .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
                     .and_then(|value| {
                         ["summary", "memory"].iter().find_map(|field| {
-                            value[*field].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+                            value[*field]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
                         })
                     })
                     .unwrap_or_else(|| crate::tr!("Branch-Wissen gespeichert.").into());
                 (observation, Some(Success))
             }
-            "Memorizer-Auswertung abgeschlossen" => (crate::tr!("Auswertung abgeschlossen.").into(), Some(Info)),
-            "Memorizer prüft den abgeschlossenen Lauf" => (crate::tr!("Prüft den Lauf.").into(), Some(Info)),
+            "Memorizer-Auswertung abgeschlossen" => {
+                (crate::tr!("Auswertung abgeschlossen.").into(), Some(Info))
+            }
+            "Memorizer prüft den abgeschlossenen Lauf" => {
+                (crate::tr!("Prüft den Lauf.").into(), Some(Info))
+            }
             _ => status(),
         };
     }
     if let Some(result) = result {
         if matches!(role, "Integrator" | "Git Merge") && publication_was_confirmed(result) {
-            return (crate::tr!("Merge erfolgreich durchgeführt.").into(), Some(Success));
+            return (
+                crate::tr!("Merge erfolgreich durchgeführt.").into(),
+                Some(Success),
+            );
         }
         if role == "Implementer" {
-            let detail = result.split_once("\nAgentenergebnis:\n").map(|(_, text)| text.trim())
+            let detail = result
+                .split_once("\nAgentenergebnis:\n")
+                .map(|(_, text)| text.trim())
                 .unwrap_or(result);
             if !detail.is_empty() && !detail.starts_with("[yoloforge:") {
                 return (detail.into(), Some(Success));
@@ -189,13 +278,25 @@ pub(crate) fn intent_run_summary(
     }
     if let Some(entry) = entry {
         let summary = match (role, entry.message.as_str()) {
-            ("Supervisor", "Supervisor-Auswertung abgeschlossen") => crate::tr!("Auswertung abgeschlossen."),
+            ("Supervisor", "Supervisor-Auswertung abgeschlossen") => {
+                crate::tr!("Auswertung abgeschlossen.")
+            }
             ("Supervisor", "Supervisor prüft die Session") => crate::tr!("Prüft den Lauf."),
-            ("Reviewer", "Reviewer hat die Erfüllung anhand des Textes bestätigt") => crate::tr!("Ergebnis per Textprüfung bestätigt."),
-            ("Reviewer", "Reviewer hat Nacharbeit mit Vorrang eingereiht") => crate::tr!("Nacharbeit eingereiht."),
-            ("Reviewer", "Reviewer konnte die Erfüllung anhand des Textes nicht beurteilen") => crate::tr!("Ergebnis nicht beurteilbar."),
-            ("Reviewer", "Reviewer konnte kein gültiges Urteil abgeben") => crate::tr!("Kein gültiges Urteil."),
-            ("Reviewer", "Limit für automatische Nacharbeit erreicht") => crate::tr!("Limit für automatische Nacharbeit erreicht"),
+            ("Reviewer", "Reviewer hat die Erfüllung anhand des Textes bestätigt") => {
+                crate::tr!("Ergebnis per Textprüfung bestätigt.")
+            }
+            ("Reviewer", "Reviewer hat Nacharbeit mit Vorrang eingereiht") => {
+                crate::tr!("Nacharbeit eingereiht.")
+            }
+            ("Reviewer", "Reviewer konnte die Erfüllung anhand des Textes nicht beurteilen") => {
+                crate::tr!("Ergebnis nicht beurteilbar.")
+            }
+            ("Reviewer", "Reviewer konnte kein gültiges Urteil abgeben") => {
+                crate::tr!("Kein gültiges Urteil.")
+            }
+            ("Reviewer", "Limit für automatische Nacharbeit erreicht") => {
+                crate::tr!("Limit für automatische Nacharbeit erreicht")
+            }
             _ => return status(),
         };
         return (summary.into(), Some(entry.level));
@@ -216,7 +317,10 @@ pub fn session_closed(s: &Snapshot, command: &RunnerCommand) -> bool {
 /// Terminal results are retained in the archive, including failed evaluations.
 pub fn controller_archived(s: &Snapshot, command: &RunnerCommand) -> bool {
     session_closed(s, command)
-        || matches!(command.state, CommandState::Succeeded | CommandState::Failed)
+        || matches!(
+            command.state,
+            CommandState::Succeeded | CommandState::Failed
+        )
 }
 
 pub fn orchestrator_failure_archive_at(s: &Snapshot, command: &RunnerCommand) -> u64 {
@@ -224,7 +328,11 @@ pub fn orchestrator_failure_archive_at(s: &Snapshot, command: &RunnerCommand) ->
     s.command_failed_unix_ms
         .get(&command.id)
         .copied()
-        .or_else(|| s.session_activity_unix_ms.get(&command.session_id()).copied())
+        .or_else(|| {
+            s.session_activity_unix_ms
+                .get(&command.session_id())
+                .copied()
+        })
         .unwrap_or(command.created_unix_ms)
         .max(command.created_unix_ms)
         .saturating_add(ORCHESTRATOR_FAILURE_ARCHIVE_DELAY_MS)
@@ -237,11 +345,20 @@ pub fn session_archived_for_page(
     now_ms: u64,
     manually_archived: &std::collections::BTreeSet<CommandId>,
 ) -> bool {
-    let page = if page == Page::Sessions { session_role_page(command) } else { page };
+    let page = if page == Page::Sessions {
+        session_role_page(command)
+    } else {
+        page
+    };
     match page {
         Page::Sessions => session_closed(s, command),
-        Page::Orchestrator if command.state == CommandState::Failed
-            && !command.agent_spec.as_ref().is_some_and(|spec|spec.read_only) => {
+        Page::Orchestrator
+            if command.state == CommandState::Failed
+                && !command
+                    .agent_spec
+                    .as_ref()
+                    .is_some_and(|spec| spec.read_only) =>
+        {
             manually_archived.contains(&command.id)
                 || now_ms >= orchestrator_failure_archive_at(s, command)
         }
@@ -254,14 +371,23 @@ pub fn session_archived_for_page(
 /// An explicitly terminated runtime must not be restarted through this editor.
 pub fn can_prompt_session(s: &Snapshot, project: ProjectId, root: CommandId) -> bool {
     !s.draft_resets.iter().any(|reset| reset.root_id == root)
-        && !s.session_closures.iter().any(|closure| closure.root_command_id == root
-        && closure.reason == DISCARDED_SESSION_REASON)
-        && s.commands.iter().any(|c| c.kind == CommandKind::RunAgent && !is_direct(c) && !is_merger(c) && c.session_root() == root
-        && command_project(s, c) == Some(project)
-        && !session_requires_new_worktree(s, root)
-        && c.agent_spec.as_ref().is_some_and(|agent| !agent.read_only))
-        && !s.runtime_terminations.iter().any(|termination| s.commands.iter().any(|c|
-            c.id == termination.command_id && c.session_root() == root))
+        && !s.session_closures.iter().any(|closure| {
+            closure.root_command_id == root && closure.reason == DISCARDED_SESSION_REASON
+        })
+        && s.commands.iter().any(|c| {
+            c.kind == CommandKind::RunAgent
+                && !is_direct(c)
+                && !is_merger(c)
+                && c.session_root() == root
+                && command_project(s, c) == Some(project)
+                && !session_requires_new_worktree(s, root)
+                && c.agent_spec.as_ref().is_some_and(|agent| !agent.read_only)
+        })
+        && !s.runtime_terminations.iter().any(|termination| {
+            s.commands
+                .iter()
+                .any(|c| c.id == termination.command_id && c.session_root() == root)
+        })
 }
 
 pub fn can_take_over_session(s: &Snapshot, project: ProjectId, root: CommandId) -> bool {
@@ -280,15 +406,26 @@ pub fn can_take_over_session(s: &Snapshot, project: ProjectId, root: CommandId) 
 /// Publication can remove the old worktree, even when the Merger ran only Git.
 
 pub fn session_requires_new_worktree(s: &Snapshot, root: CommandId) -> bool {
-    s.commands.iter().find(|c| c.id == root).is_some_and(|source| {
-        s.commands.iter().any(|c| c.stream_id == source.stream_id && is_merger(c)
-            && (retired_worktree_after_publication(c)
-                || c.agent_spec.as_ref().is_some_and(|spec| !spec.prompt.starts_with(DIRECT_MERGE_PREFIX))))
-    })
+    s.commands
+        .iter()
+        .find(|c| c.id == root)
+        .is_some_and(|source| {
+            s.commands.iter().any(|c| {
+                c.stream_id == source.stream_id
+                    && is_merger(c)
+                    && (retired_worktree_after_publication(c)
+                        || c.agent_spec
+                            .as_ref()
+                            .is_some_and(|spec| !spec.prompt.starts_with(DIRECT_MERGE_PREFIX)))
+            })
+        })
 }
 
 pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
-    if c.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE) {
+    if c.agent_spec
+        .as_ref()
+        .is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE)
+    {
         return crate::tr!("Projekt-Engineer").into();
     }
     if let Some(ticket) = merger_ticket(s, c) {
@@ -297,8 +434,12 @@ pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
     if c.kind == CommandKind::PrepareWorkspace {
         return crate::tr!("Orchestrator-Vorbereitung").into();
     }
-    if let Some(ticket) = c.agent_spec.as_ref().and_then(|a| a.review_of)
-        .and_then(|id| s.tickets.iter().find(|t| t.id == id)) {
+    if let Some(ticket) = c
+        .agent_spec
+        .as_ref()
+        .and_then(|a| a.review_of)
+        .and_then(|id| s.tickets.iter().find(|t| t.id == id))
+    {
         return task_summary(s, ticket);
     }
     s.session_titles
@@ -313,8 +454,12 @@ pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
                 match spec.role.as_str() {
                     "supervisor" => Some(crate::tr!("Supervisor-Auswertung")),
                     "orchestrator" => Some(crate::tr!("Orchestrator-Auswertung")),
-                    "orchestrator-question" => Some(crate::tr!("Orchestrator-Rückfragenauswertung")),
-                    "memorizer" | "orchestrator-memory" => Some(crate::tr!("Memorizer-Wissensauswertung")),
+                    "orchestrator-question" => {
+                        Some(crate::tr!("Orchestrator-Rückfragenauswertung"))
+                    }
+                    "memorizer" | "orchestrator-memory" => {
+                        Some(crate::tr!("Memorizer-Wissensauswertung"))
+                    }
                     "reviewer" => Some(crate::tr!("Reviewer-Validierung")),
                     _ => None,
                 }
@@ -335,9 +480,11 @@ impl<'a> SessionListIndex<'a> {
     pub(crate) fn new(s: &'a Snapshot) -> Self {
         let mut index = Self {
             commands: HashMap::with_capacity(s.commands.len()),
-            created: HashMap::new(), changed: HashMap::new(),
+            created: HashMap::new(),
+            changed: HashMap::new(),
             tickets: HashMap::with_capacity(s.tickets.len()),
-            assigned: HashMap::new(), unassigned: HashMap::new(),
+            assigned: HashMap::new(),
+            unassigned: HashMap::new(),
         };
         for command in &s.commands {
             index.commands.entry(command.id).or_insert(command);
@@ -355,19 +502,31 @@ impl<'a> SessionListIndex<'a> {
         }
         for (position, ticket) in s.tickets.iter().enumerate() {
             index.tickets.entry(ticket.id).or_insert((position, ticket));
-            if let Some(command) = ticket.execution_command.and_then(|id| index.commands.get(&id)) {
+            if let Some(command) = ticket
+                .execution_command
+                .and_then(|id| index.commands.get(&id))
+            {
                 let root = command.session_root();
                 let changed = index.changed.entry(root).or_default();
                 *changed = (*changed).max(ticket.updated_unix_ms);
                 let key = (command.created_unix_ms, ticket.created_unix_ms, position);
                 let latest = index.assigned.entry(root).or_insert((ticket, key));
-                if key > latest.1 { *latest = (ticket, key); }
+                if key > latest.1 {
+                    *latest = (ticket, key);
+                }
             }
         }
         for stream in &s.streams {
             for id in &stream.ticket_ids {
-                if let Some(&(position, ticket)) = index.tickets.get(id).filter(|(_, ticket)| ticket.execution_command.is_none()) {
-                    let latest = index.unassigned.entry(stream.id).or_insert((ticket, position));
+                if let Some(&(position, ticket)) = index
+                    .tickets
+                    .get(id)
+                    .filter(|(_, ticket)| ticket.execution_command.is_none())
+                {
+                    let latest = index
+                        .unassigned
+                        .entry(stream.id)
+                        .or_insert((ticket, position));
                     if (ticket.created_unix_ms, position) > (latest.0.created_unix_ms, latest.1) {
                         *latest = (ticket, position);
                     }
@@ -383,13 +542,19 @@ impl<'a> SessionListIndex<'a> {
 
     pub(crate) fn activity(&self, command: &RunnerCommand) -> u64 {
         let root = command.session_root();
-        self.created.get(&root).copied().unwrap_or(command.created_unix_ms)
+        self.created
+            .get(&root)
+            .copied()
+            .unwrap_or(command.created_unix_ms)
             .max(self.changed.get(&root).copied().unwrap_or(0))
     }
 
     pub(crate) fn direct_activity(&self, direct: &factory_protocol::directs::Direct) -> u64 {
-        direct.root_command_id.and_then(|id| self.commands.get(&id))
-            .map(|command| self.activity(command)).unwrap_or(direct.created_unix_ms)
+        direct
+            .root_command_id
+            .and_then(|id| self.commands.get(&id))
+            .map(|command| self.activity(command))
+            .unwrap_or(direct.created_unix_ms)
     }
 
     pub(crate) fn last_task(&self, command: &RunnerCommand) -> Option<&'a Ticket> {
@@ -397,9 +562,20 @@ impl<'a> SessionListIndex<'a> {
             return self.tickets.get(&id).map(|(_, ticket)| *ticket);
         }
         let assigned = self.assigned.get(&command.session_root()).copied();
-        let unassigned = self.unassigned.get(&command.stream_id).map(|&(ticket, position)|
-            (ticket, (command.created_unix_ms, ticket.created_unix_ms, position)));
-        assigned.into_iter().chain(unassigned).max_by_key(|(_, key)| *key).map(|(ticket, _)| ticket)
+        let unassigned = self
+            .unassigned
+            .get(&command.stream_id)
+            .map(|&(ticket, position)| {
+                (
+                    ticket,
+                    (command.created_unix_ms, ticket.created_unix_ms, position),
+                )
+            });
+        assigned
+            .into_iter()
+            .chain(unassigned)
+            .max_by_key(|(_, key)| *key)
+            .map(|(ticket, _)| ticket)
     }
 }
 

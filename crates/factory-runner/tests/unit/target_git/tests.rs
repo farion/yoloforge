@@ -223,8 +223,7 @@ fn recovery_fixture(root: &Path, push: bool) -> (Journal, Record, std::path::Pat
     git(&path, &["config", "branch.main.remote", "origin"]).unwrap();
     git(&path, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
     let runner = RunnerId::new();
-    let journal =
-        Journal::open(&root.join("runner.db"), "http://factory.invalid", runner).unwrap();
+    let journal = Journal::open(&root.join("runner.db"), "http://factory.invalid", runner).unwrap();
     let record = journal
         .receive(RunnerCommand {
             intent_key: Some("YOLO-123".into()),
@@ -269,9 +268,15 @@ fn failed_push_retry_after_restart_reuses_commit_and_tag_without_staging_new_wor
     fs::write(path.join("change"), "requested change").unwrap();
     let (success, summary) = execute(&journal, &mut record, None);
     assert!(!success);
-    assert!(summary.contains("Remote-Stand konnte nicht gelesen werden"), "{summary}");
+    assert!(
+        summary.contains("Remote-Stand konnte nicht gelesen werden"),
+        "{summary}"
+    );
     let commit = git(&path, &["rev-parse", "HEAD"]).unwrap();
-    assert_eq!(git(&path, &["log", "-1", "--format=%s"]).unwrap(), "YOLO-123: Commit project changes");
+    assert_eq!(
+        git(&path, &["log", "-1", "--format=%s"]).unwrap(),
+        "YOLO-123: Commit project changes"
+    );
     assert_eq!(git(&path, &["rev-parse", "v1.0.1"]).unwrap(), commit);
     record.result = Some(CommandOutput::TargetGit {
         git_succeeded: success,
@@ -299,7 +304,10 @@ fn failed_push_retry_after_restart_reuses_commit_and_tag_without_staging_new_wor
     let mut retry = journal.receive(next).unwrap();
     let (success, summary) = execute(&journal, &mut retry, None);
     assert!(!success);
-    assert!(summary.contains("Remote-Stand konnte nicht gelesen werden"), "{summary}");
+    assert!(
+        summary.contains("Remote-Stand konnte nicht gelesen werden"),
+        "{summary}"
+    );
     assert_eq!(git(&path, &["rev-parse", "HEAD"]).unwrap(), commit);
     assert_eq!(git(&path, &["tag", "--list"]).unwrap(), "v1.0.0\nv1.0.1");
     assert_eq!(

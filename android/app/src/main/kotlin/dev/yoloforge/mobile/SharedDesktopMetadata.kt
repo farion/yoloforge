@@ -7,9 +7,14 @@ import org.json.JSONObject
 /** Reuse only metadata the same server boot explicitly declared unchanged. */
 internal class SharedDesktopMetadata {
     private data class Entry(
-        val scope: String, val boot: String, val cursor: Long,
-        val projects: String, val names: String, val picker: String,
+        val scope: String,
+        val boot: String,
+        val cursor: Long,
+        val projects: String,
+        val names: String,
+        val picker: String,
     )
+
     private var cached: Entry? = null
 
     fun read(query: JSONObject, reader: (JSONObject) -> JSONObject): JSONObject {
@@ -35,31 +40,49 @@ internal class SharedDesktopMetadata {
             snapshot.put("runner_names", JSONObject(previous.names))
             val observations = response.optJSONObject("project_picker")
             val picker = JSONObject(previous.picker)
-            if (observations != null) for (id in observations.keys()) {
-                val entry = picker.optJSONObject(id) ?: continue
-                val observation = observations.getJSONObject(id)
-                for (field in listOf("validation_script", "validation_script_observation")) {
-                    entry.remove(field)
-                    if (observation.has(field)) entry.put(field, observation.get(field))
+            if (observations != null)
+                for (id in observations.keys()) {
+                    val entry = picker.optJSONObject(id) ?: continue
+                    val observation = observations.getJSONObject(id)
+                    for (field in listOf("validation_script", "validation_script_observation")) {
+                        entry.remove(field)
+                        if (observation.has(field)) entry.put(field, observation.get(field))
+                    }
                 }
-            }
             response.put("project_picker", picker)
         }
         synchronized(this) {
             if (contains(capabilities, CAPABILITY)) {
-                val next = Entry(scope, boot, cursor, (snapshot.optJSONArray("projects") ?: JSONArray()).toString(),
-                    (snapshot.optJSONObject("runner_names") ?: JSONObject()).toString(),
-                    (response.optJSONObject("project_picker") ?: JSONObject()).toString())
-                if (cached?.let { it.scope == scope && it.boot == boot && it.cursor > cursor } != true) cached = next
+                val next =
+                    Entry(
+                        scope,
+                        boot,
+                        cursor,
+                        (snapshot.optJSONArray("projects") ?: JSONArray()).toString(),
+                        (snapshot.optJSONObject("runner_names") ?: JSONObject()).toString(),
+                        (response.optJSONObject("project_picker") ?: JSONObject()).toString(),
+                    )
+                if (
+                    cached?.let { it.scope == scope && it.boot == boot && it.cursor > cursor } !=
+                        true
+                )
+                    cached = next
             } else cached = null
         }
         return response
     }
 
-    private fun scope(query: JSONObject): String = JSONObject().apply {
-        for (field in listOf("project", "navigation_project", "overview_project", "direct")) put(field, query.opt(field))
-        put("overview", query.optString("view") == "overview")
-    }.toString()
+    private fun scope(query: JSONObject): String =
+        JSONObject()
+            .apply {
+                for (field in
+                    listOf("project", "navigation_project", "overview_project", "direct")) put(
+                    field,
+                    query.opt(field),
+                )
+                put("overview", query.optString("view") == "overview")
+            }
+            .toString()
 
     private fun contains(values: JSONArray, value: String): Boolean =
         (0 until values.length()).any { values.optString(it) == value }

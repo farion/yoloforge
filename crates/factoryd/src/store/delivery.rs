@@ -17,8 +17,14 @@ fn review_delay_ms(previous: u64) -> u64 {
 }
 
 pub(super) fn defer_review_failure(tx: &Connection, ticket: TicketId, step: &str) -> Result<()> {
-    let previous = tx.query_row("SELECT attempt FROM delivery_retries WHERE ticket_id=$1 AND step=$2",
-        params![ticket.to_string(), step], |row| row.get::<_, u64>(0)).optional()?.unwrap_or_default();
+    let previous = tx
+        .query_row(
+            "SELECT attempt FROM delivery_retries WHERE ticket_id=$1 AND step=$2",
+            params![ticket.to_string(), step],
+            |row| row.get::<_, u64>(0),
+        )
+        .optional()?
+        .unwrap_or_default();
     defer_for(tx, ticket, step, review_delay_ms(previous))
 }
 
@@ -35,6 +41,9 @@ fn defer_for(tx: &Connection, ticket: TicketId, step: &str, delay: u64) -> Resul
 mod tests;
 
 pub(super) fn clear(tx: &Connection, ticket: TicketId, step: &str) -> Result<()> {
-    tx.execute("DELETE FROM delivery_retries WHERE ticket_id=$1 AND step=$2", params![ticket.to_string(), step])?;
+    tx.execute(
+        "DELETE FROM delivery_retries WHERE ticket_id=$1 AND step=$2",
+        params![ticket.to_string(), step],
+    )?;
     Ok(())
 }

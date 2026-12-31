@@ -33,13 +33,23 @@ pub(super) fn put(value: &mut Value, path: &[&str], item: Value) -> Result<()> {
     )
 }
 
-pub(super) fn save_native(tx: &Transaction<'_>, command: CommandId, messages: &[Value]) -> Result<()> {
-    let messages=messages.iter().map(|message|NativeArchiveMessage::from_wire(message)
-        .map(|message|message.to_storage())).collect::<std::result::Result<Vec<_>,_>>()?;
-    save_native_storage(tx,command,&messages)
+pub(super) fn save_native(
+    tx: &Transaction<'_>,
+    command: CommandId,
+    messages: &[Value],
+) -> Result<()> {
+    let messages = messages
+        .iter()
+        .map(|message| NativeArchiveMessage::from_wire(message).map(|message| message.to_storage()))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    save_native_storage(tx, command, &messages)
 }
 
-pub(super) fn save_native_storage(tx: &Transaction<'_>, command: CommandId, messages: &[Value]) -> Result<()> {
+pub(super) fn save_native_storage(
+    tx: &Transaction<'_>,
+    command: CommandId,
+    messages: &[Value],
+) -> Result<()> {
     let mut groups: Vec<Vec<StoredRow>> = Vec::with_capacity(TABLES.len());
     for table in TABLES {
         let rows = match table.parent {
@@ -87,7 +97,12 @@ pub(super) fn save_native_storage(tx: &Transaction<'_>, command: CommandId, mess
             names.push("native_id_present".to_owned());
             names.push("message_id".to_owned());
         }
-        names.extend(table.positions.iter().map(|position| (*position).to_owned()));
+        names.extend(
+            table
+                .positions
+                .iter()
+                .map(|position| (*position).to_owned()),
+        );
         for column in table.columns {
             for (suffix, _) in slots(column.kind) {
                 names.push(format!("{}_{}", column.name, suffix));
@@ -115,9 +130,9 @@ pub(super) fn save_native_storage(tx: &Transaction<'_>, command: CommandId, mess
             if table.parent.is_none() {
                 let message_id = row.value.get("id").and_then(Value::as_str);
                 values.push(SqlValue::Integer(i64::from(message_id.is_some())));
-                values.push(message_id.map_or(SqlValue::Null, |value| {
-                    SqlValue::Text(value.to_owned())
-                }));
+                values.push(
+                    message_id.map_or(SqlValue::Null, |value| SqlValue::Text(value.to_owned())),
+                );
             }
             values.extend(row.positions.into_iter().map(SqlValue::Integer));
             for column in table.columns {
@@ -137,7 +152,12 @@ pub(super) fn load_native(db: &Connection, command: CommandId) -> Result<Vec<Sto
         if table.parent.is_none() {
             names.push("message_id".to_owned());
         }
-        names.extend(table.positions.iter().map(|position| (*position).to_owned()));
+        names.extend(
+            table
+                .positions
+                .iter()
+                .map(|position| (*position).to_owned()),
+        );
         for column in table.columns {
             for (suffix, _) in slots(column.kind) {
                 names.push(format!("{}_{}", column.name, suffix));
@@ -266,9 +286,9 @@ pub(super) fn load_native(db: &Connection, command: CommandId) -> Result<Vec<Sto
             items.push(child.value);
         }
     }
-    let mut messages=std::mem::take(&mut groups[0]);
+    let mut messages = std::mem::take(&mut groups[0]);
     for row in &mut messages {
-        row.value=NativeArchiveMessage::from_storage(&row.value)?.into_wire();
+        row.value = NativeArchiveMessage::from_storage(&row.value)?.into_wire();
     }
     Ok(messages)
 }

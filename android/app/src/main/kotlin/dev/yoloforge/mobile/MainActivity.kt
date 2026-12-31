@@ -9,21 +9,14 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.lifecycle.ViewModelProvider
-import dev.yoloforge.mobile.ActivityDocuments
-import dev.yoloforge.mobile.ActivityDraftCheckpoint
-import dev.yoloforge.mobile.ActivitySnapshotRefresh
 import dev.yoloforge.mobile.ActivitySnapshotRefresh.Scheduler
 import dev.yoloforge.mobile.AndroidNavigationState.normalize
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
@@ -31,40 +24,15 @@ import dev.yoloforge.mobile.AndroidWindowPolicy.install
 import dev.yoloforge.mobile.Api.HttpFailure
 import dev.yoloforge.mobile.Infrastructure.Observations
 import dev.yoloforge.mobile.Infrastructure.RunnerWork
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
-import dev.yoloforge.mobile.MainActivity.Companion.DISCUSSION_PROMPT
-import dev.yoloforge.mobile.MainActivity.Companion.IMPLEMENTATION_PROMPT
-import dev.yoloforge.mobile.MainActivity.Companion.INTENT_GRILL_ME_CAPABILITY
-import dev.yoloforge.mobile.MainActivity.Companion.INTENT_RUNNER_CAPABILITY
-import dev.yoloforge.mobile.MainActivity.Companion.LOGGED_BLUE_PROMPT_COMMANDS
-import dev.yoloforge.mobile.MainActivity.Companion.MANUAL_PROMPT
-import dev.yoloforge.mobile.MainActivity.Companion.OVERVIEW_ICONS
 import dev.yoloforge.mobile.MainActivity.Companion.OVERVIEW_STAGES
-import dev.yoloforge.mobile.MainActivity.Companion.PROJECT_AGENTS
-import dev.yoloforge.mobile.MainActivity.Companion.QUEUED_PROMPT
-import dev.yoloforge.mobile.MainActivity.Companion.TAB_LIST_GAP
-import dev.yoloforge.mobile.MainActivity.Companion.editDraftKey
-import dev.yoloforge.mobile.MainActivity.Companion.intentPrompt
-import dev.yoloforge.mobile.MainActivity.Companion.intentTitle
-import dev.yoloforge.mobile.MainActivity.Companion.previewableImage
-import dev.yoloforge.mobile.MainActivity.Companion.questionOpen
 import dev.yoloforge.mobile.MainActivity.OverviewTarget
 import dev.yoloforge.mobile.MainActivity.ProjectAgent
-import dev.yoloforge.mobile.MainActivity.ProjectAgentStatus
 import dev.yoloforge.mobile.MainActivity.SentSessionPrompt
-import dev.yoloforge.mobile.MainActivity.SessionControls
 import dev.yoloforge.mobile.MainActivity.SignInAttempt
-import dev.yoloforge.mobile.MainActivity.Work
-import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.OpenCodeTranscript.PreviewLine
-import dev.yoloforge.mobile.ReleaseOutputDialog
 import dev.yoloforge.mobile.TranscriptAnchors.restore
 import java.util.UUID
-import java.util.function.BooleanSupplier
-import java.util.function.Consumer
-import java.util.function.Predicate
-import java.util.function.Supplier
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -78,7 +46,8 @@ class MainActivity : ComponentActivity() {
     internal var loading: PageLoadingOverlay? = null
 
     internal var loadedView: ApiView? = null
-    internal val snapshot: JSONObject? get() = loadedView?.snapshot
+    internal val snapshot: JSONObject?
+        get() = loadedView?.snapshot
 
     internal var activeApi: Api? = null
 
@@ -182,7 +151,6 @@ class MainActivity : ComponentActivity() {
 
     internal var navigationLoad: NavigationLoad? = null
 
-
     internal var displayedSection = Section.OVERVIEW
 
     internal var section = Section.OVERVIEW
@@ -209,7 +177,6 @@ class MainActivity : ComponentActivity() {
     internal var overviewMotion: OverviewMotion? = null
 
     internal val overviewDismissals = OverviewDismissals()
-
 
     internal val overviewText = OverviewPreviewCache<List<PreviewLine>?>()
 
@@ -244,36 +211,37 @@ class MainActivity : ComponentActivity() {
 
     internal var releaseOverviewFailed = false
 
-    internal val inlineDrafts: MutableList<Runnable> = ArrayList<Runnable>()
+    internal val inlineDrafts: MutableList<() -> Unit> = ArrayList<() -> Unit>()
 
-    internal val draftCheckpoint = ActivityDraftCheckpoint(object : ActivityDraftCheckpoint.Host {
-        @Throws(Exception::class)
-        override fun saveIntent() {
-            saveDraft()
-        }
+    internal val draftCheckpoint =
+        ActivityDraftCheckpoint(
+            object : ActivityDraftCheckpoint.Host {
+                override fun saveIntent() {
+                    saveDraft()
+                }
 
-        override fun inlineDrafts(): MutableList<Runnable> {
-            return inlineDrafts
-        }
+                override fun inlineDrafts(): MutableList<() -> Unit> {
+                    return inlineDrafts
+                }
 
-        @Throws(Exception::class)
-        override fun saveReply() {
-            if (liveConversation != null) liveConversation!!.saveReplyDraft()
-        }
+                override fun saveReply() {
+                    if (liveConversation != null) liveConversation!!.saveReplyDraft()
+                }
 
-        override fun rememberViewport() {
-            if (liveConversation != null) liveConversation!!.rememberViewport()
-        }
+                override fun rememberViewport() {
+                    if (liveConversation != null) liveConversation!!.rememberViewport()
+                }
 
-        override fun failed() {
-            message("Entwurf konnte nicht gespeichert werden")
-        }
-    })
+                override fun failed() {
+                    message("Entwurf konnte nicht gespeichert werden")
+                }
+            }
+        )
 
     internal data class SentSessionPrompt(
         val command: String?,
         val draftKey: String?,
-        val body: JSONObject?
+        val body: JSONObject?,
     )
 
     internal val sentSessionPrompts: MutableMap<String, SentSessionPrompt> =
@@ -320,8 +288,7 @@ class MainActivity : ComponentActivity() {
 
     internal var displayedRunnerWork: RunnerWork? = null
 
-    @Volatile
-    internal var componentLog = ComponentLog()
+    @Volatile internal var componentLog = ComponentLog()
     internal var appLogsLoading = false
 
     internal lateinit var documents: ActivityDocuments
@@ -334,63 +301,76 @@ class MainActivity : ComponentActivity() {
 
     internal val connectionHandler = Handler(Looper.getMainLooper())
 
-    internal val eventUpdates = ActivitySnapshotRefresh(object : Scheduler {
-        override fun ui(action: Runnable) {
-            this@MainActivity.ui(action)
-        }
-
-        override fun delayed(action: Runnable, delay: Long) {
-            connectionHandler.postDelayed(action, delay)
-        }
-
-        override fun remove(action: Runnable) {
-            connectionHandler.removeCallbacks(action)
-        }
-    }, object : ActivitySnapshotRefresh.Host {
-        override fun releaseChanged(release: JSONObject) {
-            observeReleaseStatus(release)
-        }
-        override fun statisticsChanged(id: String) {
-            statisticsDialog?.changed(id)
-        }
-        override fun archiveChanged(id: String, archive: JSONObject) {
-            val base = activeApiBase ?: return
-            conversationModel.archiveChanged(base, id, archive)
-            liveConversation?.let { live ->
-                val reader = live.unifiedHistory?.reader ?: live.history
-                val page = if (id in reader.loadedSources()) reader.cached() else null
-                if (page != null) {
-                    if (live.unifiedHistory != null) live.unifiedHistory!!.page = page
-                    live.applyHistory(page)
+    internal val eventUpdates =
+        ActivitySnapshotRefresh(
+            object : Scheduler {
+                override fun ui(action: () -> Unit) {
+                    this@MainActivity.ui(action)
                 }
-            }
-        }
-        override fun snapshot(): JSONObject? {
-            return snapshot
-        }
 
-        override fun view(): SnapshotRefreshView {
-            return SnapshotRefreshView(
-                foreground, online, liveConversation != null,
-                overviewMotion != null && overviewMotion!!.isRunning(),
-                loading != null || flyout != null || composing || deliveryInFlight || archiveImageDialog != null || (!inlineDrafts.isEmpty() && liveConversation == null),
-                screenTitle
-            )
-        }
+                override fun delayed(action: Runnable, delay: Long) {
+                    connectionHandler.postDelayed(action, delay)
+                }
 
-        @Throws(Exception::class)
-        override fun api(): Api {
-            return this@MainActivity.api()
-        }
+                override fun remove(action: Runnable) {
+                    connectionHandler.removeCallbacks(action)
+                }
+            },
+            object : ActivitySnapshotRefresh.Host {
+                override fun releaseChanged(release: JSONObject) {
+                    observeReleaseStatus(release)
+                }
 
-        override fun liveSnapshot() {
-            if (liveConversation != null) liveConversation!!.requestSnapshot()
-        }
+                override fun statisticsChanged(id: String) {
+                    statisticsDialog?.changed(id)
+                }
 
-        override fun refresh() {
-            this@MainActivity.refresh(null, true)
-        }
-    })
+                override fun archiveChanged(id: String, archive: JSONObject) {
+                    val base = activeApiBase ?: return
+                    conversationModel.archiveChanged(base, id, archive)
+                    liveConversation?.let { live ->
+                        val reader = live.unifiedHistory?.reader ?: live.history
+                        val page = if (id in reader.loadedSources()) reader.cached() else null
+                        if (page != null) {
+                            if (live.unifiedHistory != null) live.unifiedHistory!!.page = page
+                            live.applyHistory(page)
+                        }
+                    }
+                }
+
+                override fun snapshot(): JSONObject? {
+                    return snapshot
+                }
+
+                override fun view(): SnapshotRefreshView {
+                    return SnapshotRefreshView(
+                        foreground,
+                        online,
+                        liveConversation != null,
+                        overviewMotion != null && overviewMotion!!.isRunning(),
+                        loading != null ||
+                            flyout != null ||
+                            composing ||
+                            deliveryInFlight ||
+                            archiveImageDialog != null ||
+                            (!inlineDrafts.isEmpty() && liveConversation == null),
+                        screenTitle,
+                    )
+                }
+
+                override fun api(): Api {
+                    return this@MainActivity.api()
+                }
+
+                override fun liveSnapshot() {
+                    if (liveConversation != null) liveConversation!!.requestSnapshot()
+                }
+
+                override fun refresh() {
+                    this@MainActivity.refresh(null, true)
+                }
+            },
+        )
 
     internal var deliveryInFlight = false
     internal val deliveryFeedback = DeliveryFeedback()
@@ -403,12 +383,20 @@ class MainActivity : ComponentActivity() {
 
     internal val connectionProbe = Runnable { this.probeConnection() }
 
-    internal val touchNavigation = ActivityTouchNavigation(
-        this,
-        Supplier { frame },
-        BooleanSupplier { hasScreen && loading == null && flyout == null && ("Anmeldung" != screenTitle) && (snapshot != null || "Verbinden" == screenTitle) },
-        Runnable { this.openFlyout() },
-        Predicate { event -> this.dispatchPlatformTouch(event) })
+    internal val touchNavigation =
+        ActivityTouchNavigation(
+            this,
+            { frame },
+            {
+                hasScreen &&
+                    loading == null &&
+                    flyout == null &&
+                    ("Anmeldung" != screenTitle) &&
+                    (snapshot != null || "Verbinden" == screenTitle)
+            },
+            { this.openFlyout() },
+            { event -> this.dispatchPlatformTouch(event) },
+        )
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         return touchNavigation.dispatch(event)
@@ -433,14 +421,14 @@ class MainActivity : ComponentActivity() {
         val state = Bundle()
         state.putBoolean("connectionDetails", connectionView != null)
         state.putString("settingsPage", if (settingsPage == null) null else settingsPage!!.name)
-        state.putBoolean("restoreConversation", liveConversation != null || restoration.conversation)
-        state.putString(
-            "sessionPane",
-            liveConversation?.intentPane?.name ?: restoration.pane.name
+        state.putBoolean(
+            "restoreConversation",
+            liveConversation != null || restoration.conversation,
         )
+        state.putString("sessionPane", liveConversation?.intentPane?.name ?: restoration.pane.name)
         state.putBoolean(
             "sessionIntegrator",
-            liveConversation?.integrator ?: restoration.integrator
+            liveConversation?.integrator ?: restoration.integrator,
         )
         draftCheckpoint.saveState()
         try {
@@ -448,7 +436,7 @@ class MainActivity : ComponentActivity() {
             state.putString("project", projectId)
             state.putString(
                 "factory",
-                if (activeApiBase == null) restoration.endpoint else activeApiBase
+                if (activeApiBase == null) restoration.endpoint else activeApiBase,
             )
             state.putBoolean("sessionArchive", sessionArchive)
             state.putString("viewQuery", viewQuery.toString())
@@ -465,7 +453,7 @@ class MainActivity : ComponentActivity() {
             state.putBoolean("compose", composing || restoration.compose)
             state.putString(
                 "editIntent",
-                if (editTicket == null) restoration.editor else editTicket!!.optString("id")
+                if (editTicket == null) restoration.editor else editTicket!!.optString("id"),
             )
             state.putString("archive", archiveCommand)
             state.putLong("archiveAfter", archiveAfter)
@@ -486,60 +474,67 @@ class MainActivity : ComponentActivity() {
         vault = Vault(this)
         install(this)
         McpObservation.install(this)
-        if (saved == null) saved = DevicePreferences.navigation(this)?.let(AndroidNavigationState::bundle)
+        if (saved == null)
+            saved = DevicePreferences.navigation(this)?.let(AndroidNavigationState::bundle)
         if (saved != null) saved = normalize(saved)
         if (saved != null) restoration.restore(snapshot(saved))
         connectionModel =
             ViewModelProvider(this).get<ConnectionViewModel>(ConnectionViewModel::class.java)
         conversationModel =
             ViewModelProvider(this).get<ConversationViewModel>(ConversationViewModel::class.java)
-        projectConfiguration = ViewModelProvider(this).get(ProjectConfigurationViewModel::class.java)
+        projectConfiguration =
+            ViewModelProvider(this).get(ProjectConfigurationViewModel::class.java)
         projectValuesModel = ViewModelProvider(this).get(ProjectValuesViewModel::class.java)
         intentDetailsModel = ViewModelProvider(this).get(IntentDetailsViewModel::class.java)
-        notificationPermission = registerForActivityResult(
-            RequestPermission(),
-            ActivityResultCallback { granted -> if (granted) startNotifications() })
-        documents = ActivityDocuments(this, object : ActivityDocuments.Host {
-            override fun composing(): Boolean {
-                return composing
-            }
+        notificationPermission =
+            registerForActivityResult(
+                RequestPermission(),
+                ActivityResultCallback { granted -> if (granted) startNotifications() },
+            )
+        documents =
+            ActivityDocuments(
+                this,
+                object : ActivityDocuments.Host {
+                    override fun composing(): Boolean {
+                        return composing
+                    }
 
-            override fun currentEditor(editor: SessionEditor): Boolean {
-                return liveConversation != null && liveConversation!!.editor == editor
-            }
+                    override fun currentEditor(editor: SessionEditor): Boolean {
+                        return liveConversation != null && liveConversation!!.editor == editor
+                    }
 
-            override fun intentAttachment(uri: Uri) {
-                addImage(uri)
-            }
+                    override fun intentAttachment(uri: Uri) {
+                        addImage(uri)
+                    }
 
-            override fun archiveExport(uri: Uri) {
-                exportArchiveFile(uri)
-            }
+                    override fun archiveExport(uri: Uri) {
+                        exportArchiveFile(uri)
+                    }
 
-            @Throws(Exception::class)
-            override fun cancelArchiveExport() {
-                vault.put("archive-export", null)
-            }
+                    override fun cancelArchiveExport() {
+                        vault.put("archive-export", null)
+                    }
 
-            override fun feedback(message: String) {
-                toast(message)
-            }
+                    override fun feedback(message: String) {
+                        toast(message)
+                    }
 
-            override fun error(message: String?) {
-                this@MainActivity.message(message)
-            }
-        })
+                    override fun error(message: String?) {
+                        this@MainActivity.message(message)
+                    }
+                },
+            )
         // The ViewModel retains the selected export across rotation.
-        backNavigation = ActivityBackNavigation(this, Runnable { this.dismissFlyout() })
+        backNavigation = ActivityBackNavigation(this, { this.dismissFlyout() })
         if (saved != null) {
             selectProject(saved.getString("project"))
             archiveCommand = saved.getString("archive")
             archiveAfter = saved.getLong("archiveAfter")
-            if (saved.containsKey("archiveRevision")) archiveRevision =
-                saved.getLong("archiveRevision")
+            if (saved.containsKey("archiveRevision"))
+                archiveRevision = saved.getLong("archiveRevision")
         }
         if (saved != null) {
-            section = Section.Companion.restore(saved.getString("section"))
+            section = Section.restore(saved.getString("section"))
             sessionArchive = saved.getBoolean("sessionArchive")
             try {
                 viewQuery = JSONObject(saved.getString("viewQuery", "{}"))
@@ -547,11 +542,12 @@ class MainActivity : ComponentActivity() {
                 viewQuery = JSONObject()
             }
             intentQuery = viewQuery.optString("q")
-            intentBucket = when (viewQuery.optString("bucket")) {
-                "draft" -> 1
-                "archive" -> 2
-                else -> 0
-            }
+            intentBucket =
+                when (viewQuery.optString("bucket")) {
+                    "draft" -> 1
+                    "archive" -> 2
+                    else -> 0
+                }
         }
         if (saved != null) {
             openTicket = saved.getString("openTicket")
@@ -564,8 +560,8 @@ class MainActivity : ComponentActivity() {
             val scrollY = saved.getIntArray("overviewScrollY")
             if (scrollY != null && scrollY.size == OVERVIEW_STAGES.size) overviewScrollY = scrollY
             val expanded = saved.getBooleanArray("overviewExpanded")
-            if (expanded != null && expanded.size == OVERVIEW_STAGES.size) overviewExpanded =
-                expanded
+            if (expanded != null && expanded.size == OVERVIEW_STAGES.size)
+                overviewExpanded = expanded
         }
         if (saved != null) {
             openDirect = saved.getString("openDirect")
@@ -577,7 +573,8 @@ class MainActivity : ComponentActivity() {
             else {
                 if (saved != null && saved.getBoolean("connectionDetails")) connectionDetails()
                 else if (saved != null && "APP" == saved.getString("settingsPage")) appSettings()
-                else if (saved != null && "NOTIFICATIONS" == saved.getString("settingsPage")) notificationSettings()
+                else if (saved != null && "NOTIFICATIONS" == saved.getString("settingsPage"))
+                    notificationSettings()
                 refresh()
             }
         } catch (error: Exception) {
@@ -650,32 +647,31 @@ class MainActivity : ComponentActivity() {
 
     fun confirmProjectDeletion(project: JSONObject): Dialog {
         val dialog =
-            ProjectDeletionDialog(this, project.optString("name"), Predicate { typed ->
-                try {
-                    write(
-                        "DELETE",
-                        projectPath(project),
-                        JSONObject().put("request_id", UUID.randomUUID().toString())
-                            .put("expected_revision", project.getLong("revision"))
-                            .put("confirm_name", typed)
-                    )
-                    return@Predicate true
-                } catch (e: Exception) {
-                    toast("Projekt konnte nicht gelöscht werden.")
-                    return@Predicate false
-                }
-            })
+            ProjectDeletionDialog(
+                this,
+                project.optString("name"),
+                commit@{ typed ->
+                    try {
+                        write(
+                            "DELETE",
+                            projectPath(project),
+                            JSONObject()
+                                .put("request_id", UUID.randomUUID().toString())
+                                .put("expected_revision", project.getLong("revision"))
+                                .put("confirm_name", typed),
+                        )
+                        return@commit true
+                    } catch (e: Exception) {
+                        toast("Projekt konnte nicht gelöscht werden.")
+                        return@commit false
+                    }
+                },
+            )
         dialog.show()
         return dialog
     }
 
-    internal fun interface Work {
-        @Throws(Exception::class)
-        fun run()
-    }
-
     @Synchronized
-    @Throws(Exception::class)
     internal fun api(): Api {
         val c = vault.get("credentials")
         if (c == null) throw Exception("Bitte anmelden")
@@ -685,10 +681,7 @@ class MainActivity : ComponentActivity() {
             activeApiBase = base
             activeApiToken = token
             val log = componentLog
-            activeApi = Api(
-                base,
-                token,
-                Consumer { line -> ui(Runnable ui@{ recordGuiLog(log, line) }) })
+            activeApi = Api(base, token, { line -> ui { recordGuiLog(log, line) } })
         }
         return activeApi!!
     }
@@ -699,6 +692,7 @@ class MainActivity : ComponentActivity() {
         val form: LoginFormState,
     ) : Runnable {
         var reading: Boolean = false
+
         fun active(active: Boolean) {
             form.active = active
         }
@@ -728,57 +722,69 @@ class MainActivity : ComponentActivity() {
             reading = true
             show("Die Verbindung zur Factory wird aufgebaut …")
             recordGuiLog(componentLog, "Verbindung zur Factory wird aufgebaut …")
-            background(MainActivity.Work execute@{
-                try {
-                    val pending = vault.get("pending")
-                    if (pending != null && candidate.base != pending.getString("base")) {
-                        ui(Runnable ui@{ finish("Ein ausstehender Auftrag gehört zu einer anderen Factory.") })
-                        return@execute
-                    }
-                    val fresh = candidate.view(JSONObject().put("view", "metadata"))
-                    ui(Runnable ui@{
-                        if (signInAttempt != this) return@ui
-                        try {
-                            val previous = vault.get("credentials")
-                            val newFactory =
-                                previous == null || candidate.base != previous.optString("base")
-                            vault.put(
-                                "credentials",
-                                JSONObject().put("base", candidate.base).put("token", secret)
-                            )
-                            connectionModel.clear()
-                            stopService(Intent(this@MainActivity, EventService::class.java))
-                            finish("")
-                            if (newFactory) {
-                                selectProject(null)
-                                section = Section.OVERVIEW
+            background(
+                execute@{
+                    try {
+                        val pending = vault.get("pending")
+                        if (pending != null && candidate.base != pending.getString("base")) {
+                            ui {
+                                finish("Ein ausstehender Auftrag gehört zu einer anderen Factory.")
                             }
-                            refresh(fresh)
-                        } catch (failure: Exception) {
-                            finish("Die Factory-Anmeldung konnte nicht gespeichert werden.")
+                            return@execute
                         }
-                    })
-                } catch (failure: Exception) {
-                    ui(Runnable ui@{
-                        if (signInAttempt != this) return@ui
-                        reading = false
-                        recordGuiLog(
-                            componentLog,
-                            "Factory-Verbindungsaufbau fehlgeschlagen: " + connectionFailureReason(
-                                failure
+                        val fresh = candidate.view(JSONObject().put("view", "metadata"))
+                        ui {
+                            if (signInAttempt != this) return@ui
+                            try {
+                                val previous = vault.get("credentials")
+                                val newFactory =
+                                    previous == null || candidate.base != previous.optString("base")
+                                vault.put(
+                                    "credentials",
+                                    JSONObject().put("base", candidate.base).put("token", secret),
+                                )
+                                connectionModel.clear()
+                                stopService(Intent(this@MainActivity, EventService::class.java))
+                                finish("")
+                                if (newFactory) {
+                                    selectProject(null)
+                                    section = Section.OVERVIEW
+                                }
+                                refresh(fresh)
+                            } catch (failure: Exception) {
+                                finish("Die Factory-Anmeldung konnte nicht gespeichert werden.")
+                            }
+                        }
+                    } catch (failure: Exception) {
+                        ui {
+                            if (signInAttempt != this) return@ui
+                            reading = false
+                            recordGuiLog(
+                                componentLog,
+                                "Factory-Verbindungsaufbau fehlgeschlagen: " +
+                                    connectionFailureReason(failure),
                             )
-                        )
-                        if (Api.Companion.retrySignIn(failure)) {
-                            show("Die Factory antwortet gerade nicht. Die Anmeldung wird automatisch wiederholt.", LoginNoticeKind.WAITING)
-                            schedule(10000)
-                        } else if (failure is HttpFailure && (failure.status == 401 || failure.status == 403)) {
-                            finish("Zugang abgelehnt. Prüfe den Zugangsschlüssel.")
-                        } else if (failure is IncompatibleServer) {
-                            finish(failure.message!!)
-                        } else finish("Anmeldung fehlgeschlagen. Prüfe die Factory-Adresse und Verbindung.")
-                    })
+                            if (Api.retrySignIn(failure)) {
+                                show(
+                                    "Die Factory antwortet gerade nicht. Die Anmeldung wird automatisch wiederholt.",
+                                    LoginNoticeKind.WAITING,
+                                )
+                                schedule(10000)
+                            } else if (
+                                failure is HttpFailure &&
+                                    (failure.status == 401 || failure.status == 403)
+                            ) {
+                                finish("Zugang abgelehnt. Prüfe den Zugangsschlüssel.")
+                            } else if (failure is IncompatibleServer) {
+                                finish(failure.message!!)
+                            } else
+                                finish(
+                                    "Anmeldung fehlgeschlagen. Prüfe die Factory-Adresse und Verbindung."
+                                )
+                        }
+                    }
                 }
-            })
+            )
         }
     }
 
@@ -796,7 +802,7 @@ class MainActivity : ComponentActivity() {
         val key: String?,
         val name: String?,
         val icon: Int,
-        val description: String?
+        val description: String?,
     )
 
     internal data class ProjectAgentStatus(val label: String?, val color: Int)
@@ -824,7 +830,7 @@ class MainActivity : ComponentActivity() {
         val discussionBlocked: String?,
         val takeOver: Boolean,
         val handoff: Boolean,
-        val handoffBlocked: String?
+        val handoffBlocked: String?,
     ) {
         fun showHandoffLink(writeBlocked: String?): Boolean =
             handoff && handoffBlocked == null && writeBlocked == null
@@ -846,12 +852,13 @@ class MainActivity : ComponentActivity() {
         internal val OVERVIEW_STAGES =
             arrayOf<String>("Orchestrator", "Implementer", "Validierung", "Warten auf Abnahme")
 
-        internal val OVERVIEW_ICONS = intArrayOf(
-            R.drawable.ic_robot,
-            R.drawable.ic_robot,
-            R.drawable.ic_shield_check,
-            R.drawable.ic_check_circle
-        )
+        internal val OVERVIEW_ICONS =
+            intArrayOf(
+                R.drawable.ic_robot,
+                R.drawable.ic_robot,
+                R.drawable.ic_shield_check,
+                R.drawable.ic_check_circle,
+            )
 
         // UI thread only; keep across Activity recreation as well as transcript rebuilds.
         internal val LOGGED_BLUE_PROMPT_COMMANDS: MutableSet<String> = HashSet<String>()
@@ -864,71 +871,55 @@ class MainActivity : ComponentActivity() {
 
         internal const val QUEUED_PROMPT = "/queued-prompt"
 
-        @JvmStatic
-        fun editDraftKey(base: String, id: String): String {
-            return IntentDraftState.Companion.editKey(base, id)
-        }
-
-        @JvmStatic
-        fun intentPrompt(ticket: JSONObject): String = IntentText.prompt(ticket)
-
-        internal val PROJECT_AGENTS = arrayOf<ProjectAgent?>(
-            ProjectAgent(
-                "orchestrator",
-                "Orchestrator",
-                R.drawable.ic_funnel_simple,
-                "Ordnet Intents ein und wählt den nächsten Schritt."
-            ),
-            ProjectAgent(
-                "implementer",
-                "Implementer",
-                R.drawable.ic_pencil_simple,
-                "Setzt die Änderungen eines Intents um."
-            ),
-            ProjectAgent(
-                "reviewer",
-                "Reviewer",
-                R.drawable.ic_shield_check,
-                "Prüft das Ergebnis eines Intents."
-            ),
-            ProjectAgent(
-                "merger",
-                "Integrator",
-                R.drawable.ic_plugs_connected,
-                "Integriert geprüfte Änderungen."
-            ),
-            ProjectAgent(
-                "memorizer",
-                "Memorizer",
-                R.drawable.ic_tray,
-                "Speichert wiederverwendbare Erkenntnisse."
-            ),
-            ProjectAgent(
-                "supervisor",
-                "Supervisor",
-                R.drawable.ic_pulse,
-                "Prüft laufende Arbeit auf Blockaden."
+        internal val PROJECT_AGENTS =
+            arrayOf<ProjectAgent?>(
+                ProjectAgent(
+                    "orchestrator",
+                    "Orchestrator",
+                    R.drawable.ic_funnel_simple,
+                    "Ordnet Intents ein und wählt den nächsten Schritt.",
+                ),
+                ProjectAgent(
+                    "implementer",
+                    "Implementer",
+                    R.drawable.ic_pencil_simple,
+                    "Setzt die Änderungen eines Intents um.",
+                ),
+                ProjectAgent(
+                    "reviewer",
+                    "Reviewer",
+                    R.drawable.ic_shield_check,
+                    "Prüft das Ergebnis eines Intents.",
+                ),
+                ProjectAgent(
+                    "merger",
+                    "Integrator",
+                    R.drawable.ic_plugs_connected,
+                    "Integriert geprüfte Änderungen.",
+                ),
+                ProjectAgent(
+                    "memorizer",
+                    "Memorizer",
+                    R.drawable.ic_tray,
+                    "Speichert wiederverwendbare Erkenntnisse.",
+                ),
+                ProjectAgent(
+                    "supervisor",
+                    "Supervisor",
+                    R.drawable.ic_pulse,
+                    "Prüft laufende Arbeit auf Blockaden.",
+                ),
             )
-        )
 
-        @JvmStatic
-        fun intentTitle(ticket: JSONObject): String = IntentText.title(ticket)
-
-        @JvmStatic
-        fun previewableImage(file: JSONObject): Boolean {
-            return mutableListOf<String>(
+        fun previewableImage(file: JSONObject): Boolean =
+            when (file.optString("mime")) {
                 "image/png",
                 "image/jpeg",
                 "image/gif",
-                "image/webp"
-            ).contains(file.optString("mime"))
-        }
+                "image/webp" -> true
+                else -> false
+            }
 
         internal const val TAB_LIST_GAP = 12
-
-        @JvmStatic
-        fun questionOpen(q: JSONObject?): Boolean {
-            return OpenCodeQuestion.Companion.isOpen(q)
-        }
     }
 }

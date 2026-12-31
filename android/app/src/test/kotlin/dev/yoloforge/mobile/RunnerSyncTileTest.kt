@@ -10,11 +10,24 @@ class RunnerSyncTileTest {
         var opened = false
         val repair = SyncAction("Factory-Stand übernehmen") {}
         val integrate = SyncAction("Jetzt integrieren") {}
-        val base = SyncTile("Hetzner", "192.168.64.1", ProjectSync.Status.RETRYING,
-            "a".repeat(40), "", messages = listOf("cache repair failed"),
-            open = { opened = true }, action = repair)
-        val checkout = JSONObject().put("name", "localhost-server").put("path", "/runner/project")
-            .put("commit", "b".repeat(40)).put("error", "index.lock already exists").put("phase", "unavailable")
+        val base =
+            SyncTile(
+                "Hetzner",
+                "192.168.64.1",
+                ProjectSync.Status.RETRYING,
+                "a".repeat(40),
+                "",
+                messages = listOf("cache repair failed"),
+                open = { opened = true },
+                action = repair,
+            )
+        val checkout =
+            JSONObject()
+                .put("name", "localhost-server")
+                .put("path", "/runner/project")
+                .put("commit", "b".repeat(40))
+                .put("error", "index.lock already exists")
+                .put("phase", "unavailable")
         val tile = runnerCheckoutTile(base, checkout, true, "1 Commit zurück", integrate)
         assertEquals("Hetzner", tile.title)
         assertEquals("192.168.64.1 · /runner/project", tile.subtitle)
@@ -35,8 +48,13 @@ class RunnerSyncTileTest {
         assertEquals(ProjectSync.Status.CURRENT, tile.status)
         assertNull(tile.secondaryAction)
         assertNull(tile.autoSubmitAtMs)
-        val sync = ProjectSync(JSONObject().put("project_sync", JSONObject()
-            .put("p", JSONObject().put("head", "head"))), "p", true)
+        val sync =
+            ProjectSync(
+                JSONObject()
+                    .put("project_sync", JSONObject().put("p", JSONObject().put("head", "head"))),
+                "p",
+                true,
+            )
         assertEquals("Kein Git-Abstand vorhanden", sync.distance("other", null))
         assertEquals("Aktuell", sync.distance("head", null))
     }
@@ -56,7 +74,10 @@ class RunnerSyncTileTest {
         assertEquals(ProjectSync.Status.QUEUED, queued.status)
         assertNull(queued.secondaryAction)
         assertNull(queued.autoSubmitAtMs)
-        assertEquals(listOf("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."), queued.messages)
+        assertEquals(
+            listOf("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."),
+            queued.messages,
+        )
         checkout.put("phase", "syncing")
         val running = runnerCheckoutTile(null, checkout, true, "", action)
         assertEquals(ProjectSync.Status.RUNNING, running.status)
@@ -71,20 +92,36 @@ class RunnerSyncTileTest {
         assertEquals(listOf("Warte auf Git-Rückmeldung des Runners."), waiting.messages)
         assertEquals("Warte auf Git-Rückmeldung", waiting.status.runnerLabel())
         assertNull(waiting.secondaryAction)
-        assertEquals(listOf("Wartet auf den ersten Factory-Referenzstand."),
-            runnerCheckoutTile(null, checkout, true, "", action, false).messages)
+        assertEquals(
+            listOf("Wartet auf den ersten Factory-Referenzstand."),
+            runnerCheckoutTile(null, checkout, true, "", action, false).messages,
+        )
         checkout.put("request", "queued")
         val offline = runnerCheckoutTile(null, checkout, false, "", action)
         assertEquals(ProjectSync.Status.CHECKOUT_OFFLINE, offline.status)
         assertTrue(offline.messages.isEmpty())
         checkout.remove("request")
         checkout.put("phase", "unavailable").put("error", "fatal: index.lock")
-        assertEquals(ProjectSync.Status.RETRYING, runnerCheckoutTile(null, checkout, true, "", action).status)
-        assertEquals(listOf("fatal: index.lock"), runnerCheckoutTile(null, checkout, true, "", action).messages)
+        assertEquals(
+            ProjectSync.Status.RETRYING,
+            runnerCheckoutTile(null, checkout, true, "", action).status,
+        )
+        assertEquals(
+            listOf("fatal: index.lock"),
+            runnerCheckoutTile(null, checkout, true, "", action).messages,
+        )
         assertEquals("Übernahme erneut versuchen", runnerCheckoutTakeoverLabel(checkout))
         val last = "a".repeat(40)
-        val stale = SyncTile("Runner", "ip", ProjectSync.Status.RETRYING, last, "",
-            messages = listOf("earlier failure"), action = action)
+        val stale =
+            SyncTile(
+                "Runner",
+                "ip",
+                ProjectSync.Status.RETRYING,
+                last,
+                "",
+                messages = listOf("earlier failure"),
+                action = action,
+            )
         val disconnected = runnerCheckoutTile(stale, checkout, false, "10 Commits zurück", action)
         assertEquals(ProjectSync.Status.CHECKOUT_OFFLINE, disconnected.status)
         assertEquals(FactoryStyle.MUTED, disconnected.status.color())
@@ -101,13 +138,21 @@ class RunnerSyncTileTest {
     fun currentCheckoutCannotHideRunnerWorkAndPendingRequestDisablesOnlyIntegration() {
         val repair = SyncAction("Repair") {}
         val checkout = JSONObject().put("phase", "current").put("request", "pending")
-        for (status in listOf(ProjectSync.Status.RUNNING, ProjectSync.Status.QUEUED, ProjectSync.Status.RETRYING)) {
+        for (status in
+            listOf(
+                ProjectSync.Status.RUNNING,
+                ProjectSync.Status.QUEUED,
+                ProjectSync.Status.RETRYING,
+            )) {
             val base = SyncTile("Runner", "ip", status, "", "", action = repair)
             val tile = runnerCheckoutTile(base, checkout, true, "", SyncAction("Integrate") {})
             assertEquals(status, tile.status)
             assertSame(repair, tile.action)
             assertNull(tile.secondaryAction)
         }
-        assertEquals(ProjectSync.Status.CHECKOUT_OFFLINE, runnerCheckoutTile(null, checkout, false, "", null).status)
+        assertEquals(
+            ProjectSync.Status.CHECKOUT_OFFLINE,
+            runnerCheckoutTile(null, checkout, false, "", null).status,
+        )
     }
 }

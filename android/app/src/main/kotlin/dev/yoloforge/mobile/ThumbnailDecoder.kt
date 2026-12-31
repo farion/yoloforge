@@ -21,7 +21,8 @@ internal object ThumbnailDecoder {
     fun decode(source: PreviewBitmapSource, target: Int): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         decodeBitmap(source, options)
-        val sample = ThumbnailSampling.sample(options.outWidth, options.outHeight, target) ?: return null
+        val sample =
+            ThumbnailSampling.sample(options.outWidth, options.outHeight, target) ?: return null
         options.inJustDecodeBounds = false
         options.inSampleSize = sample
         return decodeBitmap(source, options)

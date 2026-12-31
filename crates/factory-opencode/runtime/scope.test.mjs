@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { contains, discoveryRoot, scopedDiscovery, serverOptions, locationConfigFile, locationOptions } from "./scope.js";
 
 test("central sessions explicitly load private location configs without enabling project discovery", () => {
@@ -27,6 +28,7 @@ test("Windows location keys match Rust canonical device, drive and UNC paths", (
 });
 
 test("both runtimes retain the CLI database and use only the explicit private configuration", () => {
+  const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
   const config = path.resolve("private/config/opencode");
   for (const repo of [true, false]) {
     const options = serverOptions({
@@ -37,6 +39,7 @@ test("both runtimes retain the CLI database and use only the explicit private co
     assert.deepEqual(options.config, { directory: config, project: repo });
     assert.equal(options.password, "fixture-password");
     assert.equal(options.app.channel, "latest");
+    assert.equal(options.app.version, manifest.dependencies["@opencode/core"]);
   }
 });
 

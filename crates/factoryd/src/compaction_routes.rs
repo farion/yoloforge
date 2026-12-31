@@ -5,11 +5,7 @@ pub(super) async fn close_session(
     body: Result<Json<CloseSession>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::InvalidRequest,
-            "Invalid session closure request",
-        );
+        return invalid_request("Invalid session closure request");
     };
     db_call(body.request_id, move || app.store.close_session(id, body)).await
 }
@@ -22,11 +18,7 @@ pub(super) async fn continue_agent(
     body: Result<Json<ContinueAgent>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::InvalidRequest,
-            "Invalid continuation request",
-        );
+        return invalid_request("Invalid continuation request");
     };
     db_call(body.request_id, move || app.store.continue_agent(id, body)).await
 }
@@ -36,11 +28,7 @@ pub(super) async fn create(
     body: Result<Json<RequestCompaction>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::InvalidRequest,
-            "Invalid compaction request",
-        );
+        return invalid_request("Invalid compaction request");
     };
     db_call(body.request_id, move || {
         app.store.request_compaction(id, body)
@@ -60,17 +48,14 @@ pub(super) async fn runner_read(
     headers: HeaderMap,
     Query(query): Query<Epoch>,
 ) -> Response {
-    let guard = match work_routes::runner_access(&app, runner, &headers).await {
-        Ok(g) => g,
-        Err(e) => return *e,
-    };
-    let store = app.store.clone();
-    drop(guard);
-    let response = db_call(RequestId::new(), move || {
-        store.runner_compaction(runner, id, query.epoch)
-    })
-    .await;
-    response
+    runner_db_call(
+        &app.registry,
+        runner,
+        &headers,
+        RequestId::new(),
+        move || app.store.runner_compaction(runner, id, query.epoch),
+    )
+    .await
 }
 pub(super) async fn report(
     State(app): State<App>,
@@ -83,11 +68,7 @@ pub(super) async fn report(
         Err(e) => return *e,
     };
     let Ok(Json(body)) = body else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::InvalidRequest,
-            "Invalid compaction report",
-        );
+        return invalid_request("Invalid compaction report");
     };
     let store = app.store.clone();
     drop(guard);

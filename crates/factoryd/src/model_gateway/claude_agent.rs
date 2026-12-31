@@ -39,9 +39,14 @@ pub(crate) async fn save(
     };
     let name = body.name.trim().to_owned();
     if !crate::valid_text(&name, 120) {
-        return error(StatusCode::BAD_REQUEST, "Ungültiger Name für den Modellzugang.");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Ungültiger Name für den Modellzugang.",
+        );
     }
-    match tokio::task::spawn_blocking(move || store.save_claude_agent_access(name, body.runner_id)).await {
+    match tokio::task::spawn_blocking(move || store.save_claude_agent_access(name, body.runner_id))
+        .await
+    {
         Ok(Ok(())) => private_json(serde_json::json!({"connected":true,"automatic_default":null})),
         Ok(Err(err)) => crate::db_error(err, RequestId::new()),
         Err(_) => crate::db_error(crate::store::StoreError::Internal, RequestId::new()),

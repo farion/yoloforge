@@ -6,10 +6,19 @@ fn conversational_archive_delivery_is_not_a_native_turn_gate() {
         "agent_spec":{"role":directs::ROLE,"prompt":"continue","profile":ExecutionProfile::default()}
     })).unwrap();
     assert!(background_archive(&command));
-    for role in ["implementer", "reviewer", releases::AGENT_ROLE, "orchestrator", MERGER_ROLE] {
+    for role in [
+        "implementer",
+        "reviewer",
+        releases::AGENT_ROLE,
+        "orchestrator",
+        MERGER_ROLE,
+    ] {
         let spec = command.agent_spec.as_mut().unwrap();
         spec.role = role.into();
-        assert!(!background_archive(&command), "{role}: automatic work retains its publication gate");
+        assert!(
+            !background_archive(&command),
+            "{role}: automatic work retains its publication gate"
+        );
     }
     command.agent_spec.as_mut().unwrap().role = "implementer".into();
     command.agent_spec.as_mut().unwrap().discussion = true;

@@ -4,11 +4,23 @@ use super::*;
 #[test]
 fn stateless_postgres_tools_receive_drive_or_unc_paths_without_verbatim_prefix() {
     for (input, expected) in [
-        (r"\\?\C:\Users\runneradmin\AppData\Local\Temp\factory.postgres", r"C:\Users\runneradmin\AppData\Local\Temp\factory.postgres"),
-        (r"\\?\UNC\server\share\Projekt Grüße\factory.postgres", r"\\server\share\Projekt Grüße\factory.postgres"),
-        (r"C:\Project with spaces\factory.postgres", r"C:\Project with spaces\factory.postgres"),
+        (
+            r"\\?\C:\Users\runneradmin\AppData\Local\Temp\factory.postgres",
+            r"C:\Users\runneradmin\AppData\Local\Temp\factory.postgres",
+        ),
+        (
+            r"\\?\UNC\server\share\Projekt Grüße\factory.postgres",
+            r"\\server\share\Projekt Grüße\factory.postgres",
+        ),
+        (
+            r"C:\Project with spaces\factory.postgres",
+            r"C:\Project with spaces\factory.postgres",
+        ),
     ] {
-        assert_eq!(postgres_windows_directory(Path::new(input)).unwrap(), Path::new(expected));
+        assert_eq!(
+            postgres_windows_directory(Path::new(input)).unwrap(),
+            Path::new(expected)
+        );
     }
 }
 
@@ -24,7 +36,10 @@ fn stateless_configured_errors_never_initialize_a_local_cluster() {
 
 #[test]
 fn bundled_cluster_keeps_data_and_rejects_a_second_owner() {
-    let directory = tempfile::Builder::new().prefix("yf postgres with spaces-").tempdir().unwrap();
+    let directory = tempfile::Builder::new()
+        .prefix("yf postgres with spaces-")
+        .tempdir()
+        .unwrap();
     let prefix = directory.path().join("factory");
     let (url, server) = Server::start(&prefix).unwrap();
     assert!(Server::start(&prefix).is_err());

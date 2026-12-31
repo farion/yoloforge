@@ -6,9 +6,13 @@ fn hash(s: &str) -> Result<()> {
     Ok(())
 }
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<ReviewJob> {
-    super::review_storage::load(tx,id)?.ok_or(StoreError::NotFound)
+    super::review_storage::load(tx, id)?.ok_or(StoreError::NotFound)
 }
-fn latest(tx: &Transaction<'_>, id: StreamId, expected: CommandId) -> Result<super::command_storage::Outcome> {
+fn latest(
+    tx: &Transaction<'_>,
+    id: StreamId,
+    expected: CommandId,
+) -> Result<super::command_storage::Outcome> {
     let selected: Option<String> = tx
         .query_row(
             "SELECT id FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST,id DESC LIMIT 1",
@@ -16,8 +20,9 @@ fn latest(tx: &Transaction<'_>, id: StreamId, expected: CommandId) -> Result<sup
             |r| r.get(0),
         )
         .optional()?;
-    let selected=selected.ok_or(StoreError::WorkConflict)?;
-    let c=super::command_storage::outcome(tx,selected.parse().map_err(|_|StoreError::Internal)?)?;
+    let selected = selected.ok_or(StoreError::WorkConflict)?;
+    let c =
+        super::command_storage::outcome(tx, selected.parse().map_err(|_| StoreError::Internal)?)?;
     let owner = super::work::stream(tx, id)?;
     if c.id != expected
         || c.state != CommandState::Succeeded
@@ -29,7 +34,7 @@ fn latest(tx: &Transaction<'_>, id: StreamId, expected: CommandId) -> Result<sup
     Ok(c)
 }
 fn save(tx: &Transaction<'_>, c: &RunnerCommand, job: &ReviewJob) -> Result<()> {
-    super::review_storage::insert_job(tx,c.id,job)?;
+    super::review_storage::insert_job(tx, c.id, job)?;
     event(tx, "review.requested", c.id.to_string(), job)
 }
 impl Store {
@@ -43,7 +48,7 @@ impl Store {
             &format!("review.hosting/{id}"),
             &body,
             |tx| {
-                let command=super::command_storage::outcome(tx,id)?;
+                let command = super::command_storage::outcome(tx, id)?;
                 let owner = super::work::stream(tx, command.stream_id)?;
                 let Some(CommandOutput::Review { review }) = &command.result else {
                     return Err(StoreError::WorkConflict);
@@ -79,14 +84,14 @@ impl Store {
                 {
                     return Err(StoreError::Invalid("Invalid hosting URL"));
                 }
-                let previous=super::review_storage::load_hosted(tx,id)?;
+                let previous = super::review_storage::load_hosted(tx, id)?;
                 if let Some(previous) = previous {
                     if previous != *result {
                         return Err(StoreError::WorkConflict);
                     }
                     return Ok(result.clone());
                 }
-                super::review_storage::insert_hosted(tx,result)?;
+                super::review_storage::insert_hosted(tx, result)?;
                 event(tx, "review.published", id.to_string(), result)?;
                 Ok(result.clone())
             },
@@ -105,7 +110,7 @@ impl Store {
                 };
                 super::checkpoints::verify_bundle(tx, source.id, &checkpoint)?;
                 let owner = super::work::stream(tx, id)?;
-                let p=super::relational::load_project(tx,owner.project_id)?;
+                let p = super::relational::load_project(tx, owner.project_id)?;
                 if p.profile.test_command.trim().is_empty() {
                     return Err(StoreError::Invalid(
                         "Configure the project test command before review",
@@ -198,7 +203,7 @@ impl Store {
     ) -> Result<ReviewJob> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let c = super::work::command_access(&tx, id, runner, epoch,true)?;
+        let c = super::work::command_access(&tx, id, runner, epoch, true)?;
         if c.state != CommandState::Accepted {
             return Err(StoreError::WorkConflict);
         }
@@ -211,12 +216,14 @@ impl Store {
         epoch: u64,
         supported: bool,
     ) -> Result<()> {
-        if supported {return Ok(());}
+        if supported {
+            return Ok(());
+        }
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         if !supported
             && matches!(
-                super::work::command_access(&tx, id, runner, epoch,true)?.kind,
+                super::work::command_access(&tx, id, runner, epoch, true)?.kind,
                 CommandKind::ReviewCheckpoint | CommandKind::IntegrateReview
             )
         {

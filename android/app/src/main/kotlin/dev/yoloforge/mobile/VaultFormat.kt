@@ -20,22 +20,29 @@ internal object VaultFormat {
         }
     }
 
-    fun envelope(iv: String, data: String): JSONObject = JSONObject()
-        .put("format", FORMAT).put("version", VERSION).put("iv", iv).put("data", data)
+    fun envelope(iv: String, data: String): JSONObject =
+        JSONObject().put("format", FORMAT).put("version", VERSION).put("iv", iv).put("data", data)
 
     fun validateEnvelope(name: String, value: JSONObject) {
         require(value.opt("format") == FORMAT && value.opt("version") == VERSION) {
             "$name: unsupported local vault ${value.opt("format")}/${value.opt("version")}; " +
                 "supported $FORMAT/$VERSION; storage unchanged"
         }
-        require(value.keys().asSequence().toSet() == setOf("format", "version", "iv", "data") &&
-            value.opt("iv") is String && value.opt("data") is String) {
+        require(
+            value.keys().asSequence().toSet() == setOf("format", "version", "iv", "data") &&
+                value.opt("iv") is String &&
+                value.opt("data") is String
+        ) {
             "$name: unsupported local vault envelope fields; storage unchanged"
         }
     }
 
     fun validateCurrent(records: Map<String, String>, validated: Map<String, String> = emptyMap()) {
-        validateMarker(requireNotNull(records[MARKER]) { "Local vault format marker missing; storage unchanged" })
+        validateMarker(
+            requireNotNull(records[MARKER]) {
+                "Local vault format marker missing; storage unchanged"
+            }
+        )
         records.forEach { (name, raw) ->
             if (name != MARKER && validated[name] != raw) validateEnvelope(name, JSONObject(raw))
         }

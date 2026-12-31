@@ -6,7 +6,13 @@ fn xml_envelopes_stay_whole_and_fenced_examples_are_not_reparsed() {
     let shell = "<background-result kind=\"shell\" command=\"echo \">\"\">\n_a_ *b*\nExit code: 1\n</background-result>";
     let source = format!("Before\n{xml}\n**After**\n{shell}\nDone");
     let ranges = literal_ranges(&source);
-    assert_eq!(ranges.iter().map(|r| &source[r.clone()]).collect::<Vec<_>>(), vec![xml, shell]);
+    assert_eq!(
+        ranges
+            .iter()
+            .map(|r| &source[r.clone()])
+            .collect::<Vec<_>>(),
+        vec![xml, shell]
+    );
     assert!(literal_ranges(&format!("```xml\n{xml}\n```")).is_empty());
     let partial = "<background-result kind=\"shell\">\npartial";
     assert_eq!(literal_ranges(partial), vec![0..partial.len()]);
@@ -25,8 +31,13 @@ fn preparation_reuses_source_but_keeps_streamed_revisions_and_eviction_correct()
             assert!(is_prompt(ctx, source));
             assert!(prepared.safe.contains("\\![image]"));
             assert_eq!(prepared.blocks.len(), 2);
-            assert!(prepared.prose.iter().any(|prose| prose.links.contains("file:///work/a.rs")));
-            if let Some(first) = &first { assert!(Arc::ptr_eq(first, &prepared)); }
+            assert!(prepared
+                .prose
+                .iter()
+                .any(|prose| prose.links.contains("file:///work/a.rs")));
+            if let Some(first) = &first {
+                assert!(Arc::ptr_eq(first, &prepared));
+            }
             first = Some(prepared);
         });
     }
@@ -37,6 +48,8 @@ fn preparation_reuses_source_but_keeps_streamed_revisions_and_eviction_correct()
     });
     let retired = Arc::downgrade(first.as_ref().unwrap());
     drop(first);
-    for _ in 0..3 { let _ = ctx.run(egui::RawInput::default(), |_| {}); }
+    for _ in 0..3 {
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+    }
     assert!(retired.upgrade().is_none());
 }

@@ -22,7 +22,7 @@ struct Extraction {
     supersedes: Option<KnowledgeId>,
 }
 fn load(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
-    super::command_storage::load(tx,id)
+    super::command_storage::load(tx, id)
 }
 fn save(tx: &Transaction<'_>, e: &Evaluation) -> Result<()> {
     super::workflow_storage::save_memory_evaluation(tx, e)?;
@@ -42,13 +42,19 @@ pub(super) struct Input {
     details: String,
 }
 
-pub(super) fn inputs_in(store:&Store,project:Option<ProjectId>)->Result<std::collections::BTreeMap<ProjectId,Input>> {
+pub(super) fn inputs_in(
+    store: &Store,
+    project: Option<ProjectId>,
+) -> Result<std::collections::BTreeMap<ProjectId, Input>> {
     let rows = {
         let mut db_lease = store.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let confirmed = super::project_integrations::FACTORY_INTEGRATED_SQL;
-        let source_allowed=super::agent_policy::postprocessing_sql("COALESCE(origin.merge_source,c.id)");
-        let scope=crate::background::project_scope(project,"p.id");
+        let source_allowed =
+            super::agent_policy::postprocessing_sql("COALESCE(origin.merge_source,c.id)");
+        let scope = crate::background::project_scope(project, "p.id");
         let mut stmt = db.prepare(&format!("SELECT p.id,i.command_id,i.base_oid,i.result_oid
             FROM active_projects p JOIN scheduler_policies policy ON policy.project_id=p.id AND policy.enabled
             JOIN LATERAL (SELECT i.command_id,i.base_oid,i.result_oid FROM project_integrations i
@@ -66,22 +72,58 @@ pub(super) fn inputs_in(store:&Store,project:Option<ProjectId>)->Result<std::col
                 AND NOT EXISTS(SELECT 1 FROM memory_evaluations e JOIN commands c ON c.id=e.command_id
                     JOIN streams s ON s.id=c.stream_id WHERE s.project_id=p.id AND e.outcome='pending')
             ORDER BY p.id LIMIT 4"))?;
-        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
-            .collect::<pg::Result<Vec<_>>>()?
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<pg::Result<Vec<_>>>()?
     };
     let mut inputs = std::collections::BTreeMap::new();
     for (project, source, base, integrated) in rows {
-        if !valid_git_oid(&base) || !valid_git_oid(&integrated) { continue; }
+        if !valid_git_oid(&base) || !valid_git_oid(&integrated) {
+            continue;
+        }
         let project: ProjectId = project.parse().map_err(|_| StoreError::Internal)?;
-        let source:CommandId=source.parse().map_err(|_|StoreError::Internal)?;
-        if !super::agent_policy::memory_source(&*store.0.read().map_err(|_|StoreError::Internal)?
-            .read_transaction().map_err(|_|StoreError::Internal)?,source)? {continue;}
+        let source: CommandId = source.parse().map_err(|_| StoreError::Internal)?;
+        if !super::agent_policy::memory_source(
+            &*store
+                .0
+                .read()
+                .map_err(|_| StoreError::Internal)?
+                .read_transaction()
+                .map_err(|_| StoreError::Internal)?,
+            source,
+        )? {
+            continue;
+        }
         let repo = store.2.join(project.to_string());
-        let Ok(details) = super::project_sync::checked(&repo, &[
-            "diff", "--no-ext-diff", "--no-textconv", "--stat=120,90,100", &base, &integrated, "--",
-        ]) else { continue; };
-        inputs.insert(project, Input { source,
-            base, integrated, details: clip(&details, 8192) });
+        let Ok(details) = super::project_sync::checked(
+            &repo,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--stat=120,90,100",
+                &base,
+                &integrated,
+                "--",
+            ],
+        ) else {
+            continue;
+        };
+        inputs.insert(
+            project,
+            Input {
+                source,
+                base,
+                integrated,
+                details: clip(&details, 8192),
+            },
+        );
     }
     Ok(inputs)
 }
@@ -147,7 +189,9 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
     let Some(input) = input else {
         return Ok(());
     };
-    if !super::agent_policy::memory_source(tx,input.source)? {return Ok(());}
+    if !super::agent_policy::memory_source(tx, input.source)? {
+        return Ok(());
+    }
     if integrated_commit(tx, p.project_id, input.source)?.as_deref() != Some(&input.integrated)
         || tx.query_row("SELECT EXISTS(SELECT 1 FROM memory_evaluations e
             JOIN command_agents recorded ON recorded.command_id=e.source_command_id
@@ -161,7 +205,13 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
         Some(model) => Some(model.clone()),
         None => super::models::role_selection(tx, p.project_id, "memorizer")?,
     };
-    let Some(controller) = super::question_orchestrator::controller_for_model(tx, p, selected.as_ref(), Some(source.runner_id))? else {
+    let Some(controller) = super::question_orchestrator::controller_for_model(
+        tx,
+        p,
+        selected.as_ref(),
+        Some(source.runner_id),
+    )?
+    else {
         return Ok(());
     };
     let summary = match &source.result {
@@ -208,7 +258,11 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
     )
 }
 
-fn integrated_commit(tx: &Transaction<'_>, project: ProjectId, source: CommandId) -> Result<Option<String>> {
+fn integrated_commit(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    source: CommandId,
+) -> Result<Option<String>> {
     let confirmed = super::project_integrations::FACTORY_INTEGRATED_SQL;
     Ok(tx.query_row(&format!("SELECT i.result_oid FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
         WHERE i.project_id=$1 AND i.command_id=$2 AND i.status='integrated' AND i.base_oid<>i.result_oid

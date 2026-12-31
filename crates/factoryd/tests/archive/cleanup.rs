@@ -1,7 +1,8 @@
 use super::*;
 
 #[test]
-pub(super) fn cleanup_after_success_preserves_result_archive_and_unlocks_checkpoint_only_after_proof() {
+pub(super) fn cleanup_after_success_preserves_result_archive_and_unlocks_checkpoint_only_after_proof(
+) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_test(&dir.path().join("db")).unwrap();
     let target = command(&store);

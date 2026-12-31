@@ -7,10 +7,17 @@ pub(crate) fn transcript_scroll_area() -> egui::ScrollArea {
 }
 
 pub(super) fn log_line(ui: &mut egui::Ui, inset: i8, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0)).show(ui, contents);
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(inset, 0))
+        .show(ui, contents);
 }
 
-pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, retained: Option<egui::Rangef>, contents: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn transcript_surface(
+    ui: &mut egui::Ui,
+    viewport: egui::Rect,
+    retained: Option<egui::Rangef>,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
     use egui::emath::GuiRounding as _;
 
     // Keep egui's extra scroll clip margin from leaking text into the header.
@@ -19,10 +26,12 @@ pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, retain
     // against the unrounded viewport. Give the frame that same width before it
     // subtracts its insets. Intrinsically wide rows can still grow the min rect.
     ui.set_max_width(viewport.width().floor_ui());
-    egui::Frame::new().inner_margin(SURFACE_INSET).show(ui, |ui| {
-        transcript_style(ui);
-        selection_scope(ui, retained, contents);
-    });
+    egui::Frame::new()
+        .inner_margin(SURFACE_INSET)
+        .show(ui, |ui| {
+            transcript_style(ui);
+            selection_scope(ui, retained, contents);
+        });
 }
 
 pub(crate) fn settle_transcript_end(
@@ -45,7 +54,8 @@ pub(crate) fn settle_transcript_end(
     // a growing transcript doesn't briefly clip its tail (e.g. an open question).
     // Virtual rows can change the measured extent at the new offset. Do not retry
     // until the rendered and stored offsets agree, even across subsequent frames.
-    let already_attempted = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(id), true));
+    let already_attempted =
+        ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(id), true));
     if already_attempted {
         return;
     }
@@ -59,8 +69,14 @@ pub(crate) fn settle_transcript_end(
 /// Keep both selection endpoints laid out for egui's multi-label selection,
 /// even if the virtual list would normally skip the off-screen endpoint.
 /// Only the real viewport is painted.
-pub(super) fn selection_scope(ui: &mut egui::Ui, range: Option<egui::Rangef>, contents: impl FnOnce(&mut egui::Ui)) {
-    let Some(range) = range else { return contents(ui) };
+pub(super) fn selection_scope(
+    ui: &mut egui::Ui,
+    range: Option<egui::Rangef>,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
+    let Some(range) = range else {
+        return contents(ui);
+    };
     let clip = ui.clip_rect();
     if clip.top() <= range.min && range.max <= clip.bottom() {
         return contents(ui);
@@ -91,18 +107,33 @@ impl TranscriptSelection {
         if ui.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)) {
             return None;
         }
-        ui.data(|d| d.get_temp::<Option<Self>>(id)).flatten().filter(|_| {
-            ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection()
-        })
+        ui.data(|d| d.get_temp::<Option<Self>>(id))
+            .flatten()
+            .filter(|_| {
+                ui.ctx()
+                    .plugin::<egui::text_selection::LabelSelectionState>()
+                    .lock()
+                    .has_selection()
+            })
     }
 
-    pub(crate) fn update(selection: &mut Option<Self>, ui: &egui::Ui, viewport: egui::Rect, offset: f32)
-        -> (Option<egui::Rangef>, f32)
-    {
-        let Some(selection) = selection else { return (None, 0.0) };
+    pub(crate) fn update(
+        selection: &mut Option<Self>,
+        ui: &egui::Ui,
+        viewport: egui::Rect,
+        offset: f32,
+    ) -> (Option<egui::Rangef>, f32) {
+        let Some(selection) = selection else {
+            return (None, 0.0);
+        };
         let to_content = |y: f32| offset + y - viewport.top();
         let (position, down, released, dt) = ui.input(|i| {
-            (i.pointer.interact_pos(), i.pointer.primary_down(), i.pointer.primary_released(), i.stable_dt)
+            (
+                i.pointer.interact_pos(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.stable_dt,
+            )
         });
         let mut delta = 0.0;
         if let Some(pos) = position.filter(|_| down || released) {
@@ -110,25 +141,44 @@ impl TranscriptSelection {
             if down {
                 let outside = pos.y - pos.y.clamp(viewport.top(), viewport.bottom());
                 if outside != 0.0 {
-                    delta = outside.signum() * (80.0 + 8.0 * outside.abs()).min(1000.0) * dt.min(0.05);
+                    delta =
+                        outside.signum() * (80.0 + 8.0 * outside.abs()).min(1000.0) * dt.min(0.05);
                 }
             }
         }
         let to_screen = |y: f32| viewport.top() + y - offset;
         // Include the glyph row on either side of the cursor.
         let margin = 2.0 * CLI_FONT_SIZE;
-        (Some(egui::Rangef::new(to_screen(selection.anchor.min(selection.end)) - margin,
-            to_screen(selection.anchor.max(selection.end)) + margin)), delta)
+        (
+            Some(egui::Rangef::new(
+                to_screen(selection.anchor.min(selection.end)) - margin,
+                to_screen(selection.anchor.max(selection.end)) + margin,
+            )),
+            delta,
+        )
     }
 
     pub(crate) fn start(ui: &egui::Ui, viewport: egui::Rect, offset: f32) -> Option<Self> {
-        let pos = ui.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.primary_pressed()))?;
-        if !viewport.contains(pos) || ui.ctx().output(|o| o.cursor_icon) != egui::CursorIcon::Text
-            || !ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection() {
+        let pos = ui.input(|i| {
+            i.pointer
+                .interact_pos()
+                .filter(|_| i.pointer.primary_pressed())
+        })?;
+        if !viewport.contains(pos)
+            || ui.ctx().output(|o| o.cursor_icon) != egui::CursorIcon::Text
+            || !ui
+                .ctx()
+                .plugin::<egui::text_selection::LabelSelectionState>()
+                .lock()
+                .has_selection()
+        {
             return None;
         }
         let anchor = offset + pos.y - viewport.top();
-        Some(Self { anchor, end: anchor })
+        Some(Self {
+            anchor,
+            end: anchor,
+        })
     }
 }
 
@@ -136,24 +186,42 @@ pub(super) fn copy_block(ui: &mut egui::Ui, block: &egui::Response, text: impl F
     let label = crate::tr!("Block kopieren");
     let size = egui::vec2(24.0, 20.0);
     let id = block.id.with("copy-block");
-    let clip = ui.data(|d| d.get_temp::<egui::Rect>(ui.layer_id().id.with("transcript-selection-clip")))
+    let clip = ui
+        .data(|d| d.get_temp::<egui::Rect>(ui.layer_id().id.with("transcript-selection-clip")))
         .map_or_else(|| ui.clip_rect(), |clip| clip.intersect(ui.clip_rect()));
     let visible = block.rect.intersect(clip);
-    if !visible.is_positive() || (!ui.rect_contains_pointer(visible)
-        && !ui.ctx().memory(|m| m.has_focus(id))) {
+    if !visible.is_positive()
+        || (!ui.rect_contains_pointer(visible) && !ui.ctx().memory(|m| m.has_focus(id)))
+    {
         return;
     }
-    let rect = egui::Rect::from_min_size(visible.right_top() + egui::vec2(-size.x - 3.0, 2.0), size);
+    let rect =
+        egui::Rect::from_min_size(visible.right_top() + egui::vec2(-size.x - 3.0, 2.0), size);
     let response = ui.interact(rect.intersect(clip), id, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    let fill = if response.hovered() || response.has_focus() { design::HOVER_FILL } else { TOOL_BACKGROUND };
+    let fill = if response.hovered() || response.has_focus() {
+        design::HOVER_FILL
+    } else {
+        TOOL_BACKGROUND
+    };
     let painter = ui.painter().with_clip_rect(clip);
     painter.rect_filled(rect, 3.0, fill);
-    painter.text(rect.center(), egui::Align2::CENTER_CENTER, egui_phosphor::regular::COPY_SIMPLE,
-        FontId::proportional(15.0), TOOL_CALL);
-    if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked() {
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        egui_phosphor::regular::COPY_SIMPLE,
+        FontId::proportional(15.0),
+        TOOL_CALL,
+    );
+    if response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+        .clicked()
+    {
         let text = text();
-        if !text.is_empty() { ui.ctx().copy_text(text); }
+        if !text.is_empty() {
+            ui.ctx().copy_text(text);
+        }
     }
 }
 

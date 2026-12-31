@@ -31,7 +31,10 @@ pub(super) fn publication(command: CommandId, message: &Value) -> Result<Publica
     let time = object["time"]
         .as_object()
         .context("publication archive time missing")?;
-    ensure!(time.len() == 1, "publication archive time has unexpected fields");
+    ensure!(
+        time.len() == 1,
+        "publication archive time has unexpected fields"
+    );
     let created = time["created"]
         .as_u64()
         .context("publication archive time.created is not an unsigned integer")?;

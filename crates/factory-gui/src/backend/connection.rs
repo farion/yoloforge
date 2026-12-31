@@ -4,16 +4,29 @@ impl Backend {
     pub(crate) fn project_window(&self, ctx: egui::Context, project: ProjectId) -> Self {
         let (tx, rx) = mpsc::channel();
         let (desktop_scope, _) = tokio::sync::watch::channel(desktop_reads::ViewQuery {
-            project: Some(project), navigation_project: Some(project), ..Default::default()
+            project: Some(project),
+            navigation_project: Some(project),
+            ..Default::default()
         });
         let mut backend = Self {
             wake: Default::default(),
             external_files: self.external_files.clone(),
             sender_id: RequestId::new(),
-            runtime: self.runtime.clone(), shared: self.shared.clone(), connection_revision: 0,
-            tx, rx, ctx, client: None, desktop_id: None, connection: None,
-            intent_archive_read: None, desktop_scope, desktop_pending: false, generation: 0,
-            notification_epoch: self.notification_epoch.clone(), storage_tx: self.storage_tx.clone(),
+            runtime: self.runtime.clone(),
+            shared: self.shared.clone(),
+            connection_revision: 0,
+            tx,
+            rx,
+            ctx,
+            client: None,
+            desktop_id: None,
+            connection: None,
+            intent_archive_read: None,
+            desktop_scope,
+            desktop_pending: false,
+            generation: 0,
+            notification_epoch: self.notification_epoch.clone(),
+            storage_tx: self.storage_tx.clone(),
             #[cfg(test)]
             manual_snapshots: self.manual_snapshots,
         };
@@ -27,29 +40,38 @@ impl Backend {
 
     pub(crate) fn sync_connection(&mut self) -> bool {
         let shared = self.shared.borrow();
-        if self.connection_revision == shared.revision { return false; }
+        if self.connection_revision == shared.revision {
+            return false;
+        }
         self.connection_revision = shared.revision;
         self.client = shared.client.clone();
         self.desktop_id = shared.desktop_id;
         drop(shared);
         self.generation += 1;
         self.cancel_intent_archive_read();
-        if let Some(task) = self.connection.take() { task.abort(); }
-        if let Some(client) = self.client.clone() { self.start_reads(client); }
+        if let Some(task) = self.connection.take() {
+            task.abort();
+        }
+        if let Some(client) = self.client.clone() {
+            self.start_reads(client);
+        }
         true
     }
 
     pub(crate) fn notification_epoch(&self) -> u64 {
-        self.notification_epoch.load(std::sync::atomic::Ordering::SeqCst)
+        self.notification_epoch
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub(crate) fn invalidate_notification_reads(&self) {
-        self.notification_epoch.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+        self.notification_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn new(ctx: egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
-        let (desktop_scope,_) = tokio::sync::watch::channel(factory_protocol::desktop_reads::ViewQuery::default());
+        let (desktop_scope, _) =
+            tokio::sync::watch::channel(factory_protocol::desktop_reads::ViewQuery::default());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(3)
             .enable_all()
@@ -117,14 +139,21 @@ impl Backend {
     }
 
     /// Save a local preference without blocking the UI or applying it before confirmation.
-    pub fn persist_confirmed(&self, settings: crate::persistence::Settings) -> mpsc::Receiver<anyhow::Result<()>> {
+    pub fn persist_confirmed(
+        &self,
+        settings: crate::persistence::Settings,
+    ) -> mpsc::Receiver<anyhow::Result<()>> {
         let (tx, rx) = mpsc::channel();
         if let Err(error) = self.storage_tx.send(StorageWrite {
             sender: self.sender(),
-            settings, request: None, ack: Some(tx),
+            settings,
+            request: None,
+            ack: Some(tx),
         }) {
             if let Some(ack) = error.0.ack {
-                let _ = ack.send(Err(anyhow::anyhow!(crate::tr!("Schreibdienst für desktop.json ist nicht verfügbar"))));
+                let _ = ack.send(Err(anyhow::anyhow!(crate::tr!(
+                    "Schreibdienst für desktop.json ist nicht verfügbar"
+                ))));
             }
         }
         rx
@@ -135,7 +164,10 @@ impl Backend {
     }
 
     pub fn connect(&mut self, server: &str, token: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.is_connected(), crate::tr!("Bitte zuerst die bestehende Verbindung trennen."));
+        anyhow::ensure!(
+            !self.is_connected(),
+            crate::tr!("Bitte zuerst die bestehende Verbindung trennen.")
+        );
         #[cfg(not(test))]
         let desktop_id = crate::persistence::desktop_client_id()?;
         #[cfg(test)]
@@ -165,7 +197,9 @@ impl Backend {
 
     pub(super) fn start_reads(&mut self, client: FactoryClient) {
         #[cfg(test)]
-        if self.manual_snapshots { return; }
+        if self.manual_snapshots {
+            return;
+        }
         let sender = self.sender();
         let mut scope = self.desktop_scope.subscribe();
         let common = self.shared.borrow().reads.clone();
@@ -309,111 +343,183 @@ impl Backend {
         self.client.is_some()
     }
 
-    pub fn set_desktop_scope(&mut self,query: factory_protocol::desktop_reads::ViewQuery) {
+    pub fn set_desktop_scope(&mut self, query: factory_protocol::desktop_reads::ViewQuery) {
         let current = crate::scroll_window::scope(self.desktop_scope.borrow().clone());
-        if current!=query {
-            self.desktop_pending=true;
+        if current != query {
+            self.desktop_pending = true;
             self.desktop_scope.send_replace(query);
         }
     }
 
-    pub fn next_desktop_page(&mut self,next: Option<factory_protocol::desktop_reads::PageCursor>,sequence: Option<u64>) {
-        if self.desktop_pending {return;}
-        if next.is_none() && sequence.is_none() { return; }
-        let mut query = self.desktop_scope.borrow().clone();
-        query.reverse=false;
-        query.before_key=next.as_ref().map(|c| c.sort_key);
-        query.before_id=next.map(|c| c.id);
-        query.before_sequence=sequence;
-        self.desktop_pending=true;
-        self.desktop_scope.send_replace(query);
-    }
-
-    pub fn previous_desktop_page(&mut self,previous: factory_protocol::desktop_reads::PageCursor) {
-        if self.desktop_pending {return;}
-        let mut query=self.desktop_scope.borrow().clone();
-        query.reverse=true;
-        if query.view=="infrastructure" {
-            query.before_sequence=Some(previous.sort_key);
-        } else {
-            query.before_key=Some(previous.sort_key);
-            query.before_id=Some(previous.id);
+    pub fn next_desktop_page(
+        &mut self,
+        next: Option<factory_protocol::desktop_reads::PageCursor>,
+        sequence: Option<u64>,
+    ) {
+        if self.desktop_pending {
+            return;
         }
-        self.desktop_pending=true;
+        if next.is_none() && sequence.is_none() {
+            return;
+        }
+        let mut query = self.desktop_scope.borrow().clone();
+        query.reverse = false;
+        query.before_key = next.as_ref().map(|c| c.sort_key);
+        query.before_id = next.map(|c| c.id);
+        query.before_sequence = sequence;
+        self.desktop_pending = true;
         self.desktop_scope.send_replace(query);
     }
 
-    pub fn desktop_loaded(&mut self) {self.desktop_pending=false;}
+    pub fn previous_desktop_page(&mut self, previous: factory_protocol::desktop_reads::PageCursor) {
+        if self.desktop_pending {
+            return;
+        }
+        let mut query = self.desktop_scope.borrow().clone();
+        query.reverse = true;
+        if query.view == "infrastructure" {
+            query.before_sequence = Some(previous.sort_key);
+        } else {
+            query.before_key = Some(previous.sort_key);
+            query.before_id = Some(previous.id);
+        }
+        self.desktop_pending = true;
+        self.desktop_scope.send_replace(query);
+    }
+
+    pub fn desktop_loaded(&mut self) {
+        self.desktop_pending = false;
+    }
 
     pub(crate) fn loading_more_desktop_rows(&self) -> bool {
-        let query=self.desktop_scope.borrow();
-        self.desktop_pending && !query.reverse
+        let query = self.desktop_scope.borrow();
+        self.desktop_pending
+            && !query.reverse
             && (query.before_id.is_some() || query.before_sequence.is_some())
     }
 
-    pub fn revisit_desktop_page(&mut self,query: factory_protocol::desktop_reads::ViewQuery) {
-        let current=self.desktop_scope.borrow().clone();
-        if self.desktop_pending || current==query
-            || crate::scroll_window::scope(current)!=crate::scroll_window::scope(query.clone()) {return;}
-        self.desktop_pending=true;
+    pub fn revisit_desktop_page(&mut self, query: factory_protocol::desktop_reads::ViewQuery) {
+        let current = self.desktop_scope.borrow().clone();
+        if self.desktop_pending
+            || current == query
+            || crate::scroll_window::scope(current) != crate::scroll_window::scope(query.clone())
+        {
+            return;
+        }
+        self.desktop_pending = true;
         self.desktop_scope.send_replace(query);
     }
 
-    pub fn desktop_query_is_current(&self,query: &factory_protocol::desktop_reads::ViewQuery) -> bool {
-        *self.desktop_scope.borrow()==*query
+    pub fn desktop_query_is_current(
+        &self,
+        query: &factory_protocol::desktop_reads::ViewQuery,
+    ) -> bool {
+        *self.desktop_scope.borrow() == *query
     }
 
-    pub(crate) fn desktop_scope_is_current(&self, query: &factory_protocol::desktop_reads::ViewQuery) -> bool {
+    pub(crate) fn desktop_scope_is_current(
+        &self,
+        query: &factory_protocol::desktop_reads::ViewQuery,
+    ) -> bool {
         crate::scroll_window::scope(self.desktop_scope.borrow().clone())
             == crate::scroll_window::scope(query.clone())
     }
 
-    pub fn intent_context(&self,id: TicketId,before: Option<u64>) {
-        let Some(client)=self.client.clone() else { return; };
-        let sender=self.sender();
+    pub fn intent_context(&self, id: TicketId, before: Option<u64>) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let sender = self.sender();
         self.spawn_connected(async move {
             if before.is_none() {
-                sender.send(Event::IntentDocument(id,client.intent_document(id).await.map(Box::new).map_err(|e|e.to_string())));
+                sender.send(Event::IntentDocument(
+                    id,
+                    client
+                        .intent_document(id)
+                        .await
+                        .map(Box::new)
+                        .map_err(|e| e.to_string()),
+                ));
             } else {
-                sender.send(Event::IntentContext(id,client.intent_context(id,before).await.map_err(|e|e.to_string())));
+                sender.send(Event::IntentContext(
+                    id,
+                    client
+                        .intent_context(id, before)
+                        .await
+                        .map_err(|e| e.to_string()),
+                ));
             }
         });
     }
 
-    pub fn refresh_intent_phases(&self,id: TicketId) {
-        let Some(client)=self.client.clone() else { return; };
-        let sender=self.sender();
+    pub fn refresh_intent_phases(&self, id: TicketId) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let sender = self.sender();
         self.spawn_connected(async move {
-            sender.send(Event::IntentPhaseRefresh(id,client.intent_context(id,None).await
-                .map(Box::new).map_err(|e|e.to_string())));
+            sender.send(Event::IntentPhaseRefresh(
+                id,
+                client
+                    .intent_context(id, None)
+                    .await
+                    .map(Box::new)
+                    .map_err(|e| e.to_string()),
+            ));
         });
     }
 
-    pub fn session_context(&self,root: CommandId,before: Option<u64>) {
-        let Some(client)=self.client.clone() else { return; };
-        let sender=self.sender();
+    pub fn session_context(&self, root: CommandId, before: Option<u64>) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let sender = self.sender();
         self.spawn_connected(async move {
-            sender.send(Event::SessionContext(root,before,client.session_context(root,before).await.map_err(|e|e.to_string())));
+            sender.send(Event::SessionContext(
+                root,
+                before,
+                client
+                    .session_context(root, before)
+                    .await
+                    .map_err(|e| e.to_string()),
+            ));
         });
     }
 
-    pub fn session_questions(&self,root: CommandId,ids: Vec<QuestionId>) {
-        let Some(client)=self.client.clone() else {return;};
-        let sender=self.sender();
+    pub fn session_questions(&self, root: CommandId, ids: Vec<QuestionId>) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let sender = self.sender();
         self.spawn_connected(async move {
-            let result=client.management_request("POST","/v1/questions/details",
-                &serde_json::json!(desktop_reads::QuestionDetailQuery {ids:ids.clone()})).await
-                .map_err(|e|e.to_string()).and_then(|value|serde_json::from_value(value).map_err(|e|e.to_string()));
-            sender.send(Event::SessionQuestions(root,ids,result));
+            let result = client
+                .management_request(
+                    "POST",
+                    "/v1/questions/details",
+                    &serde_json::json!(desktop_reads::QuestionDetailQuery { ids: ids.clone() }),
+                )
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()));
+            sender.send(Event::SessionQuestions(root, ids, result));
         });
     }
 
     pub fn session_execution(&self, root: CommandId, id: CommandId) {
-        let Some(client) = self.client.clone() else { return; };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
         let sender = self.sender();
         self.spawn_connected(async move {
-            sender.send(Event::SessionExecution(root, id,
-                client.command_execution_context(id).await.map(|context| context.command).map_err(|e| e.to_string())));
+            sender.send(Event::SessionExecution(
+                root,
+                id,
+                client
+                    .command_execution_context(id)
+                    .await
+                    .map(|context| context.command)
+                    .map_err(|e| e.to_string()),
+            ));
         });
     }
 
@@ -428,7 +534,7 @@ impl Backend {
             shared.revision += 1;
             self.connection_revision = shared.revision;
         }
-        self.desktop_pending=false;
+        self.desktop_pending = false;
         self.desktop_scope.send_replace(Default::default());
         self.cancel_intent_archive_read();
         if let Some(task) = self.connection.take() {

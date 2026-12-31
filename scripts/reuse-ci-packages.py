@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reuse exact-commit main CI packages, or let the release build them normally."""
+
 import argparse
 import importlib.util
 import json
@@ -12,7 +13,8 @@ import tempfile
 from urllib.parse import urlencode
 
 SPEC = importlib.util.spec_from_file_location(
-    "verify_release", Path(__file__).with_name("verify-release.py"))
+    "verify_release", Path(__file__).with_name("verify-release.py")
+)
 verify_release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verify_release)
 
@@ -21,7 +23,8 @@ ARTIFACTS = {f"packages-{system}-{arch}" for system, arch in verify_release.PLAT
 
 def gh(*arguments, timeout=60):
     return subprocess.run(
-        ["gh", *arguments], check=True, capture_output=True, text=True, timeout=timeout).stdout
+        ["gh", *arguments], check=True, capture_output=True, text=True, timeout=timeout
+    ).stdout
 
 
 def api(endpoint):
@@ -53,10 +56,15 @@ def reuse(repository, commit, version, directory):
     try:
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("Expected the immutable checkout commit")
-        query = urlencode({
-            "head_sha": commit, "branch": "main", "event": "push",
-            "status": "success", "per_page": 20,
-        })
+        query = urlencode(
+            {
+                "head_sha": commit,
+                "branch": "main",
+                "event": "push",
+                "status": "success",
+                "per_page": 20,
+            }
+        )
         runs = api(f"repos/{repository}/actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
         run = next((item for item in runs if trusted_run(item, repository, commit)), None)
         if run is None:
@@ -68,7 +76,9 @@ def reuse(repository, commit, version, directory):
         artifacts = []
         page = 1
         while True:
-            batch = api(f"repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100&page={page}")["artifacts"]
+            batch = api(
+                f"repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100&page={page}"
+            )["artifacts"]
             artifacts.extend(batch)
             if len(batch) < 100:
                 break
@@ -79,8 +89,18 @@ def reuse(repository, commit, version, directory):
         with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as raw:
             staging = Path(raw)
             for name in sorted(ARTIFACTS):
-                gh("run", "download", str(run_id), "--repo", repository,
-                   "--name", name, "--dir", str(staging), timeout=180)
+                gh(
+                    "run",
+                    "download",
+                    str(run_id),
+                    "--repo",
+                    repository,
+                    "--name",
+                    name,
+                    "--dir",
+                    str(staging),
+                    timeout=180,
+                )
             verify_release.verify_assets(staging, verify_release.native_assets(version))
             shutil.copytree(staging, directory)
         print(f"Reusing verified native packages from main CI run {run_id} at {commit}.")

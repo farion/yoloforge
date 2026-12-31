@@ -1,8 +1,14 @@
 use super::*;
 
 impl Store {
-    pub(in super::super) fn runner_activity_in(&self, db: &Connection, runner_ids: Vec<String>) -> Result<RunnerObservation> {
-        if runner_ids.is_empty() { return Ok(Default::default()); }
+    pub(in super::super) fn runner_activity_in(
+        &self,
+        db: &Connection,
+        runner_ids: Vec<String>,
+    ) -> Result<RunnerObservation> {
+        if runner_ids.is_empty() {
+            return Ok(Default::default());
+        }
         let mut stmt = db.prepare(&format!("SELECT c.runner_id,c.state,progress.phase,
             EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
                 AND NOT (q.state='pending' AND q.orchestration_note IS NOT DISTINCT FROM $1)
@@ -27,22 +33,52 @@ impl Store {
             WHERE c.runner_id=ANY($3::text[]) AND {CURRENT_RUNNER_WORK_SQL}
             ORDER BY c.rowid"))?;
         let mut activity = RunnerObservation::default();
-        for row in stmt.query_map(params![QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION, runner_ids], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, bool>(3)?,
-                RunnerWork { kind: row.get(4)?, role: row.get(5)?, project: row.get(6)?, intent_key: row.get(7)?, title: row.get(8)? }))
-        })? {
+        for row in stmt.query_map(
+            params![
+                QUESTION_AUTOMATION_PENDING,
+                FACTORY_HANDOFF_ACTION,
+                runner_ids
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, bool>(3)?,
+                    RunnerWork {
+                        kind: row.get(4)?,
+                        role: row.get(5)?,
+                        project: row.get(6)?,
+                        intent_key: row.get(7)?,
+                        title: row.get(8)?,
+                    },
+                ))
+            },
+        )? {
             let (runner, state, phase, question, work) = row?;
-            activity.record(runner.parse().map_err(|_| StoreError::Internal)?, &state, phase.as_deref(), question, work);
+            activity.record(
+                runner.parse().map_err(|_| StoreError::Internal)?,
+                &state,
+                phase.as_deref(),
+                question,
+                work,
+            );
         }
         Ok(activity)
     }
 
-    pub(crate) fn tab_activity(&self, roots: &[CommandId], online: &[String]) -> Result<std::collections::BTreeMap<CommandId, bool>> {
+    pub(crate) fn tab_activity(
+        &self,
+        roots: &[CommandId],
+        online: &[String],
+    ) -> Result<std::collections::BTreeMap<CommandId, bool>> {
         if roots.len() > factory_protocol::desktop_reads::PAGE_SIZE {
             return Err(StoreError::Invalid("Too many tab activity roots"));
         }
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         let mut statement = db.prepare(&format!("SELECT requested.root, EXISTS (
             SELECT 1 FROM (
                 SELECT c.id FROM commands c WHERE c.id=requested.root
@@ -54,8 +90,14 @@ impl Store {
         ) FROM unnest($1::text[]) AS requested(root)
         WHERE NOT EXISTS(SELECT 1 FROM session_closures closed WHERE closed.root_command_id=requested.root)"))?;
         let keys = roots.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let mut activity = roots.iter().copied().map(|root| (root, false)).collect::<std::collections::BTreeMap<_,_>>();
-        for result in statement.query_map(params![keys, online.to_vec()], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))? {
+        let mut activity = roots
+            .iter()
+            .copied()
+            .map(|root| (root, false))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for result in statement.query_map(params![keys, online.to_vec()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        })? {
             let (root, working) = result?;
             activity.insert(root.parse().map_err(|_| StoreError::Internal)?, working);
         }
@@ -63,20 +105,162 @@ impl Store {
     }
 
     pub(crate) fn tab_status(
-        &self, tabs: &[factory_protocol::desktop_reads::TabStatusTarget], online: &[String],
+        &self,
+        tabs: &[factory_protocol::desktop_reads::TabStatusTarget],
+        online: &[String],
     ) -> Result<Vec<factory_protocol::desktop_reads::TabStatus>> {
         use factory_protocol::desktop_reads::TabStatus;
         if tabs.len() > factory_protocol::desktop_reads::PAGE_SIZE {
             return Err(StoreError::Invalid("Too many tab status targets"));
         }
-        let projects = tabs.iter().map(|tab| tab.project.to_string()).collect::<Vec<_>>();
-        let roots = tabs.iter().map(|tab| tab.root.to_string()).collect::<Vec<_>>();
-        let intents = tabs.iter().map(|tab| tab.intent.map(|id| id.to_string())).collect::<Vec<_>>();
+        let projects = tabs
+            .iter()
+            .map(|tab| tab.project.to_string())
+            .collect::<Vec<_>>();
+        let roots = tabs
+            .iter()
+            .map(|tab| tab.root.to_string())
+            .collect::<Vec<_>>();
+        let intents = tabs
+            .iter()
+            .map(|tab| tab.intent.map(|id| id.to_string()))
+            .collect::<Vec<_>>();
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         // The current turn belongs to the session, not to whichever historical phase is displayed.
         // Resolve the explicit Intent even before a RunAgent command has been assigned to it.
-        let mut stmt = db.prepare(&format!("SELECT intent.status,intent.awaiting_title,
+        let mut stmt = db.prepare(&tab_status_sql())?;
+        stmt.query_map(
+            params![
+                projects,
+                roots,
+                intents,
+                online.to_vec(),
+                FACTORY_EXECUTOR_ID,
+                QUESTION_AUTOMATION_PENDING,
+                FACTORY_HANDOFF_ACTION
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<bool>>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<u64>>(3)?,
+                    row.get::<_, Option<String>>(4)?
+                        .map(|id| id.parse().map_err(|_| pg::Error::Conversion))
+                        .transpose()?,
+                ))
+            },
+        )?
+        .map(|row| {
+            let (intent, awaiting_title, session, since, runner_id) = row?;
+            Ok(TabStatus {
+                runner_id,
+                intent_status: intent
+                    .as_deref()
+                    .map(super::super::relational::read_status)
+                    .transpose()?,
+                intent_state_changed_unix_ms: since.unwrap_or_default(),
+                awaiting_title: awaiting_title.unwrap_or_default(),
+                session: serde_json::from_value(serde_json::Value::String(session))?,
+                direct: None,
+            })
+        })
+        .collect::<Result<Vec<_>>>()
+        .and_then(|mut statuses| {
+            // Read only persisted facts. Never fetch native status or transcript
+            // data from a view request, and do not infer activity from archives.
+            let directs = super::super::workflow_storage::directs_for_ids(&db, roots)?;
+            let ids = directs
+                .iter()
+                .filter_map(|d| d.current_command_id)
+                .collect::<Vec<_>>();
+            let commands = super::super::command_storage::for_ids(&db, &ids)?;
+            let keys = ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+            let deliveries = super::super::session_prompt_queue::delivery_metadata(&db, &keys)?;
+            let questions = db
+                .prepare(
+                    "SELECT DISTINCT q.command_id FROM questions q
+                WHERE q.command_id=ANY($1::text[]) AND q.state IN ('pending','rejected')
+                AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
+                    AND n.permission_action=convert_to($2,'UTF8'))",
+                )?
+                .query_map(params![keys, FACTORY_HANDOFF_ACTION], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<pg::Result<Vec<_>>>()?;
+            for (tab, status) in tabs.iter().zip(&mut statuses) {
+                let Some(direct) = directs
+                    .iter()
+                    .find(|d| d.id == tab.root && d.project_id == tab.project)
+                else {
+                    continue;
+                };
+                let command = commands
+                    .iter()
+                    .find(|c| Some(c.id) == direct.current_command_id);
+                let queued = deliveries.iter().any(|d| {
+                    Some(d.command_id) == direct.current_command_id
+                        && !matches!(d.actual.as_str(), "delivered" | "cancelled")
+                });
+                let state = factory_protocol::interactive::direct_state(
+                    direct,
+                    command,
+                    queued,
+                    command.is_some_and(|c| questions.contains(&c.id.to_string())),
+                );
+                use factory_protocol::{
+                    desktop_reads::TabSessionStatus as S, interactive::InteractiveState as I,
+                };
+                if !matches!(
+                    status.session,
+                    S::Closed | S::Stopped | S::Stopping | S::Paused | S::WaitingRunner
+                ) {
+                    status.session = match &state {
+                        I::Idle => S::Idle,
+                        I::NeedsInput => S::NeedsAnswer,
+                        I::Failed | I::Retry(_) => S::Failed,
+                        I::Paused => S::Paused,
+                        I::Preparing | I::Delivering | I::WaitingTurn => S::Queued,
+                        I::Working | I::Finalizing | I::Recovering => S::Working,
+                    };
+                }
+                status.runner_id = command
+                    .map(|c| c.runner_id)
+                    .or_else(|| direct.selection.as_ref().map(|s| s.runner_id));
+                status.direct = Some(factory_protocol::desktop_reads::DirectTabActivity {
+                    command_id: direct.current_command_id,
+                    state,
+                });
+            }
+            Ok(statuses)
+        })
+    }
+
+    pub fn running_agent_count(&self, online: Vec<String>) -> Result<u64> {
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        Ok(db.query_row(
+            &format!(
+                "SELECT count(*) FROM commands c
+            LEFT JOIN command_agents a ON a.command_id=c.id
+            LEFT JOIN command_progress progress ON progress.command_id=c.id
+            WHERE c.runner_id=ANY($1::text[]) AND {LIVE_AGENT_SQL}
+            AND NOT EXISTS(SELECT 1 FROM session_closures closed
+                WHERE closed.root_command_id=COALESCE(a.continuation_root,c.id))"
+            ),
+            [online],
+            |row| row.get(0),
+        )?)
+    }
+}
+
+pub(super) fn tab_status_sql() -> String {
+    format!("SELECT intent.status,intent.awaiting_title,
             CASE
                 WHEN d.state='archived' THEN 'closed'
                 WHEN closed.root_command_id IS NOT NULL THEN 'closed'
@@ -162,66 +346,5 @@ impl Store {
                 WHERE NOT EXISTS (SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=t.id)
                 ORDER BY candidates.priority,candidates.turn_time DESC NULLS LAST,t.created_ms DESC,t.id DESC LIMIT 1
             ) intent ON true
-            ORDER BY tab.position"))?;
-        stmt.query_map(params![projects, roots, intents, online.to_vec(), FACTORY_EXECUTOR_ID,
-            QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<bool>>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<u64>>(3)?,
-                row.get::<_, Option<String>>(4)?.map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?))
-        })?.map(|row| {
-            let (intent, awaiting_title, session, since, runner_id) = row?;
-            Ok(TabStatus {
-                runner_id,
-                intent_status: intent.as_deref().map(super::super::relational::read_status).transpose()?,
-                intent_state_changed_unix_ms: since.unwrap_or_default(),
-                awaiting_title: awaiting_title.unwrap_or_default(),
-                session: serde_json::from_value(serde_json::Value::String(session))?,
-                direct: None,
-            })
-        }).collect::<Result<Vec<_>>>().and_then(|mut statuses| {
-            // Read only persisted facts. Never fetch native status or transcript
-            // data from a view request, and do not infer activity from archives.
-            let directs=super::super::workflow_storage::directs_for_ids(&db,roots)?;
-            let ids=directs.iter().filter_map(|d|d.current_command_id).collect::<Vec<_>>();
-            let commands=super::super::command_storage::for_ids(&db,&ids)?;
-            let keys=ids.iter().map(ToString::to_string).collect::<Vec<_>>();
-            let deliveries=super::super::session_prompt_queue::delivery_metadata(&db,&keys)?;
-            let questions=db.prepare("SELECT DISTINCT q.command_id FROM questions q
-                WHERE q.command_id=ANY($1::text[]) AND q.state IN ('pending','rejected')
-                AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
-                    AND n.permission_action=convert_to($2,'UTF8'))")?
-                .query_map(params![keys,FACTORY_HANDOFF_ACTION],|r|r.get::<_,String>(0))?
-                .collect::<pg::Result<Vec<_>>>()?;
-            for (tab,status) in tabs.iter().zip(&mut statuses) {
-                let Some(direct)=directs.iter().find(|d|d.id==tab.root && d.project_id==tab.project) else {continue;};
-                let command=commands.iter().find(|c|Some(c.id)==direct.current_command_id);
-                let queued=deliveries.iter().any(|d|Some(d.command_id)==direct.current_command_id
-                    && !matches!(d.actual.as_str(),"delivered"|"cancelled"));
-                let state=factory_protocol::interactive::direct_state(direct,command,queued,
-                    command.is_some_and(|c|questions.contains(&c.id.to_string())));
-                use factory_protocol::{desktop_reads::TabSessionStatus as S,interactive::InteractiveState as I};
-                if !matches!(status.session,S::Closed|S::Stopped|S::Stopping|S::Paused|S::WaitingRunner) {
-                    status.session=match &state {
-                        I::Idle=>S::Idle,I::NeedsInput=>S::NeedsAnswer,I::Failed|I::Retry(_)=>S::Failed,
-                        I::Paused=>S::Paused,I::Preparing|I::Delivering|I::WaitingTurn=>S::Queued,
-                        I::Working|I::Finalizing|I::Recovering=>S::Working,
-                    };
-                }
-                status.runner_id = command.map(|c| c.runner_id).or_else(|| direct.selection.as_ref().map(|s| s.runner_id));
-                status.direct=Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:direct.current_command_id,state});
-            }
-            Ok(statuses)
-        })
-    }
-
-    pub fn running_agent_count(&self, online: Vec<String>) -> Result<u64> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        Ok(db.query_row(&format!("SELECT count(*) FROM commands c
-            LEFT JOIN command_agents a ON a.command_id=c.id
-            LEFT JOIN command_progress progress ON progress.command_id=c.id
-            WHERE c.runner_id=ANY($1::text[]) AND {LIVE_AGENT_SQL}
-            AND NOT EXISTS(SELECT 1 FROM session_closures closed
-                WHERE closed.root_command_id=COALESCE(a.continuation_root,c.id))"),
-            [online],|row|row.get(0))?)
-    }
+            ORDER BY tab.position")
 }

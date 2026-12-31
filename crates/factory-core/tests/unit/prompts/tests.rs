@@ -34,13 +34,16 @@ fn implementer_includes_only_configured_profile_fields() {
     profile.start_command = " \n ".into();
     profile.test_command = "cargo test".into();
     let prompt = super::implementer_prompt("Auftrag", &profile, "Keine Tags.");
-    assert!(prompt.contains("\n\nProject execution profile:\nToolchain: Rust 2021\nTest command: cargo test"));
+    assert!(prompt.contains(
+        "\n\nProject execution profile:\nToolchain: Rust 2021\nTest command: cargo test"
+    ));
     assert!(!prompt.contains("Start command:"));
 }
 
 #[test]
 fn implementer_keeps_followup_questions_inside_the_outstanding_decision() {
-    let prompt = super::implementer_prompt("Bildzoom umsetzen", &crate::ExecutionProfile::default(), "");
+    let prompt =
+        super::implementer_prompt("Bildzoom umsetzen", &crate::ExecutionProfile::default(), "");
     for rule in [
         "Custom-Antwort keine automatische",
         "Entscheidung tatsächlich vorliegt",
@@ -100,7 +103,10 @@ fn preserves_leading_and_interpolated_whitespace() {
 #[test]
 fn factory_orientation_is_shared_system_text_without_live_project_state() {
     let prompt = super::FACTORY_CONTEXT_SYSTEM;
-    assert_eq!(prompt, include_str!("../../../../../prompts/shared/factory-context.md").trim_end_matches('\n'));
+    assert_eq!(
+        prompt,
+        include_str!("../../../../../prompts/shared/factory-context.md").trim_end_matches('\n')
+    );
     assert!(prompt.starts_with("You work within YoloForge."));
     assert!(prompt.contains("role-specific instructions"));
     assert!(prompt.contains("grants no additional tools, permissions or authority"));

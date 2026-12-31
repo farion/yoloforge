@@ -28,7 +28,8 @@ import org.robolectric.annotation.GraphicsMode
 class IntentHistorySectionRenderTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun runSectionHasFullWidthDividerAndWrapsOnNarrowScreens() {
+    @Test
+    fun runSectionHasFullWidthDividerAndWrapsOnNarrowScreens() {
         val width = mutableStateOf(320)
         val title = "Implementer · Run 2"
         val time = "26.12.2026 14:23:06"
@@ -39,12 +40,25 @@ class IntentHistorySectionRenderTest {
         }
         for (size in listOf(320, 180)) {
             compose.runOnIdle { width.value = size }
-            val left = compose.onNodeWithTag("intent-section-divider-left").fetchSemanticsNode().boundsInRoot
-            val right = compose.onNodeWithTag("intent-section-divider-right").fetchSemanticsNode().boundsInRoot
+            val left =
+                compose
+                    .onNodeWithTag("intent-section-divider-left")
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            val right =
+                compose
+                    .onNodeWithTag("intent-section-divider-right")
+                    .fetchSemanticsNode()
+                    .boundsInRoot
             val text = compose.onNodeWithText(title)
             text.assertIsDisplayed()
             val bounds = text.fetchSemanticsNode().boundsInRoot
-            assertEquals("section width at $size", with(compose.density) { size.dp.toPx() }, right.right - left.left, 1f)
+            assertEquals(
+                "section width at $size",
+                with(compose.density) { size.dp.toPx() },
+                right.right - left.left,
+                1f,
+            )
             assertTrue(left.width > 0 && right.width > 0)
             assertTrue(left.right < bounds.left)
             assertTrue(right.left > bounds.right)
@@ -56,8 +70,11 @@ class IntentHistorySectionRenderTest {
             val layouts = mutableListOf<TextLayoutResult>()
             text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertFalse(layouts.single().hasVisualOverflow)
-            if (size == 180) assertTrue("layout=${layouts.single().size} lines=${layouts.single().lineCount} bounds=$bounds",
-                layouts.single().lineCount > 1)
+            if (size == 180)
+                assertTrue(
+                    "layout=${layouts.single().size} lines=${layouts.single().lineCount} bounds=$bounds",
+                    layouts.single().lineCount > 1,
+                )
         }
     }
 }

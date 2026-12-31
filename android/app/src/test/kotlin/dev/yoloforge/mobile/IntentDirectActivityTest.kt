@@ -5,7 +5,6 @@ import dev.yoloforge.mobile.FactoryStyle.BLUE
 import dev.yoloforge.mobile.FactoryStyle.GREEN
 import dev.yoloforge.mobile.FactoryStyle.PURPLE
 import dev.yoloforge.mobile.FactoryStyle.RED
-import java.nio.charset.StandardCharsets
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -17,10 +16,20 @@ class IntentDirectActivityTest {
         val capability = "session-prompt-queue-v1"
         val runner =
             JSONObject().put("id", "runner").put("capabilities", JSONArray().put(capability))
-        val run = JSONObject().put("id", "run").put("runner_id", "runner").put("kind", "run_agent")
-            .put("agent_spec", JSONObject().put("role", "implementer").put("factory_handoff", true))
-        val snapshot = JSONObject().put("server_capabilities", JSONArray().put(capability))
-            .put("commands", JSONArray().put(run)).put("runners", JSONArray().put(runner))
+        val run =
+            JSONObject()
+                .put("id", "run")
+                .put("runner_id", "runner")
+                .put("kind", "run_agent")
+                .put(
+                    "agent_spec",
+                    JSONObject().put("role", "implementer").put("factory_handoff", true),
+                )
+        val snapshot =
+            JSONObject()
+                .put("server_capabilities", JSONArray().put(capability))
+                .put("commands", JSONArray().put(run))
+                .put("runners", JSONArray().put(runner))
         val flow = IntentFlow(snapshot)
         for (state in mutableListOf<String>("pending", "accepted")) {
             run.put("state", state)
@@ -29,13 +38,14 @@ class IntentDirectActivityTest {
                 else run.put("agent_progress", JSONObject().put("phase", phase))
                 assertTrue(state + " " + phase, flow.nativePromptQueue(run))
             }
-            for (phase in mutableListOf<String>(
-                "finalizing",
-                "succeeded",
-                "failed",
-                "interrupted",
-                "unknown"
-            )) {
+            for (phase in
+                mutableListOf<String>(
+                    "finalizing",
+                    "succeeded",
+                    "failed",
+                    "interrupted",
+                    "unknown",
+                )) {
                 run.put("agent_progress", JSONObject().put("phase", phase))
                 assertFalse(flow.nativePromptQueue(run))
             }
@@ -56,12 +66,7 @@ class IntentDirectActivityTest {
         val run = JSONObject().put("id", "turn").put("state", "accepted").put("kind", "run_agent")
         val states = JSONObject()
         val flow = IntentFlow(JSONObject().put("session_states", states))
-        val fixtures: JSONArray
-        javaClass.getResourceAsStream("/interactive-session-states.json").use { stream ->
-            assertNotNull(stream)
-            fixtures = JSONArray(String(requireNotNull(stream).readAllBytes(), StandardCharsets.UTF_8))
-
-        }
+        val fixtures = JSONArray(SharedFixtures.read("interactive-session-states.json"))
         for (role in mutableListOf<String>("direct", "release-agent", "implementer")) {
             run.put("agent_spec", JSONObject().put("role", role))
             for (i in 0..<requireNotNull(fixtures).length()) {
@@ -73,25 +78,28 @@ class IntentDirectActivityTest {
                 assertEquals(active, nativeIdle)
                 assertEquals(
                     "A delayed native outcome cannot replace the server's current turn",
-                    active, flow.directActivity(direct, run, true, false, true, "failed")
+                    active,
+                    flow.directActivity(direct, run, true, false, true, "failed"),
                 )
-                assertNotEquals("Leerlauf", active.label())
+                assertNotEquals("Leerlauf", active.label)
                 assertEquals(
                     "needs_input" == state.getString("kind"),
-                    "Deine Antwort erforderlich" == active.label()
+                    "Deine Antwort erforderlich" == active.label,
                 )
-                assertEquals(fixture.getString("de"), active.label())
-                assertEquals(fixture.getBoolean("working"), active.working())
-                if (fixture.has("color")) assertEquals(
-                    when (fixture.getString("color")) {
-                        "amber" -> AMBER
-                        "purple" -> PURPLE
-                        "red" -> RED
-                        "green" -> GREEN
-                        "blue" -> BLUE
-                        else -> throw AssertionError("Unexpected color")
-                    }, active.color()
-                )
+                assertEquals(fixture.getString("de"), active.label)
+                assertEquals(fixture.getBoolean("working"), active.working)
+                if (fixture.has("color"))
+                    assertEquals(
+                        when (fixture.getString("color")) {
+                            "amber" -> AMBER
+                            "purple" -> PURPLE
+                            "red" -> RED
+                            "green" -> GREEN
+                            "blue" -> BLUE
+                            else -> throw AssertionError("Unexpected color")
+                        },
+                        active.color(),
+                    )
             }
         }
     }
@@ -105,47 +113,48 @@ class IntentDirectActivityTest {
         val flow = IntentFlow(snapshot)
         for (role in mutableListOf<String>("direct", "release-agent", "implementer")) {
             run.put("agent_spec", JSONObject().put("role", role))
-            val transitions = arrayOf<Array<String?>>(
-                arrayOf<String?>(
-                    "starting",
-                    "direct-start:send:",
-                    "delivering",
-                    "Antwort wird vorbereitet …"
-                ),
-                arrayOf<String?>(
-                    "starting",
-                    "Wartet auf Zustellung",
-                    "delivering",
-                    "Antwort wird vorbereitet …"
-                ),
-                arrayOf<String?>(
-                    "starting",
-                    "In Warteschlange",
-                    "waiting_turn",
-                    "Antwort wird vorbereitet …"
-                ),
-                arrayOf<String?>(
-                    "running",
-                    "OpenCode execution active",
-                    "working",
-                    "Antwort entsteht …"
+            val transitions =
+                arrayOf<Array<String?>>(
+                    arrayOf<String?>(
+                        "starting",
+                        "direct-start:send:",
+                        "delivering",
+                        "Antwort wird vorbereitet …",
+                    ),
+                    arrayOf<String?>(
+                        "starting",
+                        "Wartet auf Zustellung",
+                        "delivering",
+                        "Antwort wird vorbereitet …",
+                    ),
+                    arrayOf<String?>(
+                        "starting",
+                        "In Warteschlange",
+                        "waiting_turn",
+                        "Antwort wird vorbereitet …",
+                    ),
+                    arrayOf<String?>(
+                        "running",
+                        "OpenCode execution active",
+                        "working",
+                        "Antwort entsteht …",
+                    ),
                 )
-            )
             for (transition in transitions) {
                 run.put(
                     "agent_progress",
-                    JSONObject().put("phase", transition[0]).put("summary", transition[1])
+                    JSONObject().put("phase", transition[0]).put("summary", transition[1]),
                 )
                 val working = true
                 for (indexed in mutableListOf<Boolean>(false, true)) {
                     states.remove("turn")
                     if (indexed) states.put("turn", JSONObject().put("kind", transition[2]))
                     val activity = flow.directActivity(direct, run, true, false, false)
-                    assertEquals(requireNotNull(transition)[3], activity.label())
-                    assertEquals(working, activity.working())
+                    assertEquals(requireNotNull(transition)[3], activity.label)
+                    assertEquals(working, activity.working)
                     assertEquals(
                         (if (working) FactoryStyle.BLUE else FactoryStyle.AMBER).toLong(),
-                        activity.color().toLong()
+                        activity.color().toLong(),
                     )
                 }
             }
@@ -185,7 +194,8 @@ class IntentDirectActivityTest {
         val direct = JSONObject().put("current_command_id", "later-turn")
         assertEquals("Chat", flow.directTitle(direct))
         direct.put("root_command_id", "first-turn")
-        titles.put("ses_factory_firstturn", "Factory first-turn")
+        titles
+            .put("ses_factory_firstturn", "Factory first-turn")
             .put("ses_factory_laterturn", "Anderer Titel")
         assertEquals("Chat", flow.directTitle(direct))
         titles.put("ses_factory_firstturn", "Suche verbessern")
@@ -211,91 +221,96 @@ class IntentDirectActivityTest {
     fun directActivityDistinguishesDeliveryWorkAndServerCompletion() {
         var flow = IntentFlow(JSONObject())
         val direct =
-            JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}")
+            JSONObject(
+                "{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}"
+            )
         val run = JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"pending\"}")
         run.put("agent_spec", JSONObject().put("role", "direct"))
         assertEquals(
             IntentFlow.DirectActivity("Wird gesendet …", true),
-            flow.directActivity(direct, run, true, true, false)
+            flow.directActivity(direct, run, true, true, false),
         )
         direct.remove("root_command_id")
         assertEquals(
             IntentFlow.DirectActivity("Antwort wird vorbereitet …", true),
-            flow.directActivity(direct, run, true, false, false)
+            flow.directActivity(direct, run, true, false, false),
         )
-        run.put("kind", "prepare_workspace").put("state", "accepted").put(
-            "agent_progress", JSONObject()
-                .put("phase", "starting").put("summary", "direct-start:worktree:")
-        )
+        run.put("kind", "prepare_workspace")
+            .put("state", "accepted")
+            .put(
+                "agent_progress",
+                JSONObject().put("phase", "starting").put("summary", "direct-start:worktree:"),
+            )
         assertEquals(
             IntentFlow.DirectActivity("Lege Worktree an", true),
-            flow.directActivity(direct, run, true, false, false)
+            flow.directActivity(direct, run, true, false, false),
         )
         run.put("kind", "run_agent").put("state", "pending")
         direct.put("root_command_id", "run")
         assertEquals(
             IntentFlow.DirectActivity("Antwort wird vorbereitet …", true),
-            flow.directActivity(direct, run, true, false, false)
+            flow.directActivity(direct, run, true, false, false),
         )
         assertFalse(IntentFlow.directPromptReceived(run))
         assertEquals(
             IntentFlow.DirectActivity("Antwort wird vorbereitet …", true),
-            flow.directActivity(direct, null, true, false, false)
+            flow.directActivity(direct, null, true, false, false),
         )
         run.put("state", "accepted").remove("agent_progress")
         assertEquals(
             IntentFlow.DirectActivity("Antwort wird vorbereitet …", true),
-            flow.directActivity(direct, run, true, false, false)
+            flow.directActivity(direct, run, true, false, false),
         )
-        for (summary in mutableListOf<String>(
-            "OpenCode lädt den Skill-Katalog",
-            "direct-start:new_step:Details"
-        )) {
+        for (summary in
+            mutableListOf<String>(
+                "OpenCode lädt den Skill-Katalog",
+                "direct-start:new_step:Details",
+            )) {
             run.put("agent_progress", JSONObject().put("phase", "starting").put("summary", summary))
             assertEquals(
                 IntentFlow.DirectActivity(summary, true),
-                flow.directActivity(direct, run, true, false, false)
+                flow.directActivity(direct, run, true, false, false),
             )
         }
         run.put("state", "pending").put("agent_progress", JSONObject().put("phase", "starting"))
-        for (detail in mutableListOf<String>(
-            "Wartet auf den laufenden Auftrag in dieser Session",
-            "Wartet auf die Workspace-Vorbereitung",
-            "Wartet auf die Freigabe des Worktrees",
-            "Wartet auf die Freigabe des Git-/Worktree-Zugriffs"
-        )) {
+        for (detail in
+            mutableListOf<String>(
+                "Wartet auf den laufenden Auftrag in dieser Session",
+                "Wartet auf die Workspace-Vorbereitung",
+                "Wartet auf die Freigabe des Worktrees",
+                "Wartet auf die Freigabe des Git-/Worktree-Zugriffs",
+            )) {
             run.getJSONObject("agent_progress").put("summary", "direct-start:runner_wait:" + detail)
             val waiting = flow.directActivity(direct, run, true, false, false)
             assertEquals(IntentFlow.DirectActivity(detail, false), waiting)
             assertEquals(FactoryStyle.AMBER.toLong(), waiting.color().toLong())
         }
-        run.put("state", "accepted").getJSONObject("agent_progress")
+        run.put("state", "accepted")
+            .getJSONObject("agent_progress")
             .put("summary", "direct-start:mcp_wait:GitHub")
         assertEquals(
             IntentFlow.DirectActivity("Warte auf MCP: GitHub", true),
-            flow.directActivity(direct, run, true, false, false)
+            flow.directActivity(direct, run, true, false, false),
         )
         run.put("state", "accepted").put("agent_progress", JSONObject().put("phase", "running"))
-        val idle = ConversationHistory.Message(
-            "run",
-            JSONObject("{\"type\":\"idle\",\"outcome\":\"succeeded\"}"),
-            1,
-            1
-        )
+        val idle =
+            ConversationHistory.Message(
+                "run",
+                JSONObject("{\"type\":\"idle\",\"outcome\":\"succeeded\"}"),
+                1,
+                1,
+            )
         val prompt = ConversationHistory.Message("run", JSONObject("{\"type\":\"user\"}"), 2, 2)
         assertFalse(
             ConversationHistory.currentTurnEnded(
-                mutableListOf<ConversationHistory.Message>(
-                    idle
-                ), "other"
+                mutableListOf<ConversationHistory.Message>(idle),
+                "other",
             )
         )
         assertFalse(
             ConversationHistory.currentTurnEnded(
-                mutableListOf<ConversationHistory.Message>(
-                    prompt,
-                    idle
-                ), "run"
+                mutableListOf<ConversationHistory.Message>(prompt, idle),
+                "run",
             )
         )
         val active = flow.directActivity(direct, run, true, false, false)
@@ -303,7 +318,8 @@ class IntentDirectActivityTest {
         assertEquals(FactoryStyle.BLUE.toLong(), active.color().toLong())
         assertTrue(IntentFlow.directPromptReceived(run))
         assertEquals(
-            "Loading an archived completion cannot finish a running command", active,
+            "Loading an archived completion cannot finish a running command",
+            active,
             flow.directActivity(
                 direct,
                 run,
@@ -311,9 +327,9 @@ class IntentDirectActivityTest {
                 false,
                 ConversationHistory.currentTurnEnded(
                     mutableListOf<ConversationHistory.Message>(idle),
-                    "run"
-                )
-            )
+                    "run",
+                ),
+            ),
         )
         run.getJSONObject("agent_progress").put("phase", "unknown")
         val waiting = flow.directActivity(direct, run, true, false, true)
@@ -321,29 +337,37 @@ class IntentDirectActivityTest {
         assertEquals(FactoryStyle.AMBER.toLong(), waiting.color().toLong())
         flow.snapshot.put("runner_names", JSONObject().put("assigned", "Windows"))
         run.put("runner_id", "assigned")
-        assertEquals("Wartet auf Runner-Rückmeldung: Windows",
-            flow.directActivity(direct, run, true, false, true).label())
+        assertEquals(
+            "Wartet auf Runner-Rückmeldung: Windows",
+            flow.directActivity(direct, run, true, false, true).label,
+        )
         run.getJSONObject("agent_progress").put("phase", "succeeded")
         assertEquals(
             IntentFlow.DirectActivity("Fertig", false),
-            flow.directActivity(direct, run, true, false, false)
+            flow.directActivity(direct, run, true, false, false),
         )
         run.getJSONObject("agent_progress").put("phase", "waiting_input")
         val input = flow.directActivity(direct, run, true, false, true)
         assertEquals(IntentFlow.DirectActivity("Deine Antwort erforderlich", false), input)
-        flow = IntentFlow(
-            JSONObject().put(
-                "questions", JSONArray().put(
-                    JSONObject()
-                        .put("id", "old-question").put("command_id", "run").put("state", "answered")
-                )
+        flow =
+            IntentFlow(
+                JSONObject()
+                    .put(
+                        "questions",
+                        JSONArray()
+                            .put(
+                                JSONObject()
+                                    .put("id", "old-question")
+                                    .put("command_id", "run")
+                                    .put("state", "answered")
+                            ),
+                    )
             )
-        )
         assertEquals(input, flow.directActivity(direct, run, true, false, true))
         assertEquals(FactoryStyle.PURPLE.toLong(), input.color().toLong())
         direct.put("release_agent", true)
         run.getJSONObject("agent_progress").put("phase", "starting")
-        assertTrue(flow.directActivity(direct, run, true, false, false).working())
+        assertTrue(flow.directActivity(direct, run, true, false, false).working)
         assertFalse(IntentFlow.directPromptReceived(run))
         run.getJSONObject("agent_progress").put("phase", "waiting_input")
         assertEquals(input, flow.directActivity(direct, run, true, false, false))
@@ -354,7 +378,7 @@ class IntentDirectActivityTest {
         run.put("state", "failed")
         assertEquals(
             FactoryStyle.RED.toLong(),
-            flow.directActivity(direct, run, true, false, false).color().toLong()
+            flow.directActivity(direct, run, true, false, false).color().toLong(),
         )
     }
 
@@ -366,35 +390,35 @@ class IntentDirectActivityTest {
         val flow = IntentFlow(snapshot)
         assertEquals(
             IntentFlow.DirectsAttention.WORKING,
-            flow.directsAttention("demo", true, navigation)
+            flow.directsAttention("demo", true, navigation),
         )
         navigation.put("directs_attention", "needs_input")
         assertEquals(
             IntentFlow.DirectsAttention.NEEDS_INPUT,
-            flow.directsAttention("demo", true, navigation)
+            flow.directsAttention("demo", true, navigation),
         )
         navigation.put("directs_attention", "working_needs_input")
         assertEquals(
             IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT,
-            flow.directsAttention("demo", true, navigation)
+            flow.directsAttention("demo", true, navigation),
         )
         assertEquals(
             FactoryStyle.PURPLE.toLong(),
-            IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.color.toLong()
+            IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.color.toLong(),
         )
         assertEquals(
             R.drawable.ic_gear_six.toLong(),
-            IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.icon.toLong()
+            IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.icon.toLong(),
         )
         assertEquals(FactoryStyle.BLUE.toLong(), IntentFlow.DirectsAttention.IDLE.color.toLong())
         assertEquals(0, IntentFlow.DirectsAttention.IDLE.icon.toLong())
         assertEquals(
             IntentFlow.DirectsAttention.IDLE,
-            flow.directsAttention("other", true, navigation)
+            flow.directsAttention("other", true, navigation),
         )
         assertEquals(
             IntentFlow.DirectsAttention.IDLE,
-            flow.directsAttention("demo", false, navigation)
+            flow.directsAttention("demo", false, navigation),
         )
         assertEquals(IntentFlow.DirectsAttention.IDLE, flow.directsAttention("demo", true, null))
     }
@@ -404,8 +428,11 @@ class IntentDirectActivityTest {
         val snapshot =
             JSONObject().put("server_capabilities", JSONArray().put("indexed-desktop-reads-v1"))
         val flow = IntentFlow(snapshot)
-        val navigation = JSONObject().put("project_id", "demo").put("directs_attention", "idle")
-            .put("directs_open", 42)
+        val navigation =
+            JSONObject()
+                .put("project_id", "demo")
+                .put("directs_attention", "idle")
+                .put("directs_open", 42)
         assertEquals(42, flow.directsMenuCount("demo", true, navigation).toLong())
         assertEquals(0, flow.directsMenuCount("other", true, navigation).toLong())
         assertEquals(0, flow.directsMenuCount("demo", true, null).toLong())
@@ -435,50 +462,61 @@ class IntentDirectActivityTest {
 
     @Test
     fun completedDirectPreservesServerDecisionUntilItIsHandled() {
-        val direct = JSONObject().put("state", "open").put("current_command_id", "turn")
-            .put("decision_pending", true)
+        val direct =
+            JSONObject()
+                .put("state", "open")
+                .put("current_command_id", "turn")
+                .put("decision_pending", true)
         val run = JSONObject().put("id", "turn").put("state", "succeeded")
         val flow = IntentFlow(JSONObject())
-        assertEquals(
-            "Bereit",
-            flow.directActivity(direct, run, true, false, true).label()
-        )
+        assertEquals("Bereit", flow.directActivity(direct, run, true, false, true).label)
         direct.put("decision_pending", false)
-        assertEquals("Fertig", flow.directActivity(direct, run, true, false, true).label())
+        assertEquals("Fertig", flow.directActivity(direct, run, true, false, true).label)
         val empty = flow.directActivity(JSONObject().put("state", "open"), null, true, false, false)
-        assertEquals("Neuer Chat", empty.label())
+        assertEquals("Neuer Chat", empty.label)
         assertEquals(FactoryStyle.MUTED, empty.color())
     }
 
     @Test
     fun directDecisionUpdatesMenuAndListWithoutOpeningTheChat() {
-        val direct = JSONObject().put("state", "open").put("project_id", "demo")
-            .put("current_command_id", "turn")
+        val direct =
+            JSONObject()
+                .put("state", "open")
+                .put("project_id", "demo")
+                .put("current_command_id", "turn")
         val run = JSONObject().put("id", "turn").put("state", "succeeded")
-        val snapshot = JSONObject().put("directs", JSONArray().put(direct))
-            .put("commands", JSONArray().put(run))
-            .put("session_states", JSONObject().put("turn", JSONObject().put("kind", "idle")))
+        val snapshot =
+            JSONObject()
+                .put("directs", JSONArray().put(direct))
+                .put("commands", JSONArray().put(run))
+                .put("session_states", JSONObject().put("turn", JSONObject().put("kind", "idle")))
         val flow = IntentFlow(snapshot)
         for (pending in booleanArrayOf(false, true, false, true, false)) {
             direct.put("decision_pending", pending)
             for (ended in booleanArrayOf(false, true)) {
                 val row = flow.directActivity(direct, run, true, false, ended)
-                assertEquals(if (pending) "Bereit" else "Fertig", row.label())
+                assertEquals(if (pending) "Bereit" else "Fertig", row.label)
                 assertEquals(if (pending) PURPLE else GREEN, row.color())
-                assertEquals(if (pending) R.drawable.ic_chat_circle_text else R.drawable.ic_check_circle,
-                    FactoryStyle.labeledStatusIcon(row.label(), row.color()))
-                assertFalse(row.working())
+                assertEquals(
+                    if (pending) R.drawable.ic_chat_circle_text else R.drawable.ic_check_circle,
+                    FactoryStyle.labeledStatusIcon(row.label, row.color()),
+                )
+                assertFalse(row.working)
             }
             assertEquals(
-                if (pending) IntentFlow.DirectsAttention.NEEDS_INPUT else IntentFlow.DirectsAttention.IDLE,
-                flow.directsAttention("demo", true, null)
+                if (pending) IntentFlow.DirectsAttention.NEEDS_INPUT
+                else IntentFlow.DirectsAttention.IDLE,
+                flow.directsAttention("demo", true, null),
             )
             snapshot.put("server_capabilities", JSONArray().put("indexed-desktop-reads-v1"))
-            val navigation = JSONObject().put("project_id", "demo")
-                .put("directs_attention", if (pending) "needs_input" else "idle")
+            val navigation =
+                JSONObject()
+                    .put("project_id", "demo")
+                    .put("directs_attention", if (pending) "needs_input" else "idle")
             assertEquals(
-                if (pending) IntentFlow.DirectsAttention.NEEDS_INPUT else IntentFlow.DirectsAttention.IDLE,
-                flow.directsAttention("demo", true, navigation)
+                if (pending) IntentFlow.DirectsAttention.NEEDS_INPUT
+                else IntentFlow.DirectsAttention.IDLE,
+                flow.directsAttention("demo", true, navigation),
             )
             snapshot.remove("server_capabilities")
         }
@@ -489,48 +527,71 @@ class IntentDirectActivityTest {
     @Test
     fun legacyDirectsIndicatorKeepsWorkVisibleWithIdleChatsAndQuestions() {
         val running =
-            JSONObject("{\"id\":\"running\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"loading\"}")
+            JSONObject(
+                "{\"id\":\"running\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"loading\"}"
+            )
         val idle = JSONObject("{\"id\":\"idle\",\"project_id\":\"demo\",\"state\":\"open\"}")
         val question =
-            JSONObject("{\"id\":\"question\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"waiting\"}")
-        val directs = JSONArray().put(idle).put(running)
-        val snapshot = JSONObject().put("directs", directs).put(
-            "commands", JSONArray().put(
-                JSONObject("{\"id\":\"waiting\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"waiting_input\"}}")
+            JSONObject(
+                "{\"id\":\"question\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"waiting\"}"
             )
-        )
+        val directs = JSONArray().put(idle).put(running)
+        val snapshot =
+            JSONObject()
+                .put("directs", directs)
+                .put(
+                    "commands",
+                    JSONArray()
+                        .put(
+                            JSONObject(
+                                "{\"id\":\"waiting\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"waiting_input\"}}"
+                            )
+                        ),
+                )
         assertEquals(
             IntentFlow.DirectsAttention.WORKING,
-            IntentFlow(snapshot).directsAttention("demo", true, null)
+            IntentFlow(snapshot).directsAttention("demo", true, null),
         )
         directs.put(question)
         assertEquals(
             IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT,
-            IntentFlow(snapshot).directsAttention("demo", true, null)
+            IntentFlow(snapshot).directsAttention("demo", true, null),
         )
         snapshot.put("directs", JSONArray().put(idle).put(question))
         assertEquals(
             IntentFlow.DirectsAttention.NEEDS_INPUT,
-            IntentFlow(snapshot).directsAttention("demo", true, null)
+            IntentFlow(snapshot).directsAttention("demo", true, null),
         )
         snapshot.put("directs", JSONArray().put(idle))
         assertEquals(
             IntentFlow.DirectsAttention.IDLE,
-            IntentFlow(snapshot).directsAttention("demo", true, null)
+            IntentFlow(snapshot).directsAttention("demo", true, null),
         )
     }
 
     @Test
     fun directsIndicatorKeepsInputVisibleWhenNavigationOnlyContainsCounts() {
         val question =
-            JSONObject("{\"id\":\"question\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"waiting\"}")
-        val snapshot = JSONObject().put("directs", JSONArray().put(question)).put(
-            "commands", JSONArray().put(
-                JSONObject("{\"id\":\"waiting\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"waiting_input\"}}")
+            JSONObject(
+                "{\"id\":\"question\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"waiting\"}"
             )
-        )
-        val navigation = JSONObject().put("project_id", "demo").put("working_agents", 0)
-            .put("activity_working", 0)
+        val snapshot =
+            JSONObject()
+                .put("directs", JSONArray().put(question))
+                .put(
+                    "commands",
+                    JSONArray()
+                        .put(
+                            JSONObject(
+                                "{\"id\":\"waiting\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"waiting_input\"}}"
+                            )
+                        ),
+                )
+        val navigation =
+            JSONObject()
+                .put("project_id", "demo")
+                .put("working_agents", 0)
+                .put("activity_working", 0)
         val attention = IntentFlow(snapshot).directsAttention("demo", true, navigation)
         assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT, attention)
         assertEquals(FactoryStyle.PURPLE.toLong(), attention.color.toLong())
@@ -538,30 +599,31 @@ class IntentDirectActivityTest {
         assertNotEquals(0, attention.icon.toLong())
         assertEquals(
             IntentFlow.DirectsAttention.NEEDS_INPUT,
-            IntentFlow(snapshot).directsAttention(
-                "demo",
-                true,
-                navigation.put("directs_attention", JSONObject.NULL)
-            )
+            IntentFlow(snapshot)
+                .directsAttention(
+                    "demo",
+                    true,
+                    navigation.put("directs_attention", JSONObject.NULL),
+                ),
         )
         assertEquals(
             IntentFlow.DirectsAttention.IDLE,
-            IntentFlow(snapshot).directsAttention("other", true, navigation)
+            IntentFlow(snapshot).directsAttention("other", true, navigation),
         )
         assertEquals(
             IntentFlow.DirectsAttention.IDLE,
-            IntentFlow(snapshot).directsAttention("demo", false, navigation)
+            IntentFlow(snapshot).directsAttention("demo", false, navigation),
         )
         navigation.put("directs_attention", "idle")
         assertEquals(
             IntentFlow.DirectsAttention.IDLE,
-            IntentFlow(snapshot).directsAttention("demo", true, navigation)
+            IntentFlow(snapshot).directsAttention("demo", true, navigation),
         )
         navigation.remove("directs_attention")
         snapshot.put("server_capabilities", JSONArray().put("indexed-desktop-reads-v1"))
         assertEquals(
             IntentFlow.DirectsAttention.IDLE,
-            IntentFlow(snapshot).directsAttention("demo", true, navigation)
+            IntentFlow(snapshot).directsAttention("demo", true, navigation),
         )
     }
 
@@ -569,18 +631,20 @@ class IntentDirectActivityTest {
     fun legacyDirectClosePreparationDoesNotOverrideSessionStatus() {
         val flow = IntentFlow(JSONObject())
         val direct =
-            JSONObject("{\"state\":\"archiving\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}")
+            JSONObject(
+                "{\"state\":\"archiving\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}"
+            )
         val run = JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}")
         assertTrue(IntentFlow.directOpen(direct))
         assertEquals(
             IntentFlow.DirectActivity("Fertig", false),
-            flow.directActivity(direct, run, true, false, false)
+            flow.directActivity(direct, run, true, false, false),
         )
         direct.put("state", "archived")
         assertFalse(IntentFlow.directOpen(direct))
         assertEquals(
             IntentFlow.DirectActivity("Archiviert", false),
-            flow.directActivity(direct, run, true, false, false)
+            flow.directActivity(direct, run, true, false, false),
         )
     }
 

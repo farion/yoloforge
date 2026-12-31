@@ -24,9 +24,11 @@ async fn slow_shutdown_resumes_persisted_restart_after_catalog_yield() {
     control.lock().unwrap();
     let error = wait_for_runner_release(root.path()).await.unwrap_err();
     assert!(error.root_cause().is::<RestoreDeferred>());
-    assert!(matches!(action_outcome(Err(error), "https://factory.example", false, true),
-        Outcome::RetryRestore { server } if server == "https://factory.example"));
-    let resume=await_runner_unlock(root.path());
+    assert!(
+        matches!(action_outcome(Err(error), "https://factory.example", false, true),
+        Outcome::RetryRestore { server } if server == "https://factory.example")
+    );
+    let resume = await_runner_unlock(root.path());
     tokio::pin!(resume);
     tokio::select! {
         biased;

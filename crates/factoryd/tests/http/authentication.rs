@@ -91,8 +91,8 @@ pub(super) async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_
     let stale = request(&client, &server, reqwest::Method::POST, &path)
         .json(&Heartbeat {
             issues: None,
-             claude_catalog: None,
-             claude_usage: None,
+            claude_catalog: None,
+            claude_usage: None,
             resources: None,
             registration_id: RegistrationId::new(),
             opencode: OpenCodeStatus::Unavailable,
@@ -108,8 +108,8 @@ pub(super) async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_
     let ok = request(&client, &server, reqwest::Method::POST, &path)
         .json(&Heartbeat {
             issues: None,
-             claude_catalog: None,
-             claude_usage: None,
+            claude_catalog: None,
+            claude_usage: None,
             resources: None,
             registration_id: registration.registration_id,
             opencode: OpenCodeStatus::Ready {
@@ -120,13 +120,18 @@ pub(super) async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_
         .await
         .unwrap();
     assert_eq!(ok.status(), StatusCode::OK);
-    let snapshot = request(&client, &server, reqwest::Method::GET, "/v1/desktop/presence")
-        .send()
-        .await
-        .unwrap()
-        .json::<DesktopPresence>()
-        .await
-        .unwrap();
+    let snapshot = request(
+        &client,
+        &server,
+        reqwest::Method::GET,
+        "/v1/desktop/presence",
+    )
+    .send()
+    .await
+    .unwrap()
+    .json::<DesktopPresence>()
+    .await
+    .unwrap();
     assert_eq!(snapshot.runners.len(), 1);
     assert_eq!(snapshot.runners[0].connection, ConnectionState::Online);
     assert_eq!(
@@ -145,27 +150,64 @@ pub(super) async fn only_the_departing_instance_frees_its_runner_for_a_replaceme
     let mut replacement = first.clone();
     replacement.instance_id = InstanceId::new();
     let register = |body: &RegisterRunner| {
-        request(&client, &server, reqwest::Method::POST, "/v1/runners/register").json(body).send()
+        request(
+            &client,
+            &server,
+            reqwest::Method::POST,
+            "/v1/runners/register",
+        )
+        .json(body)
+        .send()
     };
-    let registration = register(&first).await.unwrap().json::<Registration>().await.unwrap();
-    assert_eq!(register(&replacement).await.unwrap().status(), StatusCode::CONFLICT);
+    let registration = register(&first)
+        .await
+        .unwrap()
+        .json::<Registration>()
+        .await
+        .unwrap();
+    assert_eq!(
+        register(&replacement).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
     let depart = |registration: RegistrationId| {
         let path = format!("/v1/runners/{}/registrations/{registration}", first.id);
         request(&client, &server, reqwest::Method::DELETE, &path).send()
     };
-    assert_eq!(depart(RegistrationId::new()).await.unwrap().status(), StatusCode::NO_CONTENT);
-    assert_eq!(register(&replacement).await.unwrap().status(), StatusCode::CONFLICT);
-    assert_eq!(depart(registration.registration_id).await.unwrap().status(), StatusCode::NO_CONTENT);
-    assert_eq!(register(&replacement).await.unwrap().status(), StatusCode::OK);
-    let stale = request(&client, &server, reqwest::Method::POST, &format!("/v1/runners/{}/heartbeat", first.id))
-        .json(&Heartbeat {
-            claude_catalog: None,
-            claude_usage: None,
-            resources: None,
-            registration_id: registration.registration_id,
-            opencode: OpenCodeStatus::Unavailable,
-            issues: None,
-        })
-        .send().await.unwrap();
-    assert_eq!(stale.json::<ApiError>().await.unwrap().code, ErrorCode::RegistrationExpired);
+    assert_eq!(
+        depart(RegistrationId::new()).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        register(&replacement).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        depart(registration.registration_id).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        register(&replacement).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let stale = request(
+        &client,
+        &server,
+        reqwest::Method::POST,
+        &format!("/v1/runners/{}/heartbeat", first.id),
+    )
+    .json(&Heartbeat {
+        claude_catalog: None,
+        claude_usage: None,
+        resources: None,
+        registration_id: registration.registration_id,
+        opencode: OpenCodeStatus::Unavailable,
+        issues: None,
+    })
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(
+        stale.json::<ApiError>().await.unwrap().code,
+        ErrorCode::RegistrationExpired
+    );
 }

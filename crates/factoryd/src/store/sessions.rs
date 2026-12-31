@@ -5,9 +5,18 @@ pub(super) const CLOSURE_COLUMNS: &str =
 
 pub(super) fn closure_row(row: &pg::Row) -> pg::Result<SessionClosure> {
     Ok(SessionClosure {
-        root_command_id: row.get::<_, String>(0)?.parse().map_err(|_| pg::Error::Conversion)?,
-        request_id: row.get::<_, String>(1)?.parse().map_err(|_| pg::Error::Conversion)?,
-        last_command_id: row.get::<_, String>(2)?.parse().map_err(|_| pg::Error::Conversion)?,
+        root_command_id: row
+            .get::<_, String>(0)?
+            .parse()
+            .map_err(|_| pg::Error::Conversion)?,
+        request_id: row
+            .get::<_, String>(1)?
+            .parse()
+            .map_err(|_| pg::Error::Conversion)?,
+        last_command_id: row
+            .get::<_, String>(2)?
+            .parse()
+            .map_err(|_| pg::Error::Conversion)?,
         session_id: row.get(3)?,
         reason: row.get(4)?,
         closed_unix_ms: row.get(5)?,
@@ -32,50 +41,81 @@ pub(super) fn write_closure(
             request_id=EXCLUDED.request_id,last_command_id=EXCLUDED.last_command_id,
             session_id=EXCLUDED.session_id,reason=EXCLUDED.reason,closed_unix_ms=EXCLUDED.closed_unix_ms",
     };
-    let changed=tx.execute(
-        &format!("INSERT INTO session_closures({CLOSURE_COLUMNS}) VALUES($1,$2,$3,$4,$5,$6){suffix}"),
-        params![closure.root_command_id.to_string(), closure.request_id.to_string(),
-            closure.last_command_id.to_string(), closure.session_id, closure.reason, closure.closed_unix_ms],
+    let changed = tx.execute(
+        &format!(
+            "INSERT INTO session_closures({CLOSURE_COLUMNS}) VALUES($1,$2,$3,$4,$5,$6){suffix}"
+        ),
+        params![
+            closure.root_command_id.to_string(),
+            closure.request_id.to_string(),
+            closure.last_command_id.to_string(),
+            closure.session_id,
+            closure.reason,
+            closure.closed_unix_ms
+        ],
     )?;
-    if changed>0 {
-        wake_presence(tx,closure.root_command_id)?;
+    if changed > 0 {
+        wake_presence(tx, closure.root_command_id)?;
     }
     Ok(changed)
 }
 
-fn wake_presence(tx:&Transaction<'_>,root:CommandId)->Result<()> {
-    let mut statement=tx.prepare("SELECT runner_id FROM commands WHERE id=$1
+fn wake_presence(tx: &Transaction<'_>, root: CommandId) -> Result<()> {
+    let mut statement = tx.prepare(
+        "SELECT runner_id FROM commands WHERE id=$1
         UNION SELECT c.runner_id FROM command_agents a JOIN commands c ON c.id=a.command_id
-            WHERE a.continuation_root=$1")?;
-    for runner in statement.query_map([root.to_string()],|r|r.get::<_,String>(0))? {
-        tx.wake_runner_on_commit(runner?.parse().map_err(|_|StoreError::Internal)?);
+            WHERE a.continuation_root=$1",
+    )?;
+    for runner in statement.query_map([root.to_string()], |r| r.get::<_, String>(0))? {
+        tx.wake_runner_on_commit(runner?.parse().map_err(|_| StoreError::Internal)?);
     }
     Ok(())
 }
 
 pub(super) fn closed(tx: &Transaction<'_>, root: CommandId) -> Result<bool> {
-    Ok(super::project_agents::deleting(tx, root)? || super::input_purges::requested(tx, root)? || tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_closures WHERE root_command_id=$1)",
-        [root.to_string()],
-        |r| r.get(0),
-    )?)
+    Ok(super::project_agents::deleting(tx, root)?
+        || super::input_purges::requested(tx, root)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_closures WHERE root_command_id=$1)",
+            [root.to_string()],
+            |r| r.get(0),
+        )?)
 }
 
 /// Called only inside the successful prompt admission transaction. Invalid
 /// prompts and replayed requests therefore never reopen a session.
-    pub(super) fn reopen_for_prompt(tx: &Transaction<'_>, root: CommandId, ticket: TicketId) -> Result<()> {
-    if super::project_agents::deleting(tx, root)? || super::input_purges::requested(tx, root)? { return Err(StoreError::WorkConflict); }
-    if tx.execute("DELETE FROM session_closures WHERE root_command_id=$1", [root.to_string()])? == 0 {
+pub(super) fn reopen_for_prompt(
+    tx: &Transaction<'_>,
+    root: CommandId,
+    ticket: TicketId,
+) -> Result<()> {
+    if super::project_agents::deleting(tx, root)? || super::input_purges::requested(tx, root)? {
+        return Err(StoreError::WorkConflict);
+    }
+    if tx.execute(
+        "DELETE FROM session_closures WHERE root_command_id=$1",
+        [root.to_string()],
+    )? == 0
+    {
         return Ok(());
     }
-    wake_presence(tx,root)?;
-    let stream: String = tx.query_row("SELECT stream_id FROM commands WHERE id=$1", [root.to_string()], |r| r.get(0))?;
+    wake_presence(tx, root)?;
+    let stream: String = tx.query_row(
+        "SELECT stream_id FROM commands WHERE id=$1",
+        [root.to_string()],
+        |r| r.get(0),
+    )?;
     let mut owner = super::work::stream(tx, stream.parse().map_err(|_| StoreError::Internal)?)?;
     let status = owner.status;
     super::work::save_stream(tx, &mut owner, status)?;
-    event(tx, "session.reopened", root.to_string(), &serde_json::json!({
-        "root_command_id": root, "ticket_id": ticket, "session_id": agent_session_id(root),
-    }))?;
+    event(
+        tx,
+        "session.reopened",
+        root.to_string(),
+        &serde_json::json!({
+            "root_command_id": root, "ticket_id": ticket, "session_id": agent_session_id(root),
+        }),
+    )?;
     Ok(())
 }
 impl Store {
@@ -94,9 +134,11 @@ impl Store {
         body: &CloseSession,
     ) -> Result<SessionClosure> {
         line(&body.reason, 512)?;
-        let command=super::command_storage::load(tx,id)?;
-        if command.kind != CommandKind::RunAgent || command.state != CommandState::Succeeded
-            || command_publication_blocked(&command) {
+        let command = super::command_storage::load(tx, id)?;
+        if command.kind != CommandKind::RunAgent
+            || command.state != CommandState::Succeeded
+            || command_publication_blocked(&command)
+        {
             return Err(StoreError::WorkConflict);
         }
         let mut owner = super::work::stream(tx, command.stream_id)?;
@@ -142,14 +184,24 @@ impl Store {
     }
     pub fn session_closure(&self, id: CommandId) -> Result<Option<SessionClosure>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let root:String=db.query_row("SELECT COALESCE(a.continuation_root,c.id) FROM commands c
-            LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.id=$1",[id.to_string()],|row|row.get(0))
-            .optional()?.ok_or(StoreError::NotFound)?;
-        Ok(db.query_row(
-            &format!("SELECT {CLOSURE_COLUMNS} FROM session_closures WHERE root_command_id=$1"),
-            [root],
-            closure_row,
-        ).optional()?)
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        let root: String = db
+            .query_row(
+                "SELECT COALESCE(a.continuation_root,c.id) FROM commands c
+            LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.id=$1",
+                [id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+        Ok(db
+            .query_row(
+                &format!("SELECT {CLOSURE_COLUMNS} FROM session_closures WHERE root_command_id=$1"),
+                [root],
+                closure_row,
+            )
+            .optional()?)
     }
 }

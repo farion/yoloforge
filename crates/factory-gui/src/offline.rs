@@ -104,7 +104,10 @@ impl App {
             .find(|item| item.id == id)
         {
             if item.sync_request.is_some() {
-                return Err(crate::tr!("Die Zustellung dieser Aufgabe muss zuerst abgeglichen werden.").into());
+                return Err(crate::tr!(
+                    "Die Zustellung dieser Aufgabe muss zuerst abgeglichen werden."
+                )
+                .into());
             }
             item.draft = draft.clone();
             item.edit = None;
@@ -130,9 +133,10 @@ impl App {
         self.settings_dirty = true;
         if !cfg!(test) && self.backend.flush(self.settings.clone()).is_err() {
             self.settings = previous;
-            return Err(
-                crate::tr!("Aufgabe konnte nicht lokal gespeichert werden. Bitte erneut versuchen.").into(),
-            );
+            return Err(crate::tr!(
+                "Aufgabe konnte nicht lokal gespeichert werden. Bitte erneut versuchen."
+            )
+            .into());
         }
         self.project_notice(crate::app::ToastKind::Success, Some(draft.project), crate::tr!("Aufgabe lokal vorbereitet. Sie wird nach Wiederverbindung als Server-Entwurf übertragen."));
         Ok(id)
@@ -155,9 +159,13 @@ impl App {
     pub(crate) fn separate_conflicting_draft(&mut self, ticket: TicketId) {
         use crate::persistence::DraftQueueResolution;
         let mut settings = self.settings.clone();
-        let Some(local) = settings.task_drafts.iter_mut().find(|d|
-            d.server == self.server && d.ticket == Some(ticket)
-                && d.queue_resolution == Some(DraftQueueResolution::Conflict)) else { return; };
+        let Some(local) = settings.task_drafts.iter_mut().find(|d| {
+            d.server == self.server
+                && d.ticket == Some(ticket)
+                && d.queue_resolution == Some(DraftQueueResolution::Conflict)
+        }) else {
+            return;
+        };
         let mut copy = local.clone();
         copy.ticket = None;
         copy.edit_token = None;
@@ -166,15 +174,30 @@ impl App {
         copy.queue_resolution = None;
         local.queue_resolution = Some(DraftQueueResolution::LocalCopySaved);
         let project = Some(copy.project);
-        let project_name = self.available_projects().iter().find(|p| p.id == copy.project)
-            .map_or_else(|| crate::tr!("Nicht mehr verfügbares Projekt").into(), |p| p.name.clone());
+        let project_name = self
+            .available_projects()
+            .iter()
+            .find(|p| p.id == copy.project)
+            .map_or_else(
+                || crate::tr!("Nicht mehr verfügbares Projekt").into(),
+                |p| p.name.clone(),
+            );
         settings.offline_tasks.push(OfflineTask {
-            id: RequestId::new(), draft: copy.clone(), project_name,
-            edit: Some(copy), sync_request: None, sync_error: None,
+            id: RequestId::new(),
+            draft: copy.clone(),
+            project_name,
+            edit: Some(copy),
+            sync_request: None,
+            sync_error: None,
         });
         if !cfg!(test) && self.backend.flush(settings.clone()).is_err() {
-            self.project_notice(crate::app::ToastKind::Error, project,
-                crate::tr!("Aufgabe konnte nicht lokal gespeichert werden. Bitte erneut versuchen."));
+            self.project_notice(
+                crate::app::ToastKind::Error,
+                project,
+                crate::tr!(
+                    "Aufgabe konnte nicht lokal gespeichert werden. Bitte erneut versuchen."
+                ),
+            );
             return;
         }
         self.settings = settings;
@@ -236,12 +259,16 @@ impl App {
             if item.sync_error.is_some() {
                 continue;
             }
-            if item.draft.requested_runner.is_some() && !self.snapshot.as_deref().is_some_and(|s|
-                crate::model::server_supports(s, factory_protocol::INTENT_RUNNER_CAPABILITY)) {
+            if item.draft.requested_runner.is_some()
+                && !self.snapshot.as_deref().is_some_and(|s| {
+                    crate::model::server_supports(s, factory_protocol::INTENT_RUNNER_CAPABILITY)
+                })
+            {
                 continue;
             }
-            let supports_interview = self.snapshot.as_deref().is_some_and(|s|
-                crate::model::server_supports(s, factory_protocol::INTENT_GRILL_ME_CAPABILITY));
+            let supports_interview = self.snapshot.as_deref().is_some_and(|s| {
+                crate::model::server_supports(s, factory_protocol::INTENT_GRILL_ME_CAPABILITY)
+            });
             if item.draft.grill_me == Some(true) && !supports_interview {
                 continue;
             }
@@ -256,7 +283,10 @@ impl App {
                     .find(|t| t.id == id)
                     .unwrap()
                     .sync_error = Some(
-                    crate::tr!("Das ursprüngliche Projekt existiert auf dieser Factory nicht mehr.").into(),
+                    crate::tr!(
+                        "Das ursprüngliche Projekt existiert auf dieser Factory nicht mehr."
+                    )
+                    .into(),
                 );
                 self.settings_dirty = true;
                 self.project_notice(crate::app::ToastKind::Warning, None, crate::tr!("Eine Offline-Aufgabe konnte keinem Projekt zugeordnet werden. Sie bleibt lokal erhalten."));
@@ -266,9 +296,15 @@ impl App {
                 crate::tr!("Offline-Aufgabe übertragen"),
                 "POST",
                 "/v1/tasks/submit-with-model".into(),
-                json!(factory_protocol::models::SubmitTaskWithModel { message_id: None, reasoning: Some(item.draft.reasoning.clone()),
+                json!(factory_protocol::models::SubmitTaskWithModel {
+                    message_id: None,
+                    reasoning: Some(item.draft.reasoning.clone()),
                     submission: SubmitTask {
-                        runner_selection: item.draft.requested_runner.map(|id| factory_protocol::IntentRunnerSelection { runner_id: Some(id) }),
+                        runner_selection: item.draft.requested_runner.map(|id| {
+                            factory_protocol::IntentRunnerSelection {
+                                runner_id: Some(id),
+                            }
+                        }),
                         include_project_knowledge: Some(item.draft.include_project_knowledge),
                         grill_me: item.draft.grill_me.filter(|_| supports_interview),
                         edit_token: None,
@@ -359,12 +395,20 @@ pub fn local_tasks(ui: &mut egui::Ui, app: &mut App) {
                 };
                 ui.colored_label(AMBER, status);
                 if !draft.images.is_empty() || !draft.files.is_empty() {
-                    ui.label(crate::tr!("{} Bilder · {} Dateien", draft.images.len(),
-                        draft.files.len()));
+                    ui.label(crate::tr!(
+                        "{} Bilder · {} Dateien",
+                        draft.images.len(),
+                        draft.files.len()
+                    ));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let edit = design::button(ui, egui::Button::new(crate::tr!("Bearbeiten")),
-                        task.sync_request.is_some().then_some(crate::tr!("Der Intent wird gerade synchronisiert.")));
+                    let edit = design::button(
+                        ui,
+                        egui::Button::new(crate::tr!("Bearbeiten")),
+                        task.sync_request
+                            .is_some()
+                            .then_some(crate::tr!("Der Intent wird gerade synchronisiert.")),
+                    );
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::new(("test-offline-edit", task.id)), edit.rect)
@@ -372,7 +416,8 @@ pub fn local_tasks(ui: &mut egui::Ui, app: &mut App) {
                     if edit.clicked() {
                         app.edit_offline_task(task.id);
                     }
-                    if task.sync_request.is_none() && ui.button(crate::tr!("Entfernen …")).clicked() {
+                    if task.sync_request.is_none() && ui.button(crate::tr!("Entfernen …")).clicked()
+                    {
                         app.dialog = Some(Dialog::RemoveOfflineTask(task.id));
                     }
                     if app.online {

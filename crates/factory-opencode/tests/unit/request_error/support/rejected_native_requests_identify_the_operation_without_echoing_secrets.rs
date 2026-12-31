@@ -9,6 +9,12 @@ fn rejected_native_requests_identify_the_operation_without_echoing_secrets() {
     assert!(!text.contains("secret") && !text.contains("private"));
     assert!(error.permanent());
     for status in [408, 409, 425, 429, 500, 502, 503] {
-        assert!(!RequestFailure::new(StatusCode::from_u16(status).unwrap(), Method::POST, "/api/session", b"").permanent());
+        assert!(!RequestFailure::new(
+            StatusCode::from_u16(status).unwrap(),
+            Method::POST,
+            "/api/session",
+            b""
+        )
+        .permanent());
     }
 }

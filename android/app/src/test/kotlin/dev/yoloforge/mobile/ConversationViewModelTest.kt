@@ -10,13 +10,26 @@ import org.junit.Test
 
 class ConversationViewModelTest {
     private fun reply(): OpenCodeQuestion.Reply {
-        val fields = listOf(
-            JSONObject().put("key", "q0").put("title", "Auswahl").put("description", "Welche Variante?")
-                .put("type", "string").put("custom", true)
-                .put("options", JSONArray().put(JSONObject().put("value", "now").put("label", "Zeitnah"))),
-        )
+        val fields =
+            listOf(
+                JSONObject()
+                    .put("key", "q0")
+                    .put("title", "Auswahl")
+                    .put("description", "Welche Variante?")
+                    .put("type", "string")
+                    .put("custom", true)
+                    .put(
+                        "options",
+                        JSONArray().put(JSONObject().put("value", "now").put("label", "Zeitnah")),
+                    )
+            )
         return OpenCodeQuestion.Reply(
-            OpenCodeQuestion(JSONObject().put("id", "question").put("revision", 1), JSONObject(), fields), null,
+            OpenCodeQuestion(
+                JSONObject().put("id", "question").put("revision", 1),
+                JSONObject(),
+                fields,
+            ),
+            null,
         )
     }
 
@@ -26,7 +39,8 @@ class ConversationViewModelTest {
         val model = ConversationViewModel(saved)
         val route = "https://factory.example/direct/chat"
         model.activate(route)
-        val viewport = ChatViewportState("message/answer/2", -15, false, 1_234, setOf("activity/tool-id"))
+        val viewport =
+            ChatViewportState("message/answer/2", -15, false, 1_234, setOf("activity/tool-id"))
         model.remember(route, viewport)
         val reply = reply()
         reply.active()!!.own = true
@@ -70,7 +84,7 @@ class ConversationViewModelTest {
         model.presentReply(reply, false, true, false)
         val before = requireNotNull(model.state.value.reply)
         reply.active()!!.select("now")
-        reply.question.row().put("revision", 2)
+        reply.question.row.put("revision", 2)
         assertFalse(before.options[0].selected)
         assertEquals("question:1", before.version)
         model.presentReply(reply, false, true, false)
@@ -107,10 +121,12 @@ class ConversationViewModelTest {
         val model = ConversationViewModel(saved)
         model.activate("chat")
         val first = reply()
-        val fields = first.question.fields() + JSONObject().put("key", "q1").put("type", "string")
-        val multi = OpenCodeQuestion.Reply(
-            OpenCodeQuestion(first.question.row(), first.question.payload(), fields), null,
-        )
+        val fields = first.question.fields + JSONObject().put("key", "q1").put("type", "string")
+        val multi =
+            OpenCodeQuestion.Reply(
+                OpenCodeQuestion(first.question.row, first.question.payload, fields),
+                null,
+            )
         multi.index = 1
         multi.choices[1].text = "private answer"
         model.presentReply(multi, false, false, false)

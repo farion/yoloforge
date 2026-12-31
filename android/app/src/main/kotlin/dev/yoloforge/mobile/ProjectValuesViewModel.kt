@@ -13,8 +13,11 @@ import org.json.JSONObject
 
 internal sealed interface ProjectValuesState {
     data object Idle : ProjectValuesState
+
     data object Loading : ProjectValuesState
+
     data class Ready(val data: JSONObject) : ProjectValuesState
+
     data object Failed : ProjectValuesState
 }
 
@@ -39,16 +42,17 @@ internal class ProjectValuesViewModel : ViewModel() {
         reader = read
         val started = request
         current.value = ProjectValuesState.Loading
-        job = viewModelScope.launch {
-            try {
-                val data = read()
-                if (request == started) current.value = ProjectValuesState.Ready(data)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (request == started) current.value = ProjectValuesState.Failed
+        job =
+            viewModelScope.launch {
+                try {
+                    val data = read()
+                    if (request == started) current.value = ProjectValuesState.Ready(data)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (request == started) current.value = ProjectValuesState.Failed
+                }
             }
-        }
     }
 
     fun mutationCompleted(scope: String) {

@@ -1,122 +1,6 @@
 use super::*;
 
 impl Dialog {
-    pub fn project_settings(project: ProjectId) -> Self {
-        Self::ProjectSettings(Box::new(crate::project_settings::ProjectSettings::new(
-            project,
-        )))
-    }
-
-    pub(crate) fn persist_drafts(&self, app: &mut App) {
-        match self {
-            Self::Task(task) => task.persist(app),
-            Self::Form(form) => form.persist(app),
-            Self::ProjectSettings(settings) => settings.persist(app),
-            _ => {}
-        }
-    }
-
-    pub fn connection(server: String) -> Self {
-        Self::Connection {
-            server,
-            token: String::new(),
-        }
-    }
-
-    pub fn task(server: String, project: ProjectId, ticket: Option<&Ticket>) -> Self {
-        Self::Task(Box::new(TaskDialog {
-            direct_action: None,
-            direct_conversion: None,
-            advanced: false,
-            local_task: None,
-            local_done: false,
-            session_prompt: false,
-            read_only: false,
-            payloads_complete: true,
-            id: RequestId::new(),
-            image_keys: vec![],
-            preparing_attachments: BTreeMap::new(),
-            focused: false,
-            draft: TaskDraft {
-                reasoning: Default::default(),
-                base: None,
-                queue_resolution: None,
-                edit_token: None,
-                server,
-                project,
-                ticket: ticket.map(|t| t.id),
-                revision: ticket.map_or(Revision(0), |t| t.revision),
-                prompt: ticket.map_or_else(String::new, |t| {
-                    t.prompt.clone().unwrap_or_else(|| t.description.clone())
-                }),
-                images: ticket.map_or_else(Vec::new, |t| t.images.clone()),
-                files: ticket.map_or_else(Vec::new, |t| t.files.clone()),
-                requested_session: ticket.and_then(|t| t.requested_session),
-                requested_runner: ticket.and_then(|t| t.requested_runner),
-                include_project_knowledge: ticket.is_none(),
-                grill_me: None,
-                local_mcps: None,
-                implementer: None,
-                model_loaded: false,
-            },
-            dirty: false,
-            restoring_draft: false,
-            error: None,
-            request: None,
-            delete_confirmation: None,
-            submit_action: TaskSubmitAction::Queue,
-            mcp_check: None,
-            mcp_prompt_check: None,
-            keep_queued: false,
-            history: TaskHistory::default(),
-            model: Default::default(),
-        }))
-    }
-
-    pub fn task_read_only(
-        server: String,
-        project: ProjectId,
-        ticket: &Ticket,
-        complete: bool,
-    ) -> Self {
-        let mut dialog = Self::task(server, project, Some(ticket));
-        if let Self::Task(task) = &mut dialog {
-            task.read_only = true;
-            task.payloads_complete = complete;
-        }
-        dialog
-    }
-
-    pub fn form(title: &str, help: &str, method: &str, path: String, body: Value) -> Self {
-        Self::Form(FormDialog {
-            follow_up_archive: None,
-            settings_baseline: None,
-            draft_delete: None,
-            id: RequestId::new(),
-            title: title.into(),
-            help: help.into(),
-            method: method.into(),
-            path,
-            body,
-            request: None,
-            error: None,
-            folder_picker: None,
-            logo_picker: Default::default(),
-        })
-    }
-
-    pub fn read(title: String, request: u64, path: String) -> Self {
-        Self::Read {
-            title,
-            request,
-            path,
-        }
-    }
-
-    pub(crate) fn local_copy(project: ProjectId) -> Self {
-        Self::LocalCopy { project, confirm_remove: false }
-    }
-
     pub fn show(&mut self, ctx: &egui::Context, app: &mut App) -> bool {
         if matches!(self, Self::ConnectionInfo) && !app.connection_active() {
             *self = Self::Onboarding;
@@ -128,33 +12,55 @@ impl Dialog {
             if task.queue_from_list(app) {
                 return true;
             }
-            design::window_loading_overlay(ctx, egui::Id::new(("factory-task-queue-loading", task.id)),
-                crate::tr!("Der Intent wird eingereiht."));
+            design::window_loading_overlay(
+                ctx,
+                egui::Id::new(("factory-task-queue-loading", task.id)),
+                crate::tr!("Der Intent wird eingereiht."),
+            );
             return false;
         }
-        if let Self::TaskEditing { id, request, enqueue } = self {
+        if let Self::TaskEditing {
+            id,
+            request,
+            enqueue,
+        } = self
+        {
             if !app.in_flight.contains(request) {
                 return true;
             }
-            design::window_loading_overlay(ctx, egui::Id::new(("factory-task-edit-loading", *id)),
-                if *enqueue { crate::tr!("Der Intent wird eingereiht.") }
-                else { crate::tr!("Der Intent wird zur Bearbeitung geladen.") });
+            design::window_loading_overlay(
+                ctx,
+                egui::Id::new(("factory-task-edit-loading", *id)),
+                if *enqueue {
+                    crate::tr!("Der Intent wird eingereiht.")
+                } else {
+                    crate::tr!("Der Intent wird zur Bearbeitung geladen.")
+                },
+            );
             return false;
         }
         if let Self::Task(task) = self {
             if task.restoring_draft && !task.restore_local_draft(app) {
-                design::window_loading_overlay(ctx, egui::Id::new(("task-restore", task.id)),
-                    crate::tr!("Der Intent wird zur Bearbeitung geladen."));
+                design::window_loading_overlay(
+                    ctx,
+                    egui::Id::new(("task-restore", task.id)),
+                    crate::tr!("Der Intent wird zur Bearbeitung geladen."),
+                );
                 return false;
             }
             if task.poll_mcp_submission(app) {
-                design::window_loading_overlay(ctx, egui::Id::new(("task-mcp-check", task.id)),
-                    crate::tr!("MCPs werden geladen …"));
+                design::window_loading_overlay(
+                    ctx,
+                    egui::Id::new(("task-mcp-check", task.id)),
+                    crate::tr!("MCPs werden geladen …"),
+                );
                 return false;
             }
             if let Some(confirmation) = &mut task.delete_confirmation {
                 if confirmation.show(ctx, app) {
-                    let Self::Form(form) = confirmation.as_ref() else { unreachable!() };
+                    let Self::Form(form) = confirmation.as_ref() else {
+                        unreachable!()
+                    };
                     let submitted = form.request.is_some_and(|id| {
                         app.settings.pending.iter().any(|r| r.id == id)
                             || app.responses.get(&id).is_some_and(Result::is_ok)
@@ -166,9 +72,15 @@ impl Dialog {
             }
             task.restore_submission(app);
             if !task.read_only
-                && (task.local_done || task.request.is_some_and(|id| app.responses.get(&id).is_some_and(Result::is_ok)))
+                && (task.local_done
+                    || task
+                        .request
+                        .is_some_and(|id| app.responses.get(&id).is_some_and(Result::is_ok)))
             {
-                if matches!(task.submit_action, TaskSubmitAction::QueueAndNew | TaskSubmitAction::SaveDraftAndNew) {
+                if matches!(
+                    task.submit_action,
+                    TaskSubmitAction::QueueAndNew | TaskSubmitAction::SaveDraftAndNew
+                ) {
                     // A new ID isolates late attachments and gives the fresh prompt focus.
                     *self = Self::task(task.draft.server.clone(), task.draft.project, None);
                 } else {
@@ -190,17 +102,31 @@ impl Dialog {
         }
         if let Self::Form(form) = self {
             if form.intent_confirmation().is_some() {
-                content_size.x = content_size.x.min(if form.method == "DELETE" || form.path.ends_with("/action") { 440.0 } else { 520.0 });
+                content_size.x = content_size.x.min(
+                    if form.method == "DELETE" || form.path.ends_with("/action") {
+                        440.0
+                    } else {
+                        520.0
+                    },
+                );
             }
         }
-        if matches!(self, Self::SessionOptions(_)) { content_size.x = content_size.x.min(440.0); }
+        if matches!(self, Self::SessionOptions(_)) {
+            content_size.x = content_size.x.min(440.0);
+        }
         if matches!(self, Self::Read { path, .. } if is_project_usage(path)) {
             content_size.x = content_size.x.min(460.0);
         }
-        if matches!(self, Self::ModelSetupRequired | Self::ModelDefaultsConfigured { .. }) {
+        if matches!(
+            self,
+            Self::ModelSetupRequired | Self::ModelDefaultsConfigured { .. }
+        ) {
             content_size.x = content_size.x.min(480.0);
         }
-        if matches!(self, Self::RestartLocalRunner { .. } | Self::RunnerDetails(_)) {
+        if matches!(
+            self,
+            Self::RestartLocalRunner { .. } | Self::RunnerDetails(_)
+        ) {
             content_size.x = content_size.x.min(480.0);
         }
         if matches!(self, Self::LocalCopy { .. }) {
@@ -226,7 +152,9 @@ impl Dialog {
             Self::RemoveLocalRunner { .. } => crate::tr!("Lokalen Runner entfernen").into(),
             Self::RestartLocalRunner { .. } => crate::tr!("Lokalen Runner neu starten").into(),
             Self::RestartOfflineIntent { .. } => crate::tr!("Intent neu starten").into(),
-            Self::RunnerDetails(editor) if editor.confirm_remove => crate::tr!("Runner entfernen").into(),
+            Self::RunnerDetails(editor) if editor.confirm_remove => {
+                crate::tr!("Runner entfernen").into()
+            }
             Self::RunnerDetails(_) => crate::tr!("Runner-Details").into(),
             Self::RemoveOfflineTask(_) => crate::tr!("Lokale Aufgabe entfernen").into(),
             Self::Task(task) => if task.read_only {
@@ -237,28 +165,43 @@ impl Dialog {
                 crate::tr!("Neue Aufgabe")
             }
             .into(),
-            Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!("Task admission uses a window overlay"),
+            Self::TaskEditing { .. } | Self::TaskQueue(_) => {
+                unreachable!("Task admission uses a window overlay")
+            }
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
-            Self::Form(form) if form.is_project_create() => match form.body["_create_kind"].as_str() {
-                Some("new") => crate::tr!("Neues Projekt"),
-                Some("import") => crate::tr!("Projekt importieren"),
-                _ => crate::tr!("Projekt hinzufügen"),
-            }.into(),
+            Self::Form(form) if form.is_project_create() => {
+                match form.body["_create_kind"].as_str() {
+                    Some("new") => crate::tr!("Neues Projekt"),
+                    Some("import") => crate::tr!("Projekt importieren"),
+                    _ => crate::tr!("Projekt hinzufügen"),
+                }
+                .into()
+            }
             Self::Form(form) => crate::i18n::label(&form.title).into(),
             Self::SessionOptions(options) => options.kind.title().into(),
-             Self::ProjectSettings(settings) => settings.title(app),
-             Self::LocalCopy { confirm_remove: true, .. } => crate::tr!("Zuordnung entfernen").into(),
-             Self::LocalCopy { .. } => crate::tr!("Lokale Kopie").into(),
+            Self::ProjectSettings(settings) => settings.title(app),
+            Self::LocalCopy {
+                confirm_remove: true,
+                ..
+            } => crate::tr!("Zuordnung entfernen").into(),
+            Self::LocalCopy { .. } => crate::tr!("Lokale Kopie").into(),
             Self::ConnectionInfo => crate::tr!("Verbindungsübersicht").into(),
             Self::FactorySettings => crate::tr!("Factory-Einstellungen").into(),
             Self::ModelSetupRequired => crate::tr!("Modellprovider einrichten").into(),
-            Self::ModelDefaultsConfigured { .. } => crate::tr!("Default-Modelle eingerichtet").into(),
+            Self::ModelDefaultsConfigured { .. } => {
+                crate::tr!("Default-Modelle eingerichtet").into()
+            }
             Self::Read { title, .. } => crate::i18n::label(title).into(),
         };
-        let title=if let Self::Task(task) | Self::IntentHistory { task, .. } = &*self {
-            task.draft.ticket.and_then(|id|app.snapshot.as_ref()?.tickets.iter().find(|t|t.id==id))
-                .map(|ticket| task_summary(app.snapshot.as_deref().unwrap(), ticket)).unwrap_or(title)
-        } else {title};
+        let title = if let Self::Task(task) | Self::IntentHistory { task, .. } = &*self {
+            task.draft
+                .ticket
+                .and_then(|id| app.snapshot.as_ref()?.tickets.iter().find(|t| t.id == id))
+                .map(|ticket| task_summary(app.snapshot.as_deref().unwrap(), ticket))
+                .unwrap_or(title)
+        } else {
+            title
+        };
         let mut header_close = false;
         let modal_id = match self {
             Self::Form(f) => egui::Id::new(("factory-form", f.id)),
@@ -270,29 +213,44 @@ impl Dialog {
             }
             Self::FactorySettings => egui::Id::new("factory-settings-dialog"),
             Self::ModelSetupRequired => egui::Id::new("factory-model-setup-required"),
-            Self::ModelDefaultsConfigured { .. } => egui::Id::new("factory-model-defaults-configured"),
+            Self::ModelDefaultsConfigured { .. } => {
+                egui::Id::new("factory-model-defaults-configured")
+            }
             Self::RestartLocalRunner { id, .. } => egui::Id::new(("factory-runner-restart", *id)),
-            Self::RestartOfflineIntent { ticket, .. } => egui::Id::new(("factory-offline-intent-restart", *ticket)),
+            Self::RestartOfflineIntent { ticket, .. } => {
+                egui::Id::new(("factory-offline-intent-restart", *ticket))
+            }
             Self::RunnerDetails(editor) => egui::Id::new(("factory-runner-details", editor.id)),
             Self::LocalCopy { project, .. } => egui::Id::new(("factory-local-copy", *project)),
             _ => egui::Id::new("factory-dialog"),
         };
         let modal = egui::Modal::new(modal_id).frame(frame);
         let modal = if matches!(self, Self::Task(task) if !task.read_only) {
-            modal.area(egui::Modal::default_area(modal_id)
-                // Area constraints also clip the modal backdrop. Keep them at
-                // window size and apply the dialog's bottom gap via its anchor.
-                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -design::DIALOG_OUTER_GAP))
-                .constrain_to(viewport))
+            modal.area(
+                egui::Modal::default_area(modal_id)
+                    // Area constraints also clip the modal backdrop. Keep them at
+                    // window size and apply the dialog's bottom gap via its anchor.
+                    .anchor(
+                        egui::Align2::CENTER_BOTTOM,
+                        egui::vec2(0.0, -design::DIALOG_OUTER_GAP),
+                    )
+                    .constrain_to(viewport),
+            )
         } else if matches!(self, Self::LocalCopy { .. }) {
-            modal.area(egui::Modal::default_area(modal_id).constrain_to(viewport.shrink(design::DIALOG_OUTER_GAP)))
+            modal.area(
+                egui::Modal::default_area(modal_id)
+                    .constrain_to(viewport.shrink(design::DIALOG_OUTER_GAP)),
+            )
         } else {
             modal
         };
         let blocked = matches!(self, Self::Task(task) if task.is_transferring(app))
             .then_some(crate::tr!("Der Intent wird gerade übertragen."))
-            .or_else(|| matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
-                .then(|| design::pending(true)).flatten());
+            .or_else(|| {
+                matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
+                    .then(|| design::pending(true))
+                    .flatten()
+            });
         let response = modal.show(ctx, |ui| {
             if app.image_preview.is_some() {
                 ui.disable();
@@ -643,27 +601,45 @@ impl Dialog {
         });
         #[cfg(test)]
         if matches!(self, Self::ModelSetupRequired) {
-            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-rect"), response.response.rect));
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::new("test-model-setup-rect"),
+                    response.response.rect,
+                )
+            });
         }
         #[cfg(test)]
         if matches!(self, Self::IntentHistory { .. }) {
-            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-bounds"), response.response.rect));
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::new("test-intent-history-bounds"),
+                    response.response.rect,
+                )
+            });
         }
         #[cfg(test)]
         if matches!(self, Self::LocalCopy { .. }) {
-            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-local-copy-bounds"), response.response.rect));
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::new("test-local-copy-bounds"),
+                    response.response.rect,
+                )
+            });
         }
         if let Self::ProjectSettings(settings) = self {
-            if !close && !settings.confirmation_open()
-                && (header_close || response.should_close()) {
+            if !close && !settings.confirmation_open() && (header_close || response.should_close())
+            {
                 close = settings.request_close(app);
             }
             if !close {
                 close = settings.overlay(ctx, app);
             }
-         } else if matches!(self, Self::FactorySettings) {
+        } else if matches!(self, Self::FactorySettings) {
             if let Some(mut settings) = app.factory_settings.take() {
-                if !close && !settings.confirmation_open() && (header_close || response.should_close()) {
+                if !close
+                    && !settings.confirmation_open()
+                    && (header_close || response.should_close())
+                {
                     close = settings.request_close(app);
                 }
                 if !close {
@@ -671,11 +647,14 @@ impl Dialog {
                 }
                 app.factory_settings = Some(settings);
             }
-         } else if matches!(self, Self::Task(task) if task.is_transferring(app))
+        } else if matches!(self, Self::Task(task) if task.is_transferring(app))
             || matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
         {
             design::dialog_loading_overlay(&response.response, frame.corner_radius);
-        } else if !matches!(self, Self::Onboarding | Self::LocalFactory) && app.image_preview.is_none() && (header_close || response.should_close()) {
+        } else if !matches!(self, Self::Onboarding | Self::LocalFactory)
+            && app.image_preview.is_none()
+            && (header_close || response.should_close())
+        {
             close = true;
         }
         if !close && matches!(self, Self::FactorySettings) {
@@ -695,7 +674,10 @@ impl Dialog {
             if matches!(self, Self::ModelSetupRequired) {
                 crate::model_settings::cancel_setup(app);
             }
-            if matches!(self, Self::Connection { .. }) && !app.connection_active() && app.dialog.is_none() {
+            if matches!(self, Self::Connection { .. })
+                && !app.connection_active()
+                && app.dialog.is_none()
+            {
                 app.dialog = Some(Self::Onboarding);
             }
             if matches!(self, Self::ModelDefaultsConfigured { .. }) {

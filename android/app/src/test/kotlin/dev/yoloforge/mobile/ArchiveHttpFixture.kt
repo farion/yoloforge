@@ -4,31 +4,54 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicInteger
 
 /** In-process HTTP fixture only; no Factory service, database, model or external endpoint. */
 internal class ArchiveHttpFixture : AutoCloseable {
-    private val replies = ConcurrentHashMap<String, ConcurrentLinkedQueue<Pair<Int, String>>>()
-    private val counts = ConcurrentHashMap<String, AtomicInteger>()
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        createContext("/") { exchange ->
-            val path = exchange.requestURI.toString()
-            counts.computeIfAbsent(path) { AtomicInteger() }.incrementAndGet()
-            val (status, body) = replies[path]?.poll() ?: (404 to "{}")
-            exchange.requestBody.close()
-            val bytes = body.toByteArray(Charsets.UTF_8)
-            exchange.sendResponseHeaders(status, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
+    data class Request(val method: String, val body: String, val protocol: String)
+
+    private data class Reply(val status: Int, val body: String, val contentType: String)
+
+    private val replies = ConcurrentHashMap<String, ConcurrentLinkedQueue<Reply>>()
+    private val received = ConcurrentHashMap<String, ConcurrentLinkedQueue<Request>>()
+    private val server =
+        HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                val path = exchange.requestURI.toString()
+                val payload =
+                    exchange.requestBody.use {
+                        it.readBytes().decodeToString(throwOnInvalidSequence = true)
+                    }
+                received
+                    .computeIfAbsent(path) { ConcurrentLinkedQueue() }
+                    .add(Request(exchange.requestMethod, payload, exchange.protocol))
+                val (status, body, contentType) =
+                    replies[path]?.poll() ?: Reply(404, "{}", "application/json")
+                exchange.responseHeaders.set("Content-Type", contentType)
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(status, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            start()
         }
-        start()
-    }
 
     val client = Api("http://127.0.0.1:${server.address.port}", "fixture")
 
-    fun reply(path: String, status: Int = 200, json: String) {
-        replies.computeIfAbsent(path) { ConcurrentLinkedQueue() }.add(status to json)
+    fun reply(
+        path: String,
+        status: Int = 200,
+        json: String,
+        contentType: String = "application/json",
+    ) {
+        replies
+            .computeIfAbsent(path) { ConcurrentLinkedQueue() }
+            .add(Reply(status, json, contentType))
     }
 
-    fun count(path: String): Int = counts[path]?.get() ?: 0
-    override fun close() { server.stop(0) }
+    fun requests(path: String): List<Request> = received[path]?.toList().orEmpty()
+
+    fun count(path: String): Int = received[path]?.size ?: 0
+
+    override fun close() {
+        server.stop(0)
+    }
 }

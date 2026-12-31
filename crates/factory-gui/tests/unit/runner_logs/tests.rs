@@ -18,14 +18,20 @@ fn stateless_large_process_log_opens_at_tail_and_pages_complete_messages() {
     let rows = reader.refresh(sources.clone()).unwrap();
     assert_eq!(rows.len(), 128);
     assert!(reader.files[&sources[0]].start > 322_000_000);
-    assert_eq!(rows[127].message.as_str(), "Error: 128\nCaused by:\n    café");
+    assert_eq!(
+        rows[127].message.as_str(),
+        "Error: 128\nCaused by:\n    café"
+    );
     write!(file, "live").unwrap();
     reader.older.push(runner);
     let rows = reader.refresh(sources.clone()).unwrap();
     assert_eq!(rows.len(), 257);
     assert_eq!(rows[0].message.as_str(), "live");
     for (i, row) in rows[1..].iter().rev().enumerate() {
-        assert_eq!(row.message.as_str(), format!("Error: {i}\nCaused by:\n    café"));
+        assert_eq!(
+            row.message.as_str(),
+            format!("Error: {i}\nCaused by:\n    café")
+        );
     }
     fs::write(&path, "rotated\n").unwrap();
     assert_eq!(reader.refresh(sources.clone()).unwrap().len(), 1);
@@ -65,13 +71,31 @@ fn process_logs_keep_crashes_causes_and_separate_runner_identities() {
     let mut reader = Reader::default();
     let rows = reader.refresh(sources.clone()).unwrap();
     assert_eq!(rows.iter().filter(|row| row.runner == runner).count(), 3);
-    assert!(rows.iter().any(|row| row.runner == other && row.message.as_str() == "Other runner connected"));
-    assert!(rows.iter().any(|row| row.severity == Severity::Error && row.message.contains("overflowed its stack")));
-    assert!(rows.iter().any(|row| row.severity == Severity::Error && row.message.contains("Caused by:\n    os error 10048")));
-    assert!(reader.refresh(sources.clone()).is_none(), "Unchanged files must not rebuild output");
+    assert!(rows
+        .iter()
+        .any(|row| row.runner == other && row.message.as_str() == "Other runner connected"));
+    assert!(
+        rows.iter()
+            .any(|row| row.severity == Severity::Error
+                && row.message.contains("overflowed its stack"))
+    );
+    assert!(rows.iter().any(|row| row.severity == Severity::Error
+        && row.message.contains("Caused by:\n    os error 10048")));
+    assert!(
+        reader.refresh(sources.clone()).is_none(),
+        "Unchanged files must not rebuild output"
+    );
     let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
     writeln!(file, "Runner reconnected").unwrap();
-    assert_eq!(reader.refresh(sources.clone()).unwrap().iter().filter(|row| row.runner == runner).count(), 4);
+    assert_eq!(
+        reader
+            .refresh(sources.clone())
+            .unwrap()
+            .iter()
+            .filter(|row| row.runner == runner)
+            .count(),
+        4
+    );
     fs::write(&path, "New boot\n").unwrap();
     let rows = reader.refresh(sources).unwrap();
     assert_eq!(rows.iter().filter(|row| row.runner == runner).count(), 1);
@@ -88,39 +112,59 @@ fn offline_runner_process_logs_are_selectable_in_the_component_dropdown() {
     app.events.clear();
     let first = RunnerId::new();
     let second = RunnerId::new();
-    app.local_runners = vec![crate::local_runners::fixture(first, &app.server),
-        crate::local_runners::fixture(second, &app.server)];
+    app.local_runners = vec![
+        crate::local_runners::fixture(first, &app.server),
+        crate::local_runners::fixture(second, &app.server),
+    ];
     app.local_runners[0].name = "Offline Builder A".into();
     app.local_runners[1].name = "Offline Builder B".into();
     app.runner_process_logs = Monitor {
-        server: app.server.clone(), next_poll: Some(Instant::now() + Duration::from_secs(3600)),
+        server: app.server.clone(),
+        next_poll: Some(Instant::now() + Duration::from_secs(3600)),
         rows: vec![
-            Row { runner: first, severity: Severity::Error, message: "Error: Port belegt\nCaused by:\n    os error 10048".to_owned().into() },
-            Row { runner: second, severity: Severity::Error, message: "thread 'main' has overflowed its stack".to_owned().into() },
-        ], ..Default::default()
+            Row {
+                runner: first,
+                severity: Severity::Error,
+                message: "Error: Port belegt\nCaused by:\n    os error 10048"
+                    .to_owned()
+                    .into(),
+            },
+            Row {
+                runner: second,
+                severity: Severity::Error,
+                message: "thread 'main' has overflowed its stack".to_owned().into(),
+            },
+        ],
+        ..Default::default()
     };
     app.log_severity = Severity::Error;
     let ctx = app.backend.context().clone();
     let draw = |app: &mut crate::app::App, events| {
-        ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
-            egui::vec2(1100.0, 800.0))), events, ..Default::default() }, |ctx| app.draw_shell(ctx))
+        crate::tests::shell_frame(app, egui::vec2(1100.0, 800.0), events)
     };
-    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
-    let filter = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new("test-log-source-filter"))).unwrap();
+    for _ in 0..3 {
+        let _ = draw(&mut app, vec![]);
+    }
+    let filter = ctx
+        .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("test-log-source-filter")))
+        .unwrap();
     let _ = draw(&mut app, crate::tests::click_events(filter.center()));
     let menu = draw(&mut app, vec![]);
-    let mut text = vec![];
-    for shape in menu.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+    let text = crate::tests::frame_text(&menu);
     assert!(text.iter().any(|line| line.contains("Offline Builder A")));
     assert!(text.iter().any(|line| line.contains("Offline Builder B")));
     let source = LogSource::Runner(first);
-    let option = ctx.data(|data| data.get_temp::<egui::Rect>(
-        egui::Id::new(("test-log-source-option", source)))).unwrap();
+    let option = ctx
+        .data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-log-source-option", source))))
+        .unwrap();
     let _ = draw(&mut app, crate::tests::click_events(option.center()));
     assert_eq!(app.log_source, Some(source));
     let frame = draw(&mut app, vec![]);
-    text.clear();
-    for shape in frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|line| line.contains("os error 10048") && line.contains("[ERROR]")));
-    assert!(!text.iter().any(|line| line.contains("overflowed its stack")));
+    let text = crate::tests::frame_text(&frame);
+    assert!(text
+        .iter()
+        .any(|line| line.contains("os error 10048") && line.contains("[ERROR]")));
+    assert!(!text
+        .iter()
+        .any(|line| line.contains("overflowed its stack")));
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run packaged native CLIs in isolation; never starts services or GUI windows."""
+
 import argparse
 from pathlib import Path
 import subprocess
@@ -14,16 +15,16 @@ def check_windows_icon(binary):
     data = binary.read_bytes()
     if data[:2] != b"MZ":
         raise ValueError(f"Not a Windows executable: {binary.name}")
-    pe = struct.unpack_from("<I", data, 0x3c)[0]
-    if data[pe:pe + 4] != b"PE\0\0":
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe : pe + 4] != b"PE\0\0":
         raise ValueError(f"Invalid PE header: {binary.name}")
     sections = struct.unpack_from("<H", data, pe + 6)[0]
     optional_size = struct.unpack_from("<H", data, pe + 20)[0]
     optional = pe + 24
     magic = struct.unpack_from("<H", data, optional)[0]
-    if magic not in (0x10b, 0x20b):
+    if magic not in (0x10B, 0x20B):
         raise ValueError(f"Unsupported PE optional header: {binary.name}")
-    directories = optional + (112 if magic == 0x20b else 96)
+    directories = optional + (112 if magic == 0x20B else 96)
     resource_rva = struct.unpack_from("<I", data, directories + 16)[0]
     for index in range(sections):
         section = optional + optional_size + index * 40
@@ -31,8 +32,10 @@ def check_windows_icon(binary):
         if address <= resource_rva < address + max(virtual_size, raw_size):
             root = raw + resource_rva - address
             named, ids = struct.unpack_from("<HH", data, root + 12)
-            types = {struct.unpack_from("<I", data, root + 16 + entry * 8)[0]
-                     for entry in range(named + ids)}
+            types = {
+                struct.unpack_from("<I", data, root + 16 + entry * 8)[0]
+                for entry in range(named + ids)
+            }
             if {3, 14}.issubset(types):  # RT_ICON and RT_GROUP_ICON
                 return
             break
@@ -48,13 +51,21 @@ def check_archive(archive):
         else:
             with tarfile.open(archive) as contents:
                 contents.extractall(root, filter="data")
-        package, = root.iterdir()
+        (package,) = root.iterdir()
         binaries = sorted(
-            path for path in package.rglob("*")
-            if path.is_file() and path.name in {
-                "factoryd", "factoryd.exe", "factory-runner", "factory-runner.exe",
-                "opencode", "opencode.exe",
-                "yoloforge-gui", "yoloforge-gui.exe",
+            path
+            for path in package.rglob("*")
+            if path.is_file()
+            and path.name
+            in {
+                "factoryd",
+                "factoryd.exe",
+                "factory-runner",
+                "factory-runner.exe",
+                "opencode",
+                "opencode.exe",
+                "yoloforge-gui",
+                "yoloforge-gui.exe",
             }
         )
         if not binaries:
@@ -69,8 +80,12 @@ def check_archive(archive):
                     binary = binary.rename(root / binary.name)
                 if len(binaries) != 1:
                     raise ValueError("Desktop package must not contain companion executables")
-                subprocess.run([str(binary), "--verify-local-runtime", str(root / "runtime")],
-                               cwd=root, check=True, timeout=90)
+                subprocess.run(
+                    [str(binary), "--verify-local-runtime", str(root / "runtime")],
+                    cwd=root,
+                    check=True,
+                    timeout=90,
+                )
         print(f"PASS {archive.name}", flush=True)
 
 
@@ -79,8 +94,7 @@ def main():
     parser.add_argument("--directory", type=Path, required=True)
     args = parser.parse_args()
     archives = sorted(
-        path for path in args.directory.iterdir()
-        if path.name.endswith((".tar.gz", ".zip"))
+        path for path in args.directory.iterdir() if path.name.endswith((".tar.gz", ".zip"))
     )
     if not archives:
         parser.error("No native package archives found")

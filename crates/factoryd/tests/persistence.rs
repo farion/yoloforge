@@ -3,8 +3,6 @@ use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
 use std::sync::{Arc, Barrier};
 
-
-
 fn project() -> CreateProject {
     CreateProject {
         logo: None,
@@ -163,8 +161,6 @@ fn a_local_project_gets_a_runner_only_when_automatic_setup_is_needed() {
     assert!(snapshot.streams.is_empty());
 }
 
-
-
 #[test]
 fn profile_and_metadata_share_one_project_revision() {
     let dir = tempfile::tempdir().unwrap();
@@ -307,7 +303,9 @@ fn failed_event_write_rolls_back_entity_and_request_journal() {
         .query_row("SELECT COUNT(*) FROM requests", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 0);
-    connection.execute_batch("DROP TRIGGER fail_event ON events").unwrap();
+    connection
+        .execute_batch("DROP TRIGGER fail_event ON events")
+        .unwrap();
     store.create_project(request).unwrap();
     assert_eq!(store.snapshot().unwrap().cursor, 1);
 }
@@ -317,8 +315,11 @@ fn rejects_newer_schema_missing_project_and_embedded_http_credentials() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future.db");
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute_batch(&format!("CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES({})",
-        factoryd::store::SCHEMA_VERSION + 1)).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES({})",
+        factoryd::store::SCHEMA_VERSION + 1
+    ))
+    .unwrap();
     assert!(Store::open_test(&path).is_err());
     let store = Store::open_test(&dir.path().join("valid.db")).unwrap();
     assert!(matches!(

@@ -1,106 +1,304 @@
+use super::*;
 use crate::store::structured_storage::event_replay::check_original;
-#[test]
-fn stateless_chat_admin_target_never_falls_back_to_initial_input_or_a_new_run() {
-    let command=factory_core::CommandId::new();
-    assert!(super::require_target(Some(command),Some(command)).is_ok());
-    assert!(super::require_target(Some(command),None).is_err());
-    assert!(super::require_target(Some(command),Some(factory_core::CommandId::new())).is_err());
-    assert!(super::require_target(None,None).is_ok());
-}
-#[test]
-fn stateless_initial_and_deferred_inputs_bind_after_command_insert_before_publication() {
-    let work=include_str!("../../../../src/store/work/enqueue.rs");
-    let start=work.split("pub(super) fn queue_command(").nth(1).unwrap().split("pub fn pending(").next().unwrap();
-    let insert=start.find("command_storage::insert").unwrap();
-    let bind=start.find("intent_inputs::bind_initial").unwrap();
-    let save=start.find("command_storage::save").unwrap();
-    let publish=start.find("\"command.created\"").unwrap();
-    assert!(insert<bind && bind<save && save<publish);
-    assert_eq!(work.matches("intent_inputs::bind_initial").count(),1);
-    assert!(!include_str!("../../../../src/store/manual_sessions.rs").contains("intent_inputs::bind_initial"));
-    assert!(start.contains("!s.read_only || s.discussion"));
-    let deferred=include_str!("../../../../src/store/manual_sessions.rs").split("pub(super) fn advance_deferred(")
-        .nth(1).unwrap().split("impl Store").next().unwrap();
-    assert!(deferred.contains("Store::queue_command(tx, &mut owner, &mut command)"));
-    let schema=include_str!("../../../../postgres/current/workflows.sql");
-    let queue=schema.split_once("CREATE TABLE session_prompt_queue(").unwrap().1.split_once(");").unwrap().0;
-    assert!(queue.contains("REFERENCES commands(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE"));
-}
-#[test]
-fn stateless_intent_inputs_share_the_writer_and_never_rewrite_a_dispatched_prompt() {
-    let source=include_str!("../../../../src/store/intent_inputs.rs");
-    let admission=source.split("pub fn submit_intent_input(").nth(1).unwrap().split("pub fn intent_inputs(").next().unwrap();
-    assert!(admission.contains("self.mutate::<bool>"));
-    assert!(admission.contains("intent_history::admission("));
-    assert!(!admission.contains("save_command("));
-    assert!(!admission.contains("ManualHeld"));
-    let schema=include_str!("../../../../postgres/167_intent_inputs.sql");
-    assert!(schema.contains("PRIMARY KEY(sequence,command_id)"));
-    assert!(schema.contains("processed_ms IS NULL OR delivered_ms IS NOT NULL"));
-    assert!(!schema.contains("prompt_utf8"),"Input bytes have only one canonical owner");
-}
 
-
-#[test]
-fn stateless_input_receipts_do_not_mark_delivery_or_admission_as_processed() {
-    let source=include_str!("../../../../src/store/intent_inputs.rs");
-    let observe=source.split("pub(super) fn observe(").nth(1).unwrap().split("pub(super) fn review_ready(").next().unwrap();
-    let success=observe.find("if processed {").unwrap();
-    assert!(observe.find("SET processed_ms").unwrap()>success);
-    assert!(observe.contains("i.delivered_ms IS NOT NULL"));
-    let work=include_str!("../../../../src/store/work.rs");
-    let complete=work.split("super::command_storage::save_result(tx,&value)?;").nth(1).unwrap();
-    assert!(complete.find("intent_inputs::observe").unwrap()<complete.find("validation::completed").unwrap());
-    let review=source.split("pub(super) fn review_ready(").nth(1).unwrap().split("pub(super) fn requirements(").next().unwrap();
-    assert!(review.contains("intent_input_commands"));
-    assert!(review.contains("i.processed_ms IS NULL"));
-    for consumer in [include_str!("../../../../src/store/agent_handoff.rs"),include_str!("../../../../src/store/validation.rs"),include_str!("../../../../src/store/manual_sessions.rs")] {
-        assert!(consumer.contains("intent_inputs::review_ready"));
+fn pending_command() -> RunnerCommand {
+    RunnerCommand {
+        id: CommandId::new(),
+        stream_id: StreamId::new(),
+        runner_id: RunnerId::new(),
+        ownership_epoch: 1,
+        kind: CommandKind::RunAgent,
+        state: CommandState::Pending,
+        result: None,
+        intent_key: None,
+        workspace_spec: None,
+        agent_spec: None,
+        agent_progress: None,
+        created_unix_ms: 1,
     }
 }
 
 #[test]
-fn stateless_recovery_keeps_input_identity_and_request_replay_uses_supported_relational_contracts() {
-    let source=include_str!("../../../../src/store/intent_inputs.rs");
-    let bind=source.split("pub(super) fn bind_initial(").nth(1).unwrap().split("pub(super) fn observe(").next().unwrap();
-    assert!(bind.contains("c.state IN ('succeeded','failed')"));
-    assert!(bind.contains("q.command_id IS NULL"));
-    assert!(bind.contains("INSERT INTO intent_input_runs"));
-    assert!(bind.contains("WHERE sequence=$2 AND command_id IS NULL"),"Recovery must retain original source provenance");
-    check_original(Some(("intent.input_accepted","ticket")),"ticket",&serde_json::json!("12")).unwrap();
-    check_original(Some(("session.followup_pending","ticket")),"ticket",&serde_json::json!(true)).unwrap();
-    check_original(None,"request",&serde_json::json!(true)).unwrap();
+fn stateless_chat_admin_target_never_falls_back_to_initial_input_or_a_new_run() {
+    let command = pending_command();
+    let target = Some(command.id);
+    let route = |current, target| {
+        input_inbox(
+            TicketState::Ready,
+            current,
+            false,
+            PromptDelivery::Steer,
+            target,
+            &[command.runner_id],
+        )
+    };
+    assert!(route(None, None).unwrap().is_none());
+    assert!(matches!(route(None, target), Err(StoreError::WorkConflict)));
+    assert!(matches!(
+        route(Some(&command), Some(CommandId::new())),
+        Err(StoreError::WorkConflict)
+    ));
+    assert_eq!(
+        route(Some(&command), target).unwrap().unwrap().id,
+        command.id
+    );
+}
+
+#[test]
+fn stateless_dispatched_commands_only_accept_supported_unsealed_inbox_delivery() {
+    use PromptDelivery::{Interrupt, Steer};
+    use TicketState::{DiscussionRunning, InProgress, Validating};
+    let mut command = pending_command();
+    let supported = [command.runner_id];
+    for state in [CommandState::Pending, CommandState::Accepted] {
+        command.state = state;
+        let route = |status, sealed, delivery, runners: &[RunnerId]| {
+            input_inbox(status, Some(&command), sealed, delivery, None, runners)
+        };
+        assert_eq!(
+            route(InProgress, false, Steer, &supported)
+                .unwrap()
+                .unwrap()
+                .id,
+            command.id
+        );
+        assert!(matches!(
+            route(InProgress, false, Steer, &[]),
+            Err(StoreError::Invalid(_))
+        ));
+        for delivery in [Steer, Interrupt] {
+            assert!(matches!(
+                route(InProgress, true, delivery, &supported),
+                Err(StoreError::WorkConflict)
+            ));
+            assert!(matches!(
+                route(Validating, false, delivery, &supported),
+                Err(StoreError::WorkConflict)
+            ));
+        }
+        assert!(matches!(
+            route(DiscussionRunning, false, Interrupt, &supported),
+            Err(StoreError::WorkConflict)
+        ));
+    }
+    command.state = CommandState::Pending;
+    assert!(matches!(
+        input_inbox(
+            InProgress,
+            Some(&command),
+            false,
+            Interrupt,
+            None,
+            &supported
+        ),
+        Err(StoreError::WorkConflict)
+    ));
+    command.state = CommandState::Accepted;
+    assert_eq!(
+        input_inbox(
+            InProgress,
+            Some(&command),
+            false,
+            Interrupt,
+            None,
+            &supported
+        )
+        .unwrap()
+        .unwrap()
+        .id,
+        command.id
+    );
+    for state in [CommandState::Succeeded, CommandState::Failed] {
+        command.state = state;
+        assert!(matches!(
+            input_inbox(InProgress, Some(&command), false, Steer, None, &supported),
+            Err(StoreError::WorkConflict)
+        ));
+    }
+}
+
+#[test]
+fn stateless_initial_requirements_preserve_user_text_order_and_attachments() {
+    let image = PromptImage {
+        name: "screen.png".into(),
+        mime: "image/png".into(),
+        data: "YQ==".into(),
+    };
+    let file = PromptFile {
+        name: "notes.txt".into(),
+        mime: "text/plain".into(),
+        data: "Yg==".into(),
+    };
+    for original in [None, Some("user"), Some("")] {
+        let mut spec: AgentSpec = serde_json::from_value(serde_json::json!({
+            "prompt": "opening", "user_prompt": original, "profile": ExecutionProfile::default()
+        }))
+        .unwrap();
+        append_requirement(
+            &mut spec,
+            101,
+            PromptSession {
+                request_id: RequestId::new(),
+                prompt: "first".into(),
+                images: vec![image.clone()],
+                files: vec![],
+            },
+        );
+        append_requirement(
+            &mut spec,
+            102,
+            PromptSession {
+                request_id: RequestId::new(),
+                prompt: "second".into(),
+                images: vec![],
+                files: vec![file.clone()],
+            },
+        );
+        assert_eq!(spec.user_prompt.as_deref(), original.or(Some("opening")));
+        assert_eq!(spec.prompt, "opening\n\nAdditional Intent requirement (101):\nfirst\n\nAdditional Intent requirement (102):\nsecond");
+        assert_eq!(spec.images, [image.clone()]);
+        assert_eq!(spec.files, [file.clone()]);
+    }
+}
+
+#[test]
+fn stateless_queue_owns_input_bytes_and_requires_an_existing_command_when_bound() {
+    let workflows = include_str!("../../../../postgres/current/workflows.sql");
+    let queue = workflows
+        .split_once("CREATE TABLE session_prompt_queue(")
+        .unwrap()
+        .1
+        .split_once(");")
+        .unwrap()
+        .0;
+    assert!(queue.contains(r#"command_id text COLLATE "C" REFERENCES commands(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE"#));
+    assert!(queue.contains("prompt_utf8 bytea NOT NULL"));
+    for schema in [
+        include_str!("../../../../postgres/167_intent_inputs.sql"),
+        include_str!("../../../../postgres/current/relationships.sql"),
+    ] {
+        assert!(schema.contains("sequence bigint PRIMARY KEY REFERENCES session_prompt_queue(sequence) ON DELETE CASCADE"));
+        assert!(schema.contains(
+            "sequence bigint NOT NULL REFERENCES intent_inputs(sequence) ON DELETE CASCADE"
+        ));
+        assert!(schema.contains("PRIMARY KEY(sequence,command_id)"));
+        assert!(schema.contains("CHECK(processed_ms IS NULL OR delivered_ms IS NOT NULL)"));
+        assert!(!schema.contains("prompt_utf8"));
+    }
+}
+
+#[test]
+fn stateless_recovery_only_claims_unassigned_rows_and_records_each_consuming_run() {
+    assert!(INITIAL_INPUTS.contains("JOIN session_prompt_queue q ON q.sequence=i.sequence LEFT JOIN commands c ON c.id=q.command_id"));
+    assert!(INITIAL_INPUTS.contains("WHERE i.ticket_id=$1 AND i.processed_ms IS NULL AND (q.command_id IS NULL OR c.state IN ('succeeded','failed'))"));
+    assert!(INITIAL_INPUTS.contains("AND NOT EXISTS(SELECT 1 FROM intent_input_runs r WHERE r.sequence=i.sequence AND r.command_id=$2)"));
+    assert!(INITIAL_INPUTS.ends_with("ORDER BY q.sequence"));
+    assert_eq!(
+        CLAIM_UNASSIGNED,
+        "UPDATE session_prompt_queue SET command_id=$1 WHERE sequence=$2 AND command_id IS NULL"
+    );
+    assert_eq!(
+        RECORD_RUN,
+        "INSERT INTO intent_input_runs(sequence,command_id,initial_input) VALUES($1,$2,$3)"
+    );
+}
+
+#[test]
+fn stateless_review_waits_for_ticket_and_run_inputs_except_cancelled_deliveries() {
+    assert!(REVIEW_READY.starts_with("SELECT NOT EXISTS(SELECT 1 FROM intent_inputs i"));
+    assert!(REVIEW_READY.contains("WHERE (EXISTS(SELECT 1 FROM intent_input_commands own WHERE own.command_id=$1 AND own.ticket_id=i.ticket_id)"));
+    assert!(REVIEW_READY.contains("OR EXISTS(SELECT 1 FROM intent_input_runs r WHERE r.sequence=i.sequence AND r.command_id=$1))"));
+    assert!(REVIEW_READY.contains("AND i.processed_ms IS NULL"));
+    for query in [INITIAL_INPUTS, REVIEW_READY] {
+        assert!(query.contains("AND NOT EXISTS(SELECT 1 FROM session_prompt_deliveries d WHERE d.sequence=i.sequence AND d.actual='cancelled')"));
+    }
+}
+
+#[test]
+fn stateless_receipt_updates_require_run_ownership_and_prior_delivery() {
+    for update in [DELIVER_INITIAL, PROCESS_DELIVERED] {
+        assert!(update
+            .contains("FROM intent_input_runs r WHERE r.sequence=i.sequence AND r.command_id=$1"));
+    }
+    assert!(DELIVER_INITIAL.contains("SET delivered_ms=COALESCE(delivered_ms,$2)"));
+    assert!(DELIVER_INITIAL.ends_with("AND r.initial_input AND i.delivered_ms IS NULL"));
+    assert!(!DELIVER_INITIAL.contains("processed_ms"));
+    assert!(PROCESS_DELIVERED.contains("SET processed_ms=COALESCE(processed_ms,$2)"));
+    assert!(
+        PROCESS_DELIVERED.ends_with("AND i.delivered_ms IS NOT NULL AND i.processed_ms IS NULL")
+    );
+    assert!(!PROCESS_DELIVERED.contains("initial_input"));
+}
+
+#[test]
+fn stateless_request_replay_uses_supported_relational_contracts() {
+    check_original(
+        Some(("intent.input_accepted", "ticket")),
+        "ticket",
+        &serde_json::json!("12"),
+    )
+    .unwrap();
+    check_original(
+        Some(("session.followup_pending", "ticket")),
+        "ticket",
+        &serde_json::json!(true),
+    )
+    .unwrap();
+    check_original(None, "request", &serde_json::json!(true)).unwrap();
 }
 
 #[test]
 fn stateless_receipt_policy_requires_a_successful_turn_result_not_admission_or_snapshot() {
-    use super::*;
-    let mut command=RunnerCommand {
-        id:CommandId::new(),stream_id:StreamId::new(),runner_id:RunnerId::new(),
-        ownership_epoch:1,kind:CommandKind::RunAgent,state:CommandState::Pending,result:None,
-        intent_key:None,workspace_spec:None,agent_spec:None,agent_progress:None,created_unix_ms:1,
+    let mut command = pending_command();
+    assert!(receipt_updates(&command).is_empty());
+    command.state = CommandState::Accepted;
+    assert!(receipt_updates(&command).is_empty());
+    let mut agent = AgentProgress {
+        session_id: "native".into(),
+        message_id: "input".into(),
+        phase: AgentPhase::Running,
+        summary: String::new(),
     };
-    assert_eq!(receipt_progress(&command),(false,false));
-    command.state=CommandState::Accepted;
-    assert_eq!(receipt_progress(&command),(false,false));
-    let mut agent=AgentProgress {session_id:"native".into(),message_id:"input".into(),
-        phase:AgentPhase::Running,summary:String::new()};
-    command.agent_progress=Some(agent.clone());
-    assert_eq!(receipt_progress(&command),(true,false));
-    agent.phase=AgentPhase::WaitingInput;
-    command.agent_progress=Some(agent.clone());
-    assert_eq!(receipt_progress(&command),(true,false));
-    for state in [CommandState::Accepted,CommandState::Failed,CommandState::Succeeded] {
-        command.state=state;
-        agent.phase=AgentPhase::Succeeded;
-        agent.summary=format!("{PUBLICATION_PREPARED_PREFIX}\n{SESSION_STOPPED_PREFIX}");
-        command.result=Some(CommandOutput::Agent {agent:agent.clone()});
-        assert!(!receipt_progress(&command).1,"Interrupted snapshots must retain requirements for recovery");
+    command.agent_progress = Some(agent.clone());
+    assert_eq!(receipt_updates(&command), &[DELIVER_INITIAL]);
+    command.state = CommandState::Pending;
+    assert!(receipt_updates(&command).is_empty());
+    command.state = CommandState::Accepted;
+    agent.phase = AgentPhase::WaitingInput;
+    command.agent_progress = Some(agent.clone());
+    assert_eq!(receipt_updates(&command), &[DELIVER_INITIAL]);
+    for state in [
+        CommandState::Accepted,
+        CommandState::Failed,
+        CommandState::Succeeded,
+    ] {
+        command.state = state;
+        agent.phase = AgentPhase::Succeeded;
+        agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\n{SESSION_STOPPED_PREFIX}");
+        command.result = Some(CommandOutput::Agent {
+            agent: agent.clone(),
+        });
+        assert_eq!(
+            receipt_updates(&command),
+            &[DELIVER_INITIAL],
+            "Interrupted snapshots must retain requirements for recovery"
+        );
     }
-    command.state=CommandState::Succeeded;
-    agent.summary=format!("{PUBLICATION_PREPARED_PREFIX}\nFinished");
-    command.result=Some(CommandOutput::Agent {agent:agent.clone()});
-    assert_eq!(receipt_progress(&command),(true,true));
-    command.state=CommandState::Failed;
-    assert!(!receipt_progress(&command).1);
+    command.state = CommandState::Succeeded;
+    agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nFinished");
+    command.result = Some(CommandOutput::Agent {
+        agent: agent.clone(),
+    });
+    assert_eq!(
+        receipt_updates(&command),
+        &[DELIVER_INITIAL, PROCESS_DELIVERED]
+    );
+    command.state = CommandState::Failed;
+    assert_eq!(receipt_updates(&command), &[DELIVER_INITIAL]);
+    command.agent_progress = None;
+    command.state = CommandState::Succeeded;
+    assert_eq!(
+        receipt_updates(&command),
+        &[DELIVER_INITIAL, PROCESS_DELIVERED]
+    );
 }

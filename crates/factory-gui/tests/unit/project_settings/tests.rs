@@ -11,20 +11,40 @@ fn retired_runner_drafts_are_removed_without_losing_general_edits() {
             "expected_revision": project.revision,
             "runner_mapping": {"runner": RunnerId::new()},
         });
-        if let Some(name) = name { body["name"] = json!(name); }
-        app.settings.form_drafts.push(crate::persistence::FormDraft {
-            server: app.server.clone(), title: "Legacy".into(), help: String::new(),
-            method: "PATCH".into(), path: path.clone(), body,
-        });
+        if let Some(name) = name {
+            body["name"] = json!(name);
+        }
+        app.settings
+            .form_drafts
+            .push(crate::persistence::FormDraft {
+                server: app.server.clone(),
+                title: "Legacy".into(),
+                help: String::new(),
+                method: "PATCH".into(),
+                path: path.clone(),
+                body,
+            });
     }
     retire_runner_drafts(&mut app, &project);
-    let drafts = app.settings.form_drafts.iter().filter(|draft| draft.path == path).collect::<Vec<_>>();
+    let drafts = app
+        .settings
+        .form_drafts
+        .iter()
+        .filter(|draft| draft.path == path)
+        .collect::<Vec<_>>();
     assert_eq!(drafts.len(), 1);
     assert_eq!(drafts[0].body["name"], "Mein Projekt");
     assert!(drafts[0].body.get("runner_mapping").is_none());
     assert!(app.settings_dirty);
     retire_runner_drafts(&mut app, &project);
-    assert_eq!(app.settings.form_drafts.iter().filter(|draft| draft.path == path).count(), 1);
+    assert_eq!(
+        app.settings
+            .form_drafts
+            .iter()
+            .filter(|draft| draft.path == path)
+            .count(),
+        1
+    );
 }
 
 fn personal_checkout(app: &mut App, project: ProjectId) -> (tempfile::TempDir, RunnerId, String) {
@@ -33,28 +53,62 @@ fn personal_checkout(app: &mut App, project: ProjectId) -> (tempfile::TempDir, R
     let checkout = tempfile::tempdir().unwrap();
     let root = checkout.path().canonicalize().unwrap();
     let git = |args: &[&str]| {
-        let output = Command::new("git").current_dir(&root)
+        let output = Command::new("git")
+            .current_dir(&root)
             .args(["-c", "core.hooksPath=/dev/null"])
-            .args(args).output().unwrap();
-        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
     git(&["init", "-b", "main"]);
-    git(&["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
-        "commit", "--allow-empty", "-m", "Confirmed Factory base"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Confirmed Factory base",
+    ]);
 
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let runner = snapshot.runners[0].id;
-    snapshot.project_sync.insert(project, factory_protocol::project_sync::State {
-        head: Some(git(&["rev-parse", "HEAD"])), ..Default::default()
-    });
-    app.local_runners.push(crate::local_runners::fixture(runner, &app.server));
-    (checkout, runner, root.into_os_string().into_string().unwrap())
+    snapshot.project_sync.insert(
+        project,
+        factory_protocol::project_sync::State {
+            head: Some(git(&["rev-parse", "HEAD"])),
+            ..Default::default()
+        },
+    );
+    app.local_runners
+        .push(crate::local_runners::fixture(runner, &app.server));
+    (
+        checkout,
+        runner,
+        root.into_os_string().into_string().unwrap(),
+    )
 }
 
-fn edit(settings: &mut ProjectSettings, app: &mut App, section: ProjectSection, field: &str, value: Value) {
+fn edit(
+    settings: &mut ProjectSettings,
+    app: &mut App,
+    section: ProjectSection,
+    field: &str,
+    value: Value,
+) {
     let mut pane = content(app, settings.project, section).unwrap();
-    let Dialog::Form(form) = &mut pane else { panic!("expected form") };
+    let Dialog::Form(form) = &mut pane else {
+        panic!("expected form")
+    };
     form.body[field] = value;
     settings.panes.insert(section, vec![pane]);
 }
@@ -74,20 +128,42 @@ fn project_save_resumes_same_request_after_close_and_restart() {
     let mut project = app.project().unwrap().clone();
     let (_checkout, runner, path) = personal_checkout(&mut app, project.id);
     let mut dialog = ProjectSettings::new(project.id);
-    edit(&mut dialog, &mut app, ProjectSection::General, "name", json!("New name"));
+    edit(
+        &mut dialog,
+        &mut app,
+        ProjectSection::General,
+        "name",
+        json!("New name"),
+    );
     let missing = std::path::Path::new(&path).join("missing-checkout");
-    edit(&mut dialog, &mut app, ProjectSection::Mirrors, "path", json!(missing));
+    edit(
+        &mut dialog,
+        &mut app,
+        ProjectSection::Mirrors,
+        "path",
+        json!(missing),
+    );
     dialog.start_save(&mut app, project.id);
     assert!(app.settings.pending.is_empty());
     assert!(app.settings.project_saves.is_empty());
     assert!(!dialog.request_close(&app));
     assert!(dialog.confirmation_open());
     assert!(dialog.has_changes(&app, project.id));
-    assert!(app.notices.last().is_some_and(|toast| toast.0.contains(
-        crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen."))));
+    assert!(app
+        .notices
+        .last()
+        .is_some_and(|toast| toast.0.contains(crate::tr!(
+            "Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen."
+        ))));
 
     dialog.confirm_close = false;
-    edit(&mut dialog, &mut app, ProjectSection::Mirrors, "path", json!(path));
+    edit(
+        &mut dialog,
+        &mut app,
+        ProjectSection::Mirrors,
+        "path",
+        json!(path),
+    );
     dialog.start_save(&mut app, project.id);
     assert!(dialog.request_close(&app));
     let first = app.settings.pending[0].clone();
@@ -120,12 +196,23 @@ fn project_save_resumes_same_request_after_close_and_restart() {
     assert_eq!(next.body["runner_id"], json!(runner));
     assert_eq!(next.body["path"], path);
 
-    reply(&mut restarted, Err(crate::backend::Failure { message: "revision conflict".into(), uncertain: false }));
+    reply(
+        &mut restarted,
+        Err(crate::backend::Failure {
+            message: "revision conflict".into(),
+            uncertain: false,
+        }),
+    );
     advance_background(&mut restarted);
     assert!(restarted.settings.project_saves.is_empty());
-    assert!(restarted.settings.form_drafts.iter().any(|draft| draft.path.ends_with("/mirror")
-        && draft.body["path"] == path && draft.body["runner_id"] == json!(runner)
-        && draft.body["expected_revision"] == json!(project.revision)));
+    assert!(restarted
+        .settings
+        .form_drafts
+        .iter()
+        .any(|draft| draft.path.ends_with("/mirror")
+            && draft.body["path"] == path
+            && draft.body["runner_id"] == json!(runner)
+            && draft.body["expected_revision"] == json!(project.revision)));
 }
 
 #[test]
@@ -144,24 +231,42 @@ fn supervisor_only_exposes_the_interval_and_preserves_existing_policy_fields() {
         next_unix_ms: 0,
     };
     app.responses.insert(50, Ok(json!(policy)));
-    settings.panes.insert(ProjectSection::Supervisor, vec![Dialog::read(
-        "Supervisor".into(), 50, format!("/v1/projects/{project}/supervisor"),
-    )]);
+    settings.panes.insert(
+        ProjectSection::Supervisor,
+        vec![Dialog::read(
+            "Supervisor".into(),
+            50,
+            format!("/v1/projects/{project}/supervisor"),
+        )],
+    );
     let ctx = app.backend.context().clone();
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| settings.show(ui, &mut app, 400.0));
     });
-    let mut text = Vec::new();
-    for shape in &output.shapes {
-        crate::tests::shape_text(&shape.shape, &mut text);
-    }
+    let text = crate::tests::frame_text(&output);
     assert!(text.iter().any(|text| text == "Prüfintervall in Minuten"));
-    assert!(text.iter().any(|text| text.trim().parse::<f64>() == Ok(5.0)), "{text:?}");
-    for hidden in ["Budget", "Anfragedaten", "Revision", "Arbeitsbereich", "Vollständige Daten"] {
+    assert!(
+        text.iter()
+            .any(|text| text.trim().parse::<f64>() == Ok(5.0)),
+        "{text:?}"
+    );
+    for hidden in [
+        "Budget",
+        "Anfragedaten",
+        "Revision",
+        "Arbeitsbereich",
+        "Vollständige Daten",
+    ] {
         assert!(!text.iter().any(|text| text.contains(hidden)), "{text:?}");
     }
     assert!(settings.collect_writes(&app, project).unwrap().is_empty());
-    let Dialog::Form(form) = settings.panes.get_mut(&ProjectSection::Supervisor).unwrap().last_mut().unwrap() else {
+    let Dialog::Form(form) = settings
+        .panes
+        .get_mut(&ProjectSection::Supervisor)
+        .unwrap()
+        .last_mut()
+        .unwrap()
+    else {
         unreachable!();
     };
     form.body["interval_seconds"] = json!(600);
@@ -180,38 +285,83 @@ fn global_save_waits_for_all_views_and_uses_the_confirmed_project_revision() {
     let mut project = app.project().unwrap().clone();
     let (_checkout, runner, path) = personal_checkout(&mut app, project.id);
     let mut dialog = Dialog::project_settings(project.id);
-    let Dialog::ProjectSettings(settings) = &mut dialog else { unreachable!() };
-    edit(settings, &mut app, ProjectSection::General, "name", json!("Neuer Name"));
-    edit(settings, &mut app, ProjectSection::Limits, "max_sessions", json!(3));
-    edit(settings, &mut app, ProjectSection::Mirrors, "path", json!(path));
+    let Dialog::ProjectSettings(settings) = &mut dialog else {
+        unreachable!()
+    };
+    edit(
+        settings,
+        &mut app,
+        ProjectSection::General,
+        "name",
+        json!("Neuer Name"),
+    );
+    edit(
+        settings,
+        &mut app,
+        ProjectSection::Limits,
+        "max_sessions",
+        json!(3),
+    );
+    edit(
+        settings,
+        &mut app,
+        ProjectSection::Mirrors,
+        "path",
+        json!(path),
+    );
     settings.selected = ProjectSection::Limits;
 
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, dialog: &mut Dialog, events| {
         let mut close = false;
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(950.0, 650.0))),
-            events, ..Default::default()
-        }, |ctx| { close = dialog.show(ctx, app); });
+        let output = ctx.run(
+            crate::tests::frame_input(egui::vec2(950.0, 650.0), events),
+            |ctx| {
+                close = dialog.show(ctx, app);
+            },
+        );
         (close, output)
     };
     for _ in 0..3 {
         assert!(!draw(&mut app, &mut dialog, vec![]).0);
     }
     let (_, output) = draw(&mut app, &mut dialog, vec![]);
-    let mut text = vec![];
-    for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-    assert_eq!(text.iter().filter(|text| *text == ProjectSection::Limits.title()).count(), 2,
-        "The limits section appears in the sidebar and as the pane heading");
-    assert!(!text.iter().any(|text|text==ProjectSection::Mirrors.title()),
-        "Legacy mirror batches remain supported without restoring the removed settings pane");
-    assert!(!text.iter().any(|text| text == crate::tr!("Runner-Zuordnung")),
-        "Synced projects do not use the legacy Runner mapping");
-    let save: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-settings-save"))).unwrap();
-    assert!(!draw(&mut app, &mut dialog, crate::tests::click_events(save.center())).0);
+    let text = crate::tests::frame_text(&output);
+    assert_eq!(
+        text.iter()
+            .filter(|text| *text == ProjectSection::Limits.title())
+            .count(),
+        2,
+        "The limits section appears in the sidebar and as the pane heading"
+    );
+    assert!(
+        !text
+            .iter()
+            .any(|text| text == ProjectSection::Mirrors.title()),
+        "Legacy mirror batches remain supported without restoring the removed settings pane"
+    );
+    assert!(
+        !text
+            .iter()
+            .any(|text| text == crate::tr!("Runner-Zuordnung")),
+        "Synced projects do not use the legacy Runner mapping"
+    );
+    let save: egui::Rect = ctx
+        .data_mut(|d| d.get_temp(egui::Id::new("test-settings-save")))
+        .unwrap();
+    assert!(
+        !draw(
+            &mut app,
+            &mut dialog,
+            crate::tests::click_events(save.center())
+        )
+        .0
+    );
     assert_eq!(app.settings.pending.len(), 1);
     assert_eq!(app.settings.pending[0].body["name"], "Neuer Name");
-    let Dialog::ProjectSettings(settings) = &dialog else { unreachable!() };
+    let Dialog::ProjectSettings(settings) = &dialog else {
+        unreachable!()
+    };
     assert!(settings.is_saving());
     assert!(!settings.confirmation_open());
     project.revision.0 += 1;
@@ -219,16 +369,28 @@ fn global_save_waits_for_all_views_and_uses_the_confirmed_project_revision() {
     reply(&mut app, Ok(json!(project)));
     assert!(!draw(&mut app, &mut dialog, vec![]).0);
     assert_eq!(app.settings.pending.len(), 1);
-    assert_eq!(app.settings.pending[0].body["expected_revision"], json!(project.revision));
-    assert_eq!(app.settings.pending[0].path, format!("/v1/projects/{}/session-limit", project.id));
+    assert_eq!(
+        app.settings.pending[0].body["expected_revision"],
+        json!(project.revision)
+    );
+    assert_eq!(
+        app.settings.pending[0].path,
+        format!("/v1/projects/{}/session-limit", project.id)
+    );
     assert_eq!(app.settings.pending[0].body["max_sessions"], 3);
     project.revision.0 += 1;
     project.max_sessions = 3;
     reply(&mut app, Ok(json!(project)));
     assert!(!draw(&mut app, &mut dialog, vec![]).0);
     assert_eq!(app.settings.pending.len(), 1);
-    assert_eq!(app.settings.pending[0].path, format!("/v1/projects/{}/mirror", project.id));
-    assert_eq!(app.settings.pending[0].body["expected_revision"], json!(project.revision));
+    assert_eq!(
+        app.settings.pending[0].path,
+        format!("/v1/projects/{}/mirror", project.id)
+    );
+    assert_eq!(
+        app.settings.pending[0].body["expected_revision"],
+        json!(project.revision)
+    );
     assert_eq!(app.settings.pending[0].body["runner_id"], json!(runner));
     assert_eq!(app.settings.pending[0].body["path"], path);
     let mirror = ProjectMirror { path };
@@ -247,14 +409,32 @@ fn failed_batch_keeps_remaining_edits_and_discard_requires_confirmation() {
     app.online = true;
     let mut project = app.project().unwrap().clone();
     let mut settings = ProjectSettings::new(project.id);
-    edit(&mut settings, &mut app, ProjectSection::General, "name", json!("Geändert"));
-    edit(&mut settings, &mut app, ProjectSection::Limits, "max_sessions", json!(3));
+    edit(
+        &mut settings,
+        &mut app,
+        ProjectSection::General,
+        "name",
+        json!("Geändert"),
+    );
+    edit(
+        &mut settings,
+        &mut app,
+        ProjectSection::Limits,
+        "max_sessions",
+        json!(3),
+    );
     settings.start_save(&mut app, project.id);
     project.revision.0 += 1;
     project.name = "Geändert".into();
     reply(&mut app, Ok(json!(project)));
     assert!(!settings.advance(&mut app, project.id));
-    reply(&mut app, Err(crate::backend::Failure { message: "test".into(), uncertain: false }));
+    reply(
+        &mut app,
+        Err(crate::backend::Failure {
+            message: "test".into(),
+            uncertain: false,
+        }),
+    );
     assert!(!settings.advance(&mut app, project.id));
     assert_eq!(settings.forms().filter(|f| f.settings_dirty()).count(), 1);
     assert!(!settings.request_close(&app));
@@ -270,15 +450,25 @@ fn cancel_opens_a_confirmation_and_only_discard_closes_the_dialog() {
     let mut app = crate::tests::fixture();
     let id = app.project().unwrap().id;
     let mut dialog = Dialog::project_settings(id);
-    let Dialog::ProjectSettings(settings) = &mut dialog else { unreachable!() };
-    edit(settings, &mut app, ProjectSection::General, "name", json!("Entwurf"));
+    let Dialog::ProjectSettings(settings) = &mut dialog else {
+        unreachable!()
+    };
+    edit(
+        settings,
+        &mut app,
+        ProjectSection::General,
+        "name",
+        json!("Entwurf"),
+    );
     let ctx = app.backend.context().clone();
     let mut render = |events| {
         let mut close = false;
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(950.0, 650.0))),
-            events, ..Default::default()
-        }, |ctx| { close = dialog.show(ctx, &mut app); });
+        let output = ctx.run(
+            crate::tests::frame_input(egui::vec2(950.0, 650.0), events),
+            |ctx| {
+                close = dialog.show(ctx, &mut app);
+            },
+        );
         (close, output)
     };
     let position = |key| {
@@ -290,12 +480,22 @@ fn cancel_opens_a_confirmation_and_only_discard_closes_the_dialog() {
     }
     let cancel = position("test-project-settings-cancel");
     assert!(!render(crate::tests::click_events(cancel)).0);
-    crate::tests::assert_hover_tooltip(&ctx, cancel, crate::tr!("Schließe zuerst die Bestätigung ab."), |events| {
-        let (closed, output) = render(events);
-        assert!(!closed);
-        output
-    });
-    assert!(render(crate::tests::click_events(position("test-discard-project-settings"))).0);
+    crate::tests::assert_hover_tooltip(
+        &ctx,
+        cancel,
+        crate::tr!("Schließe zuerst die Bestätigung ab."),
+        |events| {
+            let (closed, output) = render(events);
+            assert!(!closed);
+            output
+        },
+    );
+    assert!(
+        render(crate::tests::click_events(position(
+            "test-discard-project-settings"
+        )))
+        .0
+    );
     assert!(app.settings.pending.is_empty());
     assert!(app.settings.form_drafts.is_empty());
 }
@@ -321,45 +521,83 @@ fn values_editor_opens_over_the_list_with_its_own_footer() {
             settings.values = crate::values_settings::View::test_catalog(project);
             let ctx = app.backend.context().clone();
             let mut render = |events| {
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height))),
-                    events, ..Default::default()
-                }, |ctx| {
-                    assert!(!dialog.show(ctx, &mut app));
-                });
-                let mut text = vec![];
-                for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-                text
+                let output = ctx.run(
+                    crate::tests::frame_input(egui::vec2(width, height), events),
+                    |ctx| {
+                        assert!(!dialog.show(ctx, &mut app));
+                    },
+                );
+                crate::tests::frame_text(&output)
             };
-            for _ in 0..3 { render(vec![]); }
-            let add: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-values-add"))).unwrap();
+            for _ in 0..3 {
+                render(vec![]);
+            }
+            let add: egui::Rect = ctx
+                .data_mut(|d| d.get_temp(egui::Id::new("test-values-add")))
+                .unwrap();
             render(crate::tests::click_events(add.center()));
             let text = render(vec![]);
-            let ((key, description, value), (body, content), bounds, save, cancel) = ctx.data_mut(|d| {
-                (
-                    d.get_temp::<(egui::Rect, egui::Rect, Option<egui::Rect>)>(egui::Id::new("test-values-fields")).unwrap(),
-                    d.get_temp::<(egui::Rect, egui::Vec2)>(egui::Id::new("test-values-scroll")).unwrap(),
-                    d.get_temp::<egui::Rect>(egui::Id::new("test-values-dialog")).unwrap(),
-                    d.get_temp::<egui::Rect>(egui::Id::new("test-settings-save")).unwrap(),
-                    d.get_temp::<egui::Rect>(egui::Id::new("test-values-cancel")).unwrap(),
-                )
-            });
+            let ((key, description, value), (body, content), bounds, save, cancel) =
+                ctx.data_mut(|d| {
+                    (
+                        d.get_temp::<(egui::Rect, egui::Rect, Option<egui::Rect>)>(egui::Id::new(
+                            "test-values-fields",
+                        ))
+                        .unwrap(),
+                        d.get_temp::<(egui::Rect, egui::Vec2)>(egui::Id::new("test-values-scroll"))
+                            .unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::new("test-values-dialog"))
+                            .unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::new("test-settings-save"))
+                            .unwrap(),
+                        d.get_temp::<egui::Rect>(egui::Id::new("test-values-cancel"))
+                            .unwrap(),
+                    )
+                });
             let value = value.unwrap();
-            assert_eq!(text.iter().filter(|label| *label == crate::tr!("Speichern")).count(), 1);
-            assert_eq!(text.iter().filter(|label| *label == crate::tr!("Abbrechen")).count(), 1);
-            assert!(text.iter().any(|label| label == crate::tr!("Wert hinzufügen")));
-            assert!(text.iter().any(|label| label == egui_phosphor::regular::PLUS));
+            assert_eq!(
+                text.iter()
+                    .filter(|label| *label == crate::tr!("Speichern"))
+                    .count(),
+                1
+            );
+            assert_eq!(
+                text.iter()
+                    .filter(|label| *label == crate::tr!("Abbrechen"))
+                    .count(),
+                1
+            );
+            assert!(text
+                .iter()
+                .any(|label| label == crate::tr!("Wert hinzufügen")));
+            assert!(text
+                .iter()
+                .any(|label| label == egui_phosphor::regular::PLUS));
             assert!(text.iter().any(|label| label.contains("A–Z")));
             assert!((value.left() - body.left()).abs() < 2.0);
-            assert!((value.right() - body.right()).abs() < 2.0, "{value:?} {body:?}");
+            assert!(
+                (value.right() - body.right()).abs() < 2.0,
+                "{value:?} {body:?}"
+            );
             let visible_body_bottom = body.top() + content.y.min(body.height());
-            assert!(visible_body_bottom + 12.0 <= save.top(), "{body:?} {content:?} {save:?}");
-            assert!((cancel.center().y - save.center().y).abs() <= 1.0, "{cancel:?} {save:?}");
-            assert!(bounds.bottom() <= height - design::DIALOG_OUTER_GAP + 1.0,
-                "factory={factory} {bounds:?} {height} {body:?} {content:?} {save:?}");
+            assert!(
+                visible_body_bottom + 12.0 <= save.top(),
+                "{body:?} {content:?} {save:?}"
+            );
+            assert!(
+                (cancel.center().y - save.center().y).abs() <= 1.0,
+                "{cancel:?} {save:?}"
+            );
+            assert!(
+                bounds.bottom() <= height - design::DIALOG_OUTER_GAP + 1.0,
+                "factory={factory} {bounds:?} {height} {body:?} {content:?} {save:?}"
+            );
             if fits {
                 assert!(key.right() < description.left() && key.top() == description.top());
-                assert!(content.y <= body.height() + 1.0, "factory={factory} {content:?} {body:?}");
+                assert!(
+                    content.y <= body.height() + 1.0,
+                    "factory={factory} {content:?} {body:?}"
+                );
                 assert!(text.iter().any(|label| label == "release"));
 
                 render(crate::tests::click_events(key.center()));
@@ -367,46 +605,73 @@ fn values_editor_opens_over_the_list_with_its_own_footer() {
                 assert!(text.iter().any(|label| label.contains("A–Z")));
                 render(crate::tests::click_events(save.center()));
                 let text = render(vec![]);
-                assert!(!text.iter().any(|label| label == crate::tr!("Keine Verbindung zur Factory.")));
+                assert!(!text
+                    .iter()
+                    .any(|label| label == crate::tr!("Keine Verbindung zur Factory.")));
 
                 render(crate::tests::click_events(key.center()));
-                render(vec![egui::Event::Key { key: egui::Key::A, physical_key: None,
-                    pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND },
-                    egui::Event::Text("DEPLOY_URL".into())]);
+                render(vec![
+                    egui::Event::Key {
+                        key: egui::Key::A,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    },
+                    egui::Event::Text("DEPLOY_URL".into()),
+                ]);
                 render(vec![]);
-                let (_, description, _): (egui::Rect, egui::Rect, Option<egui::Rect>) = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-values-fields"))).unwrap();
+                let (_, description, _): (egui::Rect, egui::Rect, Option<egui::Rect>) = ctx
+                    .data_mut(|d| d.get_temp(egui::Id::new("test-values-fields")))
+                    .unwrap();
                 render(crate::tests::click_events(description.center()));
                 render(vec![egui::Event::Text("Deployment target".into())]);
                 render(vec![]);
-                let save: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-settings-save"))).unwrap();
+                let save: egui::Rect = ctx
+                    .data_mut(|d| d.get_temp(egui::Id::new("test-settings-save")))
+                    .unwrap();
                 render(crate::tests::click_events(save.center()));
                 let text = render(vec![]);
                 // This fixture has no Factory connection. The valid submission reaches the
                 // request path, and the error leaves the dialog and entered values intact.
-                assert!(text.iter().any(|label| label == crate::tr!("Keine Verbindung zur Factory.")), "{text:?}");
+                assert!(
+                    text.iter()
+                        .any(|label| label == crate::tr!("Keine Verbindung zur Factory.")),
+                    "{text:?}"
+                );
                 assert!(text.iter().any(|label| label == "Deployment target"));
             } else {
                 assert!(key.bottom() < description.top());
                 assert!(content.y > body.height());
             }
             render(vec![]);
-            let cancel: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-values-cancel"))).unwrap();
+            let cancel: egui::Rect = ctx
+                .data_mut(|d| d.get_temp(egui::Id::new("test-values-cancel")))
+                .unwrap();
             render(crate::tests::click_events(cancel.center()));
             let text = render(vec![]);
-            assert!(text.iter().any(|label| label == egui_phosphor::regular::PLUS));
+            assert!(text
+                .iter()
+                .any(|label| label == egui_phosphor::regular::PLUS));
             assert!(!text.iter().any(|label| label == crate::tr!("Speichern")));
             if fits {
                 for (button, title) in [
                     ("test-values-edit", crate::tr!("Wert bearbeiten")),
-                    ("test-values-delete", crate::tr!("Eintrag wirklich löschen?")),
+                    (
+                        "test-values-delete",
+                        crate::tr!("Eintrag wirklich löschen?"),
+                    ),
                 ] {
                     render(vec![]);
-                    let button: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(button))).unwrap();
+                    let button: egui::Rect =
+                        ctx.data_mut(|d| d.get_temp(egui::Id::new(button))).unwrap();
                     render(crate::tests::click_events(button.center()));
                     let text = render(vec![]);
                     assert!(text.iter().any(|label| label == title));
                     assert!(text.iter().any(|label| label == "EXISTING"));
-                    let cancel: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-values-cancel"))).unwrap();
+                    let cancel: egui::Rect = ctx
+                        .data_mut(|d| d.get_temp(egui::Id::new("test-values-cancel")))
+                        .unwrap();
                     render(crate::tests::click_events(cancel.center()));
                 }
             }
@@ -418,14 +683,22 @@ fn values_editor_opens_over_the_list_with_its_own_footer() {
 fn project_logo_is_saved_with_general_settings_and_only_confirmed_artwork_reaches_the_snapshot() {
     let mut png = std::io::Cursor::new(vec![]);
     image::DynamicImage::new_rgba8(PROJECT_LOGO_SIDE, PROJECT_LOGO_SIDE)
-        .write_to(&mut png, image::ImageFormat::Png).unwrap();
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
     let logo = ProjectLogo::from_png(png.get_ref()).unwrap();
     for success in [false, true] {
         let mut app = crate::tests::fixture();
         let mut project = app.project().unwrap().clone();
         let mut settings = ProjectSettings::new(project.id);
-        edit(&mut settings, &mut app, ProjectSection::General, "logo",
-            json!(ProjectLogoUpdate { image: Some(logo.clone()) }));
+        edit(
+            &mut settings,
+            &mut app,
+            ProjectSection::General,
+            "logo",
+            json!(ProjectLogoUpdate {
+                image: Some(logo.clone())
+            }),
+        );
         assert!(settings.has_changes(&app, project.id));
         assert!(app.settings.pending.is_empty());
         assert!(app.project().unwrap().logo.is_none());
@@ -440,7 +713,13 @@ fn project_logo_is_saved_with_general_settings_and_only_confirmed_artwork_reache
             assert_eq!(app.project().unwrap().logo, Some(logo.clone()));
             assert!(!settings.has_changes(&app, project.id));
         } else {
-            reply(&mut app, Err(crate::backend::Failure { message: "test".into(), uncertain: false }));
+            reply(
+                &mut app,
+                Err(crate::backend::Failure {
+                    message: "test".into(),
+                    uncertain: false,
+                }),
+            );
             assert!(!settings.advance(&mut app, project.id));
             assert!(settings.has_changes(&app, project.id));
             assert!(app.project().unwrap().logo.is_none());

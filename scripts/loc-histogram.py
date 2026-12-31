@@ -10,6 +10,7 @@ Außerhalb von Windows wird Perl benötigt. Kommentare und
 Leerzeilen zählen nicht mit. Vendor-Code wird mitgezählt, Build-/Cache-Ordner
 werden ausgelassen. Identische Dateien werden jeweils einzeln gezählt.
 """
+
 import argparse
 from collections import defaultdict
 import json
@@ -23,7 +24,13 @@ import cloc_tool
 ROOT = Path(__file__).resolve().parents[1]
 LANGUAGES = ("Rust", "Kotlin", "Python", "Java", "JavaScript")
 EXCLUDED_DIRS = (
-    ".git", "target", "build", "node_modules", ".gradle", ".kotlin", ".factory-data",
+    ".git",
+    "target",
+    "build",
+    "node_modules",
+    ".gradle",
+    ".kotlin",
+    ".factory-data",
 )
 UPPER_BOUNDS = (0, 50, 100, 200, 500, 800, 1000, 2000, 5000, None)
 LIMIT = 800
@@ -42,10 +49,18 @@ def file_report(root, cloc=None):
     executable = ["perl", cloc] if Path(cloc).suffix.lower() == ".pl" else [cloc]
     result = subprocess.run(
         [
-            *executable, str(root), "--by-file", "--json", "--quiet",
-            "--skip-uniqueness", "--exclude-dir=" + ",".join(EXCLUDED_DIRS),
+            *executable,
+            str(root),
+            "--by-file",
+            "--json",
+            "--quiet",
+            "--skip-uniqueness",
+            "--exclude-dir=" + ",".join(EXCLUDED_DIRS),
         ],
-        check=True, capture_output=True, text=True, encoding="utf-8",
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     return json.loads(result.stdout)
 
@@ -132,15 +147,36 @@ def render(languages, selected=LANGUAGES, width=32):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("root", nargs="?", type=Path, default=ROOT, help="Projektverzeichnis (Standard: dieses Repository)")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "root",
+        nargs="?",
+        type=Path,
+        default=ROOT,
+        help="Projektverzeichnis (Standard: dieses Repository)",
+    )
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--languages", nargs="+", default=LANGUAGES, help="Sprachnamen gemäß cloc")
-    selection.add_argument("--all-languages", action="store_true", help="Alle von cloc gefundenen Sprachen/Formate anzeigen")
-    parser.add_argument("--width", type=positive_width, default=32, help="Maximale Balkenbreite (Standard: 32)")
-    parser.add_argument("--cloc", help="cloc-Programm oder Pfad zu cloc.pl (Standard: PATH oder gepinnter Download)")
-    parser.add_argument("--check-limit", action="store_true",
-                        help="Mit Fehler beenden, falls eine ausgewählte Datei mehr als 800 Codezeilen hat")
+    selection.add_argument(
+        "--languages", nargs="+", default=LANGUAGES, help="Sprachnamen gemäß cloc"
+    )
+    selection.add_argument(
+        "--all-languages",
+        action="store_true",
+        help="Alle von cloc gefundenen Sprachen/Formate anzeigen",
+    )
+    parser.add_argument(
+        "--width", type=positive_width, default=32, help="Maximale Balkenbreite (Standard: 32)"
+    )
+    parser.add_argument(
+        "--cloc", help="cloc-Programm oder Pfad zu cloc.pl (Standard: PATH oder gepinnter Download)"
+    )
+    parser.add_argument(
+        "--check-limit",
+        action="store_true",
+        help="Mit Fehler beenden, falls eine ausgewählte Datei mehr als 800 Codezeilen hat",
+    )
     args = parser.parse_args(argv)
     if not args.root.is_dir():
         parser.error(f"Kein Projektverzeichnis: {args.root}")
@@ -148,7 +184,9 @@ def main(argv=None):
         report = file_report(args.root.resolve(), args.cloc)
         languages = group_files(report)
     except FileNotFoundError as error:
-        parser.error(f"Programm fehlt: {error.filename}. cloc installieren oder --cloc /pfad/zu/cloc.pl angeben; .pl benötigt Perl.")
+        parser.error(
+            f"Programm fehlt: {error.filename}. cloc installieren oder --cloc /pfad/zu/cloc.pl angeben; .pl benötigt Perl."
+        )
     except OSError as error:
         parser.error(f"cloc kann nicht gestartet werden: {error}")
     except subprocess.CalledProcessError as error:
@@ -157,10 +195,15 @@ def main(argv=None):
         parser.error(f"Ungültige cloc-Ausgabe: {error}")
     selected = sorted(languages) if args.all_languages else args.languages
     print(render(languages, selected, args.width))
-    oversized = sorted(
-        (path, code) for path, language, code in file_counts(report)
-        if language in selected and code > LIMIT
-    ) if args.check_limit else []
+    oversized = (
+        sorted(
+            (path, code)
+            for path, language, code in file_counts(report)
+            if language in selected and code > LIMIT
+        )
+        if args.check_limit
+        else []
+    )
     for path, code in oversized:
         print(f"{path}: {code} Codezeilen (maximal {LIMIT})", file=sys.stderr)
     return int(bool(oversized))

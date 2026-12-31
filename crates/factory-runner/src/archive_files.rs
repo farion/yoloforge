@@ -1,10 +1,7 @@
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use serde_json::Value;
-use std::{
-    io::Read,
-    path::Path,
-};
+use std::{io::Read, path::Path};
 
 fn read(root: &Path, uri: &str, budget: usize) -> Result<Vec<u8>> {
     let url = reqwest::Url::parse(uri)?;

@@ -2,12 +2,12 @@ package dev.yoloforge.mobile
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.lang.ref.WeakReference
 
-/** Activity-scoped during Java interoperability; owns no Activity or View references. */
+/** Activity-scoped connection state; owns no Activity or View references. */
 internal class ConnectionViewModel : ViewModel() {
     private val repository = ConnectionRepository()
     val state = repository.state
@@ -31,7 +31,7 @@ internal class ConnectionViewModel : ViewModel() {
                 active = active,
                 internet = internet,
                 serverVersion = snapshot?.optString("server_version") ?: "",
-            ),
+            )
         )
     }
 

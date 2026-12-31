@@ -12,8 +12,14 @@ fn central_environment_repairs_legacy_directory_modes_without_touching_files_or_
     fs::write(&marker, "keep").unwrap();
     fs::set_permissions(&marker, fs::Permissions::from_mode(0o644)).unwrap();
     private_environment(root.path()).unwrap();
-    assert_eq!(fs::metadata(&config).unwrap().permissions().mode() & 0o777, 0o700);
-    assert_eq!(fs::metadata(&marker).unwrap().permissions().mode() & 0o777, 0o644);
+    assert_eq!(
+        fs::metadata(&config).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(&marker).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
     assert_eq!(fs::read_to_string(&marker).unwrap(), "keep");
 
     let other = tempfile::tempdir().unwrap();
@@ -21,12 +27,17 @@ fn central_environment_repairs_legacy_directory_modes_without_touching_files_or_
     fs::set_permissions(external.path(), fs::Permissions::from_mode(0o755)).unwrap();
     symlink(external.path(), other.path().join("config")).unwrap();
     assert!(private_environment(other.path()).is_err());
-    assert_eq!(fs::metadata(external.path()).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(
+        fs::metadata(external.path()).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
 }
 
 #[test]
 fn native_provider_readiness_requires_the_registered_rpc() {
-    assert!(native_auth_ready(&serde_json::json!({"output":{"ready":true}})));
+    assert!(native_auth_ready(
+        &serde_json::json!({"output":{"ready":true}})
+    ));
     for value in [
         serde_json::json!({"version":VERSION}),
         serde_json::json!({"type":"rpc.unavailable"}),
@@ -73,11 +84,24 @@ fn central_command_isolates_configuration_without_inspecting_ancestors() {
     for _ in 0..2 {
         let command = runtime.command();
         let command = command.as_std();
-        let environment = command.get_envs().collect::<std::collections::BTreeMap<_, _>>();
-        let env = |key| environment.get(std::ffi::OsStr::new(key)).copied().flatten();
+        let environment = command
+            .get_envs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let env = |key| {
+            environment
+                .get(std::ffi::OsStr::new(key))
+                .copied()
+                .flatten()
+        };
         assert_eq!(env("OPENCODE_CONFIG_DIR"), Some(private_config.as_os_str()));
-        assert_eq!(env("OPENCODE_CONFIG_PROJECT_DISABLE"), Some(std::ffi::OsStr::new("true")));
-        assert_eq!(env("OPENCODE_DISABLE_CLAUDE_CODE"), Some(std::ffi::OsStr::new("true")));
+        assert_eq!(
+            env("OPENCODE_CONFIG_PROJECT_DISABLE"),
+            Some(std::ffi::OsStr::new("true"))
+        );
+        assert_eq!(
+            env("OPENCODE_DISABLE_CLAUDE_CODE"),
+            Some(std::ffi::OsStr::new("true"))
+        );
         assert_eq!(env("OPENCODE_CONFIG"), None);
         assert_eq!(env("OPENCODE_CONFIG_CONTENT"), None);
         assert_eq!(env("HOME"), Some(private_root.join("home").as_os_str()));
@@ -86,8 +110,14 @@ fn central_command_isolates_configuration_without_inspecting_ancestors() {
         assert_eq!(env("LOCALAPPDATA"), env("XDG_DATA_HOME"));
         assert_eq!(command.get_current_dir(), Some(workspace.as_path()));
     }
-    assert_eq!(fs::read_to_string(config.join("opencode.json")).unwrap(), "not JSON");
-    assert_eq!(fs::read_to_string(ancestor_config).unwrap(), "also not JSON");
+    assert_eq!(
+        fs::read_to_string(config.join("opencode.json")).unwrap(),
+        "not JSON"
+    );
+    assert_eq!(
+        fs::read_to_string(ancestor_config).unwrap(),
+        "also not JSON"
+    );
 }
 
 #[tokio::test]

@@ -8,8 +8,10 @@ internal class SnapshotEventDecoder {
     private val data = StringBuilder()
     var kind: String = ""
         private set
+
     var aggregateId: String = ""
         private set
+
     var payload: JSONObject? = null
         private set
 

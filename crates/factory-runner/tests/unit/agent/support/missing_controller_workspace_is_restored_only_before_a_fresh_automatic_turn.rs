@@ -5,7 +5,8 @@ fn missing_controller_workspace_is_restored_only_before_a_fresh_automatic_turn()
         "ownership_epoch": 1, "kind": "run_agent", "state": "accepted", "created_unix_ms": 1,
         "agent_spec": {"role": "reviewer", "read_only": true, "prompt": "review",
             "profile": ExecutionProfile::default()}
-    })).unwrap();
+    }))
+    .unwrap();
     assert!(restore_controller_workspace(&command, false, false));
     assert!(!restore_controller_workspace(&command, true, false));
     assert!(!restore_controller_workspace(&command, false, true));
@@ -16,7 +17,8 @@ fn missing_controller_workspace_is_restored_only_before_a_fresh_automatic_turn()
     let spec = command.agent_spec.as_mut().unwrap();
     spec.role = "reviewer".into();
     spec.continuation = Some(SessionContinuation {
-        root_command_id: CommandId::new(), previous_command_id: CommandId::new(),
+        root_command_id: CommandId::new(),
+        previous_command_id: CommandId::new(),
     });
     assert!(!restore_controller_workspace(&command, false, false));
     command.agent_spec.as_mut().unwrap().continuation = None;

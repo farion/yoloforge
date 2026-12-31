@@ -16,48 +16,82 @@ class SnapshotEventsTest {
     @Test
     fun releaseFramesDeliverStatusBeforeAnySnapshotOrNavigation() = runTest {
         val received = mutableListOf<String>()
-        val events = SnapshotEvents(5, {}, {
-            Connection(text = "data: {\"sequence\":6,\"kind\":\"release.started\",\"aggregate_id\":\"run\"," +
-                "\"payload\":{\"release\":{\"id\":\"run\",\"status\":\"running\"}}}\n\n" +
-                "data: {\"sequence\":7,\"kind\":\"release.finished\",\"aggregate_id\":\"run\"," +
-                "\"payload\":{\"release\":{\"id\":\"run\",\"status\":\"succeeded\"}}}\n\n")
-        }, StandardTestDispatcher(testScheduler), releaseChanged = { received.add(it.getString("status")) })
+        val events =
+            SnapshotEvents(
+                5,
+                {},
+                {
+                    Connection(
+                        text =
+                            "data: {\"sequence\":6,\"kind\":\"release.started\",\"aggregate_id\":\"run\"," +
+                                "\"payload\":{\"release\":{\"id\":\"run\",\"status\":\"running\"}}}\n\n" +
+                                "data: {\"sequence\":7,\"kind\":\"release.finished\",\"aggregate_id\":\"run\"," +
+                                "\"payload\":{\"release\":{\"id\":\"run\",\"status\":\"succeeded\"}}}\n\n"
+                    )
+                },
+                StandardTestDispatcher(testScheduler),
+                releaseChanged = { received.add(it.getString("status")) },
+            )
         try {
             runCurrent()
             assertEquals(listOf("running", "succeeded"), received)
             assertEquals(7L, events.cursor())
-        } finally { events.close() }
+        } finally {
+            events.close()
+        }
     }
 
     @Test
     fun archiveFramesDeliverTheirContentWithoutSnapshotInvalidationOrATimer() = runTest {
         var changes = 0
         val received = mutableListOf<String>()
-        val events = SnapshotEvents(5, { changes++ }, {
-            Connection(text = "data: {\"sequence\":6,\"kind\":\"archive.updated\",\"aggregate_id\":\"run\"," +
-                "\"payload\":{\"archive\":{\"entries\":[{\"text\":\"H\"}]}}}\n\n" +
-                "data: {\"sequence\":7,\"kind\":\"archive.updated\",\"aggregate_id\":\"run\"," +
-                "\"payload\":{\"archive\":{\"entries\":[{\"text\":\"Ha\"}]}}}\n\n")
-        }, StandardTestDispatcher(testScheduler), archiveChanged = { id, archive ->
-            assertEquals("run", id)
-            received.add(archive.getJSONArray("entries").getJSONObject(0).getString("text"))
-        })
+        val events =
+            SnapshotEvents(
+                5,
+                { changes++ },
+                {
+                    Connection(
+                        text =
+                            "data: {\"sequence\":6,\"kind\":\"archive.updated\",\"aggregate_id\":\"run\"," +
+                                "\"payload\":{\"archive\":{\"entries\":[{\"text\":\"H\"}]}}}\n\n" +
+                                "data: {\"sequence\":7,\"kind\":\"archive.updated\",\"aggregate_id\":\"run\"," +
+                                "\"payload\":{\"archive\":{\"entries\":[{\"text\":\"Ha\"}]}}}\n\n"
+                    )
+                },
+                StandardTestDispatcher(testScheduler),
+                archiveChanged = { id, archive ->
+                    assertEquals("run", id)
+                    received.add(archive.getJSONArray("entries").getJSONObject(0).getString("text"))
+                },
+            )
         try {
             runCurrent()
             assertEquals(listOf("H", "Ha"), received)
             assertEquals(0, changes)
             assertEquals(7L, events.cursor())
-        } finally { events.close() }
+        } finally {
+            events.close()
+        }
     }
 
     @Test
     fun completedSubagentArchivesInvalidateTheConversationWithoutASeparatePollingTimer() = runTest {
         var changes = 0
         val statistics = mutableListOf<String>()
-        val events = SnapshotEvents(5, { changes++ }, {
-            Connection(text = "data: {\"sequence\":6,\"kind\":\"archive.subagents\",\"aggregate_id\":\"command\"}\n\n" +
-                "data: {\"sequence\":6,\"kind\":\"archive.subagents\",\"aggregate_id\":\"command\"}\n\n")
-        }, StandardTestDispatcher(testScheduler), java.util.function.Consumer { statistics.add(it) })
+        val events =
+            SnapshotEvents(
+                5,
+                { changes++ },
+                {
+                    Connection(
+                        text =
+                            "data: {\"sequence\":6,\"kind\":\"archive.subagents\",\"aggregate_id\":\"command\"}\n\n" +
+                                "data: {\"sequence\":6,\"kind\":\"archive.subagents\",\"aggregate_id\":\"command\"}\n\n"
+                    )
+                },
+                StandardTestDispatcher(testScheduler),
+                { statistics.add(it) },
+            )
         try {
             runCurrent()
             assertEquals(1, changes)
@@ -76,10 +110,20 @@ class SnapshotEventsTest {
     fun statisticsEventsOnlyInvalidateTheirDialogAndReconnectInvalidatesBoth() = runTest {
         var changes = 0
         val statistics = mutableListOf<String>()
-        val events = SnapshotEvents(5, { changes++ }, {
-            Connection(text = "data: {\"sequence\":6,\"kind\":\"statistics.updated\",\"aggregate_id\":\"chat\"}\n\n" +
-                "data: {\"sequence\":7,\"kind\":\"project.updated\"}\n\n")
-        }, StandardTestDispatcher(testScheduler), java.util.function.Consumer { statistics.add(it) })
+        val events =
+            SnapshotEvents(
+                5,
+                { changes++ },
+                {
+                    Connection(
+                        text =
+                            "data: {\"sequence\":6,\"kind\":\"statistics.updated\",\"aggregate_id\":\"chat\"}\n\n" +
+                                "data: {\"sequence\":7,\"kind\":\"project.updated\"}\n\n"
+                    )
+                },
+                StandardTestDispatcher(testScheduler),
+                { statistics.add(it) },
+            )
         try {
             runCurrent()
             assertEquals(7L, events.cursor())
@@ -102,21 +146,34 @@ class SnapshotEventsTest {
         HttpURLConnection(URL("https://factory.example/events")) {
         private val bytes = text.toByteArray()
         var disconnected = false
+
         override fun getResponseCode(): Int = status
+
         override fun getInputStream() = ByteArrayInputStream(bytes)
+
         override fun connect() = Unit
+
         override fun usingProxy() = false
-        override fun disconnect() { disconnected = true }
+
+        override fun disconnect() {
+            disconnected = true
+        }
     }
 
     @Test
     fun reconnectResumesFromLatestCursorAndInvalidatesOnlyAfterARealConnection() = runTest {
         val connections = mutableListOf<Connection>()
         var changes = 0
-        val events = SnapshotEvents(5, { changes++ }, {
-            Connection(text = "data: {\"sequence\":6}\n\ndata: {\"sequence\":4}\n\n")
-                .also(connections::add)
-        }, StandardTestDispatcher(testScheduler))
+        val events =
+            SnapshotEvents(
+                5,
+                { changes++ },
+                {
+                    Connection(text = "data: {\"sequence\":6}\n\ndata: {\"sequence\":4}\n\n")
+                        .also(connections::add)
+                },
+                StandardTestDispatcher(testScheduler),
+            )
         try {
             runCurrent()
             assertEquals(6L, events.cursor())
@@ -142,10 +199,16 @@ class SnapshotEventsTest {
     fun unsupportedOptionalStreamDoesNotRetryOrBlockOtherWork() = runTest {
         for (status in listOf(401, 403, 404, 405)) {
             var requests = 0
-            val events = SnapshotEvents(1, { fail("Rejected stream must not invalidate") }, {
-                requests++
-                Connection(status)
-            }, StandardTestDispatcher(testScheduler))
+            val events =
+                SnapshotEvents(
+                    1,
+                    { fail("Rejected stream must not invalidate") },
+                    {
+                        requests++
+                        Connection(status)
+                    },
+                    StandardTestDispatcher(testScheduler),
+                )
             try {
                 runCurrent()
                 advanceTimeBy(60_000)
@@ -161,9 +224,13 @@ class SnapshotEventsTest {
 
     @Test
     fun closeBeforeStartNeverOpensNetwork() = runTest {
-        val events = SnapshotEvents(7, { fail("Closed stream delivered") }, {
-            error("Closed stream opened network")
-        }, StandardTestDispatcher(testScheduler))
+        val events =
+            SnapshotEvents(
+                7,
+                { fail("Closed stream delivered") },
+                { error("Closed stream opened network") },
+                StandardTestDispatcher(testScheduler),
+            )
         events.close()
         runCurrent()
         assertEquals(7L, events.cursor())

@@ -7,18 +7,6 @@ use crate::{
     project_settings::{ProjectSection, ProjectSettings},
 };
 
-fn text(shape: &egui::epaint::Shape, output: &mut Vec<String>) {
-    match shape {
-        egui::epaint::Shape::Text(t) => output.push(t.galley.job.text.clone()),
-        egui::epaint::Shape::Vec(shapes) => {
-            for shape in shapes {
-                text(shape, output);
-            }
-        }
-        _ => {}
-    }
-}
-
 fn frame(
     app: &mut App,
     ctx: &egui::Context,
@@ -26,43 +14,14 @@ fn frame(
     size: egui::Vec2,
 ) -> Vec<String> {
     i18n::set_language(app.settings.language);
-    let output = ctx.run(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            events,
-            ..Default::default()
-        },
-        |ctx| {
-            let mut settings = app.factory_settings.take().unwrap();
-            egui::CentralPanel::default().show(ctx, |ui| {
-                settings.show(ui, app, ui.available_height());
-            });
-            app.factory_settings = Some(settings);
-        },
-    );
-    let mut strings = Vec::new();
-    for shape in output.shapes {
-        text(&shape.shape, &mut strings);
-    }
-    strings
-}
-
-fn click(pos: egui::Pos2) -> Vec<egui::Event> {
-    vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]
+    let output = ctx.run(crate::tests::frame_input(size, events), |ctx| {
+        let mut settings = app.factory_settings.take().unwrap();
+        egui::CentralPanel::default().show(ctx, |ui| {
+            settings.show(ui, app, ui.available_height());
+        });
+        app.factory_settings = Some(settings);
+    });
+    crate::tests::frame_text(&output)
 }
 
 #[test]
@@ -84,13 +43,22 @@ fn language_view_is_local_available_offline_and_selection_is_only_a_draft() {
     ] {
         assert!(strings.iter().any(|s| s == expected), "{strings:?}");
     }
-    assert!(strings.iter().filter(|s| s.as_str() == "Language").count() <= 2,
-        "Language should appear only as a sidebar item and a section heading: {strings:?}");
-    assert!(!strings.iter().any(|s| s.starts_with("Auto uses the system language")));
+    assert!(
+        strings.iter().filter(|s| s.as_str() == "Language").count() <= 2,
+        "Language should appear only as a sidebar item and a section heading: {strings:?}"
+    );
+    assert!(!strings
+        .iter()
+        .any(|s| s.starts_with("Auto uses the system language")));
     let combo = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-language-combo")))
         .unwrap();
-    frame(&mut app, &ctx, click(combo.center()), size);
+    frame(
+        &mut app,
+        &ctx,
+        crate::tests::click_events(combo.center()),
+        size,
+    );
     let strings = frame(&mut app, &ctx, vec![], size);
     for language in Language::ALL {
         assert!(strings.iter().any(|s| s == language.label()), "{strings:?}");
@@ -98,7 +66,12 @@ fn language_view_is_local_available_offline_and_selection_is_only_a_draft() {
     let german = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-language-option", "Deutsch"))))
         .unwrap();
-    frame(&mut app, &ctx, click(german.center()), size);
+    frame(
+        &mut app,
+        &ctx,
+        crate::tests::click_events(german.center()),
+        size,
+    );
     assert_eq!(
         app.settings.language,
         Language::English,
@@ -167,21 +140,12 @@ fn both_languages_render_the_intent_dialog_without_translating_user_content() {
         let mut strings = Vec::new();
         for _ in 0..3 {
             let output = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1100.0, 760.0),
-                    )),
-                    ..Default::default()
-                },
+                crate::tests::frame_input(egui::vec2(1100.0, 760.0), vec![]),
                 |ctx| {
                     dialog.show(ctx, &mut app);
                 },
             );
-            strings.clear();
-            for shape in output.shapes {
-                text(&shape.shape, &mut strings);
-            }
+            strings = crate::tests::frame_text(&output);
         }
         assert!(strings.iter().any(|s| s == heading), "{strings:?}");
         assert!(strings.iter().any(|s| s == action), "{strings:?}");

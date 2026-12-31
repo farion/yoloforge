@@ -24,19 +24,40 @@ class OpenCodeActivityScrollComposeTest {
         lateinit var rows: LinearLayout
         compose.setContent {
             Box(Modifier.width(360.dp).height(300.dp)) {
-                AndroidView(factory = { context ->
-                    ConversationViewport(context).apply {
-                        viewport = this
-                        rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                        scroll.addView(rows)
-                        OpenCodeTranscript(rows).apply {
-                            append(JSONObject().put("type", "shell").put("id", "tool").put("command", "check")
-                                .put("output", JSONObject().put("output", "Tool output line\n".repeat(45) + "End of tool output")))
-                            append(JSONObject().put("type", "assistant").put("id", "later").put("text", "Later message"))
-                            finish(false)
+                AndroidView(
+                    factory = { context ->
+                        ConversationViewport(context).apply {
+                            viewport = this
+                            rows =
+                                LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                            scroll.addView(rows)
+                            OpenCodeTranscript(rows).apply {
+                                append(
+                                    JSONObject()
+                                        .put("type", "shell")
+                                        .put("id", "tool")
+                                        .put("command", "check")
+                                        .put(
+                                            "output",
+                                            JSONObject()
+                                                .put(
+                                                    "output",
+                                                    "Tool output line\n".repeat(45) +
+                                                        "End of tool output",
+                                                ),
+                                        )
+                                )
+                                append(
+                                    JSONObject()
+                                        .put("type", "assistant")
+                                        .put("id", "later")
+                                        .put("text", "Later message")
+                                )
+                                finish(false)
+                            }
                         }
                     }
-                })
+                )
             }
         }
         lateinit var disclosure: String
@@ -48,7 +69,10 @@ class OpenCodeActivityScrollComposeTest {
         compose.waitUntil(5_000) { viewport.scroll.scrollY > 0 }
         compose.runOnIdle {
             val group = rows.getChildAt(0)
-            assertEquals(group.bottom, viewport.scroll.scrollY + viewport.scroll.height - viewport.scroll.paddingBottom)
+            assertEquals(
+                group.bottom,
+                viewport.scroll.scrollY + viewport.scroll.height - viewport.scroll.paddingBottom,
+            )
             assertTrue(viewport.scroll.canScrollVertically(1))
         }
     }

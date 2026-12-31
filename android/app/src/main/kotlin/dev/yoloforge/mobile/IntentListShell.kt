@@ -21,15 +21,21 @@ internal class IntentListShell(
     fun filters(bucket: Int, query: String, counts: List<Int>) {
         val titles = listOf("Queue", "Entwurf", "Archiv")
         filters.show(titles + "Intents durchsuchen …") {
-            CollectionFilters(titles.mapIndexed { index, title ->
-                CollectionTab(title, counts[index])
-            }, bucket, select, query, search)
+            CollectionFilters(
+                titles.mapIndexed { index, title -> CollectionTab(title, counts[index]) },
+                bucket,
+                select,
+                query,
+                search,
+            )
         }
     }
 
     fun loading() {
         rows.removeAllViews()
-        rows.addView(ContentSkeleton(context, ContentSkeleton.Kind.INTENTS),
-            LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 448)))
+        rows.addView(
+            ContentSkeleton(context, ContentSkeleton.Kind.INTENTS),
+            LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 448)),
+        )
     }
 }

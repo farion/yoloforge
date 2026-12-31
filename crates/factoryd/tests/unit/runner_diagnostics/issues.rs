@@ -34,7 +34,15 @@ fn diagnostics_mask_issue_credentials_without_dropping_issues() {
     let result = diagnostic_issues(&issues);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].retrying, Some(true));
-    assert_eq!(result[0].operation, factory_protocol::runner_diagnostics::redact(&issues[0].operation));
-    assert_eq!(result[0].message, factory_protocol::runner_diagnostics::redact(&issues[0].message));
-    assert!(!serde_json::to_string(&result).unwrap().contains("sensitive-value"));
+    assert_eq!(
+        result[0].operation,
+        factory_protocol::runner_diagnostics::redact(&issues[0].operation)
+    );
+    assert_eq!(
+        result[0].message,
+        factory_protocol::runner_diagnostics::redact(&issues[0].message)
+    );
+    assert!(!serde_json::to_string(&result)
+        .unwrap()
+        .contains("sensitive-value"));
 }

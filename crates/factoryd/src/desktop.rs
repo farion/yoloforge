@@ -1,51 +1,89 @@
 use super::*;
 
 fn runner_admin_required() -> Response {
-    error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Admin access required for runner management")
+    error(
+        StatusCode::FORBIDDEN,
+        ErrorCode::Unauthorized,
+        "Admin access required for runner management",
+    )
 }
 
 pub(super) async fn enroll_runner(
-    State(app): State<App>, Path(id): Path<RunnerId>,
-    axum::Extension(principal): axum::Extension<Principal>, Json(body): Json<RunnerName>,
+    State(app): State<App>,
+    Path(id): Path<RunnerId>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Json(body): Json<RunnerName>,
 ) -> Response {
-    if principal.role != DeviceRole::Admin { return runner_admin_required(); }
-    let mut response = db_call(RequestId::new(), move || app.store.enroll_runner(id, &body.name)).await;
-    response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    if principal.role != DeviceRole::Admin {
+        return runner_admin_required();
+    }
+    let mut response = db_call(RequestId::new(), move || {
+        app.store.enroll_runner(id, &body.name)
+    })
+    .await;
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
     response
 }
 
 pub(super) async fn runner_details(State(app): State<App>, Path(id): Path<RunnerId>) -> Response {
-    let issues = app.registry.read().await.entries.get(&id).map(|entry| entry.issues.clone()).unwrap_or_default();
-    db_call(RequestId::new(), move || app.store.runner_details(id).map(|mut details| {
-        details.issues = issues;
-        details
-    })).await
+    let issues = app
+        .registry
+        .read()
+        .await
+        .entries
+        .get(&id)
+        .map(|entry| entry.issues.clone())
+        .unwrap_or_default();
+    db_call(RequestId::new(), move || {
+        app.store.runner_details(id).map(|mut details| {
+            details.issues = issues;
+            details
+        })
+    })
+    .await
 }
 
 pub(super) async fn rename_runner(
-    State(app): State<App>, Path(id): Path<RunnerId>,
-    axum::Extension(principal): axum::Extension<Principal>, Json(body): Json<RunnerName>,
+    State(app): State<App>,
+    Path(id): Path<RunnerId>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Json(body): Json<RunnerName>,
 ) -> Response {
-    if principal.role != DeviceRole::Admin { return runner_admin_required(); }
+    if principal.role != DeviceRole::Admin {
+        return runner_admin_required();
+    }
     let _mutation = app.runner_mutations.lock().await;
     let store = app.store.clone();
     match tokio::task::spawn_blocking(move || store.rename_runner(id, &body.name)).await {
         Ok(Ok(Some(name))) => {
             let mut registry = app.registry.write().await;
-            if let Some(entry) = registry.entries.get_mut(&id) { entry.input.name.clone_from(&name); }
+            if let Some(entry) = registry.entries.get_mut(&id) {
+                entry.input.name.clone_from(&name);
+            }
             registry.revision.0 += 1;
             Json(RunnerName { name }).into_response()
         }
-        Ok(Ok(None)) => error(StatusCode::CONFLICT, ErrorCode::RunnerConflict, "Runner name already in use"),
+        Ok(Ok(None)) => error(
+            StatusCode::CONFLICT,
+            ErrorCode::RunnerConflict,
+            "Runner name already in use",
+        ),
         Ok(Err(err)) => db_error(err, RequestId::new()),
         Err(_) => db_error(StoreError::Internal, RequestId::new()),
     }
 }
 
 pub(super) async fn remove_runner(
-    State(app): State<App>, Path(id): Path<RunnerId>, axum::Extension(principal): axum::Extension<Principal>,
+    State(app): State<App>,
+    Path(id): Path<RunnerId>,
+    axum::Extension(principal): axum::Extension<Principal>,
 ) -> Response {
-    if principal.role != DeviceRole::Admin { return runner_admin_required(); }
+    if principal.role != DeviceRole::Admin {
+        return runner_admin_required();
+    }
     let _mutation = app.runner_mutations.lock().await;
     let store = app.store.clone();
     match tokio::task::spawn_blocking(move || store.remove_runner(id)).await {
@@ -64,91 +102,166 @@ pub(super) async fn remove_runner(
 }
 
 pub(super) async fn runner_work_status(
-    State(app): State<App>, Path(id): Path<RunnerId>,
+    State(app): State<App>,
+    Path(id): Path<RunnerId>,
     axum::Extension(principal): axum::Extension<Principal>,
 ) -> Response {
-    if !matches!(principal.role,DeviceRole::Admin|DeviceRole::Operator) {
-        return error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Desktop access required for runner work status");
+    if !matches!(principal.role, DeviceRole::Admin | DeviceRole::Operator) {
+        return error(
+            StatusCode::FORBIDDEN,
+            ErrorCode::Unauthorized,
+            "Desktop access required for runner work status",
+        );
     }
-    let ready={
-        let registry=app.registry.read().await;
-        registry.entries.get(&id).is_some_and(|entry|
-            entry.connection()==ConnectionState::Online && matches!(entry.input.opencode,OpenCodeStatus::Ready {..}))
+    let ready = {
+        let registry = app.registry.read().await;
+        registry.entries.get(&id).is_some_and(|entry| {
+            entry.connection() == ConnectionState::Online
+                && matches!(entry.input.opencode, OpenCodeStatus::Ready { .. })
+        })
     };
-    db_call(RequestId::new(),move ||app.store.runner_is_busy(id).map(|busy|
-        RunnerWorkStatus {runner_id:id,busy,ready})).await
+    db_call(RequestId::new(), move || {
+        app.store.runner_is_busy(id).map(|busy| RunnerWorkStatus {
+            runner_id: id,
+            busy,
+            ready,
+        })
+    })
+    .await
 }
 
 pub(super) async fn retry_task(
-    State(app): State<App>, Path(id): Path<TicketId>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
     Json(body): Json<RetryTask>,
 ) -> Response {
     db_call(body.request_id, move || app.store.retry_task(id, body)).await
 }
 
-pub(super) async fn cancel_intent(State(app): State<App>, Path(id): Path<TicketId>,
-    Json(body): Json<factory_protocol::chat_admin::RevisionRequest>) -> Response {
-    db_call(body.request_id,move ||app.store.cancel_intent(id,body)).await
+pub(super) async fn cancel_intent(
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    Json(body): Json<factory_protocol::chat_admin::RevisionRequest>,
+) -> Response {
+    db_call(body.request_id, move || app.store.cancel_intent(id, body)).await
 }
 
 pub(super) async fn skip_blocked_mcp(
-    State(app): State<App>, Path(id): Path<TicketId>, Json(body): Json<SkipBlockedMcp>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    Json(body): Json<SkipBlockedMcp>,
 ) -> Response {
-    db_call(body.request_id, move || app.store.skip_blocked_mcp(id, body)).await
+    db_call(body.request_id, move || {
+        app.store.skip_blocked_mcp(id, body)
+    })
+    .await
 }
 
 pub(super) async fn run_intent_action(
-    State(app): State<App>, Path(id): Path<TicketId>,
-    axum::Extension(principal): axum::Extension<Principal>, Json(body): Json<RunIntentAction>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Json(body): Json<RunIntentAction>,
 ) -> Response {
-    db_call(body.request_id, move || app.store.run_intent_action(id, body, principal.device_id)).await
+    db_call(body.request_id, move || {
+        app.store.run_intent_action(id, body, principal.device_id)
+    })
+    .await
 }
 
 pub(super) async fn accept_intent_solution(
-    State(app): State<App>, Path(id): Path<TicketId>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
     Json(body): Json<AcceptIntentSolution>,
 ) -> Response {
-    db_call(body.request_id, move || app.store.accept_intent_solution(id, body)).await
+    db_call(body.request_id, move || {
+        app.store.accept_intent_solution(id, body)
+    })
+    .await
 }
 
 pub(super) async fn return_intent_to_draft(
-    State(app): State<App>, Path(id): Path<TicketId>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
     Json(body): Json<ReturnIntentToDraft>,
 ) -> Response {
-    let supported: Vec<_> = app.registry.read().await.entries.iter().filter(|(_, entry)|
-        entry.input.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY)
-            && entry.input.capabilities.iter().any(|cap| cap == DRAFT_RESET_CAPABILITY))
-        .map(|(id, _)| *id).collect();
-    db_call(body.request_id, move || app.store.return_intent_to_draft_with_mergers(id, body, &supported)).await
+    let supported: Vec<_> = app
+        .registry
+        .read()
+        .await
+        .entries
+        .iter()
+        .filter(|(_, entry)| {
+            entry
+                .input
+                .capabilities
+                .iter()
+                .any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY)
+                && entry
+                    .input
+                    .capabilities
+                    .iter()
+                    .any(|cap| cap == DRAFT_RESET_CAPABILITY)
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    db_call(body.request_id, move || {
+        app.store
+            .return_intent_to_draft_with_mergers(id, body, &supported)
+    })
+    .await
 }
 
 pub(super) async fn delete_failed_task(
-    State(app): State<App>, Path(id): Path<TicketId>, Json(body): Json<DeleteFailedTask>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    Json(body): Json<DeleteFailedTask>,
 ) -> Response {
-    db_call(body.request_id, move || app.store.delete_failed_task(id, body)).await
+    db_call(body.request_id, move || {
+        app.store.delete_failed_task(id, body)
+    })
+    .await
 }
 
 pub(super) async fn delete_inactive_task(
-    State(app): State<App>, Path(id): Path<TicketId>, Json(body): Json<DeleteInactiveTask>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    Json(body): Json<DeleteInactiveTask>,
 ) -> Response {
-    db_call(body.request_id, move || app.store.delete_inactive_task(id, body)).await
+    db_call(body.request_id, move || {
+        app.store.delete_inactive_task(id, body)
+    })
+    .await
 }
 
 pub(super) async fn delete_task(
-    State(app): State<App>, Path(id): Path<TicketId>, Json(body): Json<DeleteTask>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    Json(body): Json<DeleteTask>,
 ) -> Response {
     db_call(body.request_id, move || app.store.delete_task(id, body)).await
 }
 
 fn reported_operating_system(headers: &HeaderMap) -> Option<String> {
-    headers.get("x-factory-client-os").and_then(|v| v.to_str().ok())
+    headers
+        .get("x-factory-client-os")
+        .and_then(|v| v.to_str().ok())
         .map(str::trim)
-        .filter(|v| !v.is_empty() && v.len() <= 80
-            && v.bytes().all(|b| b.is_ascii_alphanumeric() || b" ._+-".contains(&b)))
+        .filter(|v| {
+            !v.is_empty()
+                && v.len() <= 80
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" ._+-".contains(&b))
+        })
         .map(str::to_string)
 }
 
-pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &HeaderMap, ip: Option<std::net::IpAddr>) {
+pub(super) async fn observe_client(
+    app: &App,
+    principal: &Principal,
+    headers: &HeaderMap,
+    ip: Option<std::net::IpAddr>,
+) {
     if principal.role == DeviceRole::Runner {
         return;
     }
@@ -199,12 +312,24 @@ pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &H
         ClientPresence {
             ping_ms: reported_ping(headers),
             operating_system: reported_operating_system(headers),
-            version: headers.get("x-factory-client-version").and_then(|v| v.to_str().ok())
-                .filter(|v| !v.is_empty() && v.len() <= 80
-                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))).map(str::to_string),
-            protocol_version: headers.get(VERSION_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()),
+            version: headers
+                .get("x-factory-client-version")
+                .and_then(|v| v.to_str().ok())
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 80
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+                })
+                .map(str::to_string),
+            protocol_version: headers
+                .get(VERSION_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse().ok()),
             ip,
-            reported_internet: headers.get("x-factory-client-internet").is_some_and(|v| v == "true"),
+            reported_internet: headers
+                .get("x-factory-client-internet")
+                .is_some_and(|v| v == "true"),
             id: key,
             name: name.into(),
             device_id: principal.device_id,
@@ -228,31 +353,51 @@ pub(super) async fn clients(State(app): State<App>) -> Response {
 }
 
 pub(super) async fn presence(State(app): State<App>) -> Response {
-    let observed=app.store.observed_desktop();
+    let observed = app.store.observed_desktop();
     let registry = app.registry.read().await;
     let now = unix_ms();
-    let runner_activity=observed.as_ref().map(|value|value.activity.counts.clone());
-    let runner_work=observed.as_ref().map(|value|value.activity.work.clone());
+    let runner_activity = observed.as_ref().map(|value| value.activity.counts.clone());
+    let runner_work = observed.as_ref().map(|value| value.activity.work.clone());
     Json(DesktopPresence {
         connected_desktops: Some(app.store.connected_sync_desktops()),
         server_resources: factory_platform::resources::latest(),
-        runners: registry.entries.iter().map(|(id, entry)| {
-            let mut runner = entry.view(*id, observed.as_ref().map(|value|&value.overview));
-            runner.release_running = observed.as_ref().is_some_and(|value|value.releasing.contains(&(*id, entry.registration)));
-            runner
-        }).collect(),
+        runners: registry
+            .entries
+            .iter()
+            .map(|(id, entry)| {
+                let mut runner = entry.view(*id, observed.as_ref().map(|value| &value.overview));
+                runner.release_running = observed
+                    .as_ref()
+                    .is_some_and(|value| value.releasing.contains(&(*id, entry.registration)));
+                runner
+            })
+            .collect(),
         runner_activity,
         runner_work,
-        instances: registry.instances.values().flatten().filter(|instance|
-            now.saturating_sub(instance.observed_unix_ms) < RUNNER_LEASE_MS
-                && registry.entries.get(&instance.runner_id)
-                    .is_some_and(|entry| entry.connection() == ConnectionState::Online))
-            .cloned().collect(),
-        clients: registry.clients.values().filter(|client|
-            now.saturating_sub(client.observed_unix_ms) < 300_000)
-            .cloned().collect(),
-        project_sync: observed.as_ref().map(|value|value.overview.header_projects()),
-    }).into_response()
+        instances: registry
+            .instances
+            .values()
+            .flatten()
+            .filter(|instance| {
+                now.saturating_sub(instance.observed_unix_ms) < RUNNER_LEASE_MS
+                    && registry
+                        .entries
+                        .get(&instance.runner_id)
+                        .is_some_and(|entry| entry.connection() == ConnectionState::Online)
+            })
+            .cloned()
+            .collect(),
+        clients: registry
+            .clients
+            .values()
+            .filter(|client| now.saturating_sub(client.observed_unix_ms) < 300_000)
+            .cloned()
+            .collect(),
+        project_sync: observed
+            .as_ref()
+            .map(|value| value.overview.header_projects()),
+    })
+    .into_response()
 }
 
 #[cfg(test)]
@@ -283,32 +428,66 @@ pub(super) async fn intent_settings(State(app): State<App>, Path(id): Path<Ticke
     db_call(RequestId::new(), move || app.store.intent_settings(id)).await
 }
 pub(super) async fn intent_archive(
-    State(app): State<App>, Path(id): Path<ProjectId>, Query(query): Query<IntentArchiveQuery>,
+    State(app): State<App>,
+    Path(id): Path<ProjectId>,
+    Query(query): Query<IntentArchiveQuery>,
 ) -> Response {
-    db_call(RequestId::new(), move || app.store.intent_archive(id, query)).await
+    db_call(RequestId::new(), move || {
+        app.store.intent_archive(id, query)
+    })
+    .await
 }
 pub(super) async fn task_history(
-    State(app): State<App>, Path(id): Path<TicketId>, Query(query): Query<NotificationQuery>,
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    Query(query): Query<NotificationQuery>,
 ) -> Response {
-    db_call(RequestId::new(), move || app.store.task_history(id, query.before)).await
+    db_call(RequestId::new(), move || {
+        app.store.task_history(id, query.before)
+    })
+    .await
 }
 pub(super) async fn intent_agent_log(
-    State(app): State<App>, Path((id, role)): Path<(TicketId, String)>, Query(query): Query<NotificationQuery>,
+    State(app): State<App>,
+    Path((id, role)): Path<(TicketId, String)>,
+    Query(query): Query<NotificationQuery>,
 ) -> Response {
-    db_call(RequestId::new(), move || app.store.intent_agent_log(id, &role, query.before)).await
+    db_call(RequestId::new(), move || {
+        app.store.intent_agent_log(id, &role, query.before)
+    })
+    .await
 }
 pub(super) async fn project_agents(State(app): State<App>, Path(id): Path<ProjectId>) -> Response {
-    let online = app.registry.read().await.entries.iter()
+    let online = app
+        .registry
+        .read()
+        .await
+        .entries
+        .iter()
         .filter(|(_, entry)| entry.connection() == ConnectionState::Online)
-        .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
-    db_call(RequestId::new(), move || app.store.project_agents(id, &online)).await
+        .map(|(id, _)| id.to_string())
+        .collect::<Vec<_>>();
+    db_call(RequestId::new(), move || {
+        app.store.project_agents(id, &online)
+    })
+    .await
 }
 pub(super) async fn delete_project_agent_sessions(
-    State(app): State<App>, Path((id, role)): Path<(ProjectId, String)>,
+    State(app): State<App>,
+    Path((id, role)): Path<(ProjectId, String)>,
     body: Result<Json<factory_protocol::project_agents::DeleteSessions>, JsonRejection>,
 ) -> Response {
-    let Ok(Json(body)) = body else { return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid agent cleanup request"); };
-    db_call(body.request_id, move || app.store.delete_project_agent_sessions(id, &role, body)).await
+    let Ok(Json(body)) = body else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            "Invalid agent cleanup request",
+        );
+    };
+    db_call(body.request_id, move || {
+        app.store.delete_project_agent_sessions(id, &role, body)
+    })
+    .await
 }
 pub(super) async fn begin_task_edit(
     State(app): State<App>,
@@ -381,12 +560,18 @@ pub(super) async fn instances(State(app): State<App>) -> Response {
     .into_response()
 }
 
-fn valid_instances(runner:RunnerId,body:&ReportInstances)->bool {
+fn valid_instances(runner: RunnerId, body: &ReportInstances) -> bool {
     // A single shared OpenCode service can host the entire runner inventory.
-    body.instances.len()<=256
-        && body.instances.iter().map(|i|i.commands.len()).sum::<usize>()<=8192
-        && body.instances.iter().all(|i|i.runner_id==runner && i.id.len()==64
-            && i.id.bytes().all(|b|b.is_ascii_hexdigit()))
+    body.instances.len() <= 256
+        && body
+            .instances
+            .iter()
+            .map(|i| i.commands.len())
+            .sum::<usize>()
+            <= 8192
+        && body.instances.iter().all(|i| {
+            i.runner_id == runner && i.id.len() == 64 && i.id.bytes().all(|b| b.is_ascii_hexdigit())
+        })
 }
 
 pub(super) async fn report_instances(
@@ -406,7 +591,7 @@ pub(super) async fn report_instances(
         Ok(g) => g,
         Err(e) => return *e,
     };
-    if !valid_instances(runner,&body) {
+    if !valid_instances(runner, &body) {
         return error(
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,
@@ -466,7 +651,13 @@ pub(super) async fn event_history(
     .await
 }
 
-pub(super) async fn restart_offline_intent(State(app): State<App>, Path(id): Path<TicketId>,
-    Json(body): Json<factory_protocol::desktop_reads::RestartOffline>) -> Response {
-    db_call(body.request_id, move || app.store.restart_offline_intent(id, body)).await
+pub(super) async fn restart_offline_intent(
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    Json(body): Json<factory_protocol::desktop_reads::RestartOffline>,
+) -> Response {
+    db_call(body.request_id, move || {
+        app.store.restart_offline_intent(id, body)
+    })
+    .await
 }

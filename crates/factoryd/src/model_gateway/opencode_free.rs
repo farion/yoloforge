@@ -1,11 +1,6 @@
 use super::{error, key_provider::read_json, login_context, private_json, Gateway};
 use crate::{store::Store, App, Principal};
-use axum::{
-    extract::State,
-    http::StatusCode,
-    response::Response,
-    Extension, Json,
-};
+use axum::{extract::State, http::StatusCode, response::Response, Extension, Json};
 use factory_core::RequestId;
 use factory_protocol::models::{ModelAccess, OPENCODE_FREE_ACCESS};
 use serde::Deserialize;
@@ -24,13 +19,16 @@ fn model_ids(payload: &Value) -> Vec<String> {
                 && model["type"] == "chat"
                 && model["capabilities"]["tools"] == true
                 && model["cost"].as_array().is_some_and(|tiers| {
-                    !tiers.is_empty() && tiers.iter().all(|tier| {
-                        tier["input"].as_f64() == Some(0.0)
-                            && tier["output"].as_f64() == Some(0.0)
-                            && ["read", "write"].iter().all(|key| {
-                                tier["cache"].get(key).is_none_or(|cost| cost.as_f64() == Some(0.0))
-                            })
-                    })
+                    !tiers.is_empty()
+                        && tiers.iter().all(|tier| {
+                            tier["input"].as_f64() == Some(0.0)
+                                && tier["output"].as_f64() == Some(0.0)
+                                && ["read", "write"].iter().all(|key| {
+                                    tier["cache"]
+                                        .get(key)
+                                        .is_none_or(|cost| cost.as_f64() == Some(0.0))
+                                })
+                        })
                 })
         })
         // Native selections use the catalog ID, not the upstream modelID.
@@ -42,11 +40,20 @@ fn model_ids(payload: &Value) -> Vec<String> {
 }
 
 async fn discover(gateway: &Gateway) -> Option<Vec<String>> {
-    let response = gateway.0.client
-        .get(format!("{}/api/model", gateway.0.central.url.trim_end_matches('/')))
+    let response = gateway
+        .0
+        .client
+        .get(format!(
+            "{}/api/model",
+            gateway.0.central.url.trim_end_matches('/')
+        ))
         .basic_auth("opencode", Some(&gateway.0.central.password))
         .timeout(Duration::from_secs(5))
-        .send().await.ok()?.error_for_status().ok()?;
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
     let models = model_ids(&read_json(response).await?);
     (!models.is_empty()).then_some(models)
 }
@@ -55,10 +62,17 @@ pub(super) async fn status(gateway: &Gateway, store: Store) -> &'static str {
     let Ok(Ok(settings)) = tokio::task::spawn_blocking(move || store.factory_models()).await else {
         return "unavailable";
     };
-    let Some(access) = settings.accesses.iter().find(|a| a.id == OPENCODE_FREE_ACCESS) else {
+    let Some(access) = settings
+        .accesses
+        .iter()
+        .find(|a| a.id == OPENCODE_FREE_ACCESS)
+    else {
         return "not_connected";
     };
-    if discover(gateway).await.is_some_and(|models| access.models.iter().any(|id| models.contains(id))) {
+    if discover(gateway)
+        .await
+        .is_some_and(|models| access.models.iter().any(|id| models.contains(id)))
+    {
         "ready"
     } else {
         "unavailable"
@@ -83,12 +97,24 @@ pub(crate) async fn connect(
     };
     let name = body.name.trim().to_owned();
     if !crate::valid_text(&name, 120) {
-        return error(StatusCode::BAD_REQUEST, "Ungültiger Name für den Modellzugang.");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Ungültiger Name für den Modellzugang.",
+        );
     }
     let Some(models) = discover(&gateway).await else {
-        return error(StatusCode::BAD_GATEWAY, "Kostenlose OpenCode-Modelle sind gerade nicht verfügbar.");
+        return error(
+            StatusCode::BAD_GATEWAY,
+            "Kostenlose OpenCode-Modelle sind gerade nicht verfügbar.",
+        );
     };
-    let access = ModelAccess { id: OPENCODE_FREE_ACCESS.into(), name, models, transports: Default::default(), details: Default::default() };
+    let access = ModelAccess {
+        id: OPENCODE_FREE_ACCESS.into(),
+        name,
+        models,
+        transports: Default::default(),
+        details: Default::default(),
+    };
     match tokio::task::spawn_blocking(move || store.add_opencode_free_access(access)).await {
         Ok(Ok(default)) => private_json(json!({"connected":true,"automatic_default":default})),
         Ok(Err(err)) => crate::db_error(err, RequestId::new()),

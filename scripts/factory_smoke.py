@@ -21,14 +21,23 @@ def listening_address(process, timeout=30):
         match = re.search(rb"^factoryd \S+ listening on (\S+)\r?\n", output, re.MULTILINE)
         if match:
             return match[1].decode("ascii")
-    raise RuntimeError("Factory did not announce its listening address:\n" + output.decode(errors="replace"))
+    raise RuntimeError(
+        "Factory did not announce its listening address:\n" + output.decode(errors="replace")
+    )
 
 
 def seed_android_fixture_model(database):
     """Allow manually driven commands in an isolated Android fixture, without making model calls."""
     with sqlite3.connect(database) as db:
-        db.execute("UPDATE factory_model_settings SET data=? WHERE id=1", (json.dumps({
-            "revision": 1,
-            "default_model": {"access_id": "test", "model_id": "test"},
-            "accesses": [{"id": "test", "name": "Fixture", "models": ["test"]}],
-        }),))
+        db.execute(
+            "UPDATE factory_model_settings SET data=? WHERE id=1",
+            (
+                json.dumps(
+                    {
+                        "revision": 1,
+                        "default_model": {"access_id": "test", "model_id": "test"},
+                        "accesses": [{"id": "test", "name": "Fixture", "models": ["test"]}],
+                    }
+                ),
+            ),
+        )

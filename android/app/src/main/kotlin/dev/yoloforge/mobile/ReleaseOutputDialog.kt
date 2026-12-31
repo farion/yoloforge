@@ -40,7 +40,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import java.util.function.BooleanSupplier
 import org.json.JSONObject
 
 internal data class ReleaseLogUi(
@@ -59,16 +58,25 @@ internal data class ReleaseLogUi(
 )
 
 internal object ReleaseLogProjection {
-    fun project(data: JSONObject?, summary: JSONObject?, online: Boolean, failed: Boolean, loading: Boolean,
-        runner: (String) -> String, date: (Long) -> String): ReleaseLogUi {
+    fun project(
+        data: JSONObject?,
+        summary: JSONObject?,
+        online: Boolean,
+        failed: Boolean,
+        loading: Boolean,
+        runner: (String) -> String,
+        date: (Long) -> String,
+    ): ReleaseLogUi {
         val run = if (data == null) summary else data.optJSONObject("release")
         val details = ArrayList<String>()
         if (run != null) {
             details.add(date(run.optLong("started_unix_ms")))
             details.add("Runner: " + runner(run.optString("runner")))
             ProjectRelease.duration(run)?.let { details.add(it) }
-            if (!run.isNull("checkout_commit")) details.add("Ausgangscommit: " + run.optString("checkout_commit"))
-            if (run.optBoolean("checkout_dirty")) details.add("Der Checkout enthielt lokale Änderungen.")
+            if (!run.isNull("checkout_commit"))
+                details.add("Ausgangscommit: " + run.optString("checkout_commit"))
+            if (run.optBoolean("checkout_dirty"))
+                details.add("Der Checkout enthielt lokale Änderungen.")
             run.optJSONObject("attributes")?.let { values ->
                 values.keys().forEach { details.add(it + ": " + values.optString(it)) }
             }
@@ -76,11 +84,19 @@ internal object ReleaseLogProjection {
         val status = run?.let { ProjectRelease.status(it) }
         val output = if (data == null) null else IntentFlow.field(data, "log")
         return ReleaseLogUi(
-            run?.let { ProjectRelease.title(it) } ?: "Release", status, status?.let { IntentFlow.pillColor(it) } ?: FactoryStyle.MUTED,
-            details, run?.let { "Skriptversion: " + it.optString("script") }, run?.optString("status") == "running",
+            run?.let { ProjectRelease.title(it) } ?: "Release",
+            status,
+            status?.let { IntentFlow.pillColor(it) } ?: FactoryStyle.MUTED,
+            details,
+            run?.let { "Skriptversion: " + it.optString("script") },
+            run?.optString("status") == "running",
             online && run?.optString("status") == "running" && !run.optBoolean("cancel_requested"),
-            run?.optString("status") == "failed" && output?.contains("Runner connection lost.") == true,
-            !online, online && failed, online && !failed && loading && data == null, output,
+            run?.optString("status") == "failed" &&
+                output?.contains("Runner connection lost.") == true,
+            !online,
+            online && failed,
+            online && !failed && loading && data == null,
+            output,
         )
     }
 }
@@ -92,45 +108,71 @@ internal class ReleaseOutputDialog(
     private val summary: JSONObject?,
     private val cache: MutableMap<String, JSONObject>,
     private val client: Client,
-    private val online: BooleanSupplier,
+    private val online: () -> Boolean,
     private val host: Host,
-) : OutputDialogWindow(context, "Release", "Release-Log schließen", null, true, 12, fullScreen = true) {
+) :
+    OutputDialogWindow(
+        context,
+        "Release",
+        "Release-Log schließen",
+        null,
+        true,
+        12,
+        fullScreen = true,
+    ) {
     fun interface Client {
-        @Throws(Exception::class)
         fun get(): Api
     }
+
     interface Host {
         fun runnerName(id: String): String
+
         fun date(unixMs: Long): String
+
         fun cancel(path: String)
     }
 
-    @JvmField val path = "/v1/projects/$project/releases/$id"
-    @JvmField var data: JSONObject? = null
+    val path = "/v1/projects/$project/releases/$id"
+    var data: JSONObject? = null
     private val reads = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val body = ReleaseOutputBody(context) { host.cancel(path) }
-    private var loading = false
-    private var failed = false
+    var loading = false
+        private set
 
-    init { refreshAction("Release aktualisieren", Runnable { load() }) }
-    fun running(): Boolean = IntentFlow.field(IntentFlow.child(data, "release"), "status") == "running"
-    fun loading(): Boolean = loading
-    fun failed(): Boolean = failed
-    fun observe(observed: JSONObject) { failed = false; render(observed) }
+    var failed = false
+        private set
+
+    init {
+        refreshAction("Release aktualisieren", { load() })
+    }
+
+    fun running(): Boolean =
+        IntentFlow.field(IntentFlow.child(data, "release"), "status") == "running"
+
+    fun observe(observed: JSONObject) {
+        failed = false
+        render(observed)
+    }
 
     fun load() {
         if (loading) return
         try {
             val api = client.get()
             val key = api.base + path
-            loading = online.asBoolean
+            loading = online()
             failed = false
             render(cache[key])
-            if (!online.asBoolean) return
+            if (!online()) return
             reads.launch {
-                val fresh = try { runInterruptible(Dispatchers.IO) { api.request("GET", path, null) } }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { Log.d("YoloForge", "Release log unavailable", error); null }
+                val fresh =
+                    try {
+                        runInterruptible(Dispatchers.IO) { api.request("GET", path, null) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.d("YoloForge", "Release log unavailable", error)
+                        null
+                    }
                 if (!isShowing) return@launch
                 loading = false
                 failed = fresh == null
@@ -146,7 +188,16 @@ internal class ReleaseOutputDialog(
 
     fun render(observed: JSONObject?) {
         data = observed
-        val state = ReleaseLogProjection.project(data, summary, online.asBoolean, failed, loading, host::runnerName, host::date)
+        val state =
+            ReleaseLogProjection.project(
+                data,
+                summary,
+                online(),
+                failed,
+                loading,
+                host::runnerName,
+                host::date,
+            )
         heading(state.title)
         if (!body.show(state)) return
         replaceContent(body, false)
@@ -158,28 +209,46 @@ internal class ReleaseOutputDialog(
     }
 }
 
-private class ReleaseOutputBody(context: Context, private val cancel: () -> Unit) : AbstractComposeView(context) {
+private class ReleaseOutputBody(context: Context, private val cancel: () -> Unit) :
+    AbstractComposeView(context) {
     constructor(context: Context) : this(context, {})
+
     private var state by mutableStateOf<ReleaseLogUi?>(null)
-    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
+
+    init {
+        setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
+    }
+
     fun show(next: ReleaseLogUi): Boolean {
         if (state == next) return false
         state = next
         return true
     }
+
     @Composable
-    override fun Content() { state?.let { YoloTheme { ReleaseOutputScreen(it, cancel) } } }
+    override fun Content() {
+        state?.let { YoloTheme { ReleaseOutputScreen(it, cancel) } }
+    }
 }
 
 @Composable
 internal fun ReleaseOutputScreen(state: ReleaseLogUi, cancel: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         state.status?.let {
-            Row(Modifier.background(Color(FactoryStyle.pillFill(state.color)), RoundedCornerShape(6.dp))
-                .padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.background(
+                        Color(FactoryStyle.pillFill(state.color)),
+                        RoundedCornerShape(6.dp),
+                    )
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 val icon = FactoryStyle.labeledStatusIcon(it, state.color)
-                if (icon != 0) Icon(painterResource(icon), null, Modifier.size(12.dp), tint = Color.White)
+                if (icon != 0)
+                    Icon(painterResource(icon), null, Modifier.size(12.dp), tint = Color.White)
                 Text(it, color = Color.White, fontSize = 12.sp)
             }
         }
@@ -192,20 +261,33 @@ internal fun ReleaseOutputScreen(state: ReleaseLogUi, cancel: () -> Unit) {
         }
         state.details.drop(2).forEach { ReleaseDetail(it) }
         if (state.cancel) TextButton(onClick = cancel) { Text("Release abbrechen") }
-        if (state.connectionLost) ReleaseDetail("Runner nicht erreichbar. Das Skript kann noch laufen.")
+        if (state.connectionLost)
+            ReleaseDetail("Runner nicht erreichbar. Das Skript kann noch laufen.")
         Text("Release-Log", color = Color(FactoryStyle.MUTED), fontSize = 13.sp)
         if (state.offline) ReleaseDetail("Keine Verbindung zur Factory.")
         else if (state.failed) ReleaseDetail("Release-Log konnte nicht geladen werden.")
-        else if (state.loading) Canvas(Modifier.fillMaxWidth().height(144.dp)) {
-            repeat(5) { line ->
-                drawRect(Color(FactoryStyle.CELL), Offset(0f, line * 26.dp.toPx()),
-                    Size(size.width * if (line % 2 == 0) .85f else .65f, 14.dp.toPx()))
+        else if (state.loading)
+            Canvas(Modifier.fillMaxWidth().height(144.dp)) {
+                repeat(5) { line ->
+                    drawRect(
+                        Color(FactoryStyle.CELL),
+                        Offset(0f, line * 26.dp.toPx()),
+                        Size(size.width * if (line % 2 == 0) .85f else .65f, 14.dp.toPx()),
+                    )
+                }
             }
-        }
         state.log?.let {
             SelectionContainer {
-                Text(it, color = Color(FactoryStyle.TEXT), style = TextStyle(fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)))
+                Text(
+                    it,
+                    color = Color(FactoryStyle.TEXT),
+                    style =
+                        TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 14.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                )
             }
         }
     }

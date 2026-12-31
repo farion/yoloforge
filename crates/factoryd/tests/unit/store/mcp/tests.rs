@@ -1,7 +1,11 @@
 use super::*;
 
 fn fixture_program() -> String {
-    std::env::current_exe().unwrap().into_os_string().into_string().unwrap()
+    std::env::current_exe()
+        .unwrap()
+        .into_os_string()
+        .into_string()
+        .unwrap()
 }
 
 #[test]
@@ -26,9 +30,12 @@ fn catalog_defaults_to_all_runners_and_persists_explicit_exclusions() {
     assert!(catalog.entries[0].enabled_on(first));
     assert!(catalog.entries[0].enabled_on(future));
     catalog.entries[0].excluded_runners = vec![first, first];
-    store.save_local_mcp_catalog(SetLocalMcpCatalog {
-        request_id: RequestId::new(), catalog,
-    }).unwrap();
+    store
+        .save_local_mcp_catalog(SetLocalMcpCatalog {
+            request_id: RequestId::new(),
+            catalog,
+        })
+        .unwrap();
     let restored = store.local_mcp_catalog().unwrap();
     assert_eq!(restored.entries[0].excluded_runners, vec![first]);
     assert!(!restored.entries[0].enabled_on(first));

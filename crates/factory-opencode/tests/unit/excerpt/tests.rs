@@ -23,10 +23,19 @@ fn activity_reports_the_latest_three_lines_in_the_current_turn_without_tool_payl
         {"id":"prompt", "type":"user", "text":"private prompt"},
         {"id":"old", "type":"assistant", "text":"Earlier turn"}
     ]});
-    assert_eq!(activity(&page, "prompt", false).as_deref(), Some("Preparing checks\nTool: shell · running"));
+    assert_eq!(
+        activity(&page, "prompt", false).as_deref(),
+        Some("Preparing checks\nTool: shell · running")
+    );
     assert_eq!(activity(&page, "other-prompt", false), None);
-    page["data"][0]["content"].as_array_mut().unwrap().push(json!({"type":"text", "text":"Checks passed"}));
-    assert_eq!(activity(&page, "prompt", false).as_deref(), Some("Preparing checks\nTool: shell · running\nChecks passed"));
+    page["data"][0]["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"text", "text":"Checks passed"}));
+    assert_eq!(
+        activity(&page, "prompt", false).as_deref(),
+        Some("Preparing checks\nTool: shell · running\nChecks passed")
+    );
     page["data"][0]["content"][3]["text"] = json!("ä".repeat(SESSION_ACTIVITY_MAX_CHARS + 1));
     let preview = activity(&page, "prompt", false).unwrap();
     assert!(preview.chars().count() <= SESSION_ACTIVITY_MAX_CHARS);
@@ -46,8 +55,10 @@ fn activity_rolls_across_assistant_messages_but_never_into_the_previous_turn() {
         {"type":"user","id":"prompt","text":"not an activity"},
         {"type":"assistant","text":"Previous turn"}
     ]});
-    assert_eq!(activity(&page, "prompt", false).as_deref(),
-        Some("Second activity\nThird activity\nFourth activity"));
+    assert_eq!(
+        activity(&page, "prompt", false).as_deref(),
+        Some("Second activity\nThird activity\nFourth activity")
+    );
 }
 
 #[test]

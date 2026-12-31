@@ -1,7 +1,5 @@
 use super::*;
 
-
-
 // Compile-only without explicit database test permission.
 
 #[test]

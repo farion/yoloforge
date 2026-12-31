@@ -4,8 +4,7 @@ fn occupied_mapping_lock_and_failed_clone_leave_existing_entries_untouched() {
     let tmp = tempfile::tempdir().unwrap();
     let mapping = tmp.path().join("repos.json");
     let original =
-        serde_json::to_vec(&serde_json::json!({ProjectId::new().to_string():"/existing"}))
-            .unwrap();
+        serde_json::to_vec(&serde_json::json!({ProjectId::new().to_string():"/existing"})).unwrap();
     fs::write(&mapping, &original).unwrap();
     let lock = File::create(tmp.path().join("repos.json.lock")).unwrap();
     lock.lock().unwrap();

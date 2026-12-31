@@ -14,5 +14,8 @@ fn native_catalog_accepts_only_enabled_free_chat_models_with_tools() {
     tool_less["capabilities"]["tools"] = false.into();
     let mut unpriced = free.clone();
     unpriced["cost"] = json!([]);
-    assert_eq!(model_ids(&json!({"data":[paid,disabled,other,tool_less,unpriced,free,free]})), ["big-pickle"]);
+    assert_eq!(
+        model_ids(&json!({"data":[paid,disabled,other,tool_less,unpriced,free,free]})),
+        ["big-pickle"]
+    );
 }

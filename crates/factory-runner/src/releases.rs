@@ -1,5 +1,5 @@
 use crate::workspace::{git, git_blob, git_bulk, git_path};
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use factory_protocol::{client::FactoryClient, releases::*};
 use std::{
@@ -27,7 +27,7 @@ impl Listener {
         registration: RegistrationId,
         cache_root: &Path,
         no_intents: bool,
-        health:&crate::health::Health,
+        health: &crate::health::Health,
     ) -> Result<()> {
         if self
             .0
@@ -38,11 +38,18 @@ impl Listener {
         }
         self.stop().await?;
         let client = client.clone();
-        let cache_root=cache_root.to_path_buf();
-        let health=health.clone();
+        let cache_root = cache_root.to_path_buf();
+        let health = health.clone();
         self.0 = Some((
             registration,
-            crate::lifecycle::spawn(listen(client, runner, registration,cache_root,no_intents,health)),
+            crate::lifecycle::spawn(listen(
+                client,
+                runner,
+                registration,
+                cache_root,
+                no_intents,
+                health,
+            )),
         ));
         Ok(())
     }
@@ -51,7 +58,9 @@ impl Listener {
         if let Some((_, task)) = self.0.take() {
             task.abort();
             if let Err(error) = task.await {
-                if !error.is_cancelled() { return Err(error.into()); }
+                if !error.is_cancelled() {
+                    return Err(error.into());
+                }
             }
         }
         Ok(())
@@ -66,67 +75,87 @@ impl Drop for Listener {
     }
 }
 
-async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:PathBuf,no_intents:bool,health:crate::health::Health) {
+async fn listen(
+    client: FactoryClient,
+    runner: RunnerId,
+    registration: RegistrationId,
+    cache_root: PathBuf,
+    no_intents: bool,
+    health: crate::health::Health,
+) {
     if no_intents {
         // Preserve delivery of existing release results without polling new
         // checks, discovering release scripts or preparing release checkouts.
-        returns::maintain(&client,runner,registration,&cache_root,&health).await;
+        returns::maintain(&client, runner, registration, &cache_root, &health).await;
         return;
     }
     // Both futures belong to the Listener's task, so reconnect/drop cancels both.
     tokio::join!(
-        listen_automation(&client,runner,registration,&cache_root),
-        returns::maintain(&client,runner,registration,&cache_root,&health),
+        listen_automation(&client, runner, registration, &cache_root),
+        returns::maintain(&client, runner, registration, &cache_root, &health),
     );
 }
 
-async fn listen_automation(client: &FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:&Path) {
-    let mut previous=std::collections::BTreeMap::<ProjectId,Observation>::new();
+async fn listen_automation(
+    client: &FactoryClient,
+    runner: RunnerId,
+    registration: RegistrationId,
+    cache_root: &Path,
+) {
+    let mut previous = std::collections::BTreeMap::<ProjectId, Observation>::new();
     loop {
         if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
             let workspace_root = cache_root.to_path_buf();
-            let cached=std::mem::take(&mut previous);
-            let (observations,reusable) = crate::lifecycle::spawn_blocking(move || {
-                let mut reusable=std::collections::BTreeMap::new();
-                let observations=checkouts
+            let cached = std::mem::take(&mut previous);
+            let (observations, reusable) = crate::lifecycle::spawn_blocking(move || {
+                let mut reusable = std::collections::BTreeMap::new();
+                let observations = checkouts
                     .iter()
                     .filter(|c| c.path == PROJECT_CHECKOUT)
                     .filter_map(|c| {
                         let (path, commit) = checked_source(c, &workspace_root).ok()?;
                         // Always verify local sync, even after a missed wakeup.
                         // Only the tracked files of the same commit are immutable.
-                        if let Some(old)=cached.get(&c.project).filter(|old|
-                            old.checkout==*c && old.checks.commit==commit) {
-                            reusable.insert(c.project,old.clone());
+                        if let Some(old) = cached
+                            .get(&c.project)
+                            .filter(|old| old.checkout == *c && old.checks.commit == commit)
+                        {
+                            reusable.insert(c.project, old.clone());
                             return Some(old.clone());
                         }
                         let config = definition(&path, &commit);
-                        let validation=blob(&path,&commit,factory_protocol::project_checks::SCRIPT);
-                        let complete=config.is_ok() && validation.is_ok();
-                        let observation=Observation {
+                        let validation =
+                            blob(&path, &commit, factory_protocol::project_checks::SCRIPT);
+                        let complete = config.is_ok() && validation.is_ok();
+                        let observation = Observation {
                             checkout: c.clone(),
                             configuration: config.unwrap_or(Configuration::Invalid),
-                            checks:factory_protocol::project_checks::Observation {
-                                commit,validation:validation.ok().flatten(),
+                            checks: factory_protocol::project_checks::Observation {
+                                commit,
+                                validation: validation.ok().flatten(),
                             },
                         };
-                        if complete {reusable.insert(c.project,observation.clone());}
+                        if complete {
+                            reusable.insert(c.project, observation.clone());
+                        }
                         Some(observation)
                     })
                     .collect::<Vec<_>>();
-                (observations,reusable)
+                (observations, reusable)
             })
             .await
             .unwrap_or_else(|error| {
-                if error.is_panic() { std::panic::resume_unwind(error.into_panic()); }
+                if error.is_panic() {
+                    std::panic::resume_unwind(error.into_panic());
+                }
                 Default::default()
             });
-            previous=reusable;
+            previous = reusable;
             match client
                 .listen_for_release(runner, registration, &observations)
                 .await
             {
-                Ok(Some(job)) => execute(client, runner, registration, job,cache_root).await,
+                Ok(Some(job)) => execute(client, runner, registration, job, cache_root).await,
                 Ok(None) => continue,
                 Err(_) => {}
             }
@@ -141,15 +170,28 @@ fn checked_source(checkout: &Checkout, workspace_root: &Path) -> Result<(PathBuf
         return checked_checkout(checkout);
     }
     let path = crate::project_sync::repo(workspace_root, checkout.project)?;
-    let refs=git(&path,&["rev-parse","--is-bare-repository",
-        &format!("refs/heads/{}^{{commit}}",checkout.branch),"refs/factory/synced-base^{commit}"])?;
-    let mut lines=refs.lines();
-    ensure!(lines.next()==Some("true"),
-        "Release requires the Runner's project cache");
-    let commit = lines.next().filter(|oid|valid_git_oid(oid))
+    let refs = git(
+        &path,
+        &[
+            "rev-parse",
+            "--is-bare-repository",
+            &format!("refs/heads/{}^{{commit}}", checkout.branch),
+            "refs/factory/synced-base^{commit}",
+        ],
+    )?;
+    let mut lines = refs.lines();
+    ensure!(
+        lines.next() == Some("true"),
+        "Release requires the Runner's project cache"
+    );
+    let commit = lines
+        .next()
+        .filter(|oid| valid_git_oid(oid))
         .context("Confirmed project branch is not synchronized on this Runner yet")?;
-    ensure!(lines.next()==Some(commit) && lines.next().is_none(),
-        "Project synchronization is applying the confirmed branch; release discovery will retry");
+    ensure!(
+        lines.next() == Some(commit) && lines.next().is_none(),
+        "Project synchronization is applying the confirmed branch; release discovery will retry"
+    );
     Ok((path, commit.to_owned()))
 }
 
@@ -164,27 +206,63 @@ fn snapshot_job_with_bulk_git(
     workspace_root: &Path,
     mut bulk_git: impl FnMut(&Path, &[&str]) -> Result<String>,
 ) -> Result<Job> {
-    ensure!(job.checkout.path == PROJECT_CHECKOUT, "Release requires a confirmed Factory project snapshot");
+    ensure!(
+        job.checkout.path == PROJECT_CHECKOUT,
+        "Release requires a confirmed Factory project snapshot"
+    );
     // Admission pins the object, not the mutable branch or synchronization ref.
     // A concurrent integration may already have advanced both by dispatch time.
     let source = crate::project_sync::repo(workspace_root, job.checkout.project)?;
-    let commit = job.run.checkout_commit.as_ref().context("Release has no pinned commit")?.clone();
-    ensure!(git(&source, &["rev-parse", "--verify", &format!("{commit}^{{commit}}")])? == commit,
-        "Pinned release commit is missing from the Runner project cache");
-    ensure!(definition(&source, &commit)? == Configuration::Ready(job.definition.clone()),
-        "Release configuration changed; confirm a new release");
+    let commit = job
+        .run
+        .checkout_commit
+        .as_ref()
+        .context("Release has no pinned commit")?
+        .clone();
+    ensure!(
+        git(
+            &source,
+            &["rev-parse", "--verify", &format!("{commit}^{{commit}}")]
+        )? == commit,
+        "Pinned release commit is missing from the Runner project cache"
+    );
+    ensure!(
+        definition(&source, &commit)? == Configuration::Ready(job.definition.clone()),
+        "Release configuration changed; confirm a new release"
+    );
     let releases = crate::paths::group(workspace_root, ".project-releases");
     factory_platform::private_dir(&releases)?;
-    let parent = releases.join(crate::paths::name(workspace_root,job.run.project)?);
+    let parent = releases.join(crate::paths::name(workspace_root, job.run.project)?);
     factory_platform::private_dir(&parent)?;
-    let path = parent.join(crate::paths::name(workspace_root,job.run.id)?);
-    ensure!(!path.exists(), "Release execution checkout already exists; inspect the previous execution before retrying");
+    let path = parent.join(crate::paths::name(workspace_root, job.run.id)?);
+    ensure!(
+        !path.exists(),
+        "Release execution checkout already exists; inspect the previous execution before retrying"
+    );
     // Object copies, pack ingestion and full checkouts are bulk operations, not
     // five-second ref probes. Keep the existing bounded process-tree cleanup.
-    bulk_git(&parent, &["clone", "--no-checkout", "--no-hardlinks", "--",
-        git_path(&source)?.as_ref(), git_path(&path)?.as_ref()])?;
+    bulk_git(
+        &parent,
+        &[
+            "clone",
+            "--no-checkout",
+            "--no-hardlinks",
+            "--",
+            git_path(&source)?.as_ref(),
+            git_path(&path)?.as_ref(),
+        ],
+    )?;
     // The pinned object can have become unreachable from the cloned branch refs.
-    bulk_git(&path, &["fetch", "--no-tags", "--", git_path(&source)?.as_ref(), &commit])?;
+    bulk_git(
+        &path,
+        &[
+            "fetch",
+            "--no-tags",
+            "--",
+            git_path(&source)?.as_ref(),
+            &commit,
+        ],
+    )?;
     // The local cache is an object source, never a publication destination.
     git(&path, &["remote", "remove", "origin"])?;
     bulk_git(&path, &["checkout", "-B", &job.checkout.branch, &commit])?;
@@ -315,8 +393,13 @@ impl Process {
 
 fn prepare(job: &Job) -> Result<(PathBuf, String, bool, tempfile::NamedTempFile)> {
     let (path, commit) = checked_checkout(&job.checkout)?;
-    ensure!(job.run.checkout_commit.as_ref().is_none_or(|expected|expected==&commit),
-        "Release checkout differs from the verified commit; refresh the release configuration");
+    ensure!(
+        job.run
+            .checkout_commit
+            .as_ref()
+            .is_none_or(|expected| expected == &commit),
+        "Release checkout differs from the verified commit; refresh the release configuration"
+    );
     ensure!(
         definition(&path, &commit)? == Configuration::Ready(job.definition.clone()),
         "Release configuration changed; confirm a new release"
@@ -354,7 +437,9 @@ fn prepare(job: &Job) -> Result<(PathBuf, String, bool, tempfile::NamedTempFile)
 fn release_script(checkout: &Path, script: &str) -> Result<tempfile::NamedTempFile> {
     // Keep the script outside the checkout (including its clean-tree checks),
     // but on the same filesystem so Bash can open it with a relative path.
-    let parent = checkout.parent().context("Release checkout has no parent directory")?;
+    let parent = checkout
+        .parent()
+        .context("Release checkout has no parent directory")?;
     let mut file = tempfile::Builder::new()
         .prefix("factory-release-")
         .suffix(".sh")
@@ -364,12 +449,17 @@ fn release_script(checkout: &Path, script: &str) -> Result<tempfile::NamedTempFi
 }
 
 fn release_command(checkout: &Path, file: &Path) -> Result<Command> {
-    let parent = checkout.parent().context("Release checkout has no parent directory")?;
+    let parent = checkout
+        .parent()
+        .context("Release checkout has no parent directory")?;
     let relative = Path::new("..").join(file.strip_prefix(parent)?);
     // A native Windows C:/... path is not a Bash path (notably under WSL).
     // Relative arguments work with both Git Bash and WSL without translation.
     let mut command = Command::from(factory_platform::background_bash());
-    command.arg("--").arg(git_path(&relative)?.as_ref()).current_dir(checkout);
+    command
+        .arg("--")
+        .arg(git_path(&relative)?.as_ref())
+        .current_dir(checkout);
     Ok(command)
 }
 
@@ -379,24 +469,37 @@ fn release_command(checkout: &Path, file: &Path) -> Result<Command> {
 // inherited Factory credentials removed by the release environment sanitizer.
 #[cfg(any(windows, test))]
 fn release_wslenv(command: &std::process::Command, inherited: &str) -> String {
-    let overrides: Vec<_> = command.get_envs()
+    let overrides: Vec<_> = command
+        .get_envs()
         .map(|(key, value)| (key.to_string_lossy().into_owned(), value.is_some()))
         .collect();
-    let mut entries: Vec<String> = inherited.split(':')
+    let mut entries: Vec<String> = inherited
+        .split(':')
         .filter(|entry| !entry.is_empty())
         .filter(|entry| {
             let name = entry.split('/').next().unwrap_or_default();
-            !overrides.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))
+            !overrides
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case(name))
         })
         .map(str::to_owned)
         .collect();
     for (key, present) in overrides {
-        if present && (key.starts_with("FACTORY_RELEASE_")
-            || key.starts_with("FACTORY_INPUT_") || key == "FACTORY_PROJECT_CACHE")
+        if present
+            && (key.starts_with("FACTORY_RELEASE_")
+                || key.starts_with("FACTORY_INPUT_")
+                || key == "FACTORY_PROJECT_CACHE")
         {
             // Only the cache is a path. Secrets and attribute strings must not
             // undergo WSL path/list conversion, even if stale flags requested it.
-            let flags = if matches!(key.as_str(),"FACTORY_PROJECT_CACHE"|"FACTORY_RELEASE_FAILURE_FILE") { "pu" } else { "u" };
+            let flags = if matches!(
+                key.as_str(),
+                "FACTORY_PROJECT_CACHE" | "FACTORY_RELEASE_FAILURE_FILE"
+            ) {
+                "pu"
+            } else {
+                "u"
+            };
             entries.push(format!("{key}/{flags}"));
         }
     }
@@ -410,27 +513,53 @@ fn forward_release_environment(command: &mut Command) {
     command.env("WSLENV", forwarded);
 }
 
-async fn execute(client: &FactoryClient, runner: RunnerId, registration: RegistrationId, job: Job,cache_root:&Path) {
+async fn execute(
+    client: &FactoryClient,
+    runner: RunnerId,
+    registration: RegistrationId,
+    job: Job,
+    cache_root: &Path,
+) {
     let id = job.run.id;
     let report = |update| async move {
-        report_reliably(&|update| async move {
-            client.update_release(runner, registration, id, &update).await
-        }, update, Duration::from_millis(250)).await
+        report_reliably(
+            &|update| async move {
+                client
+                    .update_release(runner, registration, id, &update)
+                    .await
+            },
+            update,
+            Duration::from_millis(250),
+        )
+        .await
     };
     let inspect = job.clone();
     let workspace_root = cache_root.to_owned();
     let result = async {
         let Some((job, cache)) = prepare_with_reports(&report, async {
-            client.sync_git_tags(job.run.project,Some((runner,registration)),
-                &crate::project_sync::repo(cache_root,job.run.project)?,git_bulk).await?;
+            client
+                .sync_git_tags(
+                    job.run.project,
+                    Some((runner, registration)),
+                    &crate::project_sync::repo(cache_root, job.run.project)?,
+                    git_bulk,
+                )
+                .await?;
             // The pre-upgrade Factory already pins the source commit. Its Runner
             // cache is sufficient; installing the server must not call new APIs.
-            let job = crate::lifecycle::spawn_blocking(move ||snapshot_job(&inspect,&workspace_root)).await??;
+            let job =
+                crate::lifecycle::spawn_blocking(move || snapshot_job(&inspect, &workspace_root))
+                    .await??;
             let cache = crate::project_checks::cache(cache_root, job.run.project)?;
             Ok((job, cache))
-        }).await? else { return Ok(()); };
+        })
+        .await?
+        else {
+            return Ok(());
+        };
         execute_inner_in(&job, report, Some(&cache)).await
-    }.await;
+    }
+    .await;
     if let Err(error) = result {
         eprintln!("Release {id}: {error:#}");
         let log = format!("\nRelease failed: {error}\n");
@@ -448,7 +577,8 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
 // heartbeat. Use the same reporting protocol and cancellation directives as
 // script execution; never start preparation before admission is acknowledged.
 async fn prepare_with_reports<T, F, Fut>(
-    report: &F, preparation: impl std::future::Future<Output = Result<T>>,
+    report: &F,
+    preparation: impl std::future::Future<Output = Result<T>>,
 ) -> Result<Option<T>>
 where
     F: Fn(Update) -> Fut,
@@ -463,7 +593,11 @@ where
             Directive::Continue => {}
             Directive::Stop => return Ok(None),
             Directive::Cancel => {
-                report(Update { finish: Some(Status::Cancelled), ..Default::default() }).await?;
+                report(Update {
+                    finish: Some(Status::Cancelled),
+                    ..Default::default()
+                })
+                .await?;
                 return Ok(None);
             }
         }
@@ -481,7 +615,9 @@ where
 // Use the whole retry window even when a disconnected server fails immediately.
 // The total deadline stays below the server's 45-second execution lease.
 async fn report_reliably<F, Fut>(
-    report: &F, mut update: Update, delay: Duration,
+    report: &F,
+    mut update: Update,
+    delay: Duration,
 ) -> Result<Directive, factory_protocol::client::ClientError>
 where
     F: Fn(Update) -> Fut,
@@ -503,9 +639,12 @@ where
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/execute_inner.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/releases/support/execute_inner.rs"
+));
 
-async fn execute_inner_in<F, Fut>(job: &Job, report: F,cache:Option<&Path>) -> Result<()>
+async fn execute_inner_in<F, Fut>(job: &Job, report: F, cache: Option<&Path>) -> Result<()>
 where
     F: Fn(Update) -> Fut,
     Fut: std::future::Future<Output = Result<Directive, factory_protocol::client::ClientError>>,
@@ -513,7 +652,11 @@ where
     let inspect = job.clone();
     let Some((path, commit, dirty, file)) = prepare_with_reports(&report, async {
         crate::lifecycle::spawn_blocking(move || prepare(&inspect)).await?
-    }).await? else { return Ok(()); };
+    })
+    .await?
+    else {
+        return Ok(());
+    };
     match report(Update {
         checkout: Some((commit.clone(), dirty)),
         ..Default::default()
@@ -538,11 +681,18 @@ where
         "Checkout changed before script launch; start a new release"
     );
     let mut command = release_command(&path, file.path())?;
-    let mut failure_receipt=tempfile::NamedTempFile::new()?;
+    let mut failure_receipt = tempfile::NamedTempFile::new()?;
     failure_receipt.write_all(b"infrastructure\n")?;
-    ensure!(job.script_inputs.len() == job.definition.manifest.inputs.len()
-        && job.definition.manifest.inputs.iter().all(|input| job.script_inputs.contains_key(&input.key)),
-        "Release inputs are missing; refresh the configuration and start a new release");
+    ensure!(
+        job.script_inputs.len() == job.definition.manifest.inputs.len()
+            && job
+                .definition
+                .manifest
+                .inputs
+                .iter()
+                .all(|input| job.script_inputs.contains_key(&input.key)),
+        "Release inputs are missing; refresh the configuration and start a new release"
+    );
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -550,7 +700,8 @@ where
         .kill_on_drop(true);
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy().to_ascii_uppercase();
-        if name.starts_with("FACTORY_RELEASE_") || name.starts_with("FACTORY_INPUT_")
+        if name.starts_with("FACTORY_RELEASE_")
+            || name.starts_with("FACTORY_INPUT_")
             || matches!(
                 name.as_str(),
                 "FACTORY_TOKEN" | "FACTORY_TOKEN_FILE" | "BASH_ENV" | "ENV"
@@ -562,8 +713,13 @@ where
     command
         .env("FACTORY_RELEASE_ID", job.run.id.to_string())
         .env("FACTORY_RELEASE_RUNNER_ID", job.run.runner.to_string())
-        .env("FACTORY_RELEASE_FAILURE_FILE",git_path(failure_receipt.path())?.as_ref());
-    if let Some(cache)=cache {command.env("FACTORY_PROJECT_CACHE",git_path(cache)?.as_ref());}
+        .env(
+            "FACTORY_RELEASE_FAILURE_FILE",
+            git_path(failure_receipt.path())?.as_ref(),
+        );
+    if let Some(cache) = cache {
+        command.env("FACTORY_PROJECT_CACHE", git_path(cache)?.as_ref());
+    }
     for (key, value) in &job.run.attributes {
         command.env(
             format!("FACTORY_RELEASE_{key}"),
@@ -573,7 +729,9 @@ where
                 .unwrap_or_else(|| value.to_string()),
         );
     }
-    for (key, value) in &job.script_inputs { command.env(format!("FACTORY_INPUT_{key}"), value); }
+    for (key, value) in &job.script_inputs {
+        command.env(format!("FACTORY_INPUT_{key}"), value);
+    }
     #[cfg(windows)]
     forward_release_environment(&mut command);
     #[cfg(unix)]

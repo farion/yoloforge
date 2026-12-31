@@ -13,60 +13,107 @@ pub(super) async fn factory(State(app): State<App>) -> Response {
     db_call(RequestId::new(), move || app.store.factory_models()).await
 }
 
-#[derive(Default,serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CatalogCursor {
-    after:Option<RequestId>,
+    after: Option<RequestId>,
 }
 
 pub(super) async fn catalog_changes(
-    State(app):State<App>,Path(runner):Path<RunnerId>,headers:HeaderMap,
-    axum::extract::Query(cursor):axum::extract::Query<CatalogCursor>,
-    axum::Extension(principal):axum::Extension<Principal>,
+    State(app): State<App>,
+    Path(runner): Path<RunnerId>,
+    headers: HeaderMap,
+    axum::extract::Query(cursor): axum::extract::Query<CatalogCursor>,
+    axum::Extension(principal): axum::Extension<Principal>,
 ) -> Response {
-    if crate::runner_queue::streaming(&headers,20) {
-        return crate::runner_queue::stream(receive_catalog(app,runner,headers,principal,cursor,true));
+    if crate::runner_queue::streaming(&headers, 20) {
+        return crate::runner_queue::stream(receive_catalog(
+            app, runner, headers, principal, cursor, true,
+        ));
     }
-    match receive_catalog(app,runner,headers,principal,cursor,false).await {
-        Ok(value)=>Json(value).into_response(),Err(response)=>response,
+    match receive_catalog(app, runner, headers, principal, cursor, false).await {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => response,
     }
 }
 
-async fn receive_catalog(app:App,runner:RunnerId,headers:HeaderMap,principal:Principal,
-    cursor:CatalogCursor,streaming:bool)->Result<CatalogState,Response> {
-    let mut changes=app.store.0.work_wakeups.models.subscribe();
-    let deadline=tokio::time::Instant::now()+std::time::Duration::from_secs(if streaming {3600} else {55});
+fn catalog_snapshot(
+    revision: RequestId,
+    active: bool,
+    read: impl FnOnce() -> Result<bool, StoreError>,
+) -> Result<CatalogState, StoreError> {
+    if !active {
+        return Err(StoreError::Forbidden("Runner credential revoked"));
+    }
+    Ok(CatalogState {
+        revision,
+        claude_enabled: read()?,
+        model_details: true,
+    })
+}
+
+async fn receive_catalog(
+    app: App,
+    runner: RunnerId,
+    headers: HeaderMap,
+    principal: Principal,
+    cursor: CatalogCursor,
+    streaming: bool,
+) -> Result<CatalogState, Response> {
+    let mut changes = app.store.0.work_wakeups.models.subscribe();
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_secs(if streaming { 3600 } else { 55 });
     loop {
-        let access=app.store.0.work_wakeups.background("auth");
-        let committed=access.notified();
+        let access = app.store.0.work_wakeups.background("auth");
+        let committed = access.notified();
         tokio::pin!(committed);
         committed.as_mut().enable();
-        let guard=runner_access(&app,runner,&headers).await.map_err(|error|*error)?;
+        let guard = runner_access(&app, runner, &headers)
+            .await
+            .map_err(|error| *error)?;
         drop(guard);
-        let store=app.store.clone();
-        let identity=principal.clone();
-        let active=tokio::task::spawn_blocking(move ||identity.active(&store)).await.unwrap_or(false);
-        if !active {return Err(error(StatusCode::UNAUTHORIZED,ErrorCode::Unauthorized,"Runner credential revoked"));}
-        if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Server stopping"));
+        let store = app.store.clone();
+        let identity = principal.clone();
+        let active = tokio::task::spawn_blocking(move || identity.active(&store))
+            .await
+            .unwrap_or(false);
+        if !active {
+            return Err(error(
+                StatusCode::UNAUTHORIZED,
+                ErrorCode::Unauthorized,
+                "Runner credential revoked",
+            ));
         }
-        if Some(*changes.borrow_and_update())!=cursor.after || tokio::time::Instant::now()>=deadline {break;}
+        if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorCode::Internal,
+                "Server stopping",
+            ));
+        }
+        if Some(*changes.borrow_and_update()) != cursor.after
+            || tokio::time::Instant::now() >= deadline
+        {
+            break;
+        }
         tokio::select! {
             _=changes.changed()=>{},
             _=committed=>{},
             _=tokio::time::sleep_until(deadline)=>{},
         }
     }
-    let guard=runner_access(&app,runner,&headers).await.map_err(|error|*error)?;
+    let guard = runner_access(&app, runner, &headers)
+        .await
+        .map_err(|error| *error)?;
     drop(guard);
-    let revision=*changes.borrow_and_update();
-    let store=app.store.clone();
-    let enabled=tokio::task::spawn_blocking(move || {
-        if !principal.active(&store) {return Err(StoreError::Forbidden("Runner credential revoked"));}
-        store.claude_catalog_enabled()
-    }).await.map_err(|_|db_error(StoreError::Internal,RequestId::new()))?
-        .map_err(|error|db_error(error,RequestId::new()))?;
-    Ok(CatalogState {revision,claude_enabled:enabled,model_details:true})
+    let revision = *changes.borrow_and_update();
+    let store = app.store.clone();
+    db_read(move || {
+        catalog_snapshot(revision, principal.active(&store), || {
+            store.claude_catalog_enabled()
+        })
+    })
+    .await
 }
 
 pub(super) async fn setup(
@@ -79,9 +126,12 @@ pub(super) async fn usage(
     State(app): State<App>,
     gateway: Option<axum::Extension<model_gateway::Gateway>>,
 ) -> Response {
-    let Some(axum::Extension(gateway))=gateway else {
-        return error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,
-            "Die native Provider-Verbindung ist gerade nicht verfügbar");
+    let Some(axum::Extension(gateway)) = gateway else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Internal,
+            "Die native Provider-Verbindung ist gerade nicht verfügbar",
+        );
     };
     let store = app.store.clone();
     let selected = match tokio::task::spawn_blocking(move || store.selected_claude_runner()).await {
@@ -89,21 +139,35 @@ pub(super) async fn usage(
         _ => return db_error(StoreError::Internal, RequestId::new()),
     };
     let registry = app.registry.read().await;
-    let claude = selected.and_then(|id|
-        registry.entries.get(&id).filter(|entry| entry.connection() == ConnectionState::Online)
-            .and_then(|entry| runner_quota(entry.claude_usage.as_ref(), unix_ms())));
+    let claude = selected.and_then(|id| {
+        registry
+            .entries
+            .get(&id)
+            .filter(|entry| entry.connection() == ConnectionState::Online)
+            .and_then(|entry| runner_quota(entry.claude_usage.as_ref(), unix_ms()))
+    });
     drop(registry);
-    match gateway.provider_usage(app.store, claude).await {
-        Ok(rows)=>([(axum::http::header::CACHE_CONTROL,"no-store")],Json(rows)).into_response(),
-        Err(_)=>error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,
-            "Provider-Kontingente können gerade nicht geladen werden"),
+    match gateway.provider_usage(claude).await {
+        Ok(rows) => (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(rows),
+        )
+            .into_response(),
+        Err(_) => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Internal,
+            "Provider-Kontingente können gerade nicht geladen werden",
+        ),
     }
 }
 
-fn runner_quota(sample: Option<&factory_protocol::provider_usage::ProviderUsage>, now: u64)
-    -> Option<factory_protocol::provider_usage::ProviderUsage>
-{
-    sample.filter(|sample| sample.valid() && sample.fresh(now)).cloned()
+fn runner_quota(
+    sample: Option<&factory_protocol::provider_usage::ProviderUsage>,
+    now: u64,
+) -> Option<factory_protocol::provider_usage::ProviderUsage> {
+    sample
+        .filter(|sample| sample.valid() && sample.fresh(now))
+        .cloned()
 }
 
 #[cfg(test)]
@@ -133,8 +197,13 @@ pub(super) async fn set_factory(
                 s.is_ok_and(|current| current.default_model.as_ref() == Some(model))
             });
             // Claude Agent is served by the user's local Runner and the Factory's own OpenCode, not the gateway.
-            if !unchanged && !matches!(gateway.access_status(app.store.clone(), model.access_id.clone()).await,
-                "ready" | "local_only")
+            if !unchanged
+                && !matches!(
+                    gateway
+                        .access_status(app.store.clone(), model.access_id.clone())
+                        .await,
+                    "ready" | "local_only"
+                )
             {
                 return error(
                     StatusCode::CONFLICT,

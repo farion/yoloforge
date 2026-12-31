@@ -25,13 +25,17 @@ pub enum IntentAction {
 impl IntentAction {
     /// State permission is shared by server and clients. Connection, revision,
     /// ownership and outstanding native work remain additional safety fences.
-    pub fn permitted_by(self,state:TicketState)->bool {
+    pub fn permitted_by(self, state: TicketState) -> bool {
         match self {
-            Self::Requeue=>state.permits("enqueue") || state.permits("reopen") || state.permits("retry"),
-            Self::Implement=>state.permits("implement") || state.permits("retry") || state.permits("reopen"),
-            Self::Validate=>state.permits("validate"),
-            Self::Merge=>state.permits("approve"),
-            Self::Accept=>state.permits("accept"),
+            Self::Requeue => {
+                state.permits("enqueue") || state.permits("reopen") || state.permits("retry")
+            }
+            Self::Implement => {
+                state.permits("implement") || state.permits("retry") || state.permits("reopen")
+            }
+            Self::Validate => state.permits("validate"),
+            Self::Merge => state.permits("approve"),
+            Self::Accept => state.permits("accept"),
             Self::Archive | Self::Unarchive => state.permits("reopen"),
         }
     }
@@ -94,7 +98,10 @@ impl Snapshot {
         let command = self.commands.iter().find(|command| command.id == id)?;
         if command.kind != CommandKind::RunAgent
             || command.state != CommandState::Succeeded
-            || command.agent_spec.as_ref().is_some_and(|spec| spec.read_only)
+            || command
+                .agent_spec
+                .as_ref()
+                .is_some_and(|spec| spec.read_only)
         {
             return None;
         }
@@ -142,8 +149,14 @@ pub struct SessionInterruptPoll {
 }
 
 pub fn session_interruptible(command: &RunnerCommand) -> bool {
-    matches!(command.state, CommandState::Pending | CommandState::Accepted) && command.kind == CommandKind::RunAgent
-        && command.agent_spec.as_ref().is_some_and(|s| factory_agent_name(&s.role).is_none())
+    matches!(
+        command.state,
+        CommandState::Pending | CommandState::Accepted
+    ) && command.kind == CommandKind::RunAgent
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|s| factory_agent_name(&s.role).is_none())
 }
 pub const SESSION_PROMPT_DELIVERY_CAPABILITY: &str = "session-prompt-delivery-v1";
 
@@ -159,7 +172,11 @@ pub enum PromptDelivery {
 
 impl PromptDelivery {
     pub fn native(self) -> &'static str {
-        if matches!(self, Self::Queue) { "queue" } else { "steer" }
+        if matches!(self, Self::Queue) {
+            "queue"
+        } else {
+            "steer"
+        }
     }
 }
 
@@ -188,8 +205,8 @@ impl PromptDeliveryState {
     }
 
     pub fn can_change(&self) -> bool {
-        (!self.pending && matches!(self.actual.as_str(),"queue"|"steer"))
-            || (self.actual=="preparing" && self.operation_id==self.prompt_request_id)
+        (!self.pending && matches!(self.actual.as_str(), "queue" | "steer"))
+            || (self.actual == "preparing" && self.operation_id == self.prompt_request_id)
     }
 }
 
@@ -289,13 +306,17 @@ pub const DISCUSSION_CLOSED_NOTE: &str = "Diskussion abgeschlossen";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DiscussionAction { Close, Resume, Implement }
+pub enum DiscussionAction {
+    Close,
+    Resume,
+    Implement,
+}
 impl DiscussionAction {
-    pub fn permitted_by(self,state:TicketState)->bool {
+    pub fn permitted_by(self, state: TicketState) -> bool {
         match self {
-            Self::Close=>state.permits("close"),
-            Self::Implement=>state.permits("implement") && state.permits("close"),
-            Self::Resume=>state==TicketState::DiscussionClosed && state.permits("reopen"),
+            Self::Close => state.permits("close"),
+            Self::Implement => state.permits("implement") && state.permits("close"),
+            Self::Resume => state == TicketState::DiscussionClosed && state.permits("reopen"),
         }
     }
 }
@@ -434,7 +455,11 @@ pub struct QuestionSnapshot {
 pub struct AnswerQuestion {
     pub request_id: RequestId,
     /// Kept only to replay requests persisted by older clients.
-    #[serde(default, rename = "expected_revision", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "expected_revision",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub legacy_revision: Option<Revision>,
     pub answer: serde_json::Value,
 }
@@ -452,7 +477,11 @@ pub const QUESTION_ANSWER_IMAGES_CAPABILITY: &str = "question-answer-images-v1";
 #[serde(deny_unknown_fields)]
 pub struct AnswerQuestionWithImages {
     pub request_id: RequestId,
-    #[serde(default, rename = "expected_revision", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "expected_revision",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub legacy_revision: Option<Revision>,
     pub answer: serde_json::Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -511,23 +540,38 @@ pub struct ObserveAgent {
 /// Concrete operation attempted by the Runner, independent of the last native
 /// execution phase. Never inferred from diagnostic prose by clients.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum AgentRecoveryAction {
-    ReconnectOpenCode, RestoreSession, DeliverPrompt, DeliverFollowup,
-    ModelMissing, ModelMismatch, WaitForSession, WaitForPromptReceipt, WaitForRuntime,
-    StorageFull, PermissionDenied, InternalError, McpProblem, GitFailure,
-    ExternalFileMissing, ModelUnavailable, ServiceUnavailable,
-    WaitForWorktree, WaitForTurn, ControlFailure,
+    ReconnectOpenCode,
+    RestoreSession,
+    DeliverPrompt,
+    DeliverFollowup,
+    ModelMissing,
+    ModelMismatch,
+    WaitForSession,
+    WaitForPromptReceipt,
+    WaitForRuntime,
+    StorageFull,
+    PermissionDenied,
+    InternalError,
+    McpProblem,
+    GitFailure,
+    ExternalFileMissing,
+    ModelUnavailable,
+    ServiceUnavailable,
+    WaitForWorktree,
+    WaitForTurn,
+    ControlFailure,
 }
 
 impl AgentRecoveryAction {
     pub fn wait_state(self, review: bool) -> Option<TicketState> {
-        Some(match (self,review) {
-            (Self::WaitForWorktree,false)=>TicketState::WaitingWorktree,
-            (Self::WaitForWorktree,true)=>TicketState::ValidationWaitingWorktree,
-            (Self::WaitForTurn,false)=>TicketState::ExecutionWaitingTurn,
-            (Self::WaitForTurn,true)=>TicketState::ValidationWaitingTurn,
-            _=>return None,
+        Some(match (self, review) {
+            (Self::WaitForWorktree, false) => TicketState::WaitingWorktree,
+            (Self::WaitForWorktree, true) => TicketState::ValidationWaitingWorktree,
+            (Self::WaitForTurn, false) => TicketState::ExecutionWaitingTurn,
+            (Self::WaitForTurn, true) => TicketState::ValidationWaitingTurn,
+            _ => return None,
         })
     }
     /// An actual blocker, not a transient operation. Clients never parse prose.
@@ -549,9 +593,11 @@ impl AgentRecoveryAction {
             (ServiceUnavailable, false) => TicketState::ServiceUnavailable,
             (ServiceUnavailable, true) => TicketState::ValidationServiceUnavailable,
             (InternalError | ModelMismatch | WaitForSession, false) => TicketState::InternalFailure,
-            (InternalError | ModelMismatch | WaitForSession, true) => TicketState::ValidationBlocked,
-            (ControlFailure,false)=>TicketState::ExecutionControlFailure,
-            (ControlFailure,true)=>TicketState::ValidationControlFailure,
+            (InternalError | ModelMismatch | WaitForSession, true) => {
+                TicketState::ValidationBlocked
+            }
+            (ControlFailure, false) => TicketState::ExecutionControlFailure,
+            (ControlFailure, true) => TicketState::ValidationControlFailure,
             _ => return None,
         })
     }
@@ -562,7 +608,7 @@ impl AgentRecoveryAction {
 pub struct ObserveAgentReport {
     pub ownership_epoch: u64,
     pub progress: AgentProgress,
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<AgentRecoveryAction>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -703,9 +749,9 @@ pub mod project_knowledge;
 pub struct IntentRunnerSelection {
     pub runner_id: Option<RunnerId>,
 }
-pub mod models;
 pub mod input_purges;
 pub mod mcp;
+pub mod models;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BeginTaskEdit {
@@ -834,6 +880,6 @@ pub struct ApiError {
 
 #[cfg(feature = "client")]
 pub mod client;
+pub mod file_preview;
 pub mod project_sync;
 pub mod worktree_cleanup;
-pub mod file_preview;

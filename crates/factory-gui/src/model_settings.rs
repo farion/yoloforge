@@ -30,7 +30,9 @@ impl<T> Default for Load<T> {
 }
 
 impl<T: DeserializeOwned> Load<T> {
-    pub(crate) fn is_pending(&self)->bool {self.request.is_some()}
+    pub(crate) fn is_pending(&self) -> bool {
+        self.request.is_some()
+    }
     pub fn fetch(&mut self, app: &mut App, path: &str) {
         if matches!(path, "/v1/model-settings" | "/v1/model-settings/setup") {
             app.backend.refresh_global_models();
@@ -87,7 +89,11 @@ impl Models {
     }
 
     pub(crate) fn configuration_pending(&self) -> bool {
-        self.setup_pending() || (self.connected && self.managed() && self.factory.value.is_none() && self.factory.error.is_none())
+        self.setup_pending()
+            || (self.connected
+                && self.managed()
+                && self.factory.value.is_none()
+                && self.factory.error.is_none())
     }
 
     pub fn managed(&self) -> bool {
@@ -110,18 +116,28 @@ impl Models {
             pane.advance_claude_save(app);
             pane.settle_defaults(app, &mut self.factory);
             if let Some((id, result)) = pane.remove_request.as_ref().and_then(|(id, request)| {
-                app.responses.remove(request).map(|result| (id.clone(), result))
+                app.responses
+                    .remove(request)
+                    .map(|result| (id.clone(), result))
             }) {
                 pane.remove_request = None;
                 match result {
-                    Ok(value) => match serde_json::from_value::<FactoryModelSettings>(value["settings"].clone()) {
+                    Ok(value) => match serde_json::from_value::<FactoryModelSettings>(
+                        value["settings"].clone(),
+                    ) {
                         Ok(saved) => {
                             if let Some(draft) = pane.draft.as_mut() {
                                 draft.revision = saved.revision;
                                 draft.accesses.clone_from(&saved.accesses);
-                                for model in [&mut draft.default_model, &mut draft.roles.orchestrator,
-                                    &mut draft.roles.implementer, &mut draft.roles.supervisor,
-                                     &mut draft.roles.memorizer, &mut draft.roles.merger, &mut draft.roles.reviewer] {
+                                for model in [
+                                    &mut draft.default_model,
+                                    &mut draft.roles.orchestrator,
+                                    &mut draft.roles.implementer,
+                                    &mut draft.roles.supervisor,
+                                    &mut draft.roles.memorizer,
+                                    &mut draft.roles.merger,
+                                    &mut draft.roles.reviewer,
+                                ] {
                                     if model.as_ref().is_some_and(|model| model.access_id == id) {
                                         *model = None;
                                     }
@@ -137,20 +153,31 @@ impl Models {
                                 crate::tr!("Modellzugang entfernt. Die Factory wiederholt die Bereinigung der Zugangsdaten.")
                             });
                         }
-                        Err(_) => app.notice_error(crate::tr!("Das Löschen wurde nicht bestätigt.")),
+                        Err(_) => {
+                            app.notice_error(crate::tr!("Das Löschen wurde nicht bestätigt."))
+                        }
                     },
                     Err(error) => app.notice_error(error.message),
                 }
             }
             self.pane = pane;
         }
-        if self.setup_wizard && self.setup_access_connected && !self.needs_setup()
-            && self.factory.value.as_ref().is_some_and(|settings| settings.default_model.is_some()) {
+        if self.setup_wizard
+            && self.setup_access_connected
+            && !self.needs_setup()
+            && self
+                .factory
+                .value
+                .as_ref()
+                .is_some_and(|settings| settings.default_model.is_some())
+        {
             self.setup_wizard = false;
             self.setup_access_connected = false;
             if matches!(app.dialog, Some(crate::dialogs::Dialog::ModelSetupRequired)) {
                 app.dialog = None;
-                if app.available_projects().is_empty() { app.project_editor(None); }
+                if app.available_projects().is_empty() {
+                    app.project_editor(None);
+                }
             }
         }
         if app.online && !self.prompted && self.needs_setup() && app.dialog.is_none() {
@@ -170,15 +197,20 @@ impl Models {
                     .status
                     .get(&access.id)
                     .and_then(|s| s.value.as_ref())
-                    .is_some_and(|status| matches!(status.state.as_str(), "ready" | "local_only" | "checking"))
+                    .is_some_and(|status| {
+                        matches!(status.state.as_str(), "ready" | "local_only" | "checking")
+                    })
             })
             .cloned()
             .collect()
     }
 
     pub(crate) fn access_state(&self, id: &str) -> Option<&str> {
-        self.pane.status.get(id).and_then(|status|status.value.as_ref())
-            .map(|status|status.state.as_str())
+        self.pane
+            .status
+            .get(id)
+            .and_then(|status| status.value.as_ref())
+            .map(|status| status.state.as_str())
     }
 }
 
@@ -188,34 +220,53 @@ pub fn tick(app: &mut App) {
     app.models = state;
 }
 
-pub(crate) fn changed(app:&mut App,kind:&str,id:&str) {
-    if kind=="models.project_changed" {
-        if let Ok(project)=id.parse::<ProjectId>() {app.models.projects.remove(&project);}
+pub(crate) fn changed(app: &mut App, kind: &str, id: &str) {
+    if kind == "models.project_changed" {
+        if let Ok(project) = id.parse::<ProjectId>() {
+            app.models.projects.remove(&project);
+        }
     } else if kind.is_empty() || kind.starts_with("models.") {
         app.models.projects.clear();
     }
 }
 
-pub(crate) fn receive_global(app: &mut App, boot: factory_core::BootId, data: crate::backend::GlobalModels) {
+pub(crate) fn receive_global(
+    app: &mut App,
+    boot: factory_core::BootId,
+    data: crate::backend::GlobalModels,
+) {
     let scope = (app.backend.generation, boot);
-    if app.models.global_scope.is_some_and(|previous| previous != scope) {
+    if app
+        .models
+        .global_scope
+        .is_some_and(|previous| previous != scope)
+    {
         app.models.setup = Default::default();
         app.models.factory = Default::default();
         app.models.projects.clear();
         app.models.pane.status.clear();
     }
     app.models.global_scope = Some(scope);
-    fn apply<T: DeserializeOwned>(load: &mut Load<T>, value: Result<Value, crate::backend::Failure>) {
+    fn apply<T: DeserializeOwned>(
+        load: &mut Load<T>,
+        value: Result<Value, crate::backend::Failure>,
+    ) {
         load.request = None;
         match value {
             Ok(value) => match serde_json::from_value(value) {
-                Ok(value) => { load.value = Some(value); load.error = None; }
+                Ok(value) => {
+                    load.value = Some(value);
+                    load.error = None;
+                }
                 Err(_) => load.error = Some(crate::tr!("Unerwartete Antwort der Factory.").into()),
             },
             Err(error) => load.error = Some(error.message),
         }
     }
-    let unmanaged = data.setup.as_ref().is_ok_and(|value| value["managed"] == false);
+    let unmanaged = data
+        .setup
+        .as_ref()
+        .is_ok_and(|value| value["managed"] == false);
     apply(&mut app.models.setup, data.setup);
     if unmanaged {
         app.models.factory = Default::default();
@@ -225,10 +276,19 @@ pub(crate) fn receive_global(app: &mut App, boot: factory_core::BootId, data: cr
         match settings {
             Ok(settings) => {
                 // A read already in flight at save time cannot undo its receipt.
-                if app.models.factory.value.as_ref().is_some_and(|current| current.revision.0 > settings.revision.0) {
+                if app
+                    .models
+                    .factory
+                    .value
+                    .as_ref()
+                    .is_some_and(|current| current.revision.0 > settings.revision.0)
+                {
                     return;
                 }
-                app.models.pane.status.retain(|id, _| settings.accesses.iter().any(|access| &access.id == id));
+                app.models
+                    .pane
+                    .status
+                    .retain(|id, _| settings.accesses.iter().any(|access| &access.id == id));
                 app.models.factory.value = Some(settings);
                 app.models.factory.error = None;
                 app.models.factory.request = None;
@@ -249,7 +309,10 @@ pub(crate) fn receive_global(app: &mut App, boot: factory_core::BootId, data: cr
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model_settings/support/seed.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/model_settings/support/seed.rs"
+));
 
 #[derive(serde::Deserialize)]
 struct Status {
@@ -287,7 +350,14 @@ enum Provider {
 
 impl Provider {
     fn available() -> impl Iterator<Item = Self> {
-        [Self::ChatGpt, Self::Copilot, Self::OpenCodeFree, Self::ClaudeAgent].into_iter().chain(KeyModelProvider::ALL.into_iter().map(Self::Key))
+        [
+            Self::ChatGpt,
+            Self::Copilot,
+            Self::OpenCodeFree,
+            Self::ClaudeAgent,
+        ]
+        .into_iter()
+        .chain(KeyModelProvider::ALL.into_iter().map(Self::Key))
     }
 
     fn label(self) -> &'static str {
@@ -307,7 +377,9 @@ impl Provider {
             id if is_copilot_access(id) => Self::Copilot,
             id => match KeyModelProvider::from_access_id(id) {
                 Some(provider) => Self::Key(provider),
-                None if provider_id == "openai" || id.starts_with("factory-openai-") => Self::ChatGpt,
+                None if provider_id == "openai" || id.starts_with("factory-openai-") => {
+                    Self::ChatGpt
+                }
                 None => return None,
             },
         })
@@ -316,7 +388,11 @@ impl Provider {
     fn new_access(self) -> (String, String) {
         match self {
             Self::ChatGpt | Self::Copilot => {
-                let prefix = if self == Self::Copilot { COPILOT_ACCESS_PREFIX } else { "factory-openai-" };
+                let prefix = if self == Self::Copilot {
+                    COPILOT_ACCESS_PREFIX
+                } else {
+                    "factory-openai-"
+                };
                 let id = format!("{prefix}{}", RequestId::new());
                 let path = format!("{}/start", oauth_path(&id));
                 (id, path)
@@ -326,8 +402,14 @@ impl Provider {
                 let path = format!("/v1/model-settings/accesses/{id}/key");
                 (id, path)
             }
-            Self::OpenCodeFree => (OPENCODE_FREE_ACCESS.into(), "/v1/model-settings/opencode-free".into()),
-            Self::ClaudeAgent => (CLAUDE_AGENT_ACCESS.into(), "/v1/model-settings/claude-agent".into()),
+            Self::OpenCodeFree => (
+                OPENCODE_FREE_ACCESS.into(),
+                "/v1/model-settings/opencode-free".into(),
+            ),
+            Self::ClaudeAgent => (
+                CLAUDE_AGENT_ACCESS.into(),
+                "/v1/model-settings/claude-agent".into(),
+            ),
         }
     }
 }
@@ -370,7 +452,10 @@ struct ClaudeSave {
 const CLAUDE_AGENT_GUIDE: &str = "https://github.com/farion/yoloforge/blob/main/docs/managed-opencode.md#claude-agent-einrichten";
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model_settings/support/claude_offline_runner_keeps_its_catalog_visible.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/model_settings/support/claude_offline_runner_keeps_its_catalog_visible.rs"
+));
 
 #[derive(Default)]
 pub struct ProjectPane {
@@ -381,56 +466,58 @@ pub struct ProjectPane {
 #[path = "../tests/unit/model_settings/tests.rs"]
 mod tests;
 
-#[path = "model_settings/setup_wizard.rs"]
-mod setup_wizard;
-#[path = "model_settings/model_choices.rs"]
-mod model_choices;
-#[path = "model_settings/factory_dialogs.rs"]
-mod factory_dialogs;
 #[path = "model_settings/claude_runners.rs"]
 mod claude_runners;
-#[path = "model_settings/provider_keys.rs"]
-mod provider_keys;
 #[path = "model_settings/defaults.rs"]
 mod defaults;
+#[path = "model_settings/factory_dialogs.rs"]
+mod factory_dialogs;
+#[path = "model_settings/model_choices.rs"]
+mod model_choices;
 #[path = "model_settings/oauth_login.rs"]
 mod oauth_login;
 #[path = "model_settings/project_models.rs"]
 mod project_models;
-pub use setup_wizard::open_setup;
-pub(crate) use setup_wizard::cancel_setup;
-use setup_wizard::setup_access_connected;
-pub(crate) use setup_wizard::show_setup_wizard;
-pub use setup_wizard::open_defaults;
-pub use model_choices::ephemeral;
-pub use model_choices::submitted;
-pub use model_choices::pending_task;
-pub use model_choices::effective_implementer;
-pub(crate) use model_choices::provider_name;
-pub(crate) use model_choices::provider_label;
-pub use model_choices::label;
+#[path = "model_settings/provider_keys.rs"]
+mod provider_keys;
+#[path = "model_settings/setup_wizard.rs"]
+mod setup_wizard;
 pub use model_choices::choice;
 pub(crate) use model_choices::choice_with_width;
+pub use model_choices::effective_implementer;
+pub use model_choices::ephemeral;
+pub use model_choices::label;
+pub use model_choices::pending_task;
+pub(crate) use model_choices::provider_label;
+pub(crate) use model_choices::provider_name;
+pub use model_choices::submitted;
+pub(crate) use setup_wizard::cancel_setup;
+pub use setup_wizard::open_defaults;
+pub use setup_wizard::open_setup;
+use setup_wizard::setup_access_connected;
+pub(crate) use setup_wizard::show_setup_wizard;
 mod reasoning;
-pub(crate) use reasoning::{reasoning_choice, normalize_reasoning, execution_label, effective_reasoning};
-use model_choices::name_blocked;
-use model_choices::roles;
 pub(crate) use factory_dialogs::claude_runner_result;
 use factory_dialogs::claude_runner_state;
-pub use factory_dialogs::show_factory;
 pub(crate) use factory_dialogs::factory_defaults_can_save;
 pub(crate) use factory_dialogs::factory_defaults_saving;
 pub(crate) use factory_dialogs::save_factory_defaults;
 pub use factory_dialogs::show_add_dialog;
-#[cfg(test)]
-use oauth_login::submit_completion;
-use oauth_login::oauth_pending;
-pub(crate) use oauth_login::observe_completion;
+pub use factory_dialogs::show_factory;
+use model_choices::name_blocked;
+use model_choices::roles;
 use oauth_login::merge_defaults;
 use oauth_login::oauth_path;
+use oauth_login::oauth_pending;
+pub(crate) use oauth_login::observe_completion;
 use oauth_login::settled_save;
-pub use project_models::load_project;
-pub use project_models::show_project;
-pub(crate) use project_models::project_draft;
-pub(crate) use project_models::discard_project_draft;
+#[cfg(test)]
+use oauth_login::submit_completion;
 pub(crate) use project_models::confirm_project_save;
+pub(crate) use project_models::discard_project_draft;
+pub use project_models::load_project;
+pub(crate) use project_models::project_draft;
+pub use project_models::show_project;
+pub(crate) use reasoning::{
+    effective_reasoning, execution_label, normalize_reasoning, reasoning_choice,
+};

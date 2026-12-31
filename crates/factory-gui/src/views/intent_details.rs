@@ -17,16 +17,21 @@ impl App {
         let complete = payload.is_some();
         let t = payload.as_deref().unwrap_or(t);
         ui.horizontal(|ui| {
-            if !t.key.is_empty() {design::ticket_pill(ui,&t.key);}
-            ui.heading(task_text(&s, t)).on_hover_text(task_preview_source(&s, t));
+            if !t.key.is_empty() {
+                design::ticket_pill(ui, &t.key);
+            }
+            ui.heading(task_text(&s, t))
+                .on_hover_text(task_preview_source(&s, t));
         });
         if !complete && self.online {
             if design::button(
-                    ui,
-                    egui::Button::new(crate::tr!("Anhänge erneut laden")),
-                    self.task_loading.contains_key(&t.id).then_some(crate::tr!("Anhänge werden bereits geladen.")),
-                )
-                .clicked()
+                ui,
+                egui::Button::new(crate::tr!("Anhänge erneut laden")),
+                self.task_loading
+                    .contains_key(&t.id)
+                    .then_some(crate::tr!("Anhänge werden bereits geladen.")),
+            )
+            .clicked()
             {
                 self.task_errors.remove(&t.id);
             }
@@ -67,14 +72,20 @@ impl App {
                         format!("task/{}/{}/{i}", t.id, t.revision.0),
                         image,
                         egui::vec2(360.0, 220.0),
-                    ).on_hover_text(&image.name);
+                    )
+                    .on_hover_text(&image.name);
                 }
                 for file in &t.files {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(format!("{} · {}", file.name, file.mime));
-                        if design::button(ui, egui::Button::new(crate::tr!("Datei speichern …")),
-                            (!complete).then_some(crate::tr!("Die vollständigen Intent-Daten müssen zuerst geladen werden.")))
-                            .clicked()
+                        if design::button(
+                            ui,
+                            egui::Button::new(crate::tr!("Datei speichern …")),
+                            (!complete).then_some(crate::tr!(
+                                "Die vollständigen Intent-Daten müssen zuerst geladen werden."
+                            )),
+                        )
+                        .clicked()
                         {
                             self.backend
                                 .save_input_file(file.name.clone(), file.data.clone());
@@ -84,9 +95,15 @@ impl App {
                 ui.separator();
                 if let Some(note) = visible_routing_note(t) {
                     design::routing_note_spacing(ui);
-                    ui.colored_label(crate::runner_status::Offline::intent(&s, t).color(intent_wait_color(t.status, t.state_changed_unix_ms)), note);
+                    ui.colored_label(
+                        crate::runner_status::Offline::intent(&s, t)
+                            .color(intent_wait_color(t.status, t.state_changed_unix_ms)),
+                        note,
+                    );
                 }
-                if t.status == TicketState::IntegrationQueued && ui.link(crate::tr!("Zu Sync")).clicked() {
+                if t.status == TicketState::IntegrationQueued
+                    && ui.link(crate::tr!("Zu Sync")).clicked()
+                {
                     self.set_project(Some(t.project_id));
                     self.set_page(Page::Synchronization);
                 }
@@ -103,22 +120,35 @@ impl App {
                     );
                     if s.payloads_deferred
                         && ui
-                            .button(crate::tr!("Vollständigen Originalauftrag einschließlich Anhängen laden"))
+                            .button(crate::tr!(
+                                "Vollständigen Originalauftrag einschließlich Anhängen laden"
+                            ))
                             .clicked()
                     {
-                        self.read(crate::tr!("Originalauftrag"), format!("/v1/commands/{}", c.id));
+                        self.read(
+                            crate::tr!("Originalauftrag"),
+                            format!("/v1/commands/{}", c.id),
+                        );
                     }
                 }
-                ui.collapsing(crate::tr!("Alle Aufgaben-Metadaten"), |ui| json_read(ui, &json!(t)));
+                ui.collapsing(crate::tr!("Alle Aufgaben-Metadaten"), |ui| {
+                    json_read(ui, &json!(t))
+                });
             });
     }
 
-    pub(crate) fn intent_problems(&mut self, ui: &mut egui::Ui, s: &Snapshot,
+    pub(crate) fn intent_problems(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &Snapshot,
         problems: Vec<(&IntentProblem, &Ticket)>,
     ) {
-        let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
-            for (problem, ticket) in problems {
-                ui.push_id((ticket.id, problem.command_id), |ui| {
+        let inactive_delete = s
+            .server_capabilities
+            .iter()
+            .any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
+        for (problem, ticket) in problems {
+            ui.push_id((ticket.id, problem.command_id), |ui| {
                     ui.scope(|ui| {
                         ui.strong(crate::tr!("Problem"));
                         let offline = crate::runner_status::Offline::intent(s, ticket);
@@ -239,7 +269,7 @@ impl App {
                         });
                     });
                 });
-            }
+        }
     }
 
     pub(super) fn confirm_intent_state(&mut self, ticket: &Ticket, status: TicketState) {
@@ -248,8 +278,20 @@ impl App {
         } else {
             (crate::tr!("Als umgesetzt bestätigen"), crate::tr!("Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf."))
         };
-        self.dialog = Some(Dialog::form(title, help, "PATCH", format!("/v1/tickets/{}", ticket.id),
-            json!(UpdateTicket { request_id: RequestId::new(), expected_revision: ticket.revision,
-                title: None, description: None, acceptance_criteria: None, priority: None, status: Some(status) })));
+        self.dialog = Some(Dialog::form(
+            title,
+            help,
+            "PATCH",
+            format!("/v1/tickets/{}", ticket.id),
+            json!(UpdateTicket {
+                request_id: RequestId::new(),
+                expected_revision: ticket.revision,
+                title: None,
+                description: None,
+                acceptance_criteria: None,
+                priority: None,
+                status: Some(status)
+            }),
+        ));
     }
 }

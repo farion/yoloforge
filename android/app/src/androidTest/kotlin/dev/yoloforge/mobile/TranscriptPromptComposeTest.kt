@@ -7,11 +7,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -25,11 +25,11 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
-import java.util.function.IntConsumer
 
 class TranscriptPromptComposeTest {
     @get:Rule val compose = createComposeRule()
-    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val context
+        get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
     fun imageOnlySubmittedPromptKeepsMarkerAttachmentAndOnlyExplicitPreviewEventsTogether() {
@@ -40,13 +40,16 @@ class TranscriptPromptComposeTest {
         lateinit var rows: LinearLayout
         compose.setContent {
             Box(Modifier.width(width.value.dp)) {
-                AndroidView(factory = { owner ->
-                    LinearLayout(owner).apply {
-                        orientation = LinearLayout.VERTICAL
-                        rows = this
-                        OpenCodeTranscript(this).submittedPrompt("", FactoryStyle.MUTED, content, IntConsumer(calls::add), null)
+                AndroidView(
+                    factory = { owner ->
+                        LinearLayout(owner).apply {
+                            orientation = LinearLayout.VERTICAL
+                            rows = this
+                            OpenCodeTranscript(this)
+                                .submittedPrompt("", FactoryStyle.MUTED, content, calls::add, null)
+                        }
                     }
-                })
+                )
             }
         }
         compose.onNodeWithContentDescription("Bild vergrößern: Screenshot").assertIsDisplayed()
@@ -70,26 +73,46 @@ class TranscriptPromptComposeTest {
 
     @Test
     fun submittedDeliveryOnlyWritesWhenAnEnabledActionIsExplicitlyClicked() {
-        val delivery = JSONObject().put("actual", "queue").put("prompt_request_id", "original")
-            .put("operation_id", "original").put("error", "Original delivery error")
+        val delivery =
+            JSONObject()
+                .put("actual", "queue")
+                .put("prompt_request_id", "original")
+                .put("operation_id", "original")
+                .put("error", "Original delivery error")
         val content = SubmittedPromptContent.create(emptyList(), listOf("file.txt"), delivery, null)
         val calls = mutableListOf<String>()
-        val prompt = TranscriptPromptUi.create("Submitted prompt", "", false, FactoryStyle.BLUE, content)
+        val prompt =
+            TranscriptPromptUi.create("Submitted prompt", "", false, FactoryStyle.BLUE, content)
         compose.setContent {
             YoloTheme { TranscriptPromptScreen(prompt, false, {}, null, {}, calls::add) }
         }
         compose.onNodeWithText("Original delivery error").assertIsDisplayed()
         compose.onNodeWithText("file.txt").assertIsDisplayed()
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
-        compose.onNodeWithContentDescription(context.getString(R.string.prompt_delivery_steer)).performClick()
+        compose
+            .onNodeWithContentDescription(context.getString(R.string.prompt_delivery_steer))
+            .performClick()
         compose.runOnIdle { assertEquals(listOf("steer"), calls) }
     }
 
     @Test
     fun deliveryReplacesActionsInPlaceUntilFactoryAndRunnerRespond() {
         val feedback = DeliveryFeedback()
-        val state = JSONObject().put("actual", "steer").put("prompt_request_id", "p").put("operation_id", "p")
-        val content = mutableStateOf(SubmittedPromptContent.create(emptyList(), emptyList(), state, null, feedback = feedback))
+        val state =
+            JSONObject()
+                .put("actual", "steer")
+                .put("prompt_request_id", "p")
+                .put("operation_id", "p")
+        val content =
+            mutableStateOf(
+                SubmittedPromptContent.create(
+                    emptyList(),
+                    emptyList(),
+                    state,
+                    null,
+                    feedback = feedback,
+                )
+            )
         val body = JSONObject().put("prompt_request_id", "p").put("request_id", "op")
         val action = context.getString(R.string.prompt_delivery_queue)
         val sending = context.getString(R.string.delivery_queuing)
@@ -112,7 +135,14 @@ class TranscriptPromptComposeTest {
         compose.onNodeWithText(accepted).assertIsDisplayed()
         compose.runOnIdle {
             feedback.observe(state.put("actual", "queue").put("operation_id", "op"))
-            content.value = SubmittedPromptContent.create(emptyList(), emptyList(), state, null, feedback = feedback)
+            content.value =
+                SubmittedPromptContent.create(
+                    emptyList(),
+                    emptyList(),
+                    state,
+                    null,
+                    feedback = feedback,
+                )
         }
         compose.onNodeWithText(accepted).assertDoesNotExist()
         compose.onNodeWithContentDescription(action).assertDoesNotExist()
@@ -121,21 +151,42 @@ class TranscriptPromptComposeTest {
 
     @Test
     fun pendingAndOfflineActionsRemainDisabledAndExposeTheirReason() {
-        val snapshot = mutableStateOf(SubmittedPromptContent.create(emptyList(), emptyList(),
-            JSONObject().put("actual", "queue").put("pending", true), "offline"))
+        val snapshot =
+            mutableStateOf(
+                SubmittedPromptContent.create(
+                    emptyList(),
+                    emptyList(),
+                    JSONObject().put("actual", "queue").put("pending", true),
+                    "offline",
+                )
+            )
         var actions = 0
-        compose.setContent { YoloTheme { SubmittedPromptScreen(snapshot.value, {}, { actions++ }) } }
+        compose.setContent {
+            YoloTheme { SubmittedPromptScreen(snapshot.value, {}, { actions++ }) }
+        }
         val label = context.getString(R.string.prompt_delivery_cancel)
         compose.onNodeWithContentDescription(label).assertIsNotEnabled()
-        compose.onNodeWithContentDescription(label).assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.StateDescription, context.getString(R.string.prompt_delivery_pending)))
+        compose
+            .onNodeWithContentDescription(label)
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    context.getString(R.string.prompt_delivery_pending),
+                )
+            )
         compose.runOnIdle {
-            snapshot.value = SubmittedPromptContent.create(emptyList(), emptyList(),
-                JSONObject().put("actual", "queue"), "offline")
+            snapshot.value =
+                SubmittedPromptContent.create(
+                    emptyList(),
+                    emptyList(),
+                    JSONObject().put("actual", "queue"),
+                    "offline",
+                )
         }
         compose.onNodeWithContentDescription(label).assertIsNotEnabled()
-        compose.onNodeWithContentDescription(label).assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.StateDescription, "offline"))
+        compose
+            .onNodeWithContentDescription(label)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "offline"))
         compose.runOnIdle { assertEquals(0, actions) }
     }
 
@@ -145,63 +196,110 @@ class TranscriptPromptComposeTest {
         lateinit var rows: LinearLayout
         lateinit var prompt: TranscriptPromptView
         compose.setContent {
-            AndroidView(factory = { owner ->
-                LinearLayout(owner).apply {
-                    orientation = LinearLayout.VERTICAL
-                    rows = this
-                    val spec = JSONObject().put("prompt", "Original\n\nFactory instructions").put("user_prompt", "Original")
-                    OpenCodeTranscript(this, spec, saved).append(
-                        JSONObject().put("type", "user").put("text", "Original\n\nFactory instructions"), "native-user")
-                    prompt = getChildAt(0) as TranscriptPromptView
+            AndroidView(
+                factory = { owner ->
+                    LinearLayout(owner).apply {
+                        orientation = LinearLayout.VERTICAL
+                        rows = this
+                        val spec =
+                            JSONObject()
+                                .put("prompt", "Original\n\nFactory instructions")
+                                .put("user_prompt", "Original")
+                        OpenCodeTranscript(this, spec, saved)
+                            .append(
+                                JSONObject()
+                                    .put("type", "user")
+                                    .put("text", "Original\n\nFactory instructions"),
+                                "native-user",
+                            )
+                        prompt = getChildAt(0) as TranscriptPromptView
+                    }
                 }
-            })
+            )
         }
         compose.onNodeWithText("Original").assertIsDisplayed()
-        compose.onNodeWithContentDescription("${context.getString(R.string.prompt_additional_instructions)} · ausklappen").performClick()
+        compose
+            .onNodeWithContentDescription(
+                "${context.getString(R.string.prompt_additional_instructions)} · ausklappen"
+            )
+            .performClick()
         compose.onNodeWithText("Factory instructions", substring = true).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals("message/native-user/0", prompt.tag)
             assertEquals(setOf("unrelated", "message/native-user/0"), saved)
             assertTrue(prompt.factoryOpen())
-            assertEquals("Original", OpenCodeTranscript.previewLines(prompt).last().text().toString())
+            assertEquals(
+                "Original",
+                TranscriptPreviewCollector.lines(prompt).last().text.toString(),
+            )
         }
-        compose.onNodeWithContentDescription("${context.getString(R.string.prompt_additional_instructions)} · einklappen").performClick()
+        compose
+            .onNodeWithContentDescription(
+                "${context.getString(R.string.prompt_additional_instructions)} · einklappen"
+            )
+            .performClick()
         compose.runOnIdle { assertEquals(setOf("unrelated"), saved) }
         compose.onNodeWithText("Factory instructions", substring = true).assertDoesNotExist()
     }
 
     @Test
     fun conflictRequestShowsItsPurposeAndExpandsTheUnchangedPromptFromMessageMetadata() {
-        val source = "Resolve the Git conflict for this Factory integration in the isolated worktree.\nPinned base and source."
+        val source =
+            "Resolve the Git conflict for this Factory integration in the isolated worktree.\nPinned base and source."
         val spec = JSONObject().put("role", "merger").put("user_prompt", "").put("prompt", source)
         compose.setContent {
-            AndroidView(factory = { owner ->
-                LinearLayout(owner).apply {
-                    orientation = LinearLayout.VERTICAL
-                    OpenCodeTranscript(this).append(
-                        JSONObject().put("type", "user").put("text", source), "conflict",
-                        emptyList(), TranscriptPrompt.Metadata.from(spec),
-                    )
+            AndroidView(
+                factory = { owner ->
+                    LinearLayout(owner).apply {
+                        orientation = LinearLayout.VERTICAL
+                        OpenCodeTranscript(this)
+                            .append(
+                                JSONObject().put("type", "user").put("text", source),
+                                "conflict",
+                                emptyList(),
+                                TranscriptPrompt.Metadata.from(spec),
+                            )
+                    }
                 }
-            })
+            )
         }
-        compose.onNodeWithText(context.getString(R.string.factory_purpose_conflict)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.factory_order_prompt)).assertDoesNotExist()
+        compose
+            .onNodeWithText(context.getString(R.string.factory_purpose_conflict))
+            .assertIsDisplayed()
+        compose
+            .onNodeWithText(context.getString(R.string.factory_order_prompt))
+            .assertDoesNotExist()
         compose.onNodeWithText(source).assertDoesNotExist()
-        compose.onNodeWithContentDescription(context.getString(R.string.factory_full_request) + " · ausklappen").performClick()
+        compose
+            .onNodeWithContentDescription(
+                context.getString(R.string.factory_full_request) + " · ausklappen"
+            )
+            .performClick()
         compose.onNodeWithText(source).assertIsDisplayed()
     }
 
     @Test
     fun factoryOrderKeepsItsPetrolMarkerOnTheLeftRatherThanTheHandoffEdge() {
-        val prompt = TranscriptPromptUi.create("", "Factory-only instructions", true, FactoryStyle.PETROL, null)
-        compose.setContent {
-            YoloTheme { TranscriptPromptScreen(prompt, false, {}, null, {}, {}) }
-        }
+        val prompt =
+            TranscriptPromptUi.create(
+                "",
+                "Factory-only instructions",
+                true,
+                FactoryStyle.PETROL,
+                null,
+            )
+        compose.setContent { YoloTheme { TranscriptPromptScreen(prompt, false, {}, null, {}, {}) } }
         compose.onNodeWithText("Factory-only instructions").assertIsDisplayed()
-        compose.onNodeWithContentDescription(context.getString(R.string.factory_full_request) + " · ausklappen").assertIsDisplayed()
+        compose
+            .onNodeWithContentDescription(
+                context.getString(R.string.factory_full_request) + " · ausklappen"
+            )
+            .assertIsDisplayed()
         val pixels = compose.onNodeWithTag("transcript-prompt").captureToImage().toPixelMap()
         assertEquals(Color(FactoryStyle.PETROL), pixels[0, pixels.height / 2])
-        assertEquals(Color(FactoryStyle.FACTORY_BACKGROUND), pixels[pixels.width - 1, pixels.height / 2])
+        assertEquals(
+            Color(FactoryStyle.FACTORY_BACKGROUND),
+            pixels[pixels.width - 1, pixels.height / 2],
+        )
     }
 }

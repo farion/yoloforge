@@ -6,7 +6,6 @@ import dev.yoloforge.mobile.FactoryStyle.GREEN
 import dev.yoloforge.mobile.FactoryStyle.MUTED
 import dev.yoloforge.mobile.FactoryStyle.PURPLE
 import dev.yoloforge.mobile.FactoryStyle.RED
-import java.util.function.Predicate
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -15,8 +14,10 @@ import org.junit.Test
 class IntentFlowTest {
     @Test
     fun durableRunnerNameDoesNotDependOnPresenceOrInventConnectionState() {
-        val snapshot = JSONObject().put("runner_names", JSONObject().put("windows", "Windows"))
-            .put("runners", JSONArray())
+        val snapshot =
+            JSONObject()
+                .put("runner_names", JSONObject().put("windows", "Windows"))
+                .put("runners", JSONArray())
         val flow = IntentFlow(snapshot)
         assertEquals("Windows", flow.runnerName("windows"))
         assertNull(flow.runnerName("missing"))
@@ -27,28 +28,46 @@ class IntentFlowTest {
 
     @Test
     fun unreachablePublicationRunnerHasShortPillAndFullBlocker() {
-        val source = JSONObject().put("id", "source").put("stream_id", "stream")
-            .put("kind", "run_agent").put("state", "succeeded").put("runner_id", "old")
-            .put("agent_spec", JSONObject().put("role", "implementer"))
-        val merger = JSONObject().put("id", "merge").put("stream_id", "stream")
-            .put("kind", "run_agent").put("state", "accepted").put("runner_id", "windows")
-            .put(
-                "agent_spec",
-                JSONObject().put("role", "merger").put("prompt", "factory_direct_merge=source")
-            )
-        val runner = JSONObject().put("id", "windows").put("name", "Windows")
-            .put("connection", "unreachable")
-        val ticket = JSONObject().put("id", "ticket").put("status", "integration_queued")
-            .put("execution_command", "merge")
-        val snapshot = JSONObject().put("commands", JSONArray().put(source).put(merger))
-            .put("runners", JSONArray().put(runner))
+        val source =
+            JSONObject()
+                .put("id", "source")
+                .put("stream_id", "stream")
+                .put("kind", "run_agent")
+                .put("state", "succeeded")
+                .put("runner_id", "old")
+                .put("agent_spec", JSONObject().put("role", "implementer"))
+        val merger =
+            JSONObject()
+                .put("id", "merge")
+                .put("stream_id", "stream")
+                .put("kind", "run_agent")
+                .put("state", "accepted")
+                .put("runner_id", "windows")
+                .put(
+                    "agent_spec",
+                    JSONObject().put("role", "merger").put("prompt", "factory_direct_merge=source"),
+                )
+        val runner =
+            JSONObject()
+                .put("id", "windows")
+                .put("name", "Windows")
+                .put("connection", "unreachable")
+        val ticket =
+            JSONObject()
+                .put("id", "ticket")
+                .put("status", "integration_queued")
+                .put("execution_command", "merge")
+        val snapshot =
+            JSONObject()
+                .put("commands", JSONArray().put(source).put(merger))
+                .put("runners", JSONArray().put(runner))
         val flow = IntentFlow(snapshot)
         assertSame(source, flow.currentRun(ticket))
         assertSame(runner, flow.waitingRunner(ticket))
         assertEquals("Wartet auf Runner", flow.status(ticket))
         assertEquals(
             "Wartet auf Runner „Windows“ – nicht erreichbar. Review freigegeben; Integration ausstehend.",
-            flow.statusDescription(ticket)
+            flow.statusDescription(ticket),
         )
         assertEquals(IntentFlow.VALIDATION.toLong(), flow.stage(ticket).toLong())
         assertEquals("integration_queued", ticket.getString("status"))
@@ -56,19 +75,20 @@ class IntentFlowTest {
         assertSame(
             "A reused source session does not own the publication's placement",
             runner,
-            flow.waitingRunner(ticket)
+            flow.waitingRunner(ticket),
         )
         source.put("state", "succeeded")
         runner.put("connection", "online")
         assertNull(flow.waitingRunner(ticket))
         assertEquals("Wartet auf Integration", flow.status(ticket))
         runner.put("connection", "unreachable")
-        for (status in mutableListOf<String>(
-            "internal_failure",
-            "implementation_needs_reply",
-            "waiting_acceptance",
-            "cancelled"
-        )) {
+        for (status in
+            mutableListOf<String>(
+                "internal_failure",
+                "implementation_needs_reply",
+                "waiting_acceptance",
+                "cancelled",
+            )) {
             ticket.put("status", status)
             assertNull(flow.waitingRunner(ticket))
             assertEquals(IntentFlow.state(ticket).label(true), flow.status(ticket))
@@ -84,38 +104,40 @@ class IntentFlowTest {
         val run = JSONObject().put("id", "old").put("kind", "run_agent").put("state", "succeeded")
         val flow = IntentFlow(JSONObject())
         val ready = flow.directActivity(direct, run, true, false, true)
-        assertEquals("Fertig", ready.label())
+        assertEquals("Fertig", ready.label)
         assertEquals(GREEN.toLong(), ready.color().toLong())
         val accepted = IntentFlow.acceptedPromptActivity(ready, true)
-        assertEquals("Antwort wird vorbereitet …", accepted.label())
-        assertTrue(accepted.working())
+        assertEquals("Antwort wird vorbereitet …", accepted.label)
+        assertTrue(accepted.working)
         assertEquals(BLUE.toLong(), accepted.color().toLong())
         assertEquals(ready, IntentFlow.acceptedPromptActivity(ready, false))
-        for (blocked in mutableListOf<IntentFlow.DirectActivity>(
-            IntentFlow.DirectActivity("Bereit", false),
-            IntentFlow.DirectActivity("Deine Antwort erforderlich", false),
-            IntentFlow.DirectActivity("Freigabe erforderlich", false),
-            IntentFlow.DirectActivity("Warte auf Runner-Verbindung …", false),
-            IntentFlow.DirectActivity("Konkreter Fehler", false, true)
-        )) {
+        for (blocked in
+            mutableListOf<IntentFlow.DirectActivity>(
+                IntentFlow.DirectActivity("Bereit", false),
+                IntentFlow.DirectActivity("Deine Antwort erforderlich", false),
+                IntentFlow.DirectActivity("Freigabe erforderlich", false),
+                IntentFlow.DirectActivity("Warte auf Runner-Verbindung …", false),
+                IntentFlow.DirectActivity("Konkreter Fehler", false, true),
+            )) {
             assertEquals(blocked, IntentFlow.acceptedPromptActivity(blocked, true))
-            assertFalse(blocked.working())
+            assertFalse(blocked.working)
         }
         assertEquals(
             PURPLE.toLong(),
-            IntentFlow.DirectActivity("Freigabe erforderlich", false).color().toLong()
+            IntentFlow.DirectActivity("Freigabe erforderlich", false).color().toLong(),
         )
         assertEquals(
             AMBER.toLong(),
-            IntentFlow.DirectActivity("Warte auf Runner-Verbindung …", false).color().toLong()
+            IntentFlow.DirectActivity("Warte auf Runner-Verbindung …", false).color().toLong(),
         )
         run.put("state", "accepted").put("agent_progress", JSONObject().put("phase", "running"))
         val active = flow.directActivity(direct, run, true, false, false)
-        assertEquals("Antwort entsteht …", active.label())
-        assertTrue(active.working())
+        assertEquals("Antwort entsteht …", active.label)
+        assertTrue(active.working)
         assertEquals(
             "Loading transcript completion must not change live activity",
-            active, flow.directActivity(direct, run, true, false, true, "failed")
+            active,
+            flow.directActivity(direct, run, true, false, true, "failed"),
         )
         assertEquals(active, IntentFlow.acceptedPromptActivity(active, true))
     }
@@ -123,79 +145,92 @@ class IntentFlowTest {
     @Test
     fun connectionWaitAndApprovalRemainDistinctFromNormalResponseWork() {
         val direct = JSONObject().put("state", "open").put("current_command_id", "turn")
-        val run = JSONObject().put("id", "turn").put("runner_id", "runner")
-            .put("state", "accepted").put("kind", "run_agent")
-        val runner = JSONObject().put("id", "runner").put("name", "Windows").put("connection", "unreachable")
+        val run =
+            JSONObject()
+                .put("id", "turn")
+                .put("runner_id", "runner")
+                .put("state", "accepted")
+                .put("kind", "run_agent")
+        val runner =
+            JSONObject().put("id", "runner").put("name", "Windows").put("connection", "unreachable")
         val state = JSONObject().put("kind", "working")
-        val question = JSONObject().put("command_id", "turn").put("state", "pending")
-            .put("external", JSONObject().put("kind", "permission").put("payload", JSONObject()))
-        val snapshot = JSONObject().put("runners", JSONArray().put(runner))
-            .put("session_states", JSONObject().put("turn", state))
-            .put("questions", JSONArray())
+        val question =
+            JSONObject()
+                .put("command_id", "turn")
+                .put("state", "pending")
+                .put(
+                    "external",
+                    JSONObject().put("kind", "permission").put("payload", JSONObject()),
+                )
+        val snapshot =
+            JSONObject()
+                .put("runners", JSONArray().put(runner))
+                .put("session_states", JSONObject().put("turn", state))
+                .put("questions", JSONArray())
         val flow = IntentFlow(snapshot)
         val waiting = flow.directActivity(direct, run, true, false, false)
-        assertEquals("Wartet auf Runner-Rückmeldung: Windows", waiting.label())
+        assertEquals("Wartet auf Runner-Rückmeldung: Windows", waiting.label)
         assertEquals(AMBER.toLong(), waiting.color().toLong())
-        assertFalse(waiting.working())
+        assertFalse(waiting.working)
         snapshot.getJSONArray("questions").put(question)
         state.put("kind", "needs_input")
         val approval = flow.directActivity(direct, run, true, false, false)
-        assertEquals("Freigabe erforderlich", approval.label())
+        assertEquals("Freigabe erforderlich", approval.label)
         assertEquals(PURPLE.toLong(), approval.color().toLong())
-        assertFalse(approval.working())
+        assertFalse(approval.working)
         question.getJSONObject("external").put("kind", "form")
         assertEquals(
             "Deine Antwort erforderlich",
-            flow.directActivity(direct, run, true, false, false).label()
+            flow.directActivity(direct, run, true, false, false).label,
         )
     }
 
     @Test
     fun queueWaitOutranksNativeIdleAndExposesRetryDetails() {
         val flow = IntentFlow(JSONObject())
-        val direct = JSONObject().put("state", "open").put("current_command_id", "turn")
-            .put("release_agent", true)
+        val direct =
+            JSONObject()
+                .put("state", "open")
+                .put("current_command_id", "turn")
+                .put("release_agent", true)
         val run = JSONObject().put("state", "succeeded").put("kind", "run_agent")
-        for (kind in mutableListOf<String>(
-            "publication",
-            "admission",
-            "current_turn",
-            "paused",
-            "retry"
-        )) {
+        for (kind in
+            mutableListOf<String>("publication", "admission", "current_turn", "paused", "retry")) {
             direct.put(
                 "queue_wait",
-                JSONObject().put("kind", kind).put("detail", "Git fetch failed")
+                JSONObject().put("kind", kind).put("detail", "Git fetch failed"),
             )
-            val label = when (kind) {
-                "publication" -> "Wartet auf Git-Übernahme"
-                "admission", "current_turn" -> "Antwort wird vorbereitet …"
-                "paused" -> "Projekt pausiert"
-                else -> "Automatischer Wiederholungsversuch: Git fetch failed"
-            }
+            val label =
+                when (kind) {
+                    "publication" -> "Wartet auf Git-Übernahme"
+                    "admission",
+                    "current_turn" -> "Antwort wird vorbereitet …"
+                    "paused" -> "Projekt pausiert"
+                    else -> "Automatischer Wiederholungsversuch: Git fetch failed"
+                }
             for (ended in mutableListOf<Boolean>(false, true)) {
                 val result = flow.directActivity(direct, run, true, false, ended)
-                assertEquals(label, result.label())
+                assertEquals(label, result.label)
                 val working = mutableListOf<String>("admission", "current_turn").contains(kind)
-                assertEquals(working, result.working())
+                assertEquals(working, result.working)
                 assertEquals(
-                    (if (working) FactoryStyle.BLUE else if ("retry" == kind) FactoryStyle.RED else FactoryStyle.AMBER).toLong(),
-                    result.color().toLong()
+                    (if (working) FactoryStyle.BLUE
+                        else if ("retry" == kind) FactoryStyle.RED else FactoryStyle.AMBER)
+                        .toLong(),
+                    result.color().toLong(),
                 )
             }
         }
         direct.remove("queue_wait")
-        assertEquals("Fertig", flow.directActivity(direct, run, true, false, true).label())
+        assertEquals("Fertig", flow.directActivity(direct, run, true, false, true).label)
         direct.put("state", "archived").put("queue_wait", JSONObject().put("kind", "publication"))
-        assertEquals("Archiviert", flow.directActivity(direct, run, true, false, true).label())
+        assertEquals("Archiviert", flow.directActivity(direct, run, true, false, true).label)
     }
 
     @Test
     fun legacyPausedIntentsWaitForAutomaticReleaseWithoutManualActions() {
-        for (state in mutableListOf<IntentState>(
-            IntentState.ExecutionPaused,
-            IntentState.ValidationPaused
-        )) {
+        for (state in
+            mutableListOf<IntentState>(IntentState.ExecutionPaused, IntentState.ValidationPaused)) {
             assertFalse(state.permits("resume"))
             assertFalse(state.permits("pause"))
             assertEquals("technical", state.pillStatus())
@@ -204,10 +239,14 @@ class IntentFlowTest {
 
     @Test
     fun runnerChangeIsAllowedOnlyBeforeExecutionAndSessionOwnership() {
-        for (state in mutableListOf<IntentState>(
-            IntentState.RunnerIncompatible, IntentState.RunnerUnavailable,
-            IntentState.WaitingRunner, IntentState.ModelProblem, IntentState.McpProblem
-        )) {
+        for (state in
+            mutableListOf<IntentState>(
+                IntentState.RunnerIncompatible,
+                IntentState.RunnerUnavailable,
+                IntentState.WaitingRunner,
+                IntentState.ModelProblem,
+                IntentState.McpProblem,
+            )) {
             assertTrue(state.allowsRunnerReassignment(false, false))
             assertFalse(state.allowsRunnerReassignment(true, false))
             assertFalse(state.allowsRunnerReassignment(false, true))
@@ -216,14 +255,16 @@ class IntentFlowTest {
 
     @Test
     fun fixedRunnerIsShownDuringOrchestrationWithoutHidingActualExecution() {
-        val flow = IntentFlow(
-            JSONObject(
-                """
-            {"streams":[{"id":"stream","runner_id":"actual"}]}
-            
-            """.trimIndent()
+        val flow =
+            IntentFlow(
+                JSONObject(
+                    """
+                    {"streams":[{"id":"stream","runner_id":"actual"}]}
+                    
+                    """
+                        .trimIndent()
+                )
             )
-        )
         val ticket = JSONObject().put("requested_runner", "selected")
         val assigned = JSONObject().put("runner_id", "actual").put("stream_id", "stream")
         for (status in mutableListOf<String>("backlog", "dispatching", "waiting_runner")) {
@@ -243,71 +284,77 @@ class IntentFlowTest {
 
     @Test
     fun intentDeletionIsAvailableInEveryStateIncludingActiveSessions() {
-        val flow = IntentFlow(
-            JSONObject()
-                .put("server_capabilities", JSONArray().put("delete-intent-v2"))
-        )
+        val flow =
+            IntentFlow(JSONObject().put("server_capabilities", JSONArray().put("delete-intent-v2")))
         for (state in IntentState.values()) {
-            val ticket = JSONObject().put("id", "intent").put("status", state.code)
-                .put("execution_command", "running-command")
+            val ticket =
+                JSONObject()
+                    .put("id", "intent")
+                    .put("status", state.code)
+                    .put("execution_command", "running-command")
             assertNull(state.code, flow.deleteBlocker(ticket, true, null))
             assertEquals("Keine Verbindung zur Factory.", flow.deleteBlocker(ticket, false, null))
             assertEquals(
                 "Auftrag wird abgeglichen.",
-                flow.deleteBlocker(ticket, true, "Auftrag wird abgeglichen.")
+                flow.deleteBlocker(ticket, true, "Auftrag wird abgeglichen."),
             )
         }
         assertNotNull(flow.deleteBlocker(null, true, null))
         assertNotNull(
-            IntentFlow(JSONObject()).deleteBlocker(
-                JSONObject().put("status", "in_progress"), true, null
-            )
+            IntentFlow(JSONObject())
+                .deleteBlocker(JSONObject().put("status", "in_progress"), true, null)
         )
     }
 
     @Test
     fun valueGrantsUseCurrentAgentNames() {
-        val names = arrayOf<Array<String?>?>(
-            arrayOf<String?>("implementer", "Implementer"),
-            arrayOf<String?>("reviewer", "Reviewer"),
-            arrayOf<String?>("merger", "Integrator"),
-            arrayOf<String?>("integrator", "Integrator"),
-            arrayOf<String?>("direct", "Chat"),
-            arrayOf<String?>("release-agent", "Projekt-Engineer"),
-            arrayOf<String?>("supervisor", "Supervisor"),
-            arrayOf<String?>("orchestrator", "Orchestrator"),
-            arrayOf<String?>("orchestrator-question", "Orchestrator"),
-            arrayOf<String?>("orchestrator-memory", "Memorizer"),
-            arrayOf<String?>("memorizer", "Memorizer"),
-            arrayOf<String?>("future-role", "future-role")
+        val names =
+            arrayOf<Array<String?>?>(
+                arrayOf<String?>("implementer", "Implementer"),
+                arrayOf<String?>("reviewer", "Reviewer"),
+                arrayOf<String?>("merger", "Integrator"),
+                arrayOf<String?>("integrator", "Integrator"),
+                arrayOf<String?>("direct", "Chat"),
+                arrayOf<String?>("release-agent", "Projekt-Engineer"),
+                arrayOf<String?>("supervisor", "Supervisor"),
+                arrayOf<String?>("orchestrator", "Orchestrator"),
+                arrayOf<String?>("orchestrator-question", "Orchestrator"),
+                arrayOf<String?>("orchestrator-memory", "Memorizer"),
+                arrayOf<String?>("memorizer", "Memorizer"),
+                arrayOf<String?>("future-role", "future-role"),
+            )
+        for (pair in names) assertEquals(
+            requireNotNull(pair)[0],
+            requireNotNull(pair)[1],
+            requireNotNull(IntentFlow).valueAgentName(requireNotNull(pair[0])),
         )
-        for (pair in names) assertEquals(requireNotNull(pair)[0], requireNotNull(pair)[1], requireNotNull(IntentFlow).valueAgentName(requireNotNull(pair[0])))
     }
 
     @Test
     fun intentContextPreservesQuestionDetailsUnlessSnapshotIsNewer() {
-        val context = JSONObject(
-            """
-            {"questions":[{"id":"answer","revision":4,"state":"answered",
-                "external":{"kind":"form","payload":{"fields":[]}}}]}
-            
-            """.trimIndent()
-        )
-        val snapshot = JSONObject(
-            """
-            {"questions":[{"id":"answer","revision":4,"state":"answered",
-                "external":{"kind":"form","payload":{"questions":[]}}}]}
-            
-            """.trimIndent()
-        )
+        val context =
+            JSONObject(
+                """
+                {"questions":[{"id":"answer","revision":4,"state":"answered",
+                    "external":{"kind":"form","payload":{"fields":[]}}}]}
+                
+                """
+                    .trimIndent()
+            )
+        val snapshot =
+            JSONObject(
+                """
+                {"questions":[{"id":"answer","revision":4,"state":"answered",
+                    "external":{"kind":"form","payload":{"questions":[]}}}]}
+                
+                """
+                    .trimIndent()
+            )
         val header = snapshot.getJSONArray("questions").getJSONObject(0)
         IntentSessionContext.apply(snapshot, context, true)
         assertFalse(
             ConversationQuestions.metadata(
-                requireNotNull(IntentFlow(snapshot).find(
-                    "questions",
-                    "answer"
-                ))
+                requireNotNull(IntentFlow(snapshot).find("questions", "answer"))
             )
         )
         snapshot.put("questions", JSONArray().put(header.put("revision", 5)))
@@ -348,50 +395,59 @@ class IntentFlowTest {
         val flow = IntentFlow(JSONObject().put("session_states", states))
         val direct = JSONObject("{\"state\":\"open\",\"current_command_id\":\"run\"}")
         val run =
-            JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"running\"}}")
+            JSONObject(
+                "{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"running\"}}"
+            )
         val prompt = ConversationHistory.Message("run", JSONObject("{\"type\":\"user\"}"), 1, 1)
         for (outcome in mutableListOf<String>("failed", "error")) {
             states.remove("run")
-            val failure = ConversationHistory.Message(
-                "run",
-                JSONObject().put("type", "idle").put("outcome", outcome),
-                2,
-                2
-            )
+            val failure =
+                ConversationHistory.Message(
+                    "run",
+                    JSONObject().put("type", "idle").put("outcome", outcome),
+                    2,
+                    2,
+                )
             val messages = mutableListOf<ConversationHistory.Message>(prompt, failure)
             assertTrue(ConversationHistory.currentTurnEnded(messages, "run"))
             assertEquals(outcome, ConversationHistory.currentTurnOutcome(messages, "run"))
-            val status = flow.directActivity(
-                direct, run, true, false, ConversationHistory.currentTurnEnded(messages, "run"),
-                ConversationHistory.currentTurnOutcome(messages, "run")
-            )
+            val status =
+                flow.directActivity(
+                    direct,
+                    run,
+                    true,
+                    false,
+                    ConversationHistory.currentTurnEnded(messages, "run"),
+                    ConversationHistory.currentTurnOutcome(messages, "run"),
+                )
             assertEquals(flow.directActivity(direct, run, true, false, false), status)
-            assertEquals("Antwort entsteht …", status.label())
+            assertEquals("Antwort entsteht …", status.label)
             assertEquals(FactoryStyle.BLUE.toLong(), status.color().toLong())
-            assertTrue(status.working())
+            assertTrue(status.working)
             states.put("run", JSONObject().put("kind", "failed"))
             val failed = flow.directActivity(direct, run, true, false, true, outcome)
-            assertEquals("Fehlgeschlagen", failed.label())
+            assertEquals("Fehlgeschlagen", failed.label)
             assertEquals(FactoryStyle.RED.toLong(), failed.color().toLong())
-            assertFalse(failed.working())
+            assertFalse(failed.working)
             assertEquals(
                 "Wird gesendet …",
-                flow.directActivity(direct, run, true, true, true, outcome).label()
+                flow.directActivity(direct, run, true, true, true, outcome).label,
             )
             val newer = ConversationHistory.Message("run", JSONObject("{\"type\":\"user\"}"), 3, 3)
             val newerMessages = mutableListOf<ConversationHistory.Message>(newer, failure, prompt)
             assertNull(ConversationHistory.currentTurnOutcome(newerMessages, "run"))
             assertNull(ConversationHistory.currentTurnOutcome(messages, "another-command"))
             assertEquals(
-                "Loading an archived prompt cannot restart a failed execution", failed,
+                "Loading an archived prompt cannot restart a failed execution",
+                failed,
                 flow.directActivity(
                     direct,
                     run,
                     true,
                     false,
                     ConversationHistory.currentTurnEnded(newerMessages, "run"),
-                    ConversationHistory.currentTurnOutcome(newerMessages, "run")
-                )
+                    ConversationHistory.currentTurnOutcome(newerMessages, "run"),
+                ),
             )
             states.put("run", JSONObject().put("kind", "working"))
             assertEquals(status, flow.directActivity(direct, run, true, false, true, outcome))
@@ -402,7 +458,9 @@ class IntentFlowTest {
     fun clarificationBelongsToTheIntentNotTheControllerSession() {
         val ticket = JSONObject("{\"id\":\"intent\",\"execution_command\":\"implementation\"}")
         val question =
-            JSONObject("{\"command_id\":\"controller\",\"state\":\"pending\",\"external\":{\"external_id\":\"intent-clarification-1\",\"payload\":{\"ticket_id\":\"intent\",\"source_command_id\":\"implementation\"}}}")
+            JSONObject(
+                "{\"command_id\":\"controller\",\"state\":\"pending\",\"external\":{\"external_id\":\"intent-clarification-1\",\"payload\":{\"ticket_id\":\"intent\",\"source_command_id\":\"implementation\"}}}"
+            )
         assertTrue(IntentFlow.intentClarification(question, ticket))
         ticket.put("execution_command", "replacement")
         assertFalse(IntentFlow.intentClarification(question, ticket))
@@ -414,58 +472,70 @@ class IntentFlowTest {
     @Test
     fun recoveryUsesOnlyTheSelectedIntentsCurrentProblem() {
         val ticket =
-            JSONObject("{\"id\":\"intent\",\"project_id\":\"p\",\"status\":\"recovery_queued\",\"execution_command\":\"current\",\"revision\":7}")
-        val current =
-            JSONObject("{\"ticket_id\":\"intent\",\"command_id\":\"current\",\"solution\":\"retry_workspace\"}")
-        val snapshot = JSONObject().put("tickets", JSONArray().put(ticket))
-            .put("projects", JSONArray().put(JSONObject().put("id", "p")))
-            .put(
-                "intent_problems", JSONArray()
-                    .put(JSONObject("{\"ticket_id\":\"intent\",\"command_id\":\"old\"}"))
-                    .put(JSONObject("{\"ticket_id\":\"other\",\"command_id\":\"current\"}"))
-                    .put(current)
+            JSONObject(
+                "{\"id\":\"intent\",\"project_id\":\"p\",\"status\":\"recovery_queued\",\"execution_command\":\"current\",\"revision\":7}"
             )
+        val current =
+            JSONObject(
+                "{\"ticket_id\":\"intent\",\"command_id\":\"current\",\"solution\":\"retry_workspace\"}"
+            )
+        val snapshot =
+            JSONObject()
+                .put("tickets", JSONArray().put(ticket))
+                .put("projects", JSONArray().put(JSONObject().put("id", "p")))
+                .put(
+                    "intent_problems",
+                    JSONArray()
+                        .put(JSONObject("{\"ticket_id\":\"intent\",\"command_id\":\"old\"}"))
+                        .put(JSONObject("{\"ticket_id\":\"other\",\"command_id\":\"current\"}"))
+                        .put(current),
+                )
         val flow = IntentFlow(snapshot)
-        val recovery = requireNotNull(IntentRecovery.resolve(
-            flow,
-            ticket,
-            true,
-            Predicate { problem -> flow.problemOpen(problem) }))
-        assertSame(current, recovery.problem())
-        assertEquals(7, recovery.revision())
+        val recovery =
+            requireNotNull(
+                IntentRecovery.resolve(flow, ticket, true, { problem -> flow.problemOpen(problem) })
+            )
+        assertSame(current, recovery.problem)
+        assertEquals(7, recovery.revision)
         assertFalse(
-            requireNotNull(IntentRecovery.resolve(
-                flow,
-                ticket,
-                false,
-                Predicate { problem -> flow.problemOpen(problem) })).active()
+            requireNotNull(
+                    IntentRecovery.resolve(
+                        flow,
+                        ticket,
+                        false,
+                        { problem -> flow.problemOpen(problem) },
+                    )
+                )
+                .active
         )
         ticket.put("execution_command", "replacement")
         assertNull(
-            IntentRecovery.resolve(
-                flow,
-                ticket,
-                true,
-                Predicate { problem -> flow.problemOpen(problem) })
+            IntentRecovery.resolve(flow, ticket, true, { problem -> flow.problemOpen(problem) })
         )
     }
 
     @Test
     fun blockedIntentUsesCurrentFailedCommandAndThenFactoryNote() {
         val ticket = JSONObject().put("routing_note", "Factory: Runner-Zuordnung prüfen.")
-        val command = JSONObject().put("id", "current").put("state", "failed").put(
-            "result",
-            JSONObject().put(
-                "agent",
-                JSONObject().put("summary", "OpenCode: model provider returned HTTP 503")
-            )
-        )
+        val command =
+            JSONObject()
+                .put("id", "current")
+                .put("state", "failed")
+                .put(
+                    "result",
+                    JSONObject()
+                        .put(
+                            "agent",
+                            JSONObject()
+                                .put("summary", "OpenCode: model provider returned HTTP 503"),
+                        ),
+                )
         val flow = IntentFlow(JSONObject().put("commands", JSONArray().put(command)))
         for (status in arrayOf<String>("recovery_queued", "handoff_blocked")) {
             ticket.put("status", status).put("execution_command", "current")
             assertEquals(
                 "OpenCode: model provider returned HTTP 503",
-                flow.intentBlockerDetail(ticket)
+                flow.intentBlockerDetail(ticket),
             )
             ticket.put("execution_command", "replacement")
             assertEquals("Factory: Runner-Zuordnung prüfen.", flow.intentBlockerDetail(ticket))
@@ -482,19 +552,23 @@ class IntentFlowTest {
         val ticket = JSONObject().put("status", "waiting_acceptance").put("revision", 12)
         assertEquals(
             "Folgeprompt eingereiht. Warte auf die Implementer-Session …",
-            IntentFlow.implementationFollowupStatus(ticket, 13)
+            IntentFlow.implementationFollowupStatus(ticket, 13),
         )
-        ticket.put("status", "waiting_runner").put("revision", 14)
+        ticket
+            .put("status", "waiting_runner")
+            .put("revision", 14)
             .put("routing_note", "Der gewählte Runner ist offline.")
         assertEquals(
             "Wartet auf Runner\nDer gewählte Runner ist offline.",
-            IntentFlow.implementationFollowupStatus(ticket, 13)
+            IntentFlow.implementationFollowupStatus(ticket, 13),
         )
-        ticket.put("status", "implementation_preparing").put("revision", 15)
+        ticket
+            .put("status", "implementation_preparing")
+            .put("revision", 15)
             .put("routing_note", "Implementer kann nicht starten: Modellzugang fehlt.")
         assertEquals(
             "Wird vorbereitet\nImplementer kann nicht starten: Modellzugang fehlt.",
-            IntentFlow.implementationFollowupStatus(ticket, 13)
+            IntentFlow.implementationFollowupStatus(ticket, 13),
         )
     }
 
@@ -539,7 +613,8 @@ class IntentFlowTest {
             JSONObject().put("id", "intent").put("project_id", "p").put("status", "recovery_queued")
         val project = JSONObject().put("id", "p").put("paused", false)
         val snapshot =
-            JSONObject().put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+            JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
                 .put("projects", JSONArray().put(project))
         var flow = IntentFlow(snapshot)
         assertNull(flow.actionBlocker(ticket, IntentAction.Requeue))
@@ -551,8 +626,12 @@ class IntentFlowTest {
         project.put("paused", false)
         ticket.put("status", "validation_blocked")
         assertNotNull(flow.actionBlocker(ticket, IntentAction.Validate))
-        val run = JSONObject().put("id", "run").put("stream_id", "stream").put("kind", "run_agent")
-            .put("state", "accepted")
+        val run =
+            JSONObject()
+                .put("id", "run")
+                .put("stream_id", "stream")
+                .put("kind", "run_agent")
+                .put("state", "accepted")
         snapshot.put("commands", JSONArray().put(run))
         ticket.put("status", "handoff_blocked").put("execution_command", "run")
         flow = IntentFlow(snapshot)
@@ -560,13 +639,18 @@ class IntentFlowTest {
         run.put("state", "failed")
         assertNull(flow.actionBlocker(ticket, IntentAction.Requeue))
         snapshot.put(
-            "deferred_manual_turns", JSONArray().put(
-                JSONObject().put("id", "deferred").put("state", "pending")
-                    .put(
-                        "agent_spec",
-                        JSONObject().put("continuation", JSONObject().put("root_command_id", "run"))
-                    )
-            )
+            "deferred_manual_turns",
+            JSONArray()
+                .put(
+                    JSONObject()
+                        .put("id", "deferred")
+                        .put("state", "pending")
+                        .put(
+                            "agent_spec",
+                            JSONObject()
+                                .put("continuation", JSONObject().put("root_command_id", "run")),
+                        )
+                ),
         )
         assertNotNull(flow.actionBlocker(ticket, IntentAction.Requeue))
     }
@@ -576,7 +660,8 @@ class IntentFlowTest {
         val ticket =
             JSONObject().put("id", "intent").put("project_id", "p").put("state_changed_unix_ms", 1)
         val snapshot =
-            JSONObject().put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+            JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
                 .put("projects", JSONArray().put(JSONObject().put("id", "p").put("paused", true)))
                 .put("tickets", JSONArray().put(ticket))
         for (status in arrayOf<String>("waiting_acceptance", "target_main_confirmed")) {
@@ -598,8 +683,10 @@ class IntentFlowTest {
 
     @Test
     fun automaticActivityHasNoOpenUserTaskAndTerminalRunsAreHistory() {
-        val command = JSONObject().put("state", "accepted")
-            .put("agent_progress", JSONObject().put("phase", "unknown"))
+        val command =
+            JSONObject()
+                .put("state", "accepted")
+                .put("agent_progress", JSONObject().put("phase", "unknown"))
         assertEquals("Automatische Wiederherstellung", IntentFlow.activityStatus(command))
         assertEquals(AMBER.toLong(), IntentFlow.activityColor(command).toLong())
         assertFalse(IntentFlow.activityFinished(command))

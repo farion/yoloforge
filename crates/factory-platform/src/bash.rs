@@ -16,10 +16,17 @@ pub fn background_bash() -> std::process::Command {
 #[cfg(any(windows, test))]
 fn git_bash(directories: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     for directory in directories {
-        if !directory.join("git.exe").is_file() { continue; }
-        if let Some(candidate) = [directory.join("bash.exe"),
-            directory.join("../bin/bash.exe"), directory.join("../../bin/bash.exe")]
-            .into_iter().find(|path| path.is_file()) {
+        if !directory.join("git.exe").is_file() {
+            continue;
+        }
+        if let Some(candidate) = [
+            directory.join("bash.exe"),
+            directory.join("../bin/bash.exe"),
+            directory.join("../../bin/bash.exe"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+        {
             return Some(candidate);
         }
     }

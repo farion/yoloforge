@@ -4,11 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TranscriptDocumentTest {
-    private fun plain(runs: List<TranscriptDocument.Inline>): String = runs.joinToString("") { it.text }
+    private fun plain(runs: List<TranscriptDocument.Inline>): String =
+        runs.joinToString("") { it.text }
 
     @Test
     fun nativeMarkupUnknownHtmlAndImagesRemainLiteralAndNeverBecomeRequests() {
-        val source = "<script>alert(1)</script> ![remote](https://example.com/image.png) [unsafe](javascript:alert)"
+        val source =
+            "<script>alert(1)</script> ![remote](https://example.com/image.png) [unsafe](javascript:alert)"
         val document = TranscriptMarkdown.parse(source)
         val runs = document.blocks.flatMap { (it as TranscriptDocument.Prose).lines }
         assertEquals(source, plain(runs))
@@ -18,7 +20,10 @@ class TranscriptDocumentTest {
 
     @Test
     fun localAndWebLinksRetainOriginalTargetAndNestedCodeStyle() {
-        val runs = TranscriptMarkdown.styled("[`Bericht`](docs/new%20report.md#L4) [Website](https://example.com)")
+        val runs =
+            TranscriptMarkdown.styled(
+                "[`Bericht`](docs/new%20report.md#L4) [Website](https://example.com)"
+            )
         val file = runs.single { it.text == "Bericht" }
         assertEquals("docs/new%20report.md#L4", file.target)
         assertEquals(TranscriptDocument.Style.CODE, file.style)
@@ -60,7 +65,10 @@ class TranscriptDocumentTest {
 
     @Test
     fun unclosedStreamingFenceAndMixedNewlinesPreserveEveryCodeLine() {
-        val document = TranscriptMarkdown.parse("Antwort\r\n~~~kotlin\rval x = 1\r\n\n~~~\n```json\n{\"partial\":")
+        val document =
+            TranscriptMarkdown.parse(
+                "Antwort\r\n~~~kotlin\rval x = 1\r\n\n~~~\n```json\n{\"partial\":"
+            )
         val code = document.blocks.filterIsInstance<TranscriptDocument.Code>()
         assertEquals(listOf("kotlin", "json"), code.map { it.language })
         assertEquals("val x = 1\n", code[0].text)
@@ -76,33 +84,62 @@ class TranscriptDocumentTest {
 
     @Test
     fun tableProjectionRetainsEscapedPipesCodePipesExtraCellsAndSurroundingText() {
-        val document = TranscriptMarkdown.parse("Before\n| Name | Value |\n| --- | :---: |\n| a\\|b | `x|y` | extra |\nAfter")
+        val document =
+            TranscriptMarkdown.parse(
+                "Before\n| Name | Value |\n| --- | :---: |\n| a\\|b | `x|y` | extra |\nAfter"
+            )
         val row = document.blocks.filterIsInstance<TranscriptDocument.TableRow>().single()
         assertEquals(listOf("Name", "Value", ""), row.cells.map { plain(it.first) })
         assertEquals(listOf("a|b", "x|y", "extra"), row.cells.map { plain(it.second) })
-        assertEquals(listOf("Before", "After"), document.blocks.filterIsInstance<TranscriptDocument.Prose>().map { plain(it.lines) })
+        assertEquals(
+            listOf("Before", "After"),
+            document.blocks.filterIsInstance<TranscriptDocument.Prose>().map { plain(it.lines) },
+        )
     }
 
     @Test
     fun emptyTableDoesNotHideHeadingsAndProsePipeIsNotATable() {
         val document = TranscriptMarkdown.parse("| Name | Value |\n| --- | --- |")
-        assertEquals("Name | Value", plain((document.blocks.single() as TranscriptDocument.Prose).lines))
-        assertEquals("a | b", plain((TranscriptMarkdown.parse("a | b").blocks.single() as TranscriptDocument.Prose).lines))
+        assertEquals(
+            "Name | Value",
+            plain((document.blocks.single() as TranscriptDocument.Prose).lines),
+        )
+        assertEquals(
+            "a | b",
+            plain(
+                (TranscriptMarkdown.parse("a | b").blocks.single() as TranscriptDocument.Prose)
+                    .lines
+            ),
+        )
     }
 
     @Test
     fun largePromptHeuristicDoesNotTruncateActualDocument() {
         val text = "😀".repeat(40_000) + "\n# Last line"
         assertFalse(TranscriptMarkdown.isPromptMarkdown(text))
-        val lines = (TranscriptMarkdown.parse(text).blocks.single() as TranscriptDocument.Prose).lines
+        val lines =
+            (TranscriptMarkdown.parse(text).blocks.single() as TranscriptDocument.Prose).lines
         assertEquals("😀".repeat(40_000) + "\nLast line", plain(lines))
     }
 
     @Test
     fun locationTargetsDoNotAdmitNetworkPathsControlCharactersOrActiveSchemes() {
-        for (target in listOf("//server/file", "\\\\server\\file", "javascript:x", "data:text/plain,x", "a\nb", "#L4", "?query"))
-            assertFalse(target, TranscriptMarkdown.localFileTarget(target))
-        for (target in listOf("file:///work/a.kt", "C:\\work\\a.kt", "../src/a.kt#L3", "docs/new%20file.md"))
-            assertTrue(target, TranscriptMarkdown.localFileTarget(target))
+        for (target in
+            listOf(
+                "//server/file",
+                "\\\\server\\file",
+                "javascript:x",
+                "data:text/plain,x",
+                "a\nb",
+                "#L4",
+                "?query",
+            )) assertFalse(target, TranscriptMarkdown.localFileTarget(target))
+        for (target in
+            listOf(
+                "file:///work/a.kt",
+                "C:\\work\\a.kt",
+                "../src/a.kt#L3",
+                "docs/new%20file.md",
+            )) assertTrue(target, TranscriptMarkdown.localFileTarget(target))
     }
 }

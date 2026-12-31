@@ -18,11 +18,17 @@ class FormComposeTest {
 
     @Test
     fun typedConditionsChangeVisibilityWithoutDiscardingTheOtherFieldDraft() {
-        val form = FormModel(JSONArray("""[
+        val form =
+            FormModel(
+                JSONArray(
+                    """[
             {"key":"count","type":"integer","default":3},
             {"key":"conditional","title":"Additional answer","type":"string","required":true,"when":[{"key":"count","op":"eq","value":9}]},
             {"key":"retained","type":"string","default":"kept","when":[{"key":"count","op":"neq","value":9}]}
-        ]"""), null)
+        ]"""
+                ),
+                null,
+            )
         compose.setContent {
             val fields by form.state.collectAsStateWithLifecycle()
             YoloTheme { FormScreen(fields, form::text, form::check, form::select) }
@@ -41,11 +47,17 @@ class FormComposeTest {
 
     @Test
     fun choicesAndSuggestionsChangeOnlyTheirOwnTypedFields() {
-        val form = FormModel(JSONArray("""[
+        val form =
+            FormModel(
+                JSONArray(
+                    """[
             {"key":"features","type":"multiselect","custom":true,"options":[{"value":"mouse","label":"Maussteuerung"}]},
             {"key":"selection","title":"Selection","type":"integer","options":[{"value":1,"label":"One"},{"value":2,"label":"Two"}]},
             {"key":"name","type":"string","custom":true,"options":[{"value":"chosen","label":"Use suggestion"}]}
-        ]"""), null)
+        ]"""
+                ),
+                null,
+            )
         compose.setContent {
             val fields by form.state.collectAsStateWithLifecycle()
             YoloTheme { FormScreen(fields, form::text, form::check, form::select) }

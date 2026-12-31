@@ -30,7 +30,7 @@ fn save(tx: &Transaction<'_>, e: &Evaluation) -> Result<()> {
     event(tx, "orchestrator.question", e.question_id.to_string(), e)
 }
 fn command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
-    super::command_storage::load(tx,id)
+    super::command_storage::load(tx, id)
 }
 
 const APPROVED_FAQ_SOURCE: &str = "orchestrator-approved-faq";
@@ -47,7 +47,10 @@ fn form_schema(q: &Question) -> Option<serde_json::Value> {
     for key in ["id", "sessionID", "state"] {
         schema.remove(key);
     }
-    schema.get("title")?.as_str().filter(|s| !s.trim().is_empty())?;
+    schema
+        .get("title")?
+        .as_str()
+        .filter(|s| !s.trim().is_empty())?;
     Some(schema.into())
 }
 
@@ -56,15 +59,21 @@ fn approved_form_answer(schema: &serde_json::Value, content: &str) -> Option<ser
     if note.form != *schema || note.answer.to_string().len() > 1024 {
         return None;
     }
-    let [field] = schema["fields"].as_array()?.as_slice() else { return None; };
+    let [field] = schema["fields"].as_array()?.as_slice() else {
+        return None;
+    };
     if field["type"] != "string" || field["custom"] == true {
         return None;
     }
     let key = field["key"].as_str()?;
     let answer = note.answer.as_object()?;
     let value = answer.get(key)?.as_str()?;
-    if answer.len() != 1 || value.trim().is_empty()
-        || !field["options"].as_array()?.iter().any(|option| option["value"].as_str() == Some(value))
+    if answer.len() != 1
+        || value.trim().is_empty()
+        || !field["options"]
+            .as_array()?
+            .iter()
+            .any(|option| option["value"].as_str() == Some(value))
     {
         return None;
     }
@@ -75,7 +84,11 @@ pub(super) fn can_check(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<
     if super::manual_sessions::held(tx, target.stream_id)? {
         return Ok(false);
     }
-    if target.agent_spec.as_ref().is_none_or(|spec| spec.read_only || spec.role == MERGER_ROLE || factory_protocol::directs::is_manual_role(&spec.role)) {
+    if target.agent_spec.as_ref().is_none_or(|spec| {
+        spec.read_only
+            || spec.role == MERGER_ROLE
+            || factory_protocol::directs::is_manual_role(&spec.role)
+    }) {
         return Ok(false);
     }
     let enabled = tx.query_row(
@@ -84,27 +97,48 @@ pub(super) fn can_check(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<
             WHERE s.id=$1 AND policy.enabled
             AND NOT p.paused
             AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id))",
-        [target.stream_id.to_string()], |row| row.get::<_, bool>(0),
+        [target.stream_id.to_string()],
+        |row| row.get::<_, bool>(0),
     )?;
-    Ok(enabled && !super::controls::load(tx, target.stream_id)?.is_some_and(|c| c.state != PauseState::Released))
+    Ok(enabled
+        && !super::controls::load(tx, target.stream_id)?
+            .is_some_and(|c| c.state != PauseState::Released))
 }
 
 fn interview_requested(tx: &Connection, target: &RunnerCommand) -> Result<bool> {
-    if target.agent_spec.as_ref().is_some_and(|spec| requests_interview(&spec.prompt)) {
+    if target
+        .agent_spec
+        .as_ref()
+        .is_some_and(|spec| requests_interview(&spec.prompt))
+    {
         return Ok(true);
     }
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tickets t
         JOIN intent_interviews i ON i.ticket_id=t.id
-        WHERE t.execution_command=$1)", [target.id.to_string()], |row| row.get(0))?)
+        WHERE t.execution_command=$1)",
+        [target.id.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
-pub(super) fn can_check_form(tx: &Connection, target: &RunnerCommand, payload: &serde_json::Value) -> Result<bool> {
+pub(super) fn can_check_form(
+    tx: &Connection,
+    target: &RunnerCommand,
+    payload: &serde_json::Value,
+) -> Result<bool> {
     Ok(target.agent_spec.is_some()
-        && payload["fields"].as_array().is_some_and(|fields| !fields.is_empty())
+        && payload["fields"]
+            .as_array()
+            .is_some_and(|fields| !fields.is_empty())
         && !interview_requested(tx, target)?)
 }
 
-pub(super) fn expire_checks(tx: &Transaction<'_>, now: u64,project:Option<ProjectId>) -> Result<()> {
+pub(super) fn expire_checks(
+    tx: &Transaction<'_>,
+    now: u64,
+    project: Option<ProjectId>,
+) -> Result<()> {
     let scope=project.map_or_else(||"TRUE".into(),|id|format!(
         "EXISTS(SELECT 1 FROM commands scoped JOIN streams s ON s.id=scoped.stream_id WHERE scoped.id=q.command_id AND s.project_id='{id}')"));
     let rows = super::structured_storage::query_questions(
@@ -124,21 +158,33 @@ pub(super) fn expire_checks(tx: &Transaction<'_>, now: u64,project:Option<Projec
 }
 
 pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<()> {
-    let Some(schema) = form_schema(q) else { return Ok(()); };
+    let Some(schema) = form_schema(q) else {
+        return Ok(());
+    };
     let target = command(tx, q.command_id)?;
     let owner = super::work::stream(tx, target.stream_id)?;
-    if target.state != CommandState::Accepted || target.runner_id != owner.runner_id
+    if target.state != CommandState::Accepted
+        || target.runner_id != owner.runner_id
         || target.ownership_epoch != owner.ownership_epoch
-        || target.agent_spec.is_none() || interview_requested(tx, &target)?
-        || target.agent_progress.as_ref().is_some_and(|a| matches!(a.phase, AgentPhase::Unknown | AgentPhase::Finalizing))
+        || target.agent_spec.is_none()
+        || interview_requested(tx, &target)?
+        || target
+            .agent_progress
+            .as_ref()
+            .is_some_and(|a| matches!(a.phase, AgentPhase::Unknown | AgentPhase::Finalizing))
         || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
         || super::tasks::deletion_stop_requested(tx, target.id)?
     {
         return Ok(());
     }
-    let mut active=tx.prepare("SELECT COALESCE(prompt,description) FROM tickets
-        WHERE project_id=$1 AND execution_command=$2")?;
-    for prompt in active.query_map(params![owner.project_id.to_string(),target.id.to_string()],|r|r.get::<_,String>(0))? {
+    let mut active = tx.prepare(
+        "SELECT COALESCE(prompt,description) FROM tickets
+        WHERE project_id=$1 AND execution_command=$2",
+    )?;
+    for prompt in active.query_map(
+        params![owner.project_id.to_string(), target.id.to_string()],
+        |r| r.get::<_, String>(0),
+    )? {
         if requests_interview(&prompt?) {
             return Ok(());
         }
@@ -155,7 +201,11 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
         params![
             owner.project_id.to_string(),
             APPROVED_FAQ_SOURCE,
-            target.workspace_spec.as_ref().map(|s| s.base_branch.as_str()).unwrap_or(&owner.branch),
+            target
+                .workspace_spec
+                .as_ref()
+                .map(|s| s.base_branch.as_str())
+                .unwrap_or(&owner.branch),
             target.id.to_string(),
         ],
     )?;
@@ -172,15 +222,31 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
             }
         }
     }
-    let Some((source, revision, answer)) = selected else { return Ok(()); };
+    let Some((source, revision, answer)) = selected else {
+        return Ok(());
+    };
     let request_id = RequestId::new();
-    match Store::queue_answer(tx, q.id, &AnswerQuestion { request_id, legacy_revision: None, answer }) {
-        Ok(_) => save(tx, &Evaluation {
-            question_id: q.id,
-            command_id: target.id,
+    match Store::queue_answer(
+        tx,
+        q.id,
+        &AnswerQuestion {
             request_id,
-            outcome: format!("answer queued: approved project FAQ {source} revision {}", revision.0),
-        }),
+            legacy_revision: None,
+            answer,
+        },
+    ) {
+        Ok(_) => save(
+            tx,
+            &Evaluation {
+                question_id: q.id,
+                command_id: target.id,
+                request_id,
+                outcome: format!(
+                    "answer queued: approved project FAQ {source} revision {}",
+                    revision.0
+                ),
+            },
+        ),
         Err(StoreError::WorkConflict | StoreError::Invalid(_)) => Ok(()),
         Err(error) => Err(error),
     }
@@ -190,7 +256,7 @@ fn needs_tick(state: QuestionState, outcome: Option<&str>) -> bool {
     match outcome {
         Some("pending") => true, // Also settle evaluations whose question was answered meanwhile.
         Some(_) => false,
-        None => state==QuestionState::Pending,
+        None => state == QuestionState::Pending,
     }
 }
 
@@ -211,7 +277,10 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         ),
         [p.project_id.to_string()],
     )?;
-    let qids = questions.iter().map(|q| q.id.to_string()).collect::<Vec<_>>();
+    let qids = questions
+        .iter()
+        .map(|q| q.id.to_string())
+        .collect::<Vec<_>>();
     let mut evals = std::collections::BTreeMap::new();
     if !qids.is_empty() {
         let mut stmt = tx.prepare(
@@ -223,8 +292,14 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 qid.clone(),
                 Evaluation {
                     question_id: qid.parse().map_err(|_| pg::Error::Conversion)?,
-                    command_id: r.get::<_, String>(1)?.parse().map_err(|_| pg::Error::Conversion)?,
-                    request_id: r.get::<_, String>(2)?.parse().map_err(|_| pg::Error::Conversion)?,
+                    command_id: r
+                        .get::<_, String>(1)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    request_id: r
+                        .get::<_, String>(2)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
                     outcome: r.get(3)?,
                 },
             ))
@@ -235,25 +310,36 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     }
     for q in questions {
         let mut previous = evals.remove(&q.id.to_string());
-        if let Some(evaluation) = previous.as_ref().filter(|e|e.outcome=="pending") {
-            let old = command(tx,evaluation.command_id)?;
+        if let Some(evaluation) = previous.as_ref().filter(|e| e.outcome == "pending") {
+            let old = command(tx, evaluation.command_id)?;
             if !super::factory_orchestrator::is_command(&old) {
-                if matches!(old.state,CommandState::Pending|CommandState::Accepted) {
-                    super::tasks::stop_closed_command(tx,old)?;
+                if matches!(old.state, CommandState::Pending | CommandState::Accepted) {
+                    super::tasks::stop_closed_command(tx, old)?;
                 }
                 previous = None;
             }
         }
-        if !needs_tick(q.state,previous.as_ref().map(|evaluation|evaluation.outcome.as_str())) {
+        if !needs_tick(
+            q.state,
+            previous
+                .as_ref()
+                .map(|evaluation| evaluation.outcome.as_str()),
+        ) {
             continue;
         }
-        let target=command(tx,q.command_id)?;
+        let target = command(tx, q.command_id)?;
         // Fixed auxiliary postprocessing and question evaluators must never
         // recursively launch other model jobs through their own questions.
-        if !target.agent_spec.as_ref().is_some_and(|spec|super::agent_policy::question_source(&spec.role)) {
+        if !target
+            .agent_spec
+            .as_ref()
+            .is_some_and(|spec| super::agent_policy::question_source(&spec.role))
+        {
             continue;
         }
-        if super::agent_handoff::is_request(&q.external) { continue; }
+        if super::agent_handoff::is_request(&q.external) {
+            continue;
+        }
         if q.orchestration_note == "human: automatic question evaluation timed out" {
             continue;
         }
@@ -306,10 +392,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                     );
                     let outcome = match result {
                         Ok(_) => format!("answer queued: {reason}"),
-                        Err(
-                            StoreError::WorkConflict
-                            | StoreError::Invalid(_),
-                        ) => {
+                        Err(StoreError::WorkConflict | StoreError::Invalid(_)) => {
                             tx.execute_batch("ROLLBACK TO automatic_answer")?;
                             "discarded: execution or question no longer eligible".into()
                         }
@@ -413,22 +496,31 @@ pub(super) fn controller(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<Op
 }
 
 pub(super) fn controller_for_model(
-    tx: &Transaction<'_>, p: &SchedulerPolicy, model: Option<&factory_protocol::models::ModelSelection>,
+    tx: &Transaction<'_>,
+    p: &SchedulerPolicy,
+    model: Option<&factory_protocol::models::ModelSelection>,
     preferred: Option<RunnerId>,
 ) -> Result<Option<Workstream>> {
-    let Some(model) = model.filter(|m| m.access_id == factory_protocol::models::CLAUDE_AGENT_ACCESS) else {
+    let Some(model) =
+        model.filter(|m| m.access_id == factory_protocol::models::CLAUDE_AGENT_ACCESS)
+    else {
         return controller(tx, p);
     };
     for runner in preferred.into_iter().chain(p.runner_ids.iter().copied()) {
         if super::controller_lifecycle::runner_online(tx, runner)?
-            && super::models::claude_model_ready(tx, runner, &model.model_id)? {
+            && super::models::claude_model_ready(tx, runner, &model.model_id)?
+        {
             return controller_on(tx, p, Some(runner));
         }
     }
     Ok(None)
 }
 
-fn controller_on(tx: &Transaction<'_>, p: &SchedulerPolicy, local_runner: Option<RunnerId>) -> Result<Option<Workstream>> {
+fn controller_on(
+    tx: &Transaction<'_>,
+    p: &SchedulerPolicy,
+    local_runner: Option<RunnerId>,
+) -> Result<Option<Workstream>> {
     let id: Option<String> = tx
         .query_row(
             "SELECT stream_id FROM orchestrators WHERE project_id=$1",
@@ -436,12 +528,18 @@ fn controller_on(tx: &Transaction<'_>, p: &SchedulerPolicy, local_runner: Option
             |r| r.get(0),
         )
         .optional()?;
-    let existing = id.map(|id| super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?)).transpose()?;
+    let existing = id
+        .map(|id| super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?))
+        .transpose()?;
     let existing = match existing {
-        Some(owner) if super::controller_lifecycle::runner_online(tx, owner.runner_id)? => Some(owner),
+        Some(owner) if super::controller_lifecycle::runner_online(tx, owner.runner_id)? => {
+            Some(owner)
+        }
         _ => None,
     };
-    let owner = if let Some(owner) = existing.filter(|owner| local_runner.is_none_or(|runner| owner.runner_id == runner)) {
+    let owner = if let Some(owner) =
+        existing.filter(|owner| local_runner.is_none_or(|runner| owner.runner_id == runner))
+    {
         owner
     } else {
         let owner = Store::create_stream_in(
@@ -449,7 +547,9 @@ fn controller_on(tx: &Transaction<'_>, p: &SchedulerPolicy, local_runner: Option
             &CreateStream {
                 request_id: RequestId::new(),
                 project_id: p.project_id,
-                runner_id: local_runner.or_else(|| p.runner_ids.first().copied()).ok_or(StoreError::WorkConflict)?,
+                runner_id: local_runner
+                    .or_else(|| p.runner_ids.first().copied())
+                    .ok_or(StoreError::WorkConflict)?,
                 goal: "Orchestrator".into(),
                 ticket_ids: vec![],
             },
@@ -463,7 +563,11 @@ fn controller_on(tx: &Transaction<'_>, p: &SchedulerPolicy, local_runner: Option
     };
     let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
     super::supervisor::ensure_automatic(tx, p.project_id, owner.id)?;
-    if busy || (local_runner.is_some() && super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)) {
+    if busy
+        || (local_runner.is_some()
+            && super::controls::load(tx, owner.id)?
+                .is_some_and(|c| c.state != PauseState::Released))
+    {
         return Ok(None);
     }
     let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
@@ -500,18 +604,35 @@ fn valid_answer(q: &Question, answer: &serde_json::Value) -> bool {
         return false;
     }
     if q.external.kind == QuestionKind::Form {
-        let Some(fields) = q.external.payload["fields"].as_array() else { return false; };
-        return !values.is_empty() && fields.iter().all(|field| {
-            let Some(key) = field["key"].as_str() else { return false; };
-            match values.get(key) {
-                None => field["required"] != true,
-                Some(value) => field["type"] == "string" && value.as_str().is_some_and(|text| {
-                    !text.trim().is_empty() && !text.chars().any(char::is_control)
-                        && field["options"].as_array().is_none_or(|options|
-                            options.iter().any(|option| option["value"].as_str() == Some(text)))
-                }),
-            }
-        }) && values.keys().all(|key| fields.iter().any(|field| field["key"].as_str() == Some(key)));
+        let Some(fields) = q.external.payload["fields"].as_array() else {
+            return false;
+        };
+        return !values.is_empty()
+            && fields.iter().all(|field| {
+                let Some(key) = field["key"].as_str() else {
+                    return false;
+                };
+                match values.get(key) {
+                    None => field["required"] != true,
+                    Some(value) => {
+                        field["type"] == "string"
+                            && value.as_str().is_some_and(|text| {
+                                !text.trim().is_empty()
+                                    && !text.chars().any(char::is_control)
+                                    && field["options"].as_array().is_none_or(|options| {
+                                        options
+                                            .iter()
+                                            .any(|option| option["value"].as_str() == Some(text))
+                                    })
+                            })
+                    }
+                }
+            })
+            && values.keys().all(|key| {
+                fields
+                    .iter()
+                    .any(|field| field["key"].as_str() == Some(key))
+            });
     }
     if q.external.kind != QuestionKind::Permission || values.len() != 1 {
         return false;
@@ -520,14 +641,24 @@ fn valid_answer(q: &Question, answer: &serde_json::Value) -> bool {
         Some("reject") => true,
         Some("once") => {
             let payload = &q.external.payload;
-            matches!(payload["action"].as_str(), Some("read" | "grep" | "glob" | "list"))
-                && payload["resources"].as_array().is_some_and(|resources| !resources.is_empty()
-                    && resources.iter().all(|resource| resource.as_str().is_some_and(|path| {
-                        !path.trim().is_empty() && path.trim() == path && !path.starts_with(['/', '~'])
-                            && !path.contains(['\\', ':', '*', '?', '[', ']', '{', '}'])
-                            && !path.chars().any(char::is_control)
-                            && path.split('/').all(|part| !part.is_empty() && !part.starts_with('.'))
-                    })))
+            matches!(
+                payload["action"].as_str(),
+                Some("read" | "grep" | "glob" | "list")
+            ) && payload["resources"].as_array().is_some_and(|resources| {
+                !resources.is_empty()
+                    && resources.iter().all(|resource| {
+                        resource.as_str().is_some_and(|path| {
+                            !path.trim().is_empty()
+                                && path.trim() == path
+                                && !path.starts_with(['/', '~'])
+                                && !path.contains(['\\', ':', '*', '?', '[', ']', '{', '}'])
+                                && !path.chars().any(char::is_control)
+                                && path
+                                    .split('/')
+                                    .all(|part| !part.is_empty() && !part.starts_with('.'))
+                        })
+                    })
+            })
         }
         _ => false,
     }

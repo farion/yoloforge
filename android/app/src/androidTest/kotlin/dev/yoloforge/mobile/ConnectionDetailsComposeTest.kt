@@ -15,8 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class ConnectionDetailsComposeTest {
-    @get:Rule
-    val compose = createComposeRule()
+    @get:Rule val compose = createComposeRule()
 
     @Test
     fun neutralTextInheritsTheDarkSurfaceForegroundWithoutAnOuterSurface() {
@@ -28,34 +27,48 @@ class ConnectionDetailsComposeTest {
                         serverVersion = "1.2.3",
                         pendingCount = 1,
                         role = "operator",
-                    ),
+                    )
                 )
             }
         }
-        for (text in listOf("Dieses Gerät", "Factory-Server", "https://factory.example", "1.2.3", "operator")) {
+        for (text in
+            listOf(
+                "Dieses Gerät",
+                "Factory-Server",
+                "https://factory.example",
+                "1.2.3",
+                "operator",
+            )) {
             val layouts = mutableListOf<TextLayoutResult>()
-            compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            compose.onNodeWithText(text).performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult
+            ) {
                 it(layouts)
             }
             assertTrue("Missing text layout for $text", layouts.isNotEmpty())
-            assertEquals("Surface foreground for $text", Color(FactoryStyle.TEXT), layouts.single().layoutInput.style.color)
+            assertEquals(
+                "Surface foreground for $text",
+                Color(FactoryStyle.TEXT),
+                layouts.single().layoutInput.style.color,
+            )
         }
     }
 
     @Test
     fun rendersCachedDetailsAndUpdatesWithoutARepositoryOrNetwork() {
-        val state = mutableStateOf(
-            ConnectionUiState(
-                endpoint = "https://factory.example",
-                caption = "Verbunden",
-                color = FactoryStyle.GREEN,
-                active = true,
-                internet = true,
-                serverVersion = "1.2.3",
-                pendingCount = 1,
-                role = "operator",
-            ),
-        )
+        val state =
+            mutableStateOf(
+                ConnectionUiState(
+                    endpoint = "https://factory.example",
+                    caption = "Verbunden",
+                    color = FactoryStyle.GREEN,
+                    active = true,
+                    internet = true,
+                    serverVersion = "1.2.3",
+                    pendingCount = 1,
+                    role = "operator",
+                )
+            )
         compose.setContent { YoloTheme { ConnectionDetailsScreen(state.value) } }
         compose.onNodeWithText("Dieses Gerät").assertIsDisplayed()
         compose.onNodeWithText("Factory-Server").assertIsDisplayed()
@@ -65,12 +78,13 @@ class ConnectionDetailsComposeTest {
         compose.onNodeWithContentDescription("Verbindung übers Internet").assertIsDisplayed()
 
         compose.runOnIdle {
-            state.value = state.value.copy(
-                caption = "Nicht verbunden",
-                color = FactoryStyle.MUTED,
-                active = false,
-                internet = false,
-            )
+            state.value =
+                state.value.copy(
+                    caption = "Nicht verbunden",
+                    color = FactoryStyle.MUTED,
+                    active = false,
+                    internet = false,
+                )
         }
         compose.onNodeWithText("Nicht verbunden").assertIsDisplayed()
         compose.onNodeWithText("1.2.3").assertIsDisplayed()
@@ -83,7 +97,7 @@ class ConnectionDetailsComposeTest {
         compose.setContent {
             YoloTheme {
                 ConnectionDetailsScreen(
-                    ConnectionUiState(endpoint = "https://factory.example", caption = "Verbunden"),
+                    ConnectionUiState(endpoint = "https://factory.example", caption = "Verbunden")
                 )
             }
         }

@@ -2,10 +2,15 @@ use super::*;
 use axum::{extract::Request, response::IntoResponse, Json, Router};
 use factory_core::{CommandId, RunnerId, StreamId};
 use serde_json::json;
-use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    Arc,
+};
 
 async fn configure(
-    client: &OpenCodeClient, directory: &str, factory: Option<(&FactoryClient, RegistrationId)>,
+    client: &OpenCodeClient,
+    directory: &str,
+    factory: Option<(&FactoryClient, RegistrationId)>,
     command: &RunnerCommand,
 ) -> Result<Vec<crate::lifecycle::Task<()>>> {
     let spec = command.agent_spec.as_ref().unwrap();
@@ -29,7 +34,10 @@ async fn remote_cleanup_follows_pending_registration_without_holding_other_comma
         last.lock().unwrap().push("delete");
     });
     let other = remote_write(CommandId::new().to_string(), |_| async {});
-    tokio::time::timeout(Duration::from_secs(2), other).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(2), other)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(writes.lock().unwrap().is_empty());
     release.send(()).unwrap();
     delete.await.unwrap();
@@ -51,16 +59,31 @@ fn optional_mcp_runtime_grants_skip_unsupported_denied_and_invalid_entries_indiv
             {"id":"invalid/id","name":"Old remote","revision":1}]
     })).unwrap();
     let id = Some(CommandId::new());
-    let expected = vec![name(&spec.local_mcps[0]).unwrap(), remote_name(&spec.remote_mcps[0], id).unwrap()];
+    let expected = vec![
+        name(&spec.local_mcps[0]).unwrap(),
+        remote_name(&spec.remote_mcps[0], id).unwrap(),
+    ];
     assert_eq!(runtime_names(&spec, runner, true, false, id), expected);
     let other = runtime_names(&spec, runner, true, false, Some(CommandId::new()));
     assert_eq!(other[0], expected[0]);
     assert_ne!(other[1], expected[1]);
-    assert_eq!(runtime_names(&spec, runner, true, false, None)[1], "yfr-remote-1");
-    assert!(runtime_names(&spec, runner, false, false, id).is_empty(), "Native OpenCode skips Factory MCPs");
-    assert!(runtime_names(&spec, runner, true, true, id).is_empty(), "Unsupported containment skips MCPs");
+    assert_eq!(
+        runtime_names(&spec, runner, true, false, None)[1],
+        "yfr-remote-1"
+    );
+    assert!(
+        runtime_names(&spec, runner, false, false, id).is_empty(),
+        "Native OpenCode skips Factory MCPs"
+    );
+    assert!(
+        runtime_names(&spec, runner, true, true, id).is_empty(),
+        "Unsupported containment skips MCPs"
+    );
     spec.read_only = true;
-    assert!(runtime_names(&spec, runner, true, false, id).is_empty(), "Skipping tools cannot broaden access");
+    assert!(
+        runtime_names(&spec, runner, true, false, id).is_empty(),
+        "Skipping tools cannot broaden access"
+    );
 }
 
 #[tokio::test]
@@ -76,7 +99,11 @@ async fn slow_local_and_remote_registration_does_not_delay_prompt() {
                 "all_runners":true,"runners":[]}]}
     })).unwrap();
     let local = name(&command.agent_spec.as_ref().unwrap().local_mcps[0]).unwrap();
-    let name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0], Some(id)).unwrap();
+    let name = remote_name(
+        &command.agent_spec.as_ref().unwrap().remote_mcps[0],
+        Some(id),
+    )
+    .unwrap();
     let reads = Arc::new(AtomicUsize::new(0));
     let connections = Arc::new(AtomicUsize::new(0));
     let submitted = Arc::new(AtomicBool::new(false));
@@ -124,13 +151,24 @@ async fn slow_local_and_remote_registration_does_not_delay_prompt() {
     let client = OpenCodeClient::from_credentials(url.clone(), "test".into()).unwrap();
     let factory = FactoryClient::new(&url, &"a".repeat(32)).unwrap();
     let tasks = tokio::time::timeout(Duration::from_secs(2), async {
-        let tasks = configure(&client, "C:/prepared", Some((&factory, RegistrationId::new())), &command).await.unwrap();
+        let tasks = configure(
+            &client,
+            "C:/prepared",
+            Some((&factory, RegistrationId::new())),
+            &command,
+        )
+        .await
+        .unwrap();
         client.prompt("ses_test", "msg_test", "test").await.unwrap();
         tasks
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert!(submitted.load(SeqCst));
     release.send(true).unwrap();
-    for task in tasks { task.await.unwrap(); }
+    for task in tasks {
+        task.await.unwrap();
+    }
     assert_eq!(connections.load(SeqCst), 2);
     assert_eq!(reads.load(SeqCst), 0);
     assert!(submitted.load(SeqCst));
@@ -149,11 +187,14 @@ async fn denied_and_failed_remote_leases_never_block_prompt_delivery() {
                 async move {
                     if request.uri().path().ends_with("/mcp/github") {
                         leases.fetch_add(1, SeqCst);
-                        return axum::http::StatusCode::from_u16(status).unwrap().into_response();
+                        return axum::http::StatusCode::from_u16(status)
+                            .unwrap()
+                            .into_response();
                     }
                     if request.uri().path().ends_with("/prompt") {
                         prompts.fetch_add(1, SeqCst);
-                        return Json(json!({"data":{"id":"msg_test","payload":{"text":"test"}}})).into_response();
+                        return Json(json!({"data":{"id":"msg_test","payload":{"text":"test"}}}))
+                            .into_response();
                     }
                     panic!("Denied MCP must never be connected: {}", request.uri());
                 }
@@ -170,11 +211,28 @@ async fn denied_and_failed_remote_leases_never_block_prompt_delivery() {
             "agent_spec":{"profile":{"provider_id":"test","model_id":"test","toolchain":"","start_command":"","test_command":""},
                 "prompt":"test","remote_mcps":[{"id":"github","name":"GitHub","revision":1}]}
         })).unwrap();
-        let tasks = configure(&client, "/prepared", Some((&factory, RegistrationId::new())), &command).await.unwrap();
+        let tasks = configure(
+            &client,
+            "/prepared",
+            Some((&factory, RegistrationId::new())),
+            &command,
+        )
+        .await
+        .unwrap();
         client.prompt("ses_test", "msg_test", "test").await.unwrap();
-        for task in tasks { task.await.unwrap(); }
-        assert_eq!(prompts.load(SeqCst), 1, "HTTP {status} must not withhold the message");
-        assert_eq!(leases.load(SeqCst), 1, "Failed optional MCP has no retry loop");
+        for task in tasks {
+            task.await.unwrap();
+        }
+        assert_eq!(
+            prompts.load(SeqCst),
+            1,
+            "HTTP {status} must not withhold the message"
+        );
+        assert_eq!(
+            leases.load(SeqCst),
+            1,
+            "Failed optional MCP has no retry loop"
+        );
         server.abort();
     }
 }
@@ -192,13 +250,22 @@ async fn only_selected_mcps_are_registered_and_remote_access_is_revalidated() {
         "agent_spec":{"profile":{"provider_id":"test","model_id":"test","toolchain":"","start_command":"","test_command":""},"prompt":"test",
             "remote_mcps":[{"id":"github","name":"GitHub","revision":1}]}
     })).unwrap();
-    let local = LocalMcp { id: "local".into(), name: "Local".into(),
+    let local = LocalMcp {
+        id: "local".into(),
+        name: "Local".into(),
         // Even a missing executable is OpenCode's connection error, not
         // a reason for the Runner to withhold the prompt.
         command: vec!["/missing/mcp-program".into()],
-        runners: vec![runner], all_runners: false, excluded_runners: Vec::new() };
+        runners: vec![runner],
+        all_runners: false,
+        excluded_runners: Vec::new(),
+    };
     let local_name = name(&local).unwrap();
-    let remote_name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0], Some(id)).unwrap();
+    let remote_name = remote_name(
+        &command.agent_spec.as_ref().unwrap().remote_mcps[0],
+        Some(id),
+    )
+    .unwrap();
     command.agent_spec.as_mut().unwrap().local_mcps.push(local);
     let connections = Arc::new(AtomicUsize::new(0));
     let app = Router::new().fallback({
@@ -237,21 +304,53 @@ async fn only_selected_mcps_are_registered_and_remote_access_is_revalidated() {
     let client = OpenCodeClient::from_credentials(url.clone(), "test".into()).unwrap();
     let factory = FactoryClient::new(&url, &"a".repeat(32)).unwrap();
     let registration = RegistrationId::new();
-    let tasks = configure(&client, "/prepared", Some((&factory, registration)), &command).await.unwrap();
-    for task in tasks { task.await.unwrap(); }
-    assert_eq!(connections.load(SeqCst), 2, "only the selected local and remote MCP");
+    let tasks = configure(
+        &client,
+        "/prepared",
+        Some((&factory, registration)),
+        &command,
+    )
+    .await
+    .unwrap();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    assert_eq!(
+        connections.load(SeqCst),
+        2,
+        "only the selected local and remote MCP"
+    );
     assert_eq!(reads.load(SeqCst), 0);
     assert_eq!(leases.load(SeqCst), 1);
     allowed.store(false, SeqCst);
-    let tasks = configure(&client, "/prepared", Some((&factory, registration)), &command).await.unwrap();
-    for task in tasks { task.await.unwrap(); }
+    let tasks = configure(
+        &client,
+        "/prepared",
+        Some((&factory, registration)),
+        &command,
+    )
+    .await
+    .unwrap();
+    for task in tasks {
+        task.await.unwrap();
+    }
     assert_eq!(reads.load(SeqCst), 0);
     assert_eq!(leases.load(SeqCst), 2);
-    assert_eq!(connections.load(SeqCst), 3, "denied remote MCP does not prevent the local MCP");
+    assert_eq!(
+        connections.load(SeqCst),
+        3,
+        "denied remote MCP does not prevent the local MCP"
+    );
     command.agent_spec.as_mut().unwrap().local_mcps.clear();
     command.agent_spec.as_mut().unwrap().remote_mcps.clear();
-    configure(&client, "/prepared", None, &command).await.unwrap();
-    assert_eq!(connections.load(SeqCst), 3, "empty selection configures no MCPs");
+    configure(&client, "/prepared", None, &command)
+        .await
+        .unwrap();
+    assert_eq!(
+        connections.load(SeqCst),
+        3,
+        "empty selection configures no MCPs"
+    );
     assert_eq!(leases.load(SeqCst), 2);
     server.abort();
 }

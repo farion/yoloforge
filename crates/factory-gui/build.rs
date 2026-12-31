@@ -17,8 +17,15 @@ fn main() {
          macro_rules! tr {\n",
     );
     for (key, [de, en]) in &messages {
-        assert!(!de.is_empty() && !en.is_empty(), "Missing translation for {key}");
-        assert_eq!(fields(de), fields(en), "Format placeholders differ for {key}");
+        assert!(
+            !de.is_empty() && !en.is_empty(),
+            "Missing translation for {key}"
+        );
+        assert_eq!(
+            fields(de),
+            fields(en),
+            "Format placeholders differ for {key}"
+        );
         // Arguments are forwarded verbatim so Rust checks formatting in both languages.
         // Templates cannot accidentally be rendered as literal "{placeholder}" text.
         if !de.contains('{') {
@@ -47,10 +54,11 @@ fn main() {
 fn read_catalog(path: &str) -> BTreeMap<String, [String; 2]> {
     // Validation checkouts can share a Cargo target directory with the desktop.
     // Track the actual source path, not a relative path from another checkout.
-    let path=PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(path);
-    println!("cargo:rerun-if-changed={}",path.display());
-    let contents = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}",path.display()));
-    serde_json::from_str(&contents).unwrap_or_else(|error| panic!("{}: {error}",path.display()))
+    let path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(path);
+    println!("cargo:rerun-if-changed={}", path.display());
+    let contents =
+        fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    serde_json::from_str(&contents).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 fn embed_factory_runtime() {
@@ -59,13 +67,23 @@ fn embed_factory_runtime() {
     let mut source = String::from("const EMBEDDED_RUNTIME: &[(&str, &[u8])] = &[\n");
     if let Some(directory) = env::var_os("YOLOFORGE_BUNDLE_DIR") {
         let directory = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
-            .join("../..").join(directory);
-        let suffix = if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" { ".exe" } else { "" };
+            .join("../..")
+            .join(directory);
+        let suffix = if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
+            ".exe"
+        } else {
+            ""
+        };
         for name in ["factoryd", "factory-runner", "opencode"] {
-            let path = directory.join(format!("{name}{suffix}")).canonicalize()
+            let path = directory
+                .join(format!("{name}{suffix}"))
+                .canonicalize()
                 .unwrap_or_else(|error| panic!("Missing runtime binary {name}: {error}"));
             println!("cargo:rerun-if-changed={}", path.display());
-            source.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", path.to_str().unwrap()));
+            source.push_str(&format!(
+                "    ({name:?}, include_bytes!({:?})),\n",
+                path.to_str().unwrap()
+            ));
         }
     }
     source.push_str("];\n");

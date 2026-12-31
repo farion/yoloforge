@@ -7,15 +7,18 @@ import android.widget.ScrollView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import java.util.function.IntConsumer
 import kotlin.math.min
 
 /** Pager/vertical-scroll boundary only. Heading, connector and expansion content are Compose. */
 internal class OverviewLane(
-    context: Context, private val title: String?, icon: Int, before: Boolean, after: Boolean,
+    context: Context,
+    private val title: String?,
+    icon: Int,
+    before: Boolean,
+    after: Boolean,
 ) : FrameLayout(context) {
-    @JvmField val scroll = ScrollView(context)
-    @JvmField val cards = LinearLayout(context)
+    val scroll = ScrollView(context)
+    val cards = LinearLayout(context)
     private var caption by mutableStateOf("")
     private val heading = CollectionContent(context)
 
@@ -27,40 +30,71 @@ internal class OverviewLane(
         heading.apply {
             show(listOf(title.orEmpty())) { OverviewLaneHeading(caption, icon, before, after) }
         }
-        column.addView(heading, LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 54)).apply {
-            bottomMargin = FactoryStyle.dp(context, 16)
-        })
+        column.addView(
+            heading,
+            LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 54)).apply {
+                bottomMargin = FactoryStyle.dp(context, 16)
+            },
+        )
         scroll.isFillViewport = true
-        column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply {
-            marginStart = FactoryStyle.dp(context, 20)
-            marginEnd = FactoryStyle.dp(context, 20)
-        })
+        column.addView(
+            scroll,
+            LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                marginStart = FactoryStyle.dp(context, 20)
+                marginEnd = FactoryStyle.dp(context, 20)
+            },
+        )
         cards.orientation = LinearLayout.VERTICAL
         cards.setPadding(0, 0, 0, FactoryStyle.dp(context, 14))
         scroll.addView(cards)
     }
 
     fun setCount(count: Int, limit: Int) {
-        caption = if (limit > 0) resources.getQuantityString(R.plurals.overview_lane_count_limit, count, title, count, limit)
+        caption =
+            if (limit > 0)
+                resources.getQuantityString(
+                    R.plurals.overview_lane_count_limit,
+                    count,
+                    title,
+                    count,
+                    limit,
+                )
             else context.getString(R.string.overview_lane_count, title, count)
         heading.labels(listOf(caption))
     }
 
     fun setCapacity(occupied: Int, limit: Int, waiting: Int) {
-        caption = resources.getQuantityString(R.plurals.overview_lane_capacity, waiting, title, occupied, limit, waiting)
+        caption =
+            resources.getQuantityString(
+                R.plurals.overview_lane_capacity,
+                waiting,
+                title,
+                occupied,
+                limit,
+                waiting,
+            )
         heading.labels(listOf(caption))
     }
 
-    fun setCards(count: Int, expanded: Boolean, addCard: IntConsumer, toggle: Runnable) {
+    fun setCards(count: Int, expanded: Boolean, addCard: (Int) -> Unit, toggle: () -> Unit) {
         cards.removeAllViews()
         val shown = if (expanded) count else min(count, VISIBLE_CARDS)
-        for (index in 0 until shown) addCard.accept(index)
+        for (index in 0 until shown) addCard(index)
         if (count > VISIBLE_CARDS) {
-            val label = if (expanded) context.getString(R.string.overview_show_less)
-                else resources.getQuantityString(R.plurals.overview_more_intents, count - shown, count - shown)
-            cards.addView(CollectionContent(context).apply {
-                show(listOf(label)) { CollectionAction(label, toggle::run) }
-            }, LinearLayout.LayoutParams(-1, -2))
+            val label =
+                if (expanded) context.getString(R.string.overview_show_less)
+                else
+                    resources.getQuantityString(
+                        R.plurals.overview_more_intents,
+                        count - shown,
+                        count - shown,
+                    )
+            cards.addView(
+                CollectionContent(context).apply {
+                    show(listOf(label)) { CollectionAction(label, toggle) }
+                },
+                LinearLayout.LayoutParams(-1, -2),
+            )
         }
     }
 

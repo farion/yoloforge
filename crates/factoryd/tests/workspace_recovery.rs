@@ -1,9 +1,9 @@
 #[path = "support/task_submission.rs"]
 mod task_submission_support;
-use task_submission_support::task_submission;
 use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::Store;
+use task_submission_support::task_submission;
 
 fn complete(s: &Store, c: &RunnerCommand, result: CommandOutput) {
     s.acknowledge(
@@ -178,9 +178,12 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
             images: vec![],
         }))
         .unwrap();
-    let db=factoryd::database::Connection::open_test(path).unwrap();
-    db.execute("UPDATE tickets SET intent_title='Git-Auftrag' WHERE id=$1",
-        [t.id.to_string()]).unwrap();
+    let db = factoryd::database::Connection::open_test(path).unwrap();
+    db.execute(
+        "UPDATE tickets SET intent_title='Git-Auftrag' WHERE id=$1",
+        [t.id.to_string()],
+    )
+    .unwrap();
     let runner = RunnerId::new();
     s.autostart_runner(runner).unwrap();
     s.scheduler_tick().unwrap();
@@ -190,17 +193,48 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
     // Retained pre-cutover TargetGit command. Fresh intents no longer ask a
     // routing model to authorize Git operations; recovery must still preserve
     // the already stored plan and owner of historical executions.
-    db.execute("DELETE FROM command_agents WHERE command_id=$1",[work.id.to_string()]).unwrap();
-    db.execute("UPDATE commands SET kind='target_git' WHERE id=$1",[work.id.to_string()]).unwrap();
-    db.execute("UPDATE command_workspaces SET git_present=true,git_resume=false,git_commit=true,
-        git_tag_kind='patch',git_push=true WHERE command_id=$1",[work.id.to_string()]).unwrap();
-    let controller=s.create_stream(CreateStream {request_id:RequestId::new(),project_id:p.id,
-        runner_id:runner,goal:"Recovery controller".into(),ticket_ids:vec![]}).unwrap();
-    let prep=s.enqueue(controller.id,EnqueueCommand {request_id:RequestId::new(),
-        expected_revision:controller.revision,kind:CommandKind::PrepareWorkspace,prompt:None}).unwrap();
-    prepared(&s,&prep);
-    db.execute("INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)",
-        factoryd::database::params![p.id.to_string(),controller.id.to_string()]).unwrap();
+    db.execute(
+        "DELETE FROM command_agents WHERE command_id=$1",
+        [work.id.to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE commands SET kind='target_git' WHERE id=$1",
+        [work.id.to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE command_workspaces SET git_present=true,git_resume=false,git_commit=true,
+        git_tag_kind='patch',git_push=true WHERE command_id=$1",
+        [work.id.to_string()],
+    )
+    .unwrap();
+    let controller = s
+        .create_stream(CreateStream {
+            request_id: RequestId::new(),
+            project_id: p.id,
+            runner_id: runner,
+            goal: "Recovery controller".into(),
+            ticket_ids: vec![],
+        })
+        .unwrap();
+    let prep = s
+        .enqueue(
+            controller.id,
+            EnqueueCommand {
+                request_id: RequestId::new(),
+                expected_revision: controller.revision,
+                kind: CommandKind::PrepareWorkspace,
+                prompt: None,
+            },
+        )
+        .unwrap();
+    prepared(&s, &prep);
+    db.execute(
+        "INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)",
+        factoryd::database::params![p.id.to_string(), controller.id.to_string()],
+    )
+    .unwrap();
     let git = s.command_payload(work.id).unwrap();
     assert_eq!(git.kind, CommandKind::TargetGit);
     complete(
@@ -221,9 +255,9 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
     (s, ticket, git)
 }
 
+#[path = "workspace_recovery/agent_recovery.rs"]
+mod agent_recovery;
 #[path = "workspace_recovery/automatic.rs"]
 mod automatic;
 #[path = "workspace_recovery/manual.rs"]
 mod manual;
-#[path = "workspace_recovery/agent_recovery.rs"]
-mod agent_recovery;

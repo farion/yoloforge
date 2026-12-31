@@ -7,18 +7,29 @@ fn stateless_offline_review_failover_never_retires_started_or_writable_work() {
             "profile":ExecutionProfile::default(),"review_of":TicketId::new(),"review_source":CommandId::new()}
     })).unwrap();
     assert!(unstarted_review(&command));
-    for state in [CommandState::Accepted,CommandState::Succeeded,CommandState::Failed] {
-        command.state=state;
+    for state in [
+        CommandState::Accepted,
+        CommandState::Succeeded,
+        CommandState::Failed,
+    ] {
+        command.state = state;
         assert!(!unstarted_review(&command));
     }
-    command.state=CommandState::Pending;
-    command.agent_spec.as_mut().unwrap().read_only=false;
+    command.state = CommandState::Pending;
+    command.agent_spec.as_mut().unwrap().read_only = false;
     assert!(!unstarted_review(&command));
-    command.agent_spec.as_mut().unwrap().read_only=true;
-    command.agent_spec.as_mut().unwrap().role=String::new();
+    command.agent_spec.as_mut().unwrap().read_only = true;
+    command.agent_spec.as_mut().unwrap().role = String::new();
     assert!(!unstarted_review(&command));
-    for guard in ["t.execution_command=v.source_id","v.retired=0","live.seen_ms>=$2",
-        "runtime_bindings","k.state<>'released'","answer_queued","FOR UPDATE OF c"] {
-        assert!(OFFLINE_PENDING_REVIEWS.contains(guard),"{guard}");
+    for guard in [
+        "t.execution_command=v.source_id",
+        "v.retired=0",
+        "live.seen_ms>=$2",
+        "runtime_bindings",
+        "k.state<>'released'",
+        "answer_queued",
+        "FOR UPDATE OF c",
+    ] {
+        assert!(OFFLINE_PENDING_REVIEWS.contains(guard), "{guard}");
     }
 }

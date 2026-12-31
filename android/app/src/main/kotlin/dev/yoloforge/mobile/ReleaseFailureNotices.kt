@@ -19,8 +19,10 @@ internal class ReleaseFailureNotices {
             return emptyList()
         }
         if (next < cursor) return emptyList()
-        val failures = IntentFlow.records(snapshot.optJSONArray("release_failures"))
-            .sortedBy { it.optLong("sequence") }
+        val failures =
+            IntentFlow.records(snapshot.optJSONArray("release_failures")).sortedBy {
+                it.optLong("sequence")
+            }
         val unseen = ArrayList<JSONObject>()
         var last = cursor
         for (event in failures) {

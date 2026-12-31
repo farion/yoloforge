@@ -25,14 +25,7 @@ fn delivery_feedback_replaces_controls_in_click_frame_without_resizing() {
     let render = |app: &mut App, events| {
         let mut rect = egui::Rect::NOTHING;
         let output = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(420., 320.),
-                )),
-                events,
-                ..Default::default()
-            },
+            crate::tests::frame_input(egui::vec2(420., 320.), events),
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     rect = prompt.show(ui, app, BLUE).rect;

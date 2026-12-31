@@ -6,9 +6,22 @@ import org.junit.Test
 class TranscriptCodeTest {
     @Test
     fun diffUsesOriginalSourceNumbersAndKeepsHeadersContextAndTrailingLines() {
-        val lines = TranscriptCode.project("--- a/a.kt\n+++ b/a.kt\n@@ -8,2 +12,2 @@\n-old\n+new\n context\n", "diff", true)
+        val lines =
+            TranscriptCode.project(
+                "--- a/a.kt\n+++ b/a.kt\n@@ -8,2 +12,2 @@\n-old\n+new\n context\n",
+                "diff",
+                true,
+            )
         assertEquals(
-            listOf("  1  --- a/a.kt", "  2  +++ b/a.kt", "  3  @@ -8,2 +12,2 @@", "  8  -old", " 12  +new", " 13   context", "  7  "),
+            listOf(
+                "  1  --- a/a.kt",
+                "  2  +++ b/a.kt",
+                "  3  @@ -8,2 +12,2 @@",
+                "  8  -old",
+                " 12  +new",
+                " 13   context",
+                "  7  ",
+            ),
             lines.map { it.text },
         )
         assertEquals(TranscriptCodeLine.Tone.BASE, lines[0].tone)
@@ -48,7 +61,8 @@ class TranscriptCodeTest {
 
     @Test
     fun invalidLargeSourceNumbersUseSequentialNumbersInsteadOfFailingRendering() {
-        val lines = TranscriptCode.project("@@ -999999999999999999999 +1 @@\n-old\n+new", "patch", true)
+        val lines =
+            TranscriptCode.project("@@ -999999999999999999999 +1 @@\n-old\n+new", "patch", true)
         assertEquals("  2  -old", lines[1].text)
         assertEquals("  1  +new", lines[2].text)
     }

@@ -17,15 +17,24 @@ internal class ChatListShell(private val context: Context, private val select: (
 
     fun filters(archived: Boolean, counts: JSONObject?) {
         filters.show(listOf("Offen", "Archiviert")) {
-            CollectionFilters(listOf("Offen", "Archiviert").mapIndexed { index, title ->
-                CollectionTab(title, counts?.optInt(if (index == 1) "archive" else "active", -1) ?: -1)
-            }, if (archived) 1 else 0, { select(it == 1) })
+            CollectionFilters(
+                listOf("Offen", "Archiviert").mapIndexed { index, title ->
+                    CollectionTab(
+                        title,
+                        counts?.optInt(if (index == 1) "archive" else "active", -1) ?: -1,
+                    )
+                },
+                if (archived) 1 else 0,
+                { select(it == 1) },
+            )
         }
     }
 
     fun loading() {
         rows.removeAllViews()
-        rows.addView(ContentSkeleton(context, ContentSkeleton.Kind.CHATS),
-            LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 448)))
+        rows.addView(
+            ContentSkeleton(context, ContentSkeleton.Kind.CHATS),
+            LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 448)),
+        )
     }
 }

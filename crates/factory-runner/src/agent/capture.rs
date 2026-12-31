@@ -1,19 +1,34 @@
 use super::*;
 
-pub(super) async fn continuation_busy(client: &OpenCodeClient, command: &RunnerCommand) -> Result<Option<AgentProgress>> {
+pub(super) async fn continuation_busy(
+    client: &OpenCodeClient,
+    command: &RunnerCommand,
+) -> Result<Option<AgentProgress>> {
     let session = command.session_id();
     Ok(client.active(&session).await?.then(|| progress(command, AgentPhase::Starting,
         format!("OpenCode bearbeitet den vorherigen Auftrag in {session}. Der Folgeprompt wurde noch nicht gesendet."))))
 }
 
-pub(super) async fn refresh_session_questions(client: &OpenCodeClient, record: &mut Record) -> Result<usize> {
+pub(super) async fn refresh_session_questions(
+    client: &OpenCodeClient,
+    record: &mut Record,
+) -> Result<usize> {
     let session = record.command.session_id();
     let mut questions = Vec::new();
-    for (kind, resource) in [(QuestionKind::Form, "form"), (QuestionKind::Permission, "permission")] {
+    for (kind, resource) in [
+        (QuestionKind::Form, "form"),
+        (QuestionKind::Permission, "permission"),
+    ] {
         let items = client.session_items(&session, resource).await?;
         for payload in items.as_array().context("Invalid native question list")? {
-            questions.push(ExternalQuestion {kind,
-                external_id:payload["id"].as_str().context("Question ID missing")?.into(),payload:payload.clone()});
+            questions.push(ExternalQuestion {
+                kind,
+                external_id: payload["id"]
+                    .as_str()
+                    .context("Question ID missing")?
+                    .into(),
+                payload: payload.clone(),
+            });
         }
     }
     crate::questions::retain_waiting_questions(record, client, &mut questions).await?;
@@ -47,39 +62,57 @@ pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
             && execution.matches_session_directory(&record.command, &session),
         "Session identity changed"
     );
-    let (messages, older_omitted, activity) = client.excerpt(&id, &agent_message_id(record.command.id)).await?;
+    let (messages, older_omitted, activity) = client
+        .excerpt(&id, &agent_message_id(record.command.id))
+        .await?;
     if messages.is_empty() {
         return Ok(());
     }
-    update_excerpt(&mut record.excerpt,SessionExcerpt {
-        activity,
-        session_title: session["title"]
-            .as_str()
-            .map(|v| {
-                v.trim()
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(512)
-                    .collect()
-            })
-            .filter(|v: &String| !v.is_empty()),
-        session_id: id,
-        revision: Revision(0),
-        captured_unix_ms: 0,
-        older_omitted,
-        messages,
-    })
+    update_excerpt(
+        &mut record.excerpt,
+        SessionExcerpt {
+            activity,
+            session_title: session["title"]
+                .as_str()
+                .map(|v| {
+                    v.trim()
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(512)
+                        .collect()
+                })
+                .filter(|v: &String| !v.is_empty()),
+            session_id: id,
+            revision: Revision(0),
+            captured_unix_ms: 0,
+            older_omitted,
+            messages,
+        },
+    )
 }
 
-pub(super) fn update_excerpt(previous:&mut Option<SessionExcerpt>,mut sample:SessionExcerpt)->Result<()> {
-    if let Some(old)=previous.as_ref() {
-        sample.revision=old.revision;
-        sample.captured_unix_ms=old.captured_unix_ms;
-        if old==&sample {return Ok(());}
+pub(super) fn update_excerpt(
+    previous: &mut Option<SessionExcerpt>,
+    mut sample: SessionExcerpt,
+) -> Result<()> {
+    if let Some(old) = previous.as_ref() {
+        sample.revision = old.revision;
+        sample.captured_unix_ms = old.captured_unix_ms;
+        if old == &sample {
+            return Ok(());
+        }
     }
-    sample.revision=Revision(sample.revision.0.checked_add(1).context("Excerpt revision exhausted")?);
-    sample.captured_unix_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
-    *previous=Some(sample);
+    sample.revision = Revision(
+        sample
+            .revision
+            .0
+            .checked_add(1)
+            .context("Excerpt revision exhausted")?,
+    );
+    sample.captured_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as u64;
+    *previous = Some(sample);
     Ok(())
 }
 
@@ -119,10 +152,15 @@ pub async fn pause(
     let session = client.session(&record.command.session_id()).await?;
     if session.is_none() {
         let id = record.command.session_id();
-        ensure!(!client.active(&id).await?, "OpenCode-Session fehlt, aber ihre Ausführung ist noch aktiv");
+        ensure!(
+            !client.active(&id).await?,
+            "OpenCode-Session fehlt, aber ihre Ausführung ist noch aktiv"
+        );
         if args.managed_opencode.is_some() {
-            ensure!(!client.native_recovery_pending(&id).await?,
-                "OpenCode stellt die fehlende Session noch wieder her");
+            ensure!(
+                !client.native_recovery_pending(&id).await?,
+                "OpenCode stellt die fehlende Session noch wieder her"
+            );
         }
         // The stop condition is satisfied, not a native interrupted outcome.
         // Like an interrupted session this retains the scheduling reservation
@@ -133,8 +171,8 @@ pub async fn pause(
     ensure!(
         session
             .as_ref()
-            .is_some_and(|s| s["id"] == record.command.session_id() && s["metadata"]["factory_command"]
-                == record.command.session_root().to_string()
+            .is_some_and(|s| s["id"] == record.command.session_id()
+                && s["metadata"]["factory_command"] == record.command.session_root().to_string()
                 && execution.matches_session_directory(&record.command, s)),
         "Session identity changed"
     );
@@ -159,16 +197,32 @@ pub async fn pause(
         // A stop can race a normal completion, or the prompt may never have
         // reached the message projection. The live execution and pending
         // delivery, not the last turn's outcome/model, own this decision.
-        let current=observed.as_ref().context("Chat-Session während des Stopps verschwunden")?;
-        ensure!(current["id"]==id
-            && current["metadata"]["factory_command"]==record.command.session_root().to_string()
-            && execution.matches_session_directory(&record.command,current),"Session identity changed");
-        if client.session_items(&id,"inbox").await?.as_array().context("Invalid OpenCode inbox")?.is_empty()
+        let current = observed
+            .as_ref()
+            .context("Chat-Session während des Stopps verschwunden")?;
+        ensure!(
+            current["id"] == id
+                && current["metadata"]["factory_command"]
+                    == record.command.session_root().to_string()
+                && execution.matches_session_directory(&record.command, current),
+            "Session identity changed"
+        );
+        if client
+            .session_items(&id, "inbox")
+            .await?
+            .as_array()
+            .context("Invalid OpenCode inbox")?
+            .is_empty()
             && (args.managed_opencode.is_none() || !client.native_recovery_pending(&id).await?)
-            && !client.active(&id).await? {
-            return Ok((PauseState::SessionInterrupted,"Chat gestoppt; keine aktive Ausführung oder ausstehende Zustellung.".into(),true));
+            && !client.active(&id).await?
+        {
+            return Ok((
+                PauseState::SessionInterrupted,
+                "Chat gestoppt; keine aktive Ausführung oder ausstehende Zustellung.".into(),
+                true,
+            ));
         }
-        return Ok((PauseState::InterruptUnverified,summary.into(),true));
+        return Ok((PauseState::InterruptUnverified, summary.into(), true));
     }
     let spec = record
         .command
@@ -185,7 +239,14 @@ pub async fn pause(
     }) && client
         .message(&id, &agent_message_id(record.command.id))
         .await?
-        .is_some_and(|m|validate_projected_prompt(&m,execution.input_prompt.as_deref().unwrap_or(&spec.prompt),spec).is_ok())
+        .is_some_and(|m| {
+            validate_projected_prompt(
+                &m,
+                execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
+                spec,
+            )
+            .is_ok()
+        })
         && !client.active(&id).await?
         && client
             .session_items(&id, "inbox")

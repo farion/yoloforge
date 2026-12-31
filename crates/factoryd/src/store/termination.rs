@@ -1,21 +1,39 @@
 use super::*;
 pub(super) fn binding(tx: &Transaction<'_>, id: CommandId) -> Result<Option<RuntimeBinding>> {
-    Ok(tx.query_row(
-        "SELECT command_id,stream_id,runner_id,ownership_epoch,container_id,
+    Ok(tx
+        .query_row(
+            "SELECT command_id,stream_id,runner_id,ownership_epoch,container_id,
             started_at,daemon_id,endpoint,workspace FROM runtime_bindings WHERE command_id=$1",
-        [id.to_string()],
-        |r| Ok(RuntimeBinding {
-            command_id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
-            stream_id:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
-            runner_id:r.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,
-            ownership_epoch:r.get(3)?,
-            runtime:RuntimeRef {container_id:r.get(4)?,started_at:r.get(5)?},
-            daemon_id:r.get(6)?,endpoint:r.get(7)?,workspace:r.get(8)?,
-        }),
-    ).optional()?)
+            [id.to_string()],
+            |r| {
+                Ok(RuntimeBinding {
+                    command_id: r
+                        .get::<_, String>(0)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    stream_id: r
+                        .get::<_, String>(1)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    runner_id: r
+                        .get::<_, String>(2)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    ownership_epoch: r.get(3)?,
+                    runtime: RuntimeRef {
+                        container_id: r.get(4)?,
+                        started_at: r.get(5)?,
+                    },
+                    daemon_id: r.get(6)?,
+                    endpoint: r.get(7)?,
+                    workspace: r.get(8)?,
+                })
+            },
+        )
+        .optional()?)
 }
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Option<RuntimeTermination>> {
-    super::termination_storage::load(tx,id)
+    super::termination_storage::load(tx, id)
 }
 pub(super) fn active(tx: &Transaction<'_>, id: StreamId) -> Result<bool> {
     Ok(tx.query_row(
@@ -25,9 +43,9 @@ pub(super) fn active(tx: &Transaction<'_>, id: StreamId) -> Result<bool> {
     )?)
 }
 fn save(tx: &Transaction<'_>, value: &RuntimeTermination) -> Result<()> {
-    super::termination_storage::save(tx,value)?;
-    if value.state==TerminationState::Requested {
-        tx.wake_command_on_commit(value.runner_id,value.command_id);
+    super::termination_storage::save(tx, value)?;
+    if value.state == TerminationState::Requested {
+        tx.wake_command_on_commit(value.runner_id, value.command_id);
     }
     event(
         tx,
@@ -39,23 +57,40 @@ fn save(tx: &Transaction<'_>, value: &RuntimeTermination) -> Result<()> {
 impl Store {
     /// Runner discovery also finds historical worktrees whose local journal is
     /// gone. Absence locally is never authority to remove a live Factory stream.
-    pub fn worktree_cleanup_allowed(&self, runner: RunnerId,
-        candidate: &factory_protocol::worktree_cleanup::Candidate) -> Result<bool> {
-        Ok(self.worktree_cleanups_allowed(runner,std::slice::from_ref(candidate))?[0])
+    pub fn worktree_cleanup_allowed(
+        &self,
+        runner: RunnerId,
+        candidate: &factory_protocol::worktree_cleanup::Candidate,
+    ) -> Result<bool> {
+        Ok(self.worktree_cleanups_allowed(runner, std::slice::from_ref(candidate))?[0])
     }
 
-    pub fn worktree_cleanups_allowed(&self,runner:RunnerId,
-        candidates:&[factory_protocol::worktree_cleanup::Candidate])->Result<Vec<bool>> {
+    pub fn worktree_cleanups_allowed(
+        &self,
+        runner: RunnerId,
+        candidates: &[factory_protocol::worktree_cleanup::Candidate],
+    ) -> Result<Vec<bool>> {
         use factory_protocol::worktree_cleanup::Lifecycle;
-        if candidates.len()>256 || candidates.iter().any(|candidate|candidate.epoch==0) {
+        if candidates.len() > 256 || candidates.iter().any(|candidate| candidate.epoch == 0) {
             return Err(StoreError::Invalid("Invalid worktree cleanup candidates"));
         }
-        if candidates.is_empty() {return Ok(Vec::new());}
-        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
-        let tx=db.read_transaction()?;
-        let projects=candidates.iter().map(|candidate|candidate.project.to_string()).collect::<Vec<_>>();
-        let streams=candidates.iter().map(|candidate|candidate.stream.to_string()).collect::<Vec<_>>();
-        let epochs=candidates.iter().map(|candidate|candidate.epoch.to_string()).collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let projects = candidates
+            .iter()
+            .map(|candidate| candidate.project.to_string())
+            .collect::<Vec<_>>();
+        let streams = candidates
+            .iter()
+            .map(|candidate| candidate.stream.to_string())
+            .collect::<Vec<_>>();
+        let epochs = candidates
+            .iter()
+            .map(|candidate| candidate.epoch.to_string())
+            .collect::<Vec<_>>();
         let mut query=tx.prepare(
             "WITH candidates AS (
                 SELECT * FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS input(project,stream,epoch,position)
@@ -82,16 +117,34 @@ impl Store {
                       OR EXISTS(SELECT 1 FROM stream_memberships m WHERE m.stream_id=s.id)
                       OR EXISTS(SELECT 1 FROM stream_tickets m WHERE m.stream_id=s.id)))
               FROM candidates candidate ORDER BY candidate.position")?;
-        Ok(query.query_map(params![projects,streams,epochs,runner.to_string()],
-             |r|Ok(Lifecycle {wrong_project:r.get(0)?,chat:r.get(1)?,active_command:r.get(2)?,
-                 unfinished_intent:r.get(3)?,unfinished_runtime:r.get(4)?,pending_publication:r.get(5)?,
-                 stream_exists:r.get(6)?,terminal_stream:r.get(7)?}.can_retire()))?
+        Ok(query
+            .query_map(
+                params![projects, streams, epochs, runner.to_string()],
+                |r| {
+                    Ok(Lifecycle {
+                        wrong_project: r.get(0)?,
+                        chat: r.get(1)?,
+                        active_command: r.get(2)?,
+                        unfinished_intent: r.get(3)?,
+                        unfinished_runtime: r.get(4)?,
+                        pending_publication: r.get(5)?,
+                        stream_exists: r.get(6)?,
+                        terminal_stream: r.get(7)?,
+                    }
+                    .can_retire())
+                },
+            )?
             .collect::<pg::Result<Vec<_>>>()?)
     }
 
     /// Retain inputs through questions/review. Only terminal intents without an active
     /// command on the same stream may release their runner-local cache.
-    pub fn input_cleanup_allowed(&self, runner: RunnerId, id: CommandId, epoch: u64) -> Result<bool> {
+    pub fn input_cleanup_allowed(
+        &self,
+        runner: RunnerId,
+        id: CommandId,
+        epoch: u64,
+    ) -> Result<bool> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let (command_runner,command_epoch,state,stream,owner_runner,owner_epoch):(String,u64,String,String,String,u64)=tx.query_row(
@@ -103,7 +156,7 @@ impl Store {
         if command_runner != runner.to_string() || command_epoch != epoch {
             return Err(StoreError::WorkConflict);
         }
-        if !matches!(state.as_str(),"succeeded"|"failed") {
+        if !matches!(state.as_str(), "succeeded" | "failed") {
             return Ok(false);
         }
         if owner_runner != runner.to_string() || owner_epoch != epoch {
@@ -126,7 +179,7 @@ impl Store {
     pub fn terminal_cleanup_commands(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let latest=super::agent_handoff::latest_grant_sql("candidate.command_id");
+        let latest = super::agent_handoff::latest_grant_sql("candidate.command_id");
         super::command_storage::select(&tx,&format!("SELECT c.id FROM commands c
             LEFT JOIN runtime_terminations t ON t.command_id=c.id JOIN streams s ON s.id=c.stream_id
             WHERE c.runner_id=$1 AND c.state IN ('succeeded','failed')
@@ -215,11 +268,19 @@ impl Store {
         epoch: u64,
     ) -> Result<Option<RuntimeTermination>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
-        if !super::work::inventory_access(&db,id,runner,epoch,super::work::Inventory::Termination)?.1 {
+        if !super::work::inventory_access(
+            &db,
+            id,
+            runner,
+            epoch,
+            super::work::Inventory::Termination,
+        )?
+        .1
+        {
             return Ok(None);
         }
         let tx = db.read_transaction()?;
-        super::work::command_access(&tx, id, runner, epoch,true)?;
+        super::work::command_access(&tx, id, runner, epoch, true)?;
         load(&tx, id)
     }
     pub fn request_termination(
@@ -242,24 +303,38 @@ impl Store {
         Self::request_termination_with_failover(tx, id, body, false)
     }
 
-    pub(super) fn terminate_deleted_runtime(tx: &Transaction<'_>, cmd: &RunnerCommand) -> Result<bool> {
+    pub(super) fn terminate_deleted_runtime(
+        tx: &Transaction<'_>,
+        cmd: &RunnerCommand,
+    ) -> Result<bool> {
         if load(tx, cmd.id)?.is_some() {
             return Ok(true);
         }
         let runtime = if let Some(bound) = binding(tx, cmd.id)? {
             bound.runtime
         } else if let Some(proof) = super::controls::load(tx, cmd.stream_id)?
-            .filter(|control| control.command_id == Some(cmd.id)).and_then(|control| control.proof)
+            .filter(|control| control.command_id == Some(cmd.id))
+            .and_then(|control| control.proof)
         {
-            RuntimeRef { container_id: proof.container_id, started_at: proof.started_at }
+            RuntimeRef {
+                container_id: proof.container_id,
+                started_at: proof.started_at,
+            }
         } else {
             return Ok(false);
         };
         let owner = super::work::stream(tx, cmd.stream_id)?;
-        match Self::request_termination_in(tx, cmd.id, &RequestTermination {
-            request_id: RequestId::new(), expected_stream_revision: owner.revision,
-            previous_request: None, runtime, reason: "Intent deleted".into(),
-        }) {
+        match Self::request_termination_in(
+            tx,
+            cmd.id,
+            &RequestTermination {
+                request_id: RequestId::new(),
+                expected_stream_revision: owner.revision,
+                previous_request: None,
+                runtime,
+                reason: "Intent deleted".into(),
+            },
+        ) {
             Ok(_) => Ok(true),
             Err(StoreError::WorkConflict) => Ok(false),
             Err(error) => Err(error),
@@ -273,7 +348,7 @@ impl Store {
         automatic_failover: bool,
     ) -> Result<RuntimeTermination> {
         line(&body.reason, 512)?;
-        let cmd=super::command_storage::outcome(tx,id)?;
+        let cmd = super::command_storage::outcome(tx, id)?;
         let mut owner = super::work::stream(tx, cmd.stream_id)?;
         if owner.revision != body.expected_stream_revision {
             return Err(StoreError::RevisionConflict(owner.revision));

@@ -7,10 +7,9 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
-import androidx.core.view.isVisible
-import androidx.core.view.doOnPreDraw
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.core.view.doOnPreDraw
+import androidx.core.view.isVisible
 
 internal object TranscriptInsets {
     const val Horizontal = 10
@@ -21,17 +20,20 @@ internal object TranscriptInsets {
 /** Native transcript host retained while rich transcript blocks migrate independently. */
 internal class ConversationViewport(context: Context) : FrameLayout(context) {
     private val latest = androidx.compose.ui.platform.ComposeView(context)
-    private val promptHint = CollectionContent(context).apply {
-        show(listOf("Starte mit prompten ...")) {
-            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxWidth(),
-                contentAlignment = androidx.compose.ui.Alignment.Center) {
-                IntentLiteralScreen("Starte mit prompten ...", FactoryStyle.MUTED)
+    private val promptHint =
+        CollectionContent(context).apply {
+            show(listOf("Starte mit prompten ...")) {
+                androidx.compose.foundation.layout.Box(
+                    androidx.compose.ui.Modifier.fillMaxWidth(),
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) {
+                    IntentLiteralScreen("Starte mit prompten ...", FactoryStyle.MUTED)
+                }
             }
         }
-    }
     private val loading = ContentSkeleton(context, ContentSkeleton.Kind.HISTORY)
-    @JvmField val startPanel = LinearLayout(context)
-    @JvmField val scroll = TranscriptScroll(context)
+    val startPanel = LinearLayout(context)
+    val scroll = TranscriptScroll(context)
 
     init {
         addView(scroll, LayoutParams(-1, -1))
@@ -47,20 +49,35 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
         val overlay = LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         overlay.bottomMargin = FactoryStyle.dp(context, 8)
         addView(latest, overlay)
-        latest.setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-        latest.setContent { YoloTheme {
-            androidx.compose.material3.Button(onClick = { scroll.jumpToEnd() }, shape = FactoryControlShape) {
-                androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.conversation_jump_end))
+        latest.setViewCompositionStrategy(
+            androidx.compose.ui.platform.ViewCompositionStrategy
+                .DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
+        latest.setContent {
+            YoloTheme {
+                androidx.compose.material3.Button(
+                    onClick = { scroll.jumpToEnd() },
+                    shape = FactoryControlShape,
+                ) {
+                    androidx.compose.material3.Text(
+                        androidx.compose.ui.res.stringResource(R.string.conversation_jump_end)
+                    )
+                }
             }
-        } }
+        }
         showLoading(true)
     }
 
     fun showPromptHint(show: Boolean) {
-        startPanel.visibility = if (show && loading.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+        startPanel.visibility =
+            if (show && loading.visibility != View.VISIBLE) View.VISIBLE else View.GONE
     }
 
-    fun showInitialHistory(awaitingArchive: Boolean, direct: org.json.JSONObject?, hasLocalPrompt: Boolean) {
+    fun showInitialHistory(
+        awaitingArchive: Boolean,
+        direct: org.json.JSONObject?,
+        hasLocalPrompt: Boolean,
+    ) {
         val needsHistory = direct == null || (!direct.isNull("root_command_id") && !hasLocalPrompt)
         showLoading(awaitingArchive && needsHistory)
     }
@@ -81,19 +98,23 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
     }
 
     inner class TranscriptScroll(context: Context) : ScrollView(context) {
-        private var following = true
+        var following = true
+            private set
+
         private var layingOut = false
 
-        init { isFillViewport = true }
-
-        fun following(): Boolean = following
+        init {
+            isFillViewport = true
+        }
 
         fun jumpToEnd() {
             scrollTo(0, endOffset())
             following = true
         }
 
-        fun pauseFollowing() { following = false }
+        fun pauseFollowing() {
+            following = false
+        }
 
         fun endOffset(): Int {
             val content = getChildAt(0) ?: return 0

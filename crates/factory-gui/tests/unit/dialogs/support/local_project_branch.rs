@@ -2,7 +2,9 @@
 #[cfg(test)]
 fn local_project_branch(path: &str) -> Result<String, String> {
     if path.len() > 2048 || path.chars().any(char::is_control) {
-        return Err(crate::tr!("Der lokale Pfad ist zu lang oder enthält ungültige Zeichen.").into());
+        return Err(
+            crate::tr!("Der lokale Pfad ist zu lang oder enthält ungültige Zeichen.").into(),
+        );
     }
     let path = std::path::Path::new(path);
     if !path.is_absolute() {
@@ -15,9 +17,17 @@ fn local_project_branch(path: &str) -> Result<String, String> {
     };
     let mut entries = std::fs::read_dir(path)
         .map_err(|_| crate::tr!("Der lokale Ordner kann nicht gelesen werden."))?;
-    if entries.next().transpose().map_err(|_| crate::tr!("Der lokale Ordner kann nicht gelesen werden."))?.is_none() {
+    if entries
+        .next()
+        .transpose()
+        .map_err(|_| crate::tr!("Der lokale Ordner kann nicht gelesen werden."))?
+        .is_none()
+    {
         if !metadata.is_dir() {
-            return Err(crate::tr!("Bitte den leeren Ordner direkt statt über einen Link angeben.").into());
+            return Err(crate::tr!(
+                "Bitte den leeren Ordner direkt statt über einen Link angeben."
+            )
+            .into());
         }
         return Ok("main".into());
     }
@@ -43,11 +53,18 @@ fn local_project_branch(path: &str) -> Result<String, String> {
             crate::tr!("Git konnte nicht gestartet werden.")
         }
     })?;
-    let branch = if branch.status.success() { String::from_utf8(branch.stdout).ok() } else { None };
-    if let Some(branch) = branch.as_deref()
+    let branch = if branch.status.success() {
+        String::from_utf8(branch.stdout).ok()
+    } else {
+        None
+    };
+    if let Some(branch) = branch
+        .as_deref()
         .and_then(|branch| branch.trim_end().strip_prefix("refs/heads/"))
     {
-        if !run_git(&["rev-parse", "--verify", "HEAD^{commit}"]).is_ok_and(|out| out.status.success()) {
+        if !run_git(&["rev-parse", "--verify", "HEAD^{commit}"])
+            .is_ok_and(|out| out.status.success())
+        {
             return Err(crate::tr!("Der ausgecheckte Branch hat keinen gültigen Commit.").into());
         }
         Ok(branch.into())

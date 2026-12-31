@@ -1,5 +1,8 @@
 use super::{command_storage::integer, *};
-use factory_protocol::project_agents::{AgentSession, Assignment, CleanupStatus, DeletionReport, DeleteSessions, ProjectAgents, SessionDeletion};
+use factory_protocol::project_agents::{
+    AgentSession, Assignment, CleanupStatus, DeleteSessions, DeletionReport, ProjectAgents,
+    SessionDeletion,
+};
 
 // Current assignments, not recent command history. A question keeps its
 // Implementer assigned; a queued Intent or one handed to Review does not.
@@ -91,8 +94,11 @@ const NEXT_DELETION: &str = "SELECT j.root_id,c.id,c.ownership_epoch::text AS ow
     ORDER BY j.retry_after_ms,queued.rowid LIMIT 1";
 
 pub(super) fn deleting(tx: &Connection, root: CommandId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM project_agent_session_deletions WHERE root_id=$1)",
-        [root.to_string()], |row| row.get(0))?)
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_agent_session_deletions WHERE root_id=$1)",
+        [root.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 fn session_heads_sql() -> String {
@@ -117,38 +123,89 @@ impl Store {
         let mut result = ProjectAgents::default();
         // An active project with no assignments produces one empty row. A
         // missing/deleted project produces none, without loading its settings.
-        let mut visible=false;
-        for row in tx.prepare(&format!("SELECT assignments.* FROM active_projects project
+        let mut visible = false;
+        for row in tx
+            .prepare(&format!(
+                "SELECT assignments.* FROM active_projects project
             LEFT JOIN ({ASSIGNMENTS}) assignments ON true WHERE project.id=$1
-            ORDER BY assignments.ticket_order DESC"))?.query_map([project.to_string()], |row| {
-            let Some(id)=row.get::<_,Option<String>>(0)? else {return Ok(None);};
-            Ok(Some((Assignment { id: id.parse().map_err(|_|pg::Error::Conversion)?,
-                title: row.get(1)?, key: row.get(2)?, working: row.get(4)? }, row.get::<_,Option<String>>(3)?)))
-        })? {
-            visible=true;
-            let Some((assignment,role))=row? else {continue;};
-            let list = if role.as_deref()==Some("reviewer") {&mut result.reviewer} else {&mut result.implementer};
-            if !list.iter().any(|a| a.id==assignment.id) { list.push(assignment); }
+            ORDER BY assignments.ticket_order DESC"
+            ))?
+            .query_map([project.to_string()], |row| {
+                let Some(id) = row.get::<_, Option<String>>(0)? else {
+                    return Ok(None);
+                };
+                Ok(Some((
+                    Assignment {
+                        id: id.parse().map_err(|_| pg::Error::Conversion)?,
+                        title: row.get(1)?,
+                        key: row.get(2)?,
+                        working: row.get(4)?,
+                    },
+                    row.get::<_, Option<String>>(3)?,
+                )))
+            })?
+        {
+            visible = true;
+            let Some((assignment, role)) = row? else {
+                continue;
+            };
+            let list = if role.as_deref() == Some("reviewer") {
+                &mut result.reviewer
+            } else {
+                &mut result.implementer
+            };
+            if !list.iter().any(|a| a.id == assignment.id) {
+                list.push(assignment);
+            }
         }
-        if !visible {return Err(StoreError::NotFound);}
-        result.sessions = tx.prepare(&SESSIONS.replace("{heads}", &session_heads_sql()))?.query_map(params![project.to_string(), FACTORY_EXECUTOR_ID], |row| {
-            Ok(AgentSession {role: row.get(0)?,
-                root: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
-                latest: row.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,
-                state: row.get(3)?,created_unix_ms: integer(row, "created_ms")?})
-        })?.collect::<pg::Result<Vec<_>>>()?;
-        result.cleanup = tx.prepare(&format!("SELECT {ROLE},count(*),string_agg(j.error,chr(10) ORDER BY j.root_id)
+        if !visible {
+            return Err(StoreError::NotFound);
+        }
+        result.sessions = tx
+            .prepare(&SESSIONS.replace("{heads}", &session_heads_sql()))?
+            .query_map(params![project.to_string(), FACTORY_EXECUTOR_ID], |row| {
+                Ok(AgentSession {
+                    role: row.get(0)?,
+                    root: row
+                        .get::<_, String>(1)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    latest: row
+                        .get::<_, String>(2)?
+                        .parse()
+                        .map_err(|_| pg::Error::Conversion)?,
+                    state: row.get(3)?,
+                    created_unix_ms: integer(row, "created_ms")?,
+                })
+            })?
+            .collect::<pg::Result<Vec<_>>>()?;
+        result.cleanup = tx
+            .prepare(&format!(
+                "SELECT {ROLE},count(*),string_agg(j.error,chr(10) ORDER BY j.root_id)
             FROM project_agent_session_deletions j JOIN commands c ON c.id=j.root_id
             JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
-            WHERE s.project_id=$1 AND NOT j.complete GROUP BY 1"))?.query_map([project.to_string()], |row|
-                Ok((row.get::<_,String>(0)?,CleanupStatus{pending:row.get(1)?,error:row.get(2)?})))?
+            WHERE s.project_id=$1 AND NOT j.complete GROUP BY 1"
+            ))?
+            .query_map([project.to_string()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    CleanupStatus {
+                        pending: row.get(1)?,
+                        error: row.get(2)?,
+                    },
+                ))
+            })?
             .collect::<pg::Result<_>>()?;
         let turns = super::desktop_reads::direct_turns(&tx, project, online)?;
-        let mut directs: Vec<_> = super::desktop_reads::working_directs(&turns).cloned().collect();
+        let mut directs: Vec<_> = super::desktop_reads::working_directs(&turns)
+            .cloned()
+            .collect();
         let ids: Vec<_> = directs.iter().map(|direct| direct.id.to_string()).collect();
         let mut titles = super::directs::session_titles(&tx, Some(&ids))?;
         for direct in &mut directs {
-            direct.title = direct.root.and_then(|root| titles.remove(&agent_session_id(root)));
+            direct.title = direct
+                .root
+                .and_then(|root| titles.remove(&agent_session_id(root)));
         }
         directs.sort_by(|a, b| (&a.reference, a.id).cmp(&(&b.reference, b.id)));
         result.working_directs = Some(directs);
@@ -156,8 +213,15 @@ impl Store {
         Ok(result)
     }
 
-    pub fn delete_project_agent_sessions(&self, project: ProjectId, role: &str, body: DeleteSessions) -> Result<()> {
-        if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor") { return Err(StoreError::NotFound); }
+    pub fn delete_project_agent_sessions(
+        &self,
+        project: ProjectId,
+        role: &str,
+        body: DeleteSessions,
+    ) -> Result<()> {
+        if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor") {
+            return Err(StoreError::NotFound);
+        }
         self.mutate(body.request_id, &format!("project.agent.cleanup/{project}/{role}"), &body, |tx| {
             super::relational::load_project(tx, project)?;
             if role == "merger" {
@@ -184,47 +248,101 @@ impl Store {
         })
     }
 
-    pub fn next_project_agent_session_deletion(&self, runner: RunnerId) -> Result<Option<SessionDeletion>> {
+    pub fn next_project_agent_session_deletion(
+        &self,
+        runner: RunnerId,
+    ) -> Result<Option<SessionDeletion>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let mut job = db.query_row(NEXT_DELETION, params![runner.to_string(), crate::unix_ms()], |row|
-            Ok(SessionDeletion {root: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
-                execution: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?, ownership_epoch: integer(row, "ownership_epoch")?,
-                may_have_native_session: row.get(3)?, session_command: None})).optional()?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        let mut job = db
+            .query_row(
+                NEXT_DELETION,
+                params![runner.to_string(), crate::unix_ms()],
+                |row| {
+                    Ok(SessionDeletion {
+                        root: row
+                            .get::<_, String>(0)?
+                            .parse()
+                            .map_err(|_| pg::Error::Conversion)?,
+                        execution: row
+                            .get::<_, String>(1)?
+                            .parse()
+                            .map_err(|_| pg::Error::Conversion)?,
+                        ownership_epoch: integer(row, "ownership_epoch")?,
+                        may_have_native_session: row.get(3)?,
+                        session_command: None,
+                    })
+                },
+            )
+            .optional()?;
         if let Some(job) = &mut job {
             job.session_command = command_storage::list_for_ids(&db, &[job.root])?.pop();
         }
         Ok(job)
     }
 
-    pub(crate) fn agent_session_deletion_deadline(&self,runner:RunnerId,after:u64)->Result<Option<u64>> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        Ok(db.query_row("SELECT min(j.retry_after_ms) FROM project_agent_session_deletions j
+    pub(crate) fn agent_session_deletion_deadline(
+        &self,
+        runner: RunnerId,
+        after: u64,
+    ) -> Result<Option<u64>> {
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
+        Ok(db.query_row(
+            "SELECT min(j.retry_after_ms) FROM project_agent_session_deletions j
             JOIN commands c ON c.id=j.execution_id
             WHERE c.runner_id=$1 AND NOT j.complete AND j.retry_after_ms>$2",
-            params![runner.to_string(),after],|r|r.get(0))?)
+            params![runner.to_string(), after],
+            |r| r.get(0),
+        )?)
     }
 
-    pub fn report_project_agent_session_deletion(&self, runner: RunnerId, root: CommandId, report: DeletionReport) -> Result<()> {
+    pub fn report_project_agent_session_deletion(
+        &self,
+        runner: RunnerId,
+        root: CommandId,
+        report: DeletionReport,
+    ) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let complete: bool = tx.query_row("SELECT j.complete FROM project_agent_session_deletions j
             JOIN commands c ON c.id=j.execution_id WHERE j.root_id=$1 AND c.runner_id=$2 FOR UPDATE OF j",
             params![root.to_string(), runner.to_string()], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?;
-        if complete { return Ok(()); }
+        if complete {
+            return Ok(());
+        }
         if let Some(error) = report.error {
-            let error: String = error.chars().filter(|c| !c.is_control()).take(400).collect();
+            let error: String = error
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(400)
+                .collect();
             tx.execute("UPDATE project_agent_session_deletions SET error=$2,retry_after_ms=$3 WHERE root_id=$1",
                 params![root.to_string(), error, crate::unix_ms().saturating_add(60_000)])?;
         } else {
             // Integrator archives also supply Intent phase logs. Delete native
             // sessions, not these shared receipts.
             let ids = "SELECT command_id FROM command_agents WHERE COALESCE(continuation_root,command_id)=$1 AND role<>'merger'";
-            for table in ["archive_messages", "archive_subagents", "archive_blob_chunks", "archive_blobs", "excerpts"] {
-                tx.execute(&format!("DELETE FROM {table} WHERE command_id IN ({ids})"), [root.to_string()])?;
+            for table in [
+                "archive_messages",
+                "archive_subagents",
+                "archive_blob_chunks",
+                "archive_blobs",
+                "excerpts",
+            ] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE command_id IN ({ids})"),
+                    [root.to_string()],
+                )?;
             }
-            tx.execute(&format!("DELETE FROM native_shells WHERE root_command_id IN ({ids})"),[root.to_string()])?;
+            tx.execute(
+                &format!("DELETE FROM native_shells WHERE root_command_id IN ({ids})"),
+                [root.to_string()],
+            )?;
             // Keep final scan receipts and all workflow events for Intent history.
             tx.execute("UPDATE project_agent_session_deletions SET complete=true,error=NULL WHERE root_id=$1", [root.to_string()])?;
         }
@@ -234,13 +352,14 @@ impl Store {
 
     pub fn factory_agent_session_directory(&self, command: CommandId) -> Result<String> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let db = db_lease
+            .read_transaction()
+            .map_err(|_| StoreError::Internal)?;
         Ok(db.query_row("SELECT e.workspace_path FROM factory_merger_executions e
             JOIN commands c ON c.id=e.command_id WHERE e.command_id=$1 AND c.runner_id=$2 AND e.workspace_path<>''",
             params![command.to_string(), FACTORY_EXECUTOR_ID], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?)
     }
 }
-
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_agents/support/stateless_agent_session_queries_project_unsigned_command_values_as_text.rs"));

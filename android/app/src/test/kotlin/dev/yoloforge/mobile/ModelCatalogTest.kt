@@ -7,23 +7,20 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.function.ThrowingRunnable
 
-
 class ModelCatalogTest {
     private fun settings(name: String?): JSONObject {
-        return JSONObject().put(
-            "accesses", JSONArray().put(
-                JSONObject()
-                    .put("id", "factory-openai-123").put("name", name)
+        return JSONObject()
+            .put(
+                "accesses",
+                JSONArray().put(JSONObject().put("id", "factory-openai-123").put("name", name)),
             )
-        )
     }
 
     private fun label(snapshot: JSONObject): String {
         return ModelLabels.label(
-            JSONObject().put("model_id", "gpt-6.1-sol")
-                .put("provider_id", "factory-openai-123"),
+            JSONObject().put("model_id", "gpt-6.1-sol").put("provider_id", "factory-openai-123"),
             "provider_id",
-            snapshot.optJSONArray("_model_accesses")
+            snapshot.optJSONArray("_model_accesses"),
         )
     }
 
@@ -32,8 +29,15 @@ class ModelCatalogTest {
         val client = ModelCatalog()
         var reads = 0
         for (scope in arrayOf<String>("metadata", "overview", "intent", "direct")) {
-            val view = ApiView(JSONObject().put("snapshot", JSONObject()), JSONObject().put("view", scope))
-            client.attach(view.snapshot, ModelCatalog.Reader { reads++; settings("OpenAI Sub") })
+            val view =
+                ApiView(JSONObject().put("snapshot", JSONObject()), JSONObject().put("view", scope))
+            client.attach(
+                view.snapshot,
+                ModelCatalog.Reader {
+                    reads++
+                    settings("OpenAI Sub")
+                },
+            )
             assertEquals("gpt-6.1-sol / OpenAI Sub", label(view.snapshot))
         }
         val renamed = JSONObject()
@@ -77,10 +81,11 @@ class ModelCatalogTest {
     @Test
     fun cancellationIsNotSwallowed() {
         val client = ModelCatalog()
-        assertThrows<InterruptedException>(InterruptedException::class.java, ThrowingRunnable {
-            client.attach(
-                JSONObject(),
-                ModelCatalog.Reader { throw InterruptedException() })
-        })
+        assertThrows<InterruptedException>(
+            InterruptedException::class.java,
+            ThrowingRunnable {
+                client.attach(JSONObject(), ModelCatalog.Reader { throw InterruptedException() })
+            },
+        )
     }
 }

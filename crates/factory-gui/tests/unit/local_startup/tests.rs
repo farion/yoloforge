@@ -47,8 +47,9 @@ fn successful_start_never_renders_the_open_button_while_waiting_to_close() {
         });
     });
     assert_eq!(result, Some((false, false)));
-    assert!(ctx.data_mut(|data| data.get_temp::<egui::Rect>(
-        egui::Id::new("test-local-startup-open"))).is_none());
+    assert!(ctx
+        .data_mut(|data| data.get_temp::<egui::Rect>(egui::Id::new("test-local-startup-open")))
+        .is_none());
     progress.connected_at = Some(Instant::now() - std::time::Duration::from_secs(1));
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {

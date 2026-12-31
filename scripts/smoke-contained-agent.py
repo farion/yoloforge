@@ -4,6 +4,7 @@
 Reads an already-valid OpenAI access token through an explicitly selected lab
 registration; never copies its refresh token, database or sessions. No lab restart.
 """
+
 import argparse
 import base64
 import json
@@ -39,10 +40,19 @@ def private_json(path, body):
 
 
 def http(url, auth, method, path, body=None):
-    req = urllib.request.Request(url + path, method=method,
-                                 headers={"Authorization": auth, "Content-Type": "application/json", "x-factory-protocol": "2"},
-                                 data=None if body is None else json.dumps(body).encode())
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as response:
+    req = urllib.request.Request(
+        url + path,
+        method=method,
+        headers={
+            "Authorization": auth,
+            "Content-Type": "application/json",
+            "x-factory-protocol": "2",
+        },
+        data=None if body is None else json.dumps(body).encode(),
+    )
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+        req, timeout=10
+    ) as response:
         data = response.read()
         return json.loads(data) if data else None
 
@@ -57,23 +67,35 @@ def wait(predicate, seconds=180):
         result = predicate()
         if result:
             return result
-        time.sleep(.3)
+        time.sleep(0.3)
     raise RuntimeError("contained agent acceptance deadline exceeded")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--credential-source", type=Path, default=ROOT / "spikes/opencode/.runtime/registration.json")
+    parser.add_argument(
+        "--credential-source",
+        type=Path,
+        default=ROOT / "spikes/opencode/.runtime/registration.json",
+    )
     parser.add_argument("--image", default="yoloforge-contained-opencode:2.0.27")
-    parser.add_argument("--model", required=True, help="Explicit OpenAI model ID; no default or fallback")
+    parser.add_argument(
+        "--model", required=True, help="Explicit OpenAI model ID; no default or fallback"
+    )
     args = parser.parse_args()
     check(os.getuid() != 0, "Run acceptance as a non-root host user")
     source = json.loads(args.credential_source.read_text())
     credentials = http(source["url"], basic(source), "GET", "/api/credential")["data"]
     values = [c["value"] for c in credentials if c["integrationID"] == "openai" and c["active"]]
-    check(len(values) == 1 and values[0]["type"] == "oauth", "Expected one active OpenAI OAuth credential")
+    check(
+        len(values) == 1 and values[0]["type"] == "oauth",
+        "Expected one active OpenAI OAuth credential",
+    )
     credential = dict(values[0])
-    check(credential["expires"] > (time.time() + 1800) * 1000, "Source access token expires too soon; refresh via the original login first")
+    check(
+        credential["expires"] > (time.time() + 1800) * 1000,
+        "Source access token expires too soon; refresh via the original login first",
+    )
     credential["refresh"] = ""  # disposable service must never rotate the source refresh credential
     del credentials, values, source
     directory = Path(tempfile.mkdtemp(prefix="contained-agent-", dir="/tmp/opencode"))
@@ -90,14 +112,22 @@ def main():
 
     def docker(*parts):
         # Same explicit local daemon as the runner, never the user's selected remote context.
-        clean = {k: v for k, v in os.environ.items() if k not in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")}
+        clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
+        }
         return run("docker", "--host", "unix:///var/run/docker.sock", *parts, env=clean, timeout=90)
 
     def spawn(name, *parts, child_env=None):
         log = open(directory / f"{name}-{len(logs)}.log", "w+")
         logs.append(log)
-        process = subprocess.Popen([str(profile_dir() / name), *parts], env=child_env or env,
-                                   stdout=log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(
+            [str(profile_dir() / name), *parts],
+            env=child_env or env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
         processes.append(process)
         return process, log
 
@@ -111,19 +141,25 @@ def main():
                 process.wait(timeout=5)
 
     def daemon(address):
-        process, log = spawn("factoryd", "--listen", address, "--database", str(directory / "factory.db"))
+        process, log = spawn(
+            "factoryd", "--listen", address, "--database", str(directory / "factory.db")
+        )
+
         def ready():
             check(process.poll() is None, "Factory daemon exited; see private test logs")
             log.seek(0)
             lines = log.read().splitlines()
             return next((line.split()[-1] for line in lines if "listening on" in line), None)
+
         return process, wait(ready, 15)
 
     def api(method, path, body=None):
         return http(endpoint, "Bearer " + token, method, path, body)
 
     def cli(*parts):
-        return json.loads(run(str(profile_dir() / "yoloforge"), "--server", endpoint, *parts, env=env))
+        return json.loads(
+            run(str(profile_dir() / "yoloforge"), "--server", endpoint, *parts, env=env)
+        )
 
     def snapshot():
         return api("GET", "/v1/snapshot")
@@ -141,56 +177,166 @@ def main():
         endpoint = "http://" + address
         repo = directory / "source"
         repo.mkdir()
-        for command in [("init", "-b", "main"), ("config", "user.name", "Freezer Test"), ("config", "user.email", "freezer@example.invalid")]:
+        for command in [
+            ("init", "-b", "main"),
+            ("config", "user.name", "Freezer Test"),
+            ("config", "user.email", "freezer@example.invalid"),
+        ]:
             run("git", "-C", str(repo), *command)
         (repo / "README.md").write_text("Disposable contained agent test.\n")
         run("git", "-C", str(repo), "add", ".")
         run("git", "-C", str(repo), "commit", "-m", "initial")
-        project = cli("project", "create", "--name", "Contained real agent", "--repository", str(repo))
-        cli("project", "configure", project["id"], "--expected-revision", "1", "--provider", "openai", "--model", args.model)
+        project = cli(
+            "project", "create", "--name", "Contained real agent", "--repository", str(repo)
+        )
+        cli(
+            "project",
+            "configure",
+            project["id"],
+            "--expected-revision",
+            "1",
+            "--provider",
+            "openai",
+            "--model",
+            args.model,
+        )
         mapping = directory / "repositories.json"
         private_json(mapping, {project["id"]: str(repo)})
-        runner_token = api("POST", "/v1/devices", {"role": "runner", "runner_id": runner, "name": "contained-acceptance"})["token"]
+        runner_token = api(
+            "POST",
+            "/v1/devices",
+            {"role": "runner", "runner_id": runner, "name": "contained-acceptance"},
+        )["token"]
         runner_env = {**env, "FACTORY_TOKEN": runner_token}
-        runner_args = ["--server", endpoint, "--id", runner, "--name", "contained-acceptance", "--journal", str(directory / "runner.db"), "--repositories", str(mapping)]
+        runner_args = [
+            "--server",
+            endpoint,
+            "--id",
+            runner,
+            "--name",
+            "contained-acceptance",
+            "--journal",
+            str(directory / "runner.db"),
+            "--repositories",
+            str(mapping),
+        ]
         worker, _ = spawn("factory-runner", *runner_args, child_env=runner_env)
         wait(lambda: snapshot()["runners"], 20)
-        stream = cli("stream", "create", "--project", project["id"], "--goal", "freeze and resume the same tool", "--runner", runner)["id"]
+        stream = cli(
+            "stream",
+            "create",
+            "--project",
+            project["id"],
+            "--goal",
+            "freeze and resume the same tool",
+            "--runner",
+            runner,
+        )["id"]
         prepared = cli("stream", "prepare", stream, "--expected-revision", "1")
         work = Path(wait(lambda: completed(prepared["id"]))["result"]["workspace"]["path"])
         stop(worker)
-        labels = ["--label", "io.yoloforge.stream=" + stream, "--label", "io.yoloforge.runner=" + runner]
+        labels = [
+            "--label",
+            "io.yoloforge.stream=" + stream,
+            "--label",
+            "io.yoloforge.runner=" + runner,
+        ]
         docker("volume", "create", *labels, volume)
         volume_created = True
         mount_home = f"type=volume,source={volume},target=/home/factory"
-        docker("run", "--rm", "--user", "0", "--mount", mount_home, args.image, "chown", "-R", f"{os.getuid()}:{os.getgid()}", "/home/factory")
+        docker(
+            "run",
+            "--rm",
+            "--user",
+            "0",
+            "--mount",
+            mount_home,
+            args.image,
+            "chown",
+            "-R",
+            f"{os.getuid()}:{os.getgid()}",
+            "/home/factory",
+        )
         password = secrets.token_urlsafe(32)
         envfile = directory / "opencode.env"
         with os.fdopen(os.open(envfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
             f.write("OPENCODE_PASSWORD=" + password + "\nHOME=/home/factory\n")
-        container = docker("create", *labels, "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
-                           "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--cgroupns", "private", "--ipc", "private", "--restart", "no",
-                           "--tmpfs", "/tmp:rw,nosuid,nodev", "--env-file", str(envfile), "-p", "127.0.0.1::4096", "--mount", mount_home,
-                           "--mount", f"type=bind,source={work},target={work}", "--mount", f"type=bind,source={repo / '.git'},target={repo / '.git'},readonly",
-                           "--workdir", str(work), args.image)
+        container = docker(
+            "create",
+            *labels,
+            "--read-only",
+            "--user",
+            f"{os.getuid()}:{os.getgid()}",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--cgroupns",
+            "private",
+            "--ipc",
+            "private",
+            "--restart",
+            "no",
+            "--tmpfs",
+            "/tmp:rw,nosuid,nodev",
+            "--env-file",
+            str(envfile),
+            "-p",
+            "127.0.0.1::4096",
+            "--mount",
+            mount_home,
+            "--mount",
+            f"type=bind,source={work},target={work}",
+            "--mount",
+            f"type=bind,source={repo / '.git'},target={repo / '.git'},readonly",
+            "--workdir",
+            str(work),
+            args.image,
+        )
         docker("start", container)
-        port = json.loads(docker("inspect", container))[0]["NetworkSettings"]["Ports"]["4096/tcp"][0]["HostPort"]
+        port = json.loads(docker("inspect", container))[0]["NetworkSettings"]["Ports"]["4096/tcp"][
+            0
+        ]["HostPort"]
         reg = {"url": "http://127.0.0.1:" + port, "password": password}
+
         def oc(method, path, body=None):
             return http(reg["url"], basic(reg), method, path, body)
+
         def oc_ready():
             try:
                 return oc("GET", "/api/info")["version"] == "2.0.27"
             except (OSError, ValueError):
                 return False
+
         wait(oc_ready, 90)
-        oc("POST", "/api/credential", {"integrationID": "openai", "value": credential, "label": "Disposable access-only acceptance", "activate": True})
+        oc(
+            "POST",
+            "/api/credential",
+            {
+                "integrationID": "openai",
+                "value": credential,
+                "label": "Disposable access-only acceptance",
+                "activate": True,
+            },
+        )
         del credential
         registration = directory / "registration.json"
         private_json(registration, reg)
         containment = directory / "containment.json"
-        private_json(containment, {"stream_id": stream, "container_id": container, "docker_socket": "/var/run/docker.sock"})
-        runner_args += ["--opencode-registration", str(registration), "--containment", str(containment)]
+        private_json(
+            containment,
+            {
+                "stream_id": stream,
+                "container_id": container,
+                "docker_socket": "/var/run/docker.sock",
+            },
+        )
+        runner_args += [
+            "--opencode-registration",
+            str(registration),
+            "--containment",
+            str(containment),
+        ]
         stop(server)
         server, _ = daemon(address)  # drop the previous live registration lease
         worker, _ = spawn("factory-runner", *runner_args, child_env=runner_env)
@@ -221,25 +367,61 @@ py_compile.compile('proof.py',doraise=True)
 print(MARKER)
 """.replace("MARKER", repr(marker))
         shell = "python3 -c " + shlex.quote(script)
-        prompt = "Integration test: execute exactly this command once using your shell tool in the current worktree, foreground. Allow up to 240 seconds for the external test harness to create the release file. Do not create release yourself, do not retry, background, delegate or use other tools. After it finishes report the printed token and compilation success. Command:\n" + shell
-        command = cli("stream", "run", stream, "--expected-revision", str(revision(stream)), "--prompt", prompt)
+        prompt = (
+            "Integration test: execute exactly this command once using your shell tool in the current worktree, foreground. Allow up to 240 seconds for the external test harness to create the release file. Do not create release yourself, do not retry, background, delegate or use other tools. After it finishes report the printed token and compilation success. Command:\n"
+            + shell
+        )
+        command = cli(
+            "stream",
+            "run",
+            stream,
+            "--expected-revision",
+            str(revision(stream)),
+            "--prompt",
+            prompt,
+        )
         session = "ses_factory_" + command["id"].replace("-", "")
+
         def started():
             check(worker.poll() is None, "Contained runner exited; private logs retained")
             for q in cli("question", "list"):
                 if q["command_id"] == command["id"] and q["state"] == "pending":
-                    check(q["external"]["kind"] == "permission", "Unexpected interactive model form")
-                    cli("question", "answer", q["id"], "--expected-revision", str(q["revision"]), "--decision", "once")
+                    check(
+                        q["external"]["kind"] == "permission", "Unexpected interactive model form"
+                    )
+                    cli(
+                        "question",
+                        "answer",
+                        q["id"],
+                        "--expected-revision",
+                        str(q["revision"]),
+                        "--decision",
+                        "once",
+                    )
             return (work / "started").exists() and (work / "detached").exists()
+
         wait(started)
-        check(session in oc("GET", "/api/session/active")["data"], "Tool was not active before pause")
+        check(
+            session in oc("GET", "/api/session/active")["data"], "Tool was not active before pause"
+        )
         cli("stream", "pause", stream, "--expected-revision", str(revision(stream)))
+
         def control_state(state):
-            return next((c for c in snapshot()["controls"] if c["stream_id"] == stream and c["state"] == state), None)
+            return next(
+                (
+                    c
+                    for c in snapshot()["controls"]
+                    if c["stream_id"] == stream and c["state"] == state
+                ),
+                None,
+            )
+
         frozen = wait(lambda: control_state("frozen"), 45)
         check(frozen["proof"]["container_id"] == container, "Wrong frozen container")
+
         def counts():
             return tuple((work / name).stat().st_size for name in ("foreground", "detached"))
+
         before = counts()
         time.sleep(2)
         check(counts() == before, "Tool writes continued while frozen")
@@ -248,13 +430,26 @@ print(MARKER)
         server, _ = daemon(address)
         worker, _ = spawn("factory-runner", *runner_args, child_env=runner_env)
         wait(lambda: snapshot()["runners"], 20)
-        wait(lambda: control_state("frozen")["proof"]["observed_unix_ms"] > frozen["proof"]["observed_unix_ms"], 45)
+        wait(
+            lambda: control_state("frozen")["proof"]["observed_unix_ms"]
+            > frozen["proof"]["observed_unix_ms"],
+            45,
+        )
         check(counts() == before, "Tool progressed during Factory/runner restart")
-        check(json.loads(docker("inspect", container))[0]["State"]["Paused"], "Container not paused after restart")
-        print("PASS real OpenCode tool and detached child frozen across Factory/runner restart", flush=True)
+        check(
+            json.loads(docker("inspect", container))[0]["State"]["Paused"],
+            "Container not paused after restart",
+        )
+        print(
+            "PASS real OpenCode tool and detached child frozen across Factory/runner restart",
+            flush=True,
+        )
         cli("stream", "resume", stream, "--expected-revision", str(revision(stream)))
         thawed = wait(lambda: control_state("released"), 45)
-        check(thawed["proof"]["started_at"] == frozen["proof"]["started_at"], "Runtime incarnation changed")
+        check(
+            thawed["proof"]["started_at"] == frozen["proof"]["started_at"],
+            "Runtime incarnation changed",
+        )
         wait(lambda: all(a > b for a, b in zip(counts(), before)), 15)
         (work / "release").touch()
         result = wait(lambda: completed(command["id"]), 180)
@@ -262,21 +457,48 @@ print(MARKER)
         check(marker in (work / "proof.py").read_text(), "Tool proof missing")
         check(result["result"]["agent"]["session_id"] == session, "Session identity changed")
         exported = cli("archive", command["id"], "--output", str(directory / "archive.jsonl"))
-        check(exported["final_scan_complete"] and exported["versions"] > 0, "Final archive incomplete")
-        check(marker in (directory / "archive.jsonl").read_text(), "Final archive does not contain proof")
-        print("PASS same real session thawed, single tool invocation completed and full final archive exported", flush=True)
-        cli("terminate", command["id"], "--expected-stream-revision", str(revision(stream)),
-            "--container-id", container, "--started-at", frozen["proof"]["started_at"],
-            "--reason", "Preserve successful result and release runtime for checkpoint")
-        removed = wait(lambda: (t if (t := cli("termination", command["id"]))["state"] == "stopped" else None), 45)
-        check(not removed["archive_may_be_incomplete"], "Cleanup changed final archive completeness")
+        check(
+            exported["final_scan_complete"] and exported["versions"] > 0, "Final archive incomplete"
+        )
+        check(
+            marker in (directory / "archive.jsonl").read_text(),
+            "Final archive does not contain proof",
+        )
+        print(
+            "PASS same real session thawed, single tool invocation completed and full final archive exported",
+            flush=True,
+        )
+        cli(
+            "terminate",
+            command["id"],
+            "--expected-stream-revision",
+            str(revision(stream)),
+            "--container-id",
+            container,
+            "--started-at",
+            frozen["proof"]["started_at"],
+            "--reason",
+            "Preserve successful result and release runtime for checkpoint",
+        )
+        removed = wait(
+            lambda: (t if (t := cli("termination", command["id"]))["state"] == "stopped" else None),
+            45,
+        )
+        check(
+            not removed["archive_may_be_incomplete"], "Cleanup changed final archive completeness"
+        )
         check(removed["result"] == result["result"], "Cleanup overwrote successful result")
         container = None  # confirmed absent; finally must not remove it a second time
-        checkpoint = cli("stream", "checkpoint", stream, "--expected-revision", str(revision(stream)))
+        checkpoint = cli(
+            "stream", "checkpoint", stream, "--expected-revision", str(revision(stream))
+        )
         captured = wait(lambda: completed(checkpoint["id"]), 60)
         check(captured["state"] == "succeeded", "Checkpoint after real model failed")
         check(captured["result"]["checkpoint"]["bundle_bytes"] > 0, "Checkpoint bundle missing")
-        print("PASS completed real runtime removed without result loss; checkpoint bundle uploaded", flush=True)
+        print(
+            "PASS completed real runtime removed without result loss; checkpoint bundle uploaded",
+            flush=True,
+        )
         succeeded = True
     finally:
         for process in reversed(processes):
@@ -291,7 +513,9 @@ print(MARKER)
         if succeeded:
             shutil.rmtree(directory)
         else:
-            print("Acceptance failed; private diagnostic workspace retained:", directory, flush=True)
+            print(
+                "Acceptance failed; private diagnostic workspace retained:", directory, flush=True
+            )
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class FormOptionUi(val label: String, val selected: Boolean)
+
 internal data class FormFieldUi(
     val key: String,
     val title: String,
@@ -19,11 +20,16 @@ internal data class FormFieldUi(
     val options: List<FormOptionUi>,
     val custom: Boolean,
 ) {
-    enum class Mode { TEXT, BOOLEAN, MULTISELECT, PICKER }
+    enum class Mode {
+        TEXT,
+        BOOLEAN,
+        MULTISELECT,
+        PICKER,
+    }
 }
 
 /** Schema semantics are independent of widgets; drafts retain the original wire types. */
-internal class FormModel @Throws(Exception::class) constructor(schemas: JSONArray, draft: JSONObject?) {
+internal class FormModel(schemas: JSONArray, draft: JSONObject?) {
     private val fields = LinkedHashMap<String, Field>()
     private val mutableState = MutableStateFlow<List<FormFieldUi>>(emptyList())
     val state = mutableState.asStateFlow()
@@ -32,12 +38,13 @@ internal class FormModel @Throws(Exception::class) constructor(schemas: JSONArra
         val key: String = schema.getString("key")
         val type: String = schema.getString("type")
         val options: List<JSONObject> = IntentFlow.records(schema.optJSONArray("options"))
-        val mode: FormFieldUi.Mode = when {
-            type == "boolean" -> FormFieldUi.Mode.BOOLEAN
-            type == "multiselect" -> FormFieldUi.Mode.MULTISELECT
-            options.isNotEmpty() && !schema.optBoolean("custom") -> FormFieldUi.Mode.PICKER
-            else -> FormFieldUi.Mode.TEXT
-        }
+        val mode: FormFieldUi.Mode =
+            when {
+                type == "boolean" -> FormFieldUi.Mode.BOOLEAN
+                type == "multiselect" -> FormFieldUi.Mode.MULTISELECT
+                options.isNotEmpty() && !schema.optBoolean("custom") -> FormFieldUi.Mode.PICKER
+                else -> FormFieldUi.Mode.TEXT
+            }
         val custom = type == "multiselect" && (schema.optBoolean("custom") || options.isEmpty())
         var text = if (initial == null || initial === JSONObject.NULL) "" else initial.toString()
         var checked = initial == true
@@ -46,18 +53,24 @@ internal class FormModel @Throws(Exception::class) constructor(schemas: JSONArra
 
         init {
             if (mode == FormFieldUi.Mode.PICKER) {
-                for ((index, option) in options.withIndex()) if (equal(initial, option.opt("value"))) selected = index
+                for ((index, option) in options.withIndex()) if (
+                    equal(initial, option.opt("value"))
+                )
+                    selected = index
             }
             if (type == "multiselect") {
                 val values = HashSet<String>()
-                if (initial is JSONArray) for (i in 0 until initial.length()) values.add(initial.getString(i))
-                for ((index, option) in options.withIndex()) checks[index] = values.remove(option.getString("value"))
+                if (initial is JSONArray)
+                    for (i in 0 until initial.length()) values.add(initial.getString(i))
+                for ((index, option) in options.withIndex()) checks[index] =
+                    values.remove(option.getString("value"))
                 text = values.joinToString("\n")
             }
         }
 
         fun value(typed: Boolean): Any {
-            if (mode == FormFieldUi.Mode.PICKER) return options.getOrNull(selected)?.get("value") ?: JSONObject.NULL
+            if (mode == FormFieldUi.Mode.PICKER)
+                return options.getOrNull(selected)?.get("value") ?: JSONObject.NULL
             if (mode == FormFieldUi.Mode.BOOLEAN) return checked
             if (type == "multiselect") {
                 val values = JSONArray()
@@ -66,7 +79,11 @@ internal class FormModel @Throws(Exception::class) constructor(schemas: JSONArra
                     val value = option.getString("value")
                     if (seen.add(value)) values.put(value)
                 }
-                if (custom) for (value in text.split(Regex("\\r?\\n"))) if (value.isNotEmpty() && seen.add(value)) values.put(value)
+                if (custom)
+                    for (value in text.split(Regex("\\r?\\n"))) if (
+                        value.isNotEmpty() && seen.add(value)
+                    )
+                        values.put(value)
                 return values
             }
             if (!typed || type == "string") return text
@@ -85,15 +102,21 @@ internal class FormModel @Throws(Exception::class) constructor(schemas: JSONArra
             val key = schema.getString("key")
             val type = schema.getString("type")
             require(key !in fields) { "Doppelter Feldschluessel" }
-            require(type in setOf("string", "integer", "number", "boolean", "multiselect")) { "Feldtyp $type bitte in OpenCode beantworten" }
-            val conditions = schema.optJSONArray("when")
-            if (conditions != null) for (j in 0 until conditions.length()) {
-                require(conditions.getJSONObject(j).optString("op") in setOf("eq", "neq")) { "Unbekannte Formularbedingung" }
+            require(type in setOf("string", "integer", "number", "boolean", "multiselect")) {
+                "Feldtyp $type bitte in OpenCode beantworten"
             }
+            val conditions = schema.optJSONArray("when")
+            if (conditions != null)
+                for (j in 0 until conditions.length()) {
+                    require(conditions.getJSONObject(j).optString("op") in setOf("eq", "neq")) {
+                        "Unbekannte Formularbedingung"
+                    }
+                }
             // Validate every option instead of silently omitting malformed array entries.
             val options = schema.optJSONArray("options")
             if (options != null) for (j in 0 until options.length()) options.getJSONObject(j)
-            val initial = if (draft != null && draft.has(key)) draft.opt(key) else schema.opt("default")
+            val initial =
+                if (draft != null && draft.has(key)) draft.opt(key) else schema.opt("default")
             fields[key] = Field(schema, initial)
         }
         project()
@@ -123,39 +146,49 @@ internal class FormModel @Throws(Exception::class) constructor(schemas: JSONArra
         project()
     }
 
-    @Throws(Exception::class)
-    fun draft(): JSONObject = JSONObject().also { values ->
-        for ((key, field) in fields) values.put(key, field.value(false))
-    }
+    fun draft(): JSONObject =
+        JSONObject().also { values ->
+            for ((key, field) in fields) values.put(key, field.value(false))
+        }
 
-    @Throws(Exception::class)
     fun answer(): JSONObject {
         val values = JSONObject()
         for ((key, field) in fields) {
             if (!enabled(field)) continue
             val schema = field.schema
-            val value = try {
-                field.value(true)
-            } catch (_: Exception) {
-                throw Exception(schema.optString("title", key) + ": gueltigen Wert eingeben")
-            }
+            val value =
+                try {
+                    field.value(true)
+                } catch (_: Exception) {
+                    throw Exception(schema.optString("title", key) + ": gueltigen Wert eingeben")
+                }
             if (value === JSONObject.NULL || value is String && value.isEmpty()) {
-                if (schema.optBoolean("required")) throw Exception("Pflichtfeld fehlt: " + schema.optString("title", key))
+                if (schema.optBoolean("required"))
+                    throw Exception("Pflichtfeld fehlt: " + schema.optString("title", key))
                 continue
             }
             if (value is String) {
                 val length = value.codePointCount(0, value.length)
-                if (length < schema.optInt("minLength", 0) || length > schema.optInt("maxLength", Int.MAX_VALUE))
+                if (
+                    length < schema.optInt("minLength", 0) ||
+                        length > schema.optInt("maxLength", Int.MAX_VALUE)
+                )
                     throw Exception("Textlaenge ungueltig: $key")
             }
             if (value is Number) {
                 val number = value.toDouble()
-                if (number < schema.optDouble("minimum", -Double.MAX_VALUE) || number > schema.optDouble("maximum", Double.MAX_VALUE))
+                if (
+                    number < schema.optDouble("minimum", -Double.MAX_VALUE) ||
+                        number > schema.optDouble("maximum", Double.MAX_VALUE)
+                )
                     throw Exception("Zahl ausserhalb des Bereichs: $key")
             }
             if (value is JSONArray) {
                 val minimum = schema.optInt("minItems", if (schema.optBoolean("required")) 1 else 0)
-                if (value.length() < minimum || value.length() > schema.optInt("maxItems", Int.MAX_VALUE))
+                if (
+                    value.length() < minimum ||
+                        value.length() > schema.optInt("maxItems", Int.MAX_VALUE)
+                )
                     throw Exception("Anzahl der Auswahlwerte ungueltig: $key")
             }
             values.put(key, value)
@@ -168,7 +201,12 @@ internal class FormModel @Throws(Exception::class) constructor(schemas: JSONArra
         for (i in 0 until conditions.length()) {
             val condition = conditions.optJSONObject(i) ?: return false
             val source = fields[condition.optString("key")]
-            val value = try { source?.value(true) } catch (_: Exception) { null }
+            val value =
+                try {
+                    source?.value(true)
+                } catch (_: Exception) {
+                    null
+                }
             val matches = equal(value, condition.opt("value"))
             if (if (condition.optString("op") == "eq") !matches else matches) return false
         }
@@ -176,25 +214,36 @@ internal class FormModel @Throws(Exception::class) constructor(schemas: JSONArra
     }
 
     private fun project() {
-        mutableState.value = fields.values.map { field ->
-            FormFieldUi(
-                field.key, field.schema.optString("title", field.key), field.schema.optString("description"),
-                field.schema.optBoolean("required"), enabled(field) && !field.schema.optBoolean("hidden"),
-                field.type, field.mode, field.text, field.checked,
-                field.options.mapIndexed { index, option ->
-                    val label = option.optString("label", option.optString("value"))
-                    val description = option.optString("description")
-                    FormOptionUi(
-                        if (description.isEmpty()) label else "$label — $description",
-                        if (field.mode == FormFieldUi.Mode.MULTISELECT) field.checks[index] else field.selected == index,
-                    )
-                }, field.custom,
-            )
-        }
+        mutableState.value =
+            fields.values.map { field ->
+                FormFieldUi(
+                    field.key,
+                    field.schema.optString("title", field.key),
+                    field.schema.optString("description"),
+                    field.schema.optBoolean("required"),
+                    enabled(field) && !field.schema.optBoolean("hidden"),
+                    field.type,
+                    field.mode,
+                    field.text,
+                    field.checked,
+                    field.options.mapIndexed { index, option ->
+                        val label = option.optString("label", option.optString("value"))
+                        val description = option.optString("description")
+                        FormOptionUi(
+                            if (description.isEmpty()) label else "$label — $description",
+                            if (field.mode == FormFieldUi.Mode.MULTISELECT) field.checks[index]
+                            else field.selected == index,
+                        )
+                    },
+                    field.custom,
+                )
+            }
     }
 
     companion object {
         private fun equal(a: Any?, b: Any?): Boolean =
-            if (a is Number && b is Number) java.lang.Double.compare(a.toDouble(), b.toDouble()) == 0 else java.util.Objects.equals(a, b)
+            if (a is Number && b is Number)
+                java.lang.Double.compare(a.toDouble(), b.toDouble()) == 0
+            else java.util.Objects.equals(a, b)
     }
 }

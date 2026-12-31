@@ -18,7 +18,10 @@ pub fn effective(args: &Args, c: &RunnerCommand) -> Result<Args> {
             "Project setup belongs to another runner"
         );
         if !s.service_registration.is_empty() {
-            ensure!(args.managed_opencode.is_none(), "Externe OpenCode-Registrierung ist auf diesem verwalteten Runner nicht erlaubt");
+            ensure!(
+                args.managed_opencode.is_none(),
+                "Externe OpenCode-Registrierung ist auf diesem verwalteten Runner nicht erlaubt"
+            );
             args.opencode_registration = Some(PathBuf::from(&s.service_registration));
         }
     }
@@ -50,7 +53,9 @@ fn harness(path: &Path, value: &serde_json::Value) -> Result<()> {
 }
 pub(crate) fn workspace_error(reason: String) -> CommandOutput {
     let line = reason.replace(char::is_control, " ");
-    CommandOutput::WorkspaceError { workspace_error: crate::health::bounded(line, 240) }
+    CommandOutput::WorkspaceError {
+        workspace_error: crate::health::bounded(line, 240),
+    }
 }
 
 pub async fn prepare(
@@ -62,14 +67,25 @@ pub async fn prepare(
 ) -> Result<CommandOutput> {
     // Both initial preparation and recovery must materialize the pinned base
     // before resolving the repository. Chats own their independent main checkout.
-    if let Some((client, registration)) = factory.filter(|_| !factory_protocol::directs::uses_checkout(&record.command)) {
-        crate::project_sync::fetch_workspace_base(client, record.command.runner_id, registration,
-            &record.command, args.workspace_root.as_deref().context("Workspace root missing")?).await?;
+    if let Some((client, registration)) =
+        factory.filter(|_| !factory_protocol::directs::uses_checkout(&record.command))
+    {
+        crate::project_sync::fetch_workspace_base(
+            client,
+            record.command.runner_id,
+            registration,
+            &record.command,
+            args.workspace_root
+                .as_deref()
+                .context("Workspace root missing")?,
+        )
+        .await?;
     }
     let result = prepare_local(j, record, args, startup).await;
     Ok(match result {
-        CommandOutput::WorkspaceError { workspace_error: reason }
-            if record.command.kind == CommandKind::PrepareWorkspace => workspace_error(reason),
+        CommandOutput::WorkspaceError {
+            workspace_error: reason,
+        } if record.command.kind == CommandKind::PrepareWorkspace => workspace_error(reason),
         other => other,
     })
 }
@@ -82,8 +98,13 @@ async fn prepare_local(
 ) -> CommandOutput {
     if factory_protocol::directs::uses_checkout(&record.command) {
         let existing = (|| {
-            let workspace = workspace::chat_workspace(j, &record.command,
-                args.workspace_root.as_deref().context("Workspace root missing")?)?;
+            let workspace = workspace::chat_workspace(
+                j,
+                &record.command,
+                args.workspace_root
+                    .as_deref()
+                    .context("Workspace root missing")?,
+            )?;
             if args.managed_opencode.is_some() {
                 crate::managed_opencode::validate_workspace(Path::new(&workspace.path))?;
             }
@@ -96,30 +117,46 @@ async fn prepare_local(
             },
         };
     }
-    if let Some(spec) = record.command.workspace_spec.as_ref()
-        .filter(|s| s.branch == factory_protocol::releases::AGENT_WORKSPACE) {
+    if let Some(spec) = record
+        .command
+        .workspace_spec
+        .as_ref()
+        .filter(|s| s.branch == factory_protocol::releases::AGENT_WORKSPACE)
+    {
         return match tokio::task::block_in_place(|| crate::releases::agent_workspace(spec)) {
             Ok(mut workspace) => {
                 workspace.branch = spec.branch.clone(); // receipt identifies the preparation mode
                 CommandOutput::Workspace { workspace }
             }
             Err(error) => {
-                eprintln!("Release Agent checkout preparation for {} failed: {error:#}", record.command.id);
-                CommandOutput::WorkspaceError { workspace_error: factory_protocol::releases::AGENT_CHECKOUT_UNAVAILABLE.into() }
+                eprintln!(
+                    "Release Agent checkout preparation for {} failed: {error:#}",
+                    record.command.id
+                );
+                CommandOutput::WorkspaceError {
+                    workspace_error: factory_protocol::releases::AGENT_CHECKOUT_UNAVAILABLE.into(),
+                }
             }
         };
     }
-    if let Some(spec) = record.command.workspace_spec.as_ref().filter(|spec| spec.setup.as_ref()
-        .is_some_and(|setup| setup.repository_source == CHECKPOINT_RETURN))
-    {
+    if let Some(spec) = record.command.workspace_spec.as_ref().filter(|spec| {
+        spec.setup
+            .as_ref()
+            .is_some_and(|setup| setup.repository_source == CHECKPOINT_RETURN)
+    }) {
         let result = tokio::task::block_in_place(|| {
             crate::publication::return_checkpoint(
-                args.workspace_root.as_deref().context("Workspace root missing")?, spec,
+                args.workspace_root
+                    .as_deref()
+                    .context("Workspace root missing")?,
+                spec,
             )
         });
         return match result {
             Ok(workspace) => CommandOutput::Workspace { workspace },
-            Err(error) => CommandOutput::WorkspaceError { workspace_error: error.to_string() },
+            Err(error) => CommandOutput::WorkspaceError {
+                workspace_error: error.to_string(),
+            },
         };
     }
     if let Err(e) = crate::managed::ensure_repository_with_startup(j, record, args, startup).await {
@@ -143,8 +180,12 @@ async fn prepare_local(
         return output;
     };
     if args.managed_opencode.is_some() {
-        if let Err(e) = tokio::task::block_in_place(|| crate::managed_opencode::validate_workspace(Path::new(&workspace.path))) {
-            return CommandOutput::WorkspaceError { workspace_error: e.to_string() };
+        if let Err(e) = tokio::task::block_in_place(|| {
+            crate::managed_opencode::validate_workspace(Path::new(&workspace.path))
+        }) {
+            return CommandOutput::WorkspaceError {
+                workspace_error: e.to_string(),
+            };
         }
     }
     let Some(s) = c.workspace_spec.as_ref().and_then(|s| s.setup.as_ref()) else {

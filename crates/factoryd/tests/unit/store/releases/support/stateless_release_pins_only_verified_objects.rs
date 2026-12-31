@@ -8,5 +8,8 @@ fn stateless_release_pins_only_verified_objects() {
     assert_eq!(pinned_commit(&head, Some(&later)), None);
     assert_eq!(pinned_commit("main", None), None);
     assert_eq!(pinned_commit("", None), None);
-    assert_eq!(pin, head, "a later confirmed head cannot mutate an admitted pin");
+    assert_eq!(
+        pin, head,
+        "a later confirmed head cannot mutate an admitted pin"
+    );
 }

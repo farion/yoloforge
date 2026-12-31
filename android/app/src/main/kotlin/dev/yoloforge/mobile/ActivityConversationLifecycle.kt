@@ -1,16 +1,12 @@
 package dev.yoloforge.mobile
 
-import androidx.core.view.size
-
 import android.os.SystemClock
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
+import androidx.core.view.size
 import dev.yoloforge.mobile.ChatViewportRestore.plan
 import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.TranscriptAnchors.offset
 import dev.yoloforge.mobile.TranscriptAnchors.restore
-import java.util.function.BooleanSupplier
-import java.util.function.Consumer
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -23,34 +19,38 @@ internal fun ActivityConversation.interruptKey() {
                 if (run == null) null else find("runners", IntentFlow.field(run, "runner_id"))
             val capabilities = if (runner == null) null else runner.optJSONArray("capabilities")
             var supported = false
-            if (capabilities != null) for (i in 0..<capabilities.length()) if ("session-interrupt-v1" == capabilities.optString(
-                    i
+            if (capabilities != null)
+                for (i in 0..<capabilities.length()) if (
+                    "session-interrupt-v1" == capabilities.optString(i)
                 )
-            ) supported = true
-            if (run != null && "00000000-0000-4000-8000-000000000001" == IntentFlow.field(
-                    run,
-                    "runner_id"
-                )
-                && intentFlow().supports("session-interrupt-v1")
-            ) supported = true
-            if (!online || editor == null || !editor!!.isShown() || spec == null || progress == null || !supported || ("accepted" != IntentFlow.field(
-                    run,
-                    "state"
-                )) || !mutableSetOf<String>("running", "waiting_input").contains(
-                    IntentFlow.field(
-                        progress,
-                        "phase"
-                    )
-                ) || !IntentFlow.factoryAgentName(IntentFlow.role(run)).isEmpty()
+                    supported = true
+            if (
+                run != null &&
+                    "00000000-0000-4000-8000-000000000001" == IntentFlow.field(run, "runner_id") &&
+                    intentFlow().supports("session-interrupt-v1")
+            )
+                supported = true
+            if (
+                !online ||
+                    editor == null ||
+                    !editor!!.isShown() ||
+                    spec == null ||
+                    progress == null ||
+                    !supported ||
+                    ("accepted" != IntentFlow.field(run, "state")) ||
+                    !mutableSetOf<String>("running", "waiting_input")
+                        .contains(IntentFlow.field(progress, "phase")) ||
+                    !IntentFlow.factoryAgentName(IntentFlow.role(run)).isEmpty()
             ) {
                 interruptEscape.reset()
                 return
             }
             if (!interruptEscape.press(IntentFlow.field(run, "id"), SystemClock.uptimeMillis())) {
                 renderMessages()
-                connectionHandler.postDelayed(Runnable {
-                    if (liveConversation == this) renderMessages()
-                }, 2000)
+                connectionHandler.postDelayed(
+                    { if (liveConversation == this) renderMessages() },
+                    2000,
+                )
                 return
             }
             renderMessages()
@@ -60,13 +60,13 @@ internal fun ActivityConversation.interruptKey() {
                     return
                 }
                 write(
-                    "POST", "/v1/commands/" + IntentFlow.root(run) + "/interrupt",
-                    newRequest().put("command_id", IntentFlow.field(run, "id"))
+                    "POST",
+                    "/v1/commands/" + IntentFlow.root(run) + "/interrupt",
+                    newRequest().put("command_id", IntentFlow.field(run, "id")),
                 )
             } catch (failure: Exception) {
                 toast("Prompt konnte nicht abgebrochen werden.")
             }
-
         }
     }
 }
@@ -74,11 +74,9 @@ internal fun ActivityConversation.interruptKey() {
 internal fun ActivityConversation.reopeningBlocker(): String? {
     with(this@reopeningBlocker.owner) {
         with(this@reopeningBlocker) {
-            return if (reopeningImplementation) IntentFlow.implementationFollowupStatus(
-                ticket,
-                reopeningRevision
-            ) else "Warte, bis die Diskussion gestartet ist."
-
+            return if (reopeningImplementation)
+                IntentFlow.implementationFollowupStatus(ticket, reopeningRevision)
+            else "Warte, bis die Diskussion gestartet ist."
         }
     }
 }
@@ -93,7 +91,6 @@ internal fun ActivityConversation.followIntentScope(id: String?, selectedRun: JS
             } catch (failure: JSONException) {
                 throw IllegalStateException(failure)
             }
-
         }
     }
 }
@@ -101,8 +98,9 @@ internal fun ActivityConversation.followIntentScope(id: String?, selectedRun: JS
 internal fun ActivityConversation.currentReply(version: String): Boolean {
     with(this@currentReply.owner) {
         with(this@currentReply) {
-            return liveConversation == this && reply != null && version == reply!!.question.version()
-
+            return liveConversation == this &&
+                reply != null &&
+                version == reply!!.question.version()
         }
     }
 }
@@ -111,8 +109,19 @@ internal fun ActivityConversation.bindState() {
     with(this@bindState.owner) {
         with(this@bindState) {
             conversationKey =
-                activeApiBase + "/" + (if (unifiedHistory != null) "intent-history/" + openTicket
-                    else if (directId != null) "direct/" + directId else "intent/" + openTicket + "/" + selected + "/" + intentPane + "/" + integrator)
+                activeApiBase +
+                    "/" +
+                    (if (unifiedHistory != null) "intent-history/" + openTicket
+                    else if (directId != null) "direct/" + directId
+                    else
+                        "intent/" +
+                            openTicket +
+                            "/" +
+                            selected +
+                            "/" +
+                            intentPane +
+                            "/" +
+                            integrator)
             savedViewport = conversationModel.activate(requireNotNull(conversationKey))
             if (unifiedHistory != null) {
                 unifiedHistory = conversationModel.intentHistory(requireNotNull(conversationKey))
@@ -121,7 +130,6 @@ internal fun ActivityConversation.bindState() {
             }
             expandedTranscriptBlocks.addAll(savedViewport!!.expanded)
             if (!savedViewport!!.following) scroll.pauseFollowing()
-
         }
     }
 }
@@ -131,7 +139,6 @@ internal fun ActivityConversation.saveUiState() {
         with(this@saveUiState) {
             saveReplyDraft()
             rememberViewport()
-
         }
     }
 }
@@ -139,18 +146,23 @@ internal fun ActivityConversation.saveUiState() {
 internal fun ActivityConversation.rememberViewport() {
     with(this@rememberViewport.owner) {
         with(this@rememberViewport) {
-            if (conversationKey == null || !historyReady || savedViewport != null && !savedViewport!!.following && !viewportRestored) return
+            if (
+                conversationKey == null ||
+                    !historyReady ||
+                    savedViewport != null && !savedViewport!!.following && !viewportRestored
+            )
+                return
             val anchor = transcriptAnchor()
             conversationModel.remember(
-                conversationKey!!, ChatViewportState(
-                    if (anchor != null && anchor.key() is String) anchor.key() as String else null,
-                    if (anchor == null) 0 else anchor.y(),
-                    scroll.following(),
+                conversationKey!!,
+                ChatViewportState(
+                    anchor?.key as? String,
+                    if (anchor == null) 0 else anchor.y,
+                    scroll.following,
                     scroll.getScrollY(),
-                    expandedTranscriptBlocks
-                )
+                    expandedTranscriptBlocks,
+                ),
             )
-
         }
     }
 }
@@ -182,26 +194,29 @@ internal fun ActivityConversation.restoreSavedViewport(): Boolean {
                         messages,
                         scroll,
                         TranscriptAnchors.Anchor(requireNotNull(plan.key), plan.offset),
-                        BooleanSupplier { liveConversation == this },
-                        Consumer { applied ->
+                        { liveConversation == this },
+                        { applied ->
                             viewportRestoreScheduled = false
-                            viewportRestored = applied!!
-                        })
+                            viewportRestored = applied
+                        },
+                    )
                 }
 
                 ChatViewportRestore.Action.OFFSET -> {
                     viewportRestoreScheduled = true
                     scroll.pauseFollowing()
                     offset(
-                        scroll, plan.offset, BooleanSupplier { liveConversation == this },
-                        Runnable {
+                        scroll,
+                        plan.offset,
+                        { liveConversation == this },
+                        {
                             viewportRestoreScheduled = false
                             viewportRestored = true
-                        })
+                        },
+                    )
                 }
             }
             return true
-
         }
     }
 }
@@ -214,18 +229,12 @@ internal fun ActivityConversation.startOptions(): LinearLayout {
             directOptions!!.setPadding(dp(16), dp(8), dp(16), 0)
             viewport.startPanel.addView(directOptions, LinearLayout.LayoutParams(-1, -2))
             return directOptions!!
-
         }
     }
 }
 
 internal fun ActivityConversation.stop() {
-    with(this@stop.owner) {
-        with(this@stop) {
-            connectionHandler.removeCallbacks(poll)
-
-        }
-    }
+    with(this@stop.owner) { with(this@stop) { connectionHandler.removeCallbacks(poll) } }
 }
 
 internal fun ActivityConversation.close() {
@@ -234,7 +243,6 @@ internal fun ActivityConversation.close() {
             stop()
             reads.close()
             saveUiState()
-
         }
     }
 }
@@ -244,7 +252,6 @@ internal fun ActivityConversation.requestSnapshot() {
         with(this@requestSnapshot) {
             snapshotNext = true
             request(false)
-
         }
     }
 }

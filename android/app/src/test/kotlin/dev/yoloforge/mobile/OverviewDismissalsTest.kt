@@ -3,7 +3,6 @@ package dev.yoloforge.mobile
 import org.junit.Assert.*
 import org.junit.Test
 
-
 class OverviewDismissalsTest {
     @Test
     fun clickHidesImmediatelyAndSuccessNeverRestoresTheCard() {
@@ -41,4 +40,3 @@ class OverviewDismissalsTest {
         assertNull(state.error("intent"))
     }
 }
-

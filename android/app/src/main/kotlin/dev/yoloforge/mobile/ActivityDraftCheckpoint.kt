@@ -3,24 +3,33 @@ package dev.yoloforge.mobile
 /** Lifecycle checkpoint. Draft failures must not suppress viewport/navigation preservation. */
 internal class ActivityDraftCheckpoint(private val host: Host) {
     interface Host {
-        @Throws(Exception::class)
         fun saveIntent()
-        fun inlineDrafts(): List<Runnable>
-        @Throws(Exception::class)
+
+        fun inlineDrafts(): List<() -> Unit>
+
         fun saveReply()
+
         fun rememberViewport()
+
         fun failed()
     }
 
-    fun pause() { persist(true) }
-    fun saveState() { persist(false) }
+    fun pause() {
+        persist(true)
+    }
+
+    fun saveState() {
+        persist(false)
+    }
 
     private fun persist(reply: Boolean) {
         try {
             host.saveIntent()
-            host.inlineDrafts().forEach(Runnable::run)
+            host.inlineDrafts().forEach { it() }
             if (reply) host.saveReply()
-        } catch (_: Exception) { host.failed() }
+        } catch (_: Exception) {
+            host.failed()
+        }
         host.rememberViewport()
     }
 }

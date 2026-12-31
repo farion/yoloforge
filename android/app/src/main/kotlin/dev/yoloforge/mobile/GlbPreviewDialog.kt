@@ -15,12 +15,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.concurrent.Callable
-import java.util.function.BooleanSupplier
 import kotlinx.coroutines.*
 
 internal class GlbPreviewDialog(
-    context: Context, name: String, private val active: BooleanSupplier,
-    save: () -> Unit, share: () -> Unit, external: (() -> Unit)? = null,
+    context: Context,
+    name: String,
+    private val active: () -> Boolean,
+    save: () -> Unit,
+    share: () -> Unit,
+    external: (() -> Unit)? = null,
 ) : ComponentDialog(context) {
     private val reads = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var bytes by mutableStateOf<ByteArray?>(null)
@@ -32,67 +35,101 @@ internal class GlbPreviewDialog(
     init {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setCanceledOnTouchOutside(false)
-        setContentView(ComposeView(context).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-            setContent {
-                YoloTheme {
-                    Surface(color = Color(FactoryStyle.PANEL)) {
-                        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
-                            Row(Modifier.fillMaxWidth()) {
-                                Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                TextButton(onClick = ::dismiss) { Text(stringResource(R.string.glb_close)) }
-                            }
-                            FlowRow {
-                                TextButton(onClick = save) { Text(stringResource(R.string.preview_save)) }
-                                TextButton(onClick = share) { Text(stringResource(R.string.preview_share)) }
-                                if (external != null) TextButton(onClick = external) { Text(stringResource(R.string.preview_external)) }
-                                TextButton(onClick = { surface?.reset() }) { Text(stringResource(R.string.glb_reset)) }
-                            }
-                            Text(stringResource(R.string.glb_gestures))
-                            val failure = error
-                            val data = bytes
-                            if (failure != null) {
-                                Text(failure, color = Color(FactoryStyle.RED))
-                            } else if (data == null) {
-                                Box(Modifier.fillMaxWidth().weight(1f)) { SkeletonScreen(ContentSkeleton.Kind.HISTORY) }
-                            } else {
-                                Box(Modifier.fillMaxWidth().weight(1f)) {
-                                    AndroidView(
-                                        factory = { GlbSurface(it).also { view ->
-                                            view.bind(lifecycle, data, { ready = true }) { detail ->
-                                                error = context.getString(R.string.glb_failed, detail)
-                                            }
-                                            surface = view
-                                        } },
-                                        modifier = Modifier.fillMaxSize(),
+        setContentView(
+            ComposeView(context).apply {
+                setViewCompositionStrategy(
+                    ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+                )
+                setContent {
+                    YoloTheme {
+                        Surface(color = Color(FactoryStyle.PANEL)) {
+                            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
+                                Row(Modifier.fillMaxWidth()) {
+                                    Text(
+                                        name,
+                                        Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (!ready) SkeletonScreen(ContentSkeleton.Kind.HISTORY)
+                                    TextButton(onClick = ::dismiss) {
+                                        Text(stringResource(R.string.glb_close))
+                                    }
+                                }
+                                FlowRow {
+                                    TextButton(onClick = save) {
+                                        Text(stringResource(R.string.preview_save))
+                                    }
+                                    TextButton(onClick = share) {
+                                        Text(stringResource(R.string.preview_share))
+                                    }
+                                    if (external != null)
+                                        TextButton(onClick = external) {
+                                            Text(stringResource(R.string.preview_external))
+                                        }
+                                    TextButton(onClick = { surface?.reset() }) {
+                                        Text(stringResource(R.string.glb_reset))
+                                    }
+                                }
+                                Text(stringResource(R.string.glb_gestures))
+                                val failure = error
+                                val data = bytes
+                                if (failure != null) {
+                                    Text(failure, color = Color(FactoryStyle.RED))
+                                } else if (data == null) {
+                                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                                        SkeletonScreen(ContentSkeleton.Kind.HISTORY)
+                                    }
+                                } else {
+                                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                                        AndroidView(
+                                            factory = {
+                                                GlbSurface(it).also { view ->
+                                                    view.bind(lifecycle, data, { ready = true }) {
+                                                        detail ->
+                                                        error =
+                                                            context.getString(
+                                                                R.string.glb_failed,
+                                                                detail,
+                                                            )
+                                                    }
+                                                    surface = view
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        if (!ready) SkeletonScreen(ContentSkeleton.Kind.HISTORY)
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        })
+        )
     }
 
     fun load(read: Callable<ByteArray>) {
-        if (requested || !isShowing || !active.asBoolean) return
+        if (requested || !isShowing || !active()) return
         requested = true
         reads.launch {
             try {
                 val data = runInterruptible(Dispatchers.IO) { read.call() }
-                if (isShowing && active.asBoolean) bytes = data
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) {
-                if (isShowing && active.asBoolean) error = context.getString(R.string.glb_failed, failure.message.orEmpty())
+                if (isShowing && active()) bytes = data
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (isShowing && active())
+                    error = context.getString(R.string.glb_failed, failure.message.orEmpty())
             }
         }
     }
 
     override fun show() {
         super.show()
-        window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setLayout(-1, -1) }
+        window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout(-1, -1)
+        }
     }
 
     override fun dismiss() {

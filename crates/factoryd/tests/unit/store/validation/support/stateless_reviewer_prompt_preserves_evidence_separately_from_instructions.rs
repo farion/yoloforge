@@ -11,5 +11,8 @@ fn stateless_reviewer_prompt_preserves_evidence_separately_from_instructions() {
     });
     let prompt = reviewer_prompt(&evidence);
     let (_, data) = prompt.split_once("\n\nEvidence:\n").unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(data).unwrap(), evidence);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(data).unwrap(),
+        evidence
+    );
 }

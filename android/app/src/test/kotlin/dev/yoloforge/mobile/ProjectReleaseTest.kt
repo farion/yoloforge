@@ -5,7 +5,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-
 class ProjectReleaseTest {
     @Test
     fun titleExplainsAutomaticTagAndKeepsExistingTags() {
@@ -49,20 +48,30 @@ class ProjectReleaseTest {
     }
 
     private fun definition(script: String?, manifest: String?): JSONObject {
-        return JSONObject().put("script", script).put("manifest_blob", manifest)
+        return JSONObject()
+            .put("script", script)
+            .put("manifest_blob", manifest)
             .put(
-                "manifest", JSONObject().put(
-                    "attributes", JSONArray()
-                        .put(
-                            JSONObject().put("key", "TEXT").put("kind", "text")
-                                .put("default", "default")
-                        )
-                        .put(JSONObject().put("key", "NUMBER").put("kind", "number"))
-                        .put(
-                            JSONObject().put("key", "CHOICE").put("kind", "choice")
-                                .put("options", JSONArray().put("new")).put("default", "new")
-                        )
-                )
+                "manifest",
+                JSONObject()
+                    .put(
+                        "attributes",
+                        JSONArray()
+                            .put(
+                                JSONObject()
+                                    .put("key", "TEXT")
+                                    .put("kind", "text")
+                                    .put("default", "default")
+                            )
+                            .put(JSONObject().put("key", "NUMBER").put("kind", "number"))
+                            .put(
+                                JSONObject()
+                                    .put("key", "CHOICE")
+                                    .put("kind", "choice")
+                                    .put("options", JSONArray().put("new"))
+                                    .put("default", "new")
+                            ),
+                    ),
             )
     }
 
@@ -70,18 +79,23 @@ class ProjectReleaseTest {
     fun refreshKeepsCompatibleInputsWithoutMutatingServerDefinition() {
         val old = definition("one", "old")
         val next = definition("two", "new")
-        val form = ProjectRelease.refreshedForm(
-            old, next, JSONObject()
-                .put("TEXT", "keep").put("NUMBER", 12.5).put("CHOICE", "removed")
-        )
+        val form =
+            ProjectRelease.refreshedForm(
+                old,
+                next,
+                JSONObject().put("TEXT", "keep").put("NUMBER", 12.5).put("CHOICE", "removed"),
+            )
         val fields = form.getJSONObject("manifest").getJSONArray("attributes")
         assertEquals("keep", fields.getJSONObject(0).getString("default"))
         assertEquals(12.5, fields.getJSONObject(1).getDouble("default"), 0.0)
         assertEquals("new", fields.getJSONObject(2).getString("default"))
         assertEquals(
             "default",
-            next.getJSONObject("manifest").getJSONArray("attributes").getJSONObject(0)
-                .getString("default")
+            next
+                .getJSONObject("manifest")
+                .getJSONArray("attributes")
+                .getJSONObject(0)
+                .getString("default"),
         )
         assertEquals("two", form.getString("script"))
         assertEquals("new", form.getString("manifest_blob"))
@@ -91,13 +105,11 @@ class ProjectReleaseTest {
     fun changedManifestRefreshesTheFormWithoutFilteringRunners() {
         val old = definition("same", "old")
         val next = definition("same", "new")
-        val runner = JSONObject().put(
-            "configuration",
-            JSONObject().put("state", "ready").put("definition", next)
-        )
+        val runner =
+            JSONObject()
+                .put("configuration", JSONObject().put("state", "ready").put("definition", next))
         assertFalse(ProjectRelease.sameDefinition(old, ProjectRelease.definition(runner)))
         assertTrue(ProjectRelease.sameDefinition(next, ProjectRelease.definition(runner)))
         assertFalse(ProjectRelease.sameDefinition(old, null))
     }
 }
-

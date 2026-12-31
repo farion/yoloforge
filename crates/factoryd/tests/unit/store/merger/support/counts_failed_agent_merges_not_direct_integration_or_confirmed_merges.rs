@@ -9,27 +9,73 @@ fn counts_failed_agent_merges_not_direct_integration_or_confirmed_merges() {
     let source = CommandId::new();
     let approval = CommandId::new();
     let insert = |id: CommandId, state, prompt: String, summary: &str| {
-        let merge_source = prompt.strip_prefix(DIRECT_MERGE_PREFIX).and_then(|s| s.parse::<CommandId>().ok()).map(|v| v.to_string());
-        let merge_parent = prompt.lines().next().and_then(|l| l.strip_prefix(MERGE_PARENT_PREFIX)).and_then(|s| s.parse::<CommandId>().ok()).map(|v| v.to_string());
-        db.execute("INSERT INTO commands(id,stream_id,state) VALUES ($1,$2,$3)", params![id.to_string(), stream.to_string(), state]).unwrap();
+        let merge_source = prompt
+            .strip_prefix(DIRECT_MERGE_PREFIX)
+            .and_then(|s| s.parse::<CommandId>().ok())
+            .map(|v| v.to_string());
+        let merge_parent = prompt
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix(MERGE_PARENT_PREFIX))
+            .and_then(|s| s.parse::<CommandId>().ok())
+            .map(|v| v.to_string());
+        db.execute(
+            "INSERT INTO commands(id,stream_id,state) VALUES ($1,$2,$3)",
+            params![id.to_string(), stream.to_string(), state],
+        )
+        .unwrap();
         db.execute("INSERT INTO command_agents(command_id,role,merge_source,merge_parent) VALUES ($1,$2,$3,$4)",
             params![id.to_string(), MERGER_ROLE, merge_source, merge_parent]).unwrap();
-        db.execute("INSERT INTO command_results(command_id,publication_confirmed_prefix) VALUES ($1,$2)",
-            params![id.to_string(), summary.starts_with(PUBLICATION_CONFIRMED_PREFIX)]).unwrap();
+        db.execute(
+            "INSERT INTO command_results(command_id,publication_confirmed_prefix) VALUES ($1,$2)",
+            params![
+                id.to_string(),
+                summary.starts_with(PUBLICATION_CONFIRMED_PREFIX)
+            ],
+        )
+        .unwrap();
     };
-    insert(approval, "succeeded", format!("{DIRECT_MERGE_PREFIX}{source}"), PUBLICATION_CONFLICT_PREFIX);
+    insert(
+        approval,
+        "succeeded",
+        format!("{DIRECT_MERGE_PREFIX}{source}"),
+        PUBLICATION_CONFLICT_PREFIX,
+    );
     let prompt = format!("{MERGE_PARENT_PREFIX}{approval}\nResolve conflict");
-    insert(CommandId::new(), "succeeded", prompt.clone(), PUBLICATION_BLOCKED_PREFIX);
+    insert(
+        CommandId::new(),
+        "succeeded",
+        prompt.clone(),
+        PUBLICATION_BLOCKED_PREFIX,
+    );
     insert(CommandId::new(), "pending", prompt.clone(), "");
-    insert(CommandId::new(), "succeeded", prompt.clone(), PUBLICATION_CONFIRMED_PREFIX);
+    insert(
+        CommandId::new(),
+        "succeeded",
+        prompt.clone(),
+        PUBLICATION_CONFIRMED_PREFIX,
+    );
     assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 1);
     insert(CommandId::new(), "failed", prompt, "Git operation failed");
     assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 2);
     let retry = CommandId::new();
-    insert(retry, "succeeded", format!("{DIRECT_MERGE_PREFIX}{source}"), PUBLICATION_CONFLICT_PREFIX);
-    db.execute("INSERT INTO events VALUES ('publication.manually_approved',$1,$2,NULL)",
-        params![retry.to_string(), source.to_string()]).unwrap();
+    insert(
+        retry,
+        "succeeded",
+        format!("{DIRECT_MERGE_PREFIX}{source}"),
+        PUBLICATION_CONFLICT_PREFIX,
+    );
+    db.execute(
+        "INSERT INTO events VALUES ('publication.manually_approved',$1,$2,NULL)",
+        params![retry.to_string(), source.to_string()],
+    )
+    .unwrap();
     assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 0);
-    insert(CommandId::new(), "failed", format!("{MERGE_PARENT_PREFIX}{retry}\nResolve conflict"), "Git operation failed");
+    insert(
+        CommandId::new(),
+        "failed",
+        format!("{MERGE_PARENT_PREFIX}{retry}\nResolve conflict"),
+        "Git operation failed",
+    );
     assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 1);
 }

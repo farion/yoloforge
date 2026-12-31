@@ -21,9 +21,10 @@ pub(crate) async fn listen(
             Ok(Some(job)) => {
                 let id = job.id;
                 let journal = journal.clone();
-                let result = crate::lifecycle::spawn_blocking(move || resolve(&journal, runner, job))
-                    .await
-                    .unwrap_or(Preview::WorkspaceUnavailable);
+                let result =
+                    crate::lifecycle::spawn_blocking(move || resolve(&journal, runner, job))
+                        .await
+                        .unwrap_or(Preview::WorkspaceUnavailable);
                 let _ = client
                     .report_file_preview(runner, registration, id, &result)
                     .await;
@@ -86,7 +87,10 @@ fn allowed_components(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_preview/support/read.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/file_preview/support/read.rs"
+));
 
 fn read_request(workspace: &Path, request: &Request) -> Preview {
     let target = &request.target;
@@ -117,8 +121,11 @@ fn read_request(workspace: &Path, request: &Request) -> Preview {
     let Some(mut file) = open() else {
         return Preview::FileUnavailable;
     };
-    let Ok(metadata) = file.metadata() else { return Preview::FileUnavailable; };
-    let name = path(target).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+    let Ok(metadata) = file.metadata() else {
+        return Preview::FileUnavailable;
+    };
+    let name = path(target)
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "attachment.bin".into());
     let version = format!("{}:{:?}", metadata.len(), metadata.modified().ok());
     if let Some(offset) = request.offset {
@@ -127,17 +134,29 @@ fn read_request(workspace: &Path, request: &Request) -> Preview {
         }
         let mut bytes = Vec::new();
         if file.seek(SeekFrom::Start(offset)).is_err()
-            || (&mut file).take(CHUNK_SIZE as u64).read_to_end(&mut bytes).is_err()
-            || file.metadata().ok().is_none_or(|m| m.len() != metadata.len() || m.modified().ok() != metadata.modified().ok())
-        { return Preview::FileUnavailable; }
+            || (&mut file)
+                .take(CHUNK_SIZE as u64)
+                .read_to_end(&mut bytes)
+                .is_err()
+            || file.metadata().ok().is_none_or(|m| {
+                m.len() != metadata.len() || m.modified().ok() != metadata.modified().ok()
+            })
+        {
+            return Preview::FileUnavailable;
+        }
         use base64::Engine;
-        return Preview::Download { data: base64::engine::general_purpose::STANDARD.encode(bytes),
-            bytes: metadata.len(), version };
+        return Preview::Download {
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+            bytes: metadata.len(),
+            version,
+        };
     }
     // Decode by signature, not suffix. Only the preview is resized; downloads
     // always read the original, rooted file in bounded chunks.
     if let Ok(copy) = file.try_clone() {
-        if let Ok(mut reader) = image::ImageReader::new(std::io::BufReader::new(copy)).with_guessed_format() {
+        if let Ok(mut reader) =
+            image::ImageReader::new(std::io::BufReader::new(copy)).with_guessed_format()
+        {
             if reader.format().is_some() {
                 let mut limits = image::Limits::default();
                 limits.max_alloc = Some(128 * 1024 * 1024);
@@ -150,22 +169,36 @@ fn read_request(workspace: &Path, request: &Request) -> Preview {
                         let encoded = if alpha {
                             preview.write_to(&mut data, image::ImageFormat::Png)
                         } else {
-                            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 85).encode_image(&preview.to_rgb8())
+                            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 85)
+                                .encode_image(&preview.to_rgb8())
                         };
-                        if encoded.is_err() { break; }
-                        use base64::Engine;
-                        let data = base64::engine::general_purpose::STANDARD.encode(data.into_inner());
-                        if data.len() <= LIMIT {
-                            return Preview::Image { name, mime: if alpha { "image/png" } else { "image/jpeg" }.into(), data };
+                        if encoded.is_err() {
+                            break;
                         }
-                        preview = preview.thumbnail((preview.width() / 2).max(1), (preview.height() / 2).max(1));
+                        use base64::Engine;
+                        let data =
+                            base64::engine::general_purpose::STANDARD.encode(data.into_inner());
+                        if data.len() <= LIMIT {
+                            return Preview::Image {
+                                name,
+                                mime: if alpha { "image/png" } else { "image/jpeg" }.into(),
+                                data,
+                            };
+                        }
+                        preview = preview
+                            .thumbnail((preview.width() / 2).max(1), (preview.height() / 2).max(1));
                     }
                 }
-                return Preview::File { name, bytes: metadata.len() };
+                return Preview::File {
+                    name,
+                    bytes: metadata.len(),
+                };
             }
         }
     }
-    if file.seek(SeekFrom::Start(0)).is_err() { return Preview::FileUnavailable; }
+    if file.seek(SeekFrom::Start(0)).is_err() {
+        return Preview::FileUnavailable;
+    }
     let mut bytes = Vec::new();
     if file.take(LIMIT as u64 + 1).read_to_end(&mut bytes).is_err() {
         return Preview::FileUnavailable;
@@ -175,7 +208,9 @@ fn read_request(workspace: &Path, request: &Request) -> Preview {
         bytes.truncate(LIMIT);
         // A bounded text preview may end in the middle of a UTF-8 code point.
         if let Err(error) = std::str::from_utf8(&bytes) {
-            if error.error_len().is_none() { bytes.truncate(error.valid_up_to()); }
+            if error.error_len().is_none() {
+                bytes.truncate(error.valid_up_to());
+            }
         }
     }
     match String::from_utf8(bytes) {
@@ -184,9 +219,18 @@ fn read_request(workspace: &Path, request: &Request) -> Preview {
                 .chars()
                 .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n')) =>
         {
-            Preview::Text { content: if truncated { format!("{content}\n…") } else { content } }
+            Preview::Text {
+                content: if truncated {
+                    format!("{content}\n…")
+                } else {
+                    content
+                },
+            }
         }
-        _ => Preview::File { name, bytes: metadata.len() },
+        _ => Preview::File {
+            name,
+            bytes: metadata.len(),
+        },
     }
 }
 

@@ -1,6 +1,23 @@
 # Android-Client
 
-Native Java-App unter `android/`, Android 8/API 26 oder neuer. Enthalten:
+Kotlin-App unter `android/`, Android 8/API 26 oder neuer. Das Modul `:app`
+enthält den Android-Einstieg und die Android-spezifischen Integrationen.
+`android/shared/src/commonMain` enthält plattformunabhängige Fachlogik und
+Compose-Multiplatform-Komponenten. Gemeinsame Verhaltenstests liegen in
+`commonTest`. Für diese Quellen keine Android- oder JVM-APIs verwenden.
+
+Die sprachübergreifenden Verträge im Verzeichnis `shared/` am Repository-Stamm
+bleiben die gemeinsame Quelle für Rust und Kotlin. Änderungen an den
+Intent-Zuständen dort vornehmen und `python3 scripts/generate-intent-states.py`
+ausführen. Die mobilen Clients verwenden den generierten Kotlin-Code gemeinsam.
+
+Im Verzeichnis `android/` führt `./gradlew :shared:testAndroidHostTest :app:testDebugUnitTest`
+die gemeinsamen und Android-spezifischen Unit-Tests aus. Unter macOS mit Xcode
+kompiliert `./gradlew :shared:compileKotlinIosArm64 :shared:iosSimulatorArm64Test`
+das gemeinsame Modul für iOS-Geräte und testet es im Simulator.
+
+## Funktionsumfang
+
 Anmeldung mit Factory-Adresse und Zugangsschlüssel wie am Desktop. Intents und
 manuelle OpenCode-Prompts unterstützen bis zu vier Bilder (zusammen 4 MiB) und
 bis zu 16 Dateien (zusammen 4 MiB). Die App bietet feste Sessionwahl,

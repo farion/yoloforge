@@ -12,9 +12,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
-import java.util.function.BiConsumer
-import java.util.function.BooleanSupplier
-import java.util.function.Consumer
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -24,24 +21,33 @@ import org.junit.Test
 class IntentHistoryClipboardTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun phaseChangesKeepTheSameAttachmentTargetAndRespectSubmissionLocks() {
+    @Test
+    fun phaseChangesKeepTheSameAttachmentTargetAndRespectSubmissionLocks() {
         lateinit var editor: SessionEditor
         val received = mutableListOf<String>()
         compose.setContent {
             val context = LocalContext.current
             editor = remember {
-                SessionEditor(context, "Persistent draft", "intent-key", "/v1/tasks/intent/inputs",
-                    "/v1/tasks/intent/inputs", mutableListOf(), mutableListOf(),
-                    SessionEditor.DraftWriter { _, _, _, _ -> },
-                    Consumer { fail("Paste opened the file picker") },
-                    BiConsumer { target, uri ->
-                        assertEquals("intent-key", target.key)
-                        target.images.add(JSONObject().put("name", uri.toString()))
-                        received.add(uri.toString())
-                        target.update.run()
-                    },
-                    BiConsumer { _, _ -> fail("Paste opened a preview") },
-                    BooleanSupplier { true }).apply {
+                SessionEditor(
+                        context,
+                        "Persistent draft",
+                        "intent-key",
+                        "/v1/tasks/intent/inputs",
+                        "/v1/tasks/intent/inputs",
+                        mutableListOf(),
+                        mutableListOf(),
+                        SessionEditor.DraftWriter { _, _, _, _ -> },
+                        { fail("Paste opened the file picker") },
+                        { target, uri ->
+                            assertEquals("intent-key", target.key)
+                            target.images.add(JSONObject().put("name", uri.toString()))
+                            received.add(uri.toString())
+                            target.update()
+                        },
+                        { _, _ -> fail("Paste opened a preview") },
+                        { true },
+                    )
+                    .apply {
                         intentSession = true
                         intentMode = IntentHistoryPolicy.Mode.SUPPLEMENT
                         action("Ergänzen", null, false)
@@ -50,11 +56,20 @@ class IntentHistoryClipboardTest {
             AndroidView(factory = { editor.container })
         }
         val input = compose.onNodeWithContentDescription("OpenCode-Prompt")
-        val clipboard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ClipboardManager::class.java)
+        val clipboard =
+            InstrumentationRegistry.getInstrumentation()
+                .targetContext
+                .getSystemService(ClipboardManager::class.java)
         input.performClick()
         fun paste(name: String) {
             compose.runOnIdle {
-                clipboard.setPrimaryClip(ClipData("image", arrayOf("image/png"), ClipData.Item(Uri.parse("content://test/$name.png"))))
+                clipboard.setPrimaryClip(
+                    ClipData(
+                        "image",
+                        arrayOf("image/png"),
+                        ClipData.Item(Uri.parse("content://test/$name.png")),
+                    )
+                )
             }
             input.performSemanticsAction(SemanticsActions.PasteText) { it() }
         }

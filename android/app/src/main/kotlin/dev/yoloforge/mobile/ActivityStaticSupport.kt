@@ -12,7 +12,6 @@ import android.view.animation.RotateAnimation
 import android.widget.ImageView
 import android.widget.TextView
 import dev.yoloforge.mobile.Api.HttpFailure
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.IntentFlow.RunPhase
 import dev.yoloforge.mobile.MainActivity.Companion.DISCUSSION_PROMPT
@@ -22,11 +21,9 @@ import dev.yoloforge.mobile.MainActivity.Companion.QUEUED_PROMPT
 import dev.yoloforge.mobile.MainActivity.ProjectAgentStatus
 import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.Updates.latest
-import java.io.File
 import java.io.IOException
 import java.util.UUID
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 
 internal fun connectionFailureReason(failure: Exception): String? {
@@ -58,7 +55,8 @@ fun projectLogo(project: JSONObject?): Bitmap? {
         val size = Options()
         size.inJustDecodeBounds = true
         BitmapFactory.decodeByteArray(data, 0, data.size, size)
-        if (size.outWidth != 128 || size.outHeight != 128 || ("image/png" != size.outMimeType)) return null
+        if (size.outWidth != 128 || size.outHeight != 128 || ("image/png" != size.outMimeType))
+            return null
         return BitmapFactory.decodeByteArray(data, 0, data.size)
     } catch (ignored: IllegalArgumentException) {
         return null
@@ -69,7 +67,6 @@ internal fun syncPath(project: String): String {
     return "/v1/projects/" + project + "/sync-repair"
 }
 
-@Throws(JSONException::class)
 internal fun newRequest(): JSONObject {
     return JSONObject().put("request_id", UUID.randomUUID().toString())
 }
@@ -86,12 +83,13 @@ internal fun role(command: JSONObject?): String {
 internal fun projectAgentStatus(
     scoped: Boolean,
     count: Int,
-    latest: JSONObject?
+    latest: JSONObject?,
 ): ProjectAgentStatus {
-    if (scoped) return ProjectAgentStatus(
-        count.toString() + " aktiv · im Rahmen eines Intents",
-        if (count == 0) FactoryStyle.MUTED else FactoryStyle.BLUE
-    )
+    if (scoped)
+        return ProjectAgentStatus(
+            count.toString() + " aktiv · im Rahmen eines Intents",
+            if (count == 0) FactoryStyle.MUTED else FactoryStyle.BLUE,
+        )
     if (latest == null) return ProjectAgentStatus("Noch keine Session", FactoryStyle.MUTED)
     return when (latest.optString("state")) {
         "accepted" -> ProjectAgentStatus("In Arbeit", FactoryStyle.BLUE)
@@ -106,29 +104,32 @@ internal fun projectAgentStatus(
 internal fun sessionRoot(command: JSONObject): String {
     val spec = command.optJSONObject("agent_spec")
     val continuation = if (spec == null) null else spec.optJSONObject("continuation")
-    return if (continuation == null) command.optString("id") else continuation.optString(
-        "root_command_id",
-        command.optString("id")
-    )
+    return if (continuation == null) command.optString("id")
+    else continuation.optString("root_command_id", command.optString("id"))
 }
 
 internal fun records(input: JSONArray?): MutableList<JSONObject> {
     val list: MutableList<JSONObject> = ArrayList<JSONObject>()
-    if (input != null) for (i in 0..<input.length()) {
-        val obj = input.optJSONObject(i)
-        if (obj != null) list.add(obj)
-    }
+    if (input != null)
+        for (i in 0..<input.length()) {
+            val obj = input.optJSONObject(i)
+            if (obj != null) list.add(obj)
+        }
     return list
 }
 
 internal fun animateNavigationGear(icon: ImageView, working: Boolean) {
     icon.clearAnimation()
     if (!working || !ValueAnimator.areAnimatorsEnabled()) return
-    val spin = RotateAnimation(
-        0f, 360f,
-        Animation.RELATIVE_TO_SELF, 0.5f,
-        Animation.RELATIVE_TO_SELF, 0.5f
-    )
+    val spin =
+        RotateAnimation(
+            0f,
+            360f,
+            Animation.RELATIVE_TO_SELF,
+            0.5f,
+            Animation.RELATIVE_TO_SELF,
+            0.5f,
+        )
     spin.setDuration(2400)
     spin.setRepeatCount(Animation.INFINITE)
     spin.setInterpolator(LinearInterpolator())
@@ -140,31 +141,23 @@ internal fun ticketReference(ticket: JSONObject?): String {
 }
 
 internal fun finishedIntent(ticket: JSONObject?): Boolean {
-    return ticket != null && mutableListOf<String>(
-        "done",
-        "cancelled"
-    ).contains(IntentFlow.state(ticket).lifecycle)
+    return ticket != null &&
+        mutableListOf<String>("done", "cancelled").contains(IntentFlow.state(ticket).lifecycle)
 }
 
 internal fun directConversationRun(flow: IntentFlow, direct: JSONObject?): JSONObject? {
     val current = flow.find("commands", IntentFlow.field(direct, "current_command_id"))
-    if ("merger" == IntentFlow.field(
-            IntentFlow.spec(current),
-            "role"
-        )
-    ) return flow.latestRun(IntentFlow.field(direct, "root_command_id"))
+    if ("merger" == IntentFlow.field(IntentFlow.spec(current), "role"))
+        return flow.latestRun(IntentFlow.field(direct, "root_command_id"))
     return current
 }
 
 internal fun followsRun(flow: IntentFlow, run: JSONObject?, ticket: JSONObject?): Boolean {
-    return run != null && (ticket == null || !listOf<RunPhase?>(
-        RunPhase.ORCHESTRATOR,
-        RunPhase.MERGER
-    ).contains(RunPhase.of(run)))
-            && IntentFlow.field(
-        run,
-        "id"
-    ) == IntentFlow.field(flow.latestRun(IntentFlow.root(run)), "id")
+    return run != null &&
+        (ticket == null ||
+            !listOf<RunPhase?>(RunPhase.ORCHESTRATOR, RunPhase.MERGER)
+                .contains(RunPhase.of(run))) &&
+        IntentFlow.field(run, "id") == IntentFlow.field(flow.latestRun(IntentFlow.root(run)), "id")
 }
 
 internal fun discussionPromptPath(ticket: JSONObject?): String {
@@ -187,7 +180,6 @@ internal fun queuedPromptPath(root: String): String {
     return "/v1/commands/" + root + QUEUED_PROMPT
 }
 
-@Throws(Exception::class)
 internal fun promptImageBytes(image: JSONObject): ByteArray {
     val encoded = image.getString("data")
     val limit = 4 * 1024 * 1024
@@ -197,15 +189,12 @@ internal fun promptImageBytes(image: JSONObject): ByteArray {
     return bytes
 }
 
-internal fun decodeBitmap(source: PreviewBitmapSource, options: Options?): Bitmap? = when (source) {
-    is PreviewBitmapSource.Inline -> BitmapFactory.decodeByteArray(
-        source.bytes,
-        0,
-        source.bytes.size,
-        options
-    )
-    is PreviewBitmapSource.Stored -> BitmapFactory.decodeFile(source.file.path, options)
-}
+internal fun decodeBitmap(source: PreviewBitmapSource, options: Options?): Bitmap? =
+    when (source) {
+        is PreviewBitmapSource.Inline ->
+            BitmapFactory.decodeByteArray(source.bytes, 0, source.bytes.size, options)
+        is PreviewBitmapSource.Stored -> BitmapFactory.decodeFile(source.file.path, options)
+    }
 
 internal fun detailPreview(text: String): String {
     // Ellipsizing a TextView does not bound the input passed to layout or accessibility.
@@ -216,13 +205,16 @@ internal fun detailPreview(text: String): String {
 }
 
 internal fun releaseMutationPath(path: String): Boolean {
-    return path.contains("/releases") || path.endsWith("/release-agent") || path.endsWith("/project-engineer")
+    return path.contains("/releases") ||
+        path.endsWith("/release-agent") ||
+        path.endsWith("/project-engineer")
 }
 
 internal fun sessionPromptPath(path: String): Boolean {
-    return path.startsWith("/v1/tasks/") && path.endsWith("/inputs") || path.endsWith(MANUAL_PROMPT) || path.endsWith(QUEUED_PROMPT) || path.endsWith(
-        DISCUSSION_PROMPT
-    ) || path.endsWith(IMPLEMENTATION_PROMPT) || path.startsWith("/v1/directs/") && path.endsWith(
-        "/prompt"
-    )
+    return path.startsWith("/v1/tasks/") && path.endsWith("/inputs") ||
+        path.endsWith(MANUAL_PROMPT) ||
+        path.endsWith(QUEUED_PROMPT) ||
+        path.endsWith(DISCUSSION_PROMPT) ||
+        path.endsWith(IMPLEMENTATION_PROMPT) ||
+        path.startsWith("/v1/directs/") && path.endsWith("/prompt")
 }

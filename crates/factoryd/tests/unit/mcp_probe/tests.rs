@@ -17,7 +17,8 @@ async fn only_the_assigned_registration_can_take_and_finish_a_probe_once() {
             catalog: LocalMcpCatalog {
                 revision: Revision(0),
                 entries: vec![LocalMcp {
-                    all_runners: false, excluded_runners: vec![],
+                    all_runners: false,
+                    excluded_runners: vec![],
                     id: "blender".into(),
                     name: "Blender".into(),
                     runners: vec![runner],
@@ -39,7 +40,10 @@ async fn only_the_assigned_registration_can_take_and_finish_a_probe_once() {
         client
             .request(method, format!("{url}{path}"))
             .bearer_auth("fixture-admin-token")
-            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
+            .header(
+                VERSION_HEADER,
+                factory_protocol::PROTOCOL_VERSION.to_string(),
+            )
     };
     let register = |id| {
         ask(Method::POST, "/v1/runners/register").json(&RegisterRunner {

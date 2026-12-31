@@ -4,6 +4,5 @@ package dev.yoloforge.mobile
 internal interface OutboxTransport {
     val endpoint: String
 
-    @Throws(Exception::class)
     fun exchange(method: String, path: String, body: Any?): Any
 }

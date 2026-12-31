@@ -2,31 +2,43 @@ use super::*;
 
 #[test]
 pub(super) fn archive_revision_fence_and_history_distinguish_zero_sign_after_reopen() {
-    let dir=tempfile::tempdir().unwrap();
-    let path=dir.path().join("signed-zero");
-    let store=Store::open_test(&path).unwrap();
-    let c=command(&store);
-    let mut body=ReportArchive {
-        ownership_epoch:c.ownership_epoch,
-        batch:ArchiveBatch {session_id:c.session_id(),revision:1,captured_unix_ms:1,
-            final_scan_complete:false,
-            messages:vec![json!({"id":"msg_signed_zero","type":"assistant","cost":-0.0})]},
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("signed-zero");
+    let store = Store::open_test(&path).unwrap();
+    let c = command(&store);
+    let mut body = ReportArchive {
+        ownership_epoch: c.ownership_epoch,
+        batch: ArchiveBatch {
+            session_id: c.session_id(),
+            revision: 1,
+            captured_unix_ms: 1,
+            final_scan_complete: false,
+            messages: vec![json!({"id":"msg_signed_zero","type":"assistant","cost":-0.0})],
+        },
     };
-    store.report_archive(c.runner_id,c.id,body.clone()).unwrap();
-    body.batch.messages[0]["cost"]=json!(0.0);
-    assert!(matches!(store.report_archive(c.runner_id,c.id,body.clone()),Err(StoreError::WorkConflict)));
-    body.batch.revision=2;
-    store.report_archive(c.runner_id,c.id,body).unwrap();
+    store
+        .report_archive(c.runner_id, c.id, body.clone())
+        .unwrap();
+    body.batch.messages[0]["cost"] = json!(0.0);
+    assert!(matches!(
+        store.report_archive(c.runner_id, c.id, body.clone()),
+        Err(StoreError::WorkConflict)
+    ));
+    body.batch.revision = 2;
+    store.report_archive(c.runner_id, c.id, body).unwrap();
     drop(store);
-    let store=Store::open_test(&path).unwrap();
-    let first=store.archive(c.id,0,None).unwrap();
-    let second=store.archive(c.id,first.next_after,None).unwrap();
-    for (page,number,text) in [(first,-0.0f64,"-0.0"),(second,0.0,"0.0")] {
-        assert_eq!(page.entries.len(),1);
-        let cost=&page.entries[0].message["cost"];
-        assert_eq!(cost.as_f64().unwrap().to_bits(),number.to_bits());
-        assert_eq!(cost.as_f64().unwrap().is_sign_negative(),number.is_sign_negative());
-        assert_eq!(cost.to_string(),text);
+    let store = Store::open_test(&path).unwrap();
+    let first = store.archive(c.id, 0, None).unwrap();
+    let second = store.archive(c.id, first.next_after, None).unwrap();
+    for (page, number, text) in [(first, -0.0f64, "-0.0"), (second, 0.0, "0.0")] {
+        assert_eq!(page.entries.len(), 1);
+        let cost = &page.entries[0].message["cost"];
+        assert_eq!(cost.as_f64().unwrap().to_bits(), number.to_bits());
+        assert_eq!(
+            cost.as_f64().unwrap().is_sign_negative(),
+            number.is_sign_negative()
+        );
+        assert_eq!(cost.to_string(), text);
     }
 }
 
@@ -36,26 +48,57 @@ pub(super) fn input_cleanup_retains_files_through_review_and_is_runner_fenced() 
     let path = dir.path().join("inputs.state");
     let store = Store::open_test(&path).unwrap();
     let c = command(&store);
-    assert!(!store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap());
+    assert!(!store
+        .input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch)
+        .unwrap());
     finish_agent(&store, &c, "Task completed".into());
     // Unassociated sessions are not implicitly disposable.
-    assert!(!store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap());
-    let ticket = store.create_ticket(CreateTicket {
-        request_id: RequestId::new(), project_id: c.workspace_spec.as_ref().unwrap().project_id,
-        title: "Input lifetime".into(), description: String::new(),
-        acceptance_criteria: String::new(), priority: 1,
-    }).unwrap();
+    assert!(!store
+        .input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch)
+        .unwrap());
+    let ticket = store
+        .create_ticket(CreateTicket {
+            request_id: RequestId::new(),
+            project_id: c.workspace_spec.as_ref().unwrap().project_id,
+            title: "Input lifetime".into(),
+            description: String::new(),
+            acceptance_criteria: String::new(),
+            priority: 1,
+        })
+        .unwrap();
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute("INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
-        factoryd::database::params![c.stream_id.to_string(), ticket.id.to_string()]).unwrap();
-    for (state, allowed) in [("in_progress", false), ("review", false),
-        ("recovery_queued", false), ("done", true), ("cancelled", true)] {
-        db.execute("UPDATE tickets SET status=$1 WHERE id=$2",
-            factoryd::database::params![state, ticket.id.to_string()]).unwrap();
-        assert_eq!(store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap(), allowed);
+    db.execute(
+        "INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
+        factoryd::database::params![c.stream_id.to_string(), ticket.id.to_string()],
+    )
+    .unwrap();
+    for (state, allowed) in [
+        ("in_progress", false),
+        ("review", false),
+        ("recovery_queued", false),
+        ("done", true),
+        ("cancelled", true),
+    ] {
+        db.execute(
+            "UPDATE tickets SET status=$1 WHERE id=$2",
+            factoryd::database::params![state, ticket.id.to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            store
+                .input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch)
+                .unwrap(),
+            allowed
+        );
     }
-    assert!(matches!(store.input_cleanup_allowed(RunnerId::new(), c.id, c.ownership_epoch), Err(StoreError::WorkConflict)));
-    assert!(matches!(store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch + 1), Err(StoreError::WorkConflict)));
+    assert!(matches!(
+        store.input_cleanup_allowed(RunnerId::new(), c.id, c.ownership_epoch),
+        Err(StoreError::WorkConflict)
+    ));
+    assert!(matches!(
+        store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch + 1),
+        Err(StoreError::WorkConflict)
+    ));
 }
 
 #[test]
@@ -64,28 +107,50 @@ pub(super) fn snapshot_uses_the_durable_failure_event_for_archive_age() {
     let path = dir.path().join("archive-age.state");
     let store = Store::open_test(&path).unwrap();
     let c = command(&store);
-    assert!(store.desktop_snapshot().unwrap().command_failed_unix_ms.is_empty());
-    store.complete(c.runner_id, c.id, CommandResult {
-        request_id: RequestId::new(),
-        ownership_epoch: c.ownership_epoch,
-        result: CommandOutput::Agent { agent: AgentProgress {
-            session_id: c.session_id(),
-            message_id: agent_message_id(c.id),
-            phase: AgentPhase::Failed,
-            summary: "Failed archive test".into(),
-        } },
-    }).unwrap();
+    assert!(store
+        .desktop_snapshot()
+        .unwrap()
+        .command_failed_unix_ms
+        .is_empty());
+    store
+        .complete(
+            c.runner_id,
+            c.id,
+            CommandResult {
+                request_id: RequestId::new(),
+                ownership_epoch: c.ownership_epoch,
+                result: CommandOutput::Agent {
+                    agent: AgentProgress {
+                        session_id: c.session_id(),
+                        message_id: agent_message_id(c.id),
+                        phase: AgentPhase::Failed,
+                        summary: "Failed archive test".into(),
+                    },
+                },
+            },
+        )
+        .unwrap();
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     let failed_at = c.created_unix_ms + 7_200_000;
-    assert_eq!(db.execute(
-        "UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2
+    assert_eq!(
+        db.execute(
+            "UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2
          AND kind='command.updated' AND entity_state='failed'",
-        factoryd::database::params![failed_at, c.id.to_string()],
-    ).unwrap(), 1);
-    assert_eq!(store.desktop_snapshot().unwrap().command_failed_unix_ms[&c.id], failed_at);
+            factoryd::database::params![failed_at, c.id.to_string()],
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        store.desktop_snapshot().unwrap().command_failed_unix_ms[&c.id],
+        failed_at
+    );
     drop(store);
     let reopened = Store::open_test(&path).unwrap();
-    assert_eq!(reopened.desktop_snapshot().unwrap().command_failed_unix_ms[&c.id], failed_at);
+    assert_eq!(
+        reopened.desktop_snapshot().unwrap().command_failed_unix_ms[&c.id],
+        failed_at
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::{RequestId, Revision, SubmitTask};
-use serde::{Deserialize, Serialize};
 pub use factory_core::Reasoning;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub type ReasoningPreferences = BTreeMap<String, Reasoning>;
@@ -22,19 +22,43 @@ impl ModelDetails {
     }
 }
 
-pub fn native_model_details(value: &serde_json::Value, provider: &str) -> Option<BTreeMap<String, ModelDetails>> {
+pub fn native_model_details(
+    value: &serde_json::Value,
+    provider: &str,
+) -> Option<BTreeMap<String, ModelDetails>> {
     let rows = value["data"].as_array()?;
     let mut result = BTreeMap::new();
     for model in rows {
-        if model["providerID"] != provider || model["enabled"] == false
-            || model["type"].as_str().is_some_and(|kind|kind != "chat") { continue; }
-        let valid = |id: &str| !id.trim().is_empty() && id.len() <= 200 && !id.chars().any(char::is_control);
-        let Some(id) = model["id"].as_str().filter(|id|valid(id)) else { continue; };
-        let mut variants = Vec::new();
-        for id in model["variants"].as_array().into_iter().flatten().filter_map(|variant|variant["id"].as_str()) {
-            if valid(id) && !variants.iter().any(|existing|existing == id) { variants.push(id.to_owned()); }
+        if model["providerID"] != provider
+            || model["enabled"] == false
+            || model["type"].as_str().is_some_and(|kind| kind != "chat")
+        {
+            continue;
         }
-        result.insert(id.into(), ModelDetails {name:model["name"].as_str().unwrap_or(id).into(),variants});
+        let valid = |id: &str| {
+            !id.trim().is_empty() && id.len() <= 200 && !id.chars().any(char::is_control)
+        };
+        let Some(id) = model["id"].as_str().filter(|id| valid(id)) else {
+            continue;
+        };
+        let mut variants = Vec::new();
+        for id in model["variants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|variant| variant["id"].as_str())
+        {
+            if valid(id) && !variants.iter().any(|existing| existing == id) {
+                variants.push(id.to_owned());
+            }
+        }
+        result.insert(
+            id.into(),
+            ModelDetails {
+                name: model["name"].as_str().unwrap_or(id).into(),
+                variants,
+            },
+        );
     }
     Some(result)
 }
@@ -94,12 +118,12 @@ pub enum ClaudeCatalog {
     Unavailable,
 }
 
-#[derive(Clone,Debug,Serialize,Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CatalogState {
-    pub revision:factory_core::RequestId,
-    pub claude_enabled:bool,
+    pub revision: factory_core::RequestId,
+    pub claude_enabled: bool,
     #[serde(default)]
-    pub model_details:bool,
+    pub model_details: bool,
 }
 
 pub fn valid_claude_model_id(id: &str) -> bool {
@@ -124,12 +148,18 @@ pub struct ClaudeRunnerOptions {
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/models/support/claude_runner_options_require_current_factory_consent.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/models/support/claude_runner_options_require_current_factory_consent.rs"
+));
 
 pub fn is_copilot_access(id: &str) -> bool {
-    id.strip_prefix(COPILOT_ACCESS_PREFIX).is_some_and(|suffix| {
-        suffix.parse::<RequestId>().is_ok_and(|id| id.to_string() == suffix)
-    })
+    id.strip_prefix(COPILOT_ACCESS_PREFIX)
+        .is_some_and(|suffix| {
+            suffix
+                .parse::<RequestId>()
+                .is_ok_and(|id| id.to_string() == suffix)
+        })
 }
 
 /// API-key providers use reserved alias prefixes so older access records and

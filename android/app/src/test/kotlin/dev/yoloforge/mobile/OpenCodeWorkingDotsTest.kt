@@ -7,23 +7,59 @@ import org.junit.Test
 
 class OpenCodeWorkingDotsTest {
     private fun run(state: String = "accepted", phase: String = "running") =
-        JSONObject().put("id", "run").put("state", state).put("agent_progress", JSONObject().put("phase", phase))
+        JSONObject()
+            .put("id", "run")
+            .put("state", state)
+            .put("agent_progress", JSONObject().put("phase", phase))
 
     private fun question(revision: Long = 2) =
-        JSONObject().put("id", "q").put("command_id", "run").put("state", "pending").put("revision", revision)
+        JSONObject()
+            .put("id", "q")
+            .put("command_id", "run")
+            .put("state", "pending")
+            .put("revision", revision)
 
-    private fun flow(questions: List<JSONObject> = emptyList(), sessionKind: String? = null): IntentFlow {
+    private fun flow(
+        questions: List<JSONObject> = emptyList(),
+        sessionKind: String? = null,
+    ): IntentFlow {
         val snapshot = JSONObject().put("questions", JSONArray(questions))
-        if (sessionKind != null) snapshot.put("session_states", JSONObject().put("run", JSONObject().put("kind", sessionKind)))
+        if (sessionKind != null)
+            snapshot.put(
+                "session_states",
+                JSONObject().put("run", JSONObject().put("kind", sessionKind)),
+            )
         return IntentFlow(snapshot)
     }
 
     @Test
     fun terminalAndInterruptedRunsStopUnlessANewPromptIsAlreadyInProgress() {
-        assertFalse(OpenCodeWorkingDots.isWorking(flow(), run("succeeded"), false, null, emptySet(), false))
-        assertFalse(OpenCodeWorkingDots.isWorking(flow(), run(phase = "interrupted"), false, null, emptySet(), false))
-        assertTrue(OpenCodeWorkingDots.isWorking(flow(), run("succeeded"), false, null, emptySet(), true))
-        assertTrue(OpenCodeWorkingDots.isWorking(flow(), run(phase = "finalizing"), false, null, emptySet(), false))
+        assertFalse(
+            OpenCodeWorkingDots.isWorking(flow(), run("succeeded"), false, null, emptySet(), false)
+        )
+        assertFalse(
+            OpenCodeWorkingDots.isWorking(
+                flow(),
+                run(phase = "interrupted"),
+                false,
+                null,
+                emptySet(),
+                false,
+            )
+        )
+        assertTrue(
+            OpenCodeWorkingDots.isWorking(flow(), run("succeeded"), false, null, emptySet(), true)
+        )
+        assertTrue(
+            OpenCodeWorkingDots.isWorking(
+                flow(),
+                run(phase = "finalizing"),
+                false,
+                null,
+                emptySet(),
+                false,
+            )
+        )
     }
 
     @Test
@@ -32,8 +68,10 @@ class OpenCodeWorkingDotsTest {
         assertFalse(OpenCodeWorkingDots.isWorking(flow, run(), false, null, emptySet(), false))
         assertTrue(OpenCodeWorkingDots.isWorking(flow, run(), false, null, setOf("q:2"), false))
         assertFalse(OpenCodeWorkingDots.isWorking(flow, run(), false, null, setOf("q:1"), false))
-        val pending = JSONObject().put("path", "/v1/questions/q/answer")
-            .put("body", JSONObject().put("expected_revision", 2))
+        val pending =
+            JSONObject()
+                .put("path", "/v1/questions/q/answer")
+                .put("body", JSONObject().put("expected_revision", 2))
         assertTrue(OpenCodeWorkingDots.isWorking(flow, run(), false, pending, emptySet(), false))
         pending.getJSONObject("body").put("expected_revision", 1)
         assertFalse(OpenCodeWorkingDots.isWorking(flow, run(), false, pending, emptySet(), false))
@@ -44,16 +82,70 @@ class OpenCodeWorkingDotsTest {
         val foreign = question().put("command_id", "other")
         val answered = question().put("state", "answered")
         val automatic = question().put("orchestration_note", "automation pending")
-        assertTrue(OpenCodeWorkingDots.isWorking(flow(listOf(foreign, answered, automatic)), run(), false, null, emptySet(), false))
-        assertFalse(OpenCodeWorkingDots.isWorking(flow(listOf(question().put("state", "rejected"))), run(), false, null, emptySet(), false))
+        assertTrue(
+            OpenCodeWorkingDots.isWorking(
+                flow(listOf(foreign, answered, automatic)),
+                run(),
+                false,
+                null,
+                emptySet(),
+                false,
+            )
+        )
+        assertFalse(
+            OpenCodeWorkingDots.isWorking(
+                flow(listOf(question().put("state", "rejected"))),
+                run(),
+                false,
+                null,
+                emptySet(),
+                false,
+            )
+        )
     }
 
     @Test
     fun sharedSnapshotStateKeepsWorkingAndQueuedActiveButStopsForUserInput() {
-        assertTrue(OpenCodeWorkingDots.isWorking(flow(sessionKind = "working"), run(), false, null, emptySet(), false))
-        assertTrue(OpenCodeWorkingDots.isWorking(flow(sessionKind = "waiting_turn"), run(), false, null, emptySet(), false))
-        assertFalse(OpenCodeWorkingDots.isWorking(flow(sessionKind = "needs_input"), run(), false, null, emptySet(), false))
-        assertTrue(OpenCodeWorkingDots.isWorking(flow(sessionKind = "waiting_turn"), run(), false, null, emptySet(), true))
+        assertTrue(
+            OpenCodeWorkingDots.isWorking(
+                flow(sessionKind = "working"),
+                run(),
+                false,
+                null,
+                emptySet(),
+                false,
+            )
+        )
+        assertTrue(
+            OpenCodeWorkingDots.isWorking(
+                flow(sessionKind = "waiting_turn"),
+                run(),
+                false,
+                null,
+                emptySet(),
+                false,
+            )
+        )
+        assertFalse(
+            OpenCodeWorkingDots.isWorking(
+                flow(sessionKind = "needs_input"),
+                run(),
+                false,
+                null,
+                emptySet(),
+                false,
+            )
+        )
+        assertTrue(
+            OpenCodeWorkingDots.isWorking(
+                flow(sessionKind = "waiting_turn"),
+                run(),
+                false,
+                null,
+                emptySet(),
+                true,
+            )
+        )
     }
 
     @Test

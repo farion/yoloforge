@@ -1,19 +1,28 @@
 #[test]
 fn stateless_order_query_separates_identity_update_cursor_and_native_position() {
-    let source=include_str!("../../../../../src/store/conversation_order.rs");
-    let headers=source.split("pub(super) fn headers").nth(1).unwrap().split("impl Store").next().unwrap();
-    assert!(headers.contains("o.native_position"));
-    assert!(headers.contains("anchor.sequence=$3"));
-    assert!(headers.contains("event_sequence"));
-    assert!(!headers.contains("time_created"));
-    let versions=headers.split("let base=").nth(1).unwrap().split("let latest_order").next().unwrap();
-    assert!(versions.contains("h.content_sequence"));
-    assert!(versions.contains("MIN(h.identity_sequence)"));
-    assert!(!versions.contains("JOIN archive_messages"),
-        "Version selection must not scan archive metadata for the whole conversation");
-    assert!(headers.contains("let limit=if complete {\"\"}else{\"LIMIT 33\"}"),
-        "Complete Intent reads must not truncate historical messages; ordinary windows remain bounded");
-    assert_eq!(headers.matches("{limit}) page").count(),2,
-        "Both query directions must use the selected complete/windowed read policy");
-    assert_eq!(headers.matches("JOIN archive_messages a ON a.sequence=page.sequence").count(),2);
+    for complete in [true, false] {
+        let (forward, after) = header_query(Some(21), None, complete);
+        let (backward, before) = header_query(None, Some(99), complete);
+        assert_eq!((after, before), (21, 99));
+        assert_eq!(header_query(None, None, complete).1, i64::MAX as u64);
+        assert!(forward.contains("changed_sequence>$3"));
+        assert!(forward.contains("ORDER BY page.event_sequence"));
+        assert!(backward.contains("anchor.sequence=$3"));
+        assert!(backward.contains("ORDER BY page.position DESC,page.message_id DESC"));
+        for query in [forward, backward] {
+            assert!(query.contains("h.content_sequence"));
+            assert!(query.contains("MIN(h.identity_sequence)"));
+            assert!(query.contains("o.native_position"));
+            assert_eq!(query.contains("LIMIT 33"), !complete);
+            assert_eq!(
+                query.contains("a.command_id,a.fingerprint,a.message_id"),
+                complete
+            );
+            assert!(!query
+                .split_once("), current AS")
+                .unwrap()
+                .0
+                .contains("JOIN archive_messages"));
+        }
+    }
 }

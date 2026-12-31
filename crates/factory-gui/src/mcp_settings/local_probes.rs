@@ -16,19 +16,21 @@ impl LocalProbe {
                     self.job = None;
                     self.result = Some(view.status);
                     match view.status {
-                        LocalMcpProbeStatus::ProgramMissing => app.notice_error(
-                            crate::tr!("Das MCP-Programm fehlt auf dem Runner oder ist nicht ausführbar."),
-                        ),
-                        LocalMcpProbeStatus::Unavailable => {
-                            app.notice_error(crate::tr!("Der lokale MCP hat nicht erfolgreich geantwortet."))
-                        }
+                        LocalMcpProbeStatus::ProgramMissing => app.notice_error(crate::tr!(
+                            "Das MCP-Programm fehlt auf dem Runner oder ist nicht ausführbar."
+                        )),
+                        LocalMcpProbeStatus::Unavailable => app.notice_error(crate::tr!(
+                            "Der lokale MCP hat nicht erfolgreich geantwortet."
+                        )),
                         _ => {}
                     }
                 }
                 None => {
                     self.job = None;
                     self.result = None;
-                    app.notice_error(crate::tr!("Der lokale MCP-Test konnte nicht abgeschlossen werden."));
+                    app.notice_error(crate::tr!(
+                        "Der lokale MCP-Test konnte nicht abgeschlossen werden."
+                    ));
                 }
             }
         }
@@ -105,10 +107,17 @@ impl LocalProbe {
                     self.result = None;
                 }
             }
-            if design::button(ui, egui::Button::new(crate::tr!("Gespeicherte Verbindung testen")), blocked
-                .or((!saved).then_some(crate::tr!("Speichere zuerst den MCP.")))
-                .or(self.runner.is_none().then_some(crate::tr!("Ordne einen unterstützten Runner zu."))))
-                .clicked()
+            if design::button(
+                ui,
+                egui::Button::new(crate::tr!("Gespeicherte Verbindung testen")),
+                blocked
+                    .or((!saved).then_some(crate::tr!("Speichere zuerst den MCP.")))
+                    .or(self
+                        .runner
+                        .is_none()
+                        .then_some(crate::tr!("Ordne einen unterstützten Runner zu."))),
+            )
+            .clicked()
             {
                 self.request = Some(ephemeral(
                     app,
@@ -126,7 +135,12 @@ impl LocalProbe {
     }
 }
 
-pub(super) fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp, blocked: Option<&str>) {
+pub(super) fn entry_fields(
+    ui: &mut egui::Ui,
+    app: &App,
+    entry: &mut LocalMcp,
+    blocked: Option<&str>,
+) {
     // Clean confirmed removals from this editable draft, without writing settings
     // until the user explicitly saves. Merely offline runners remain assigned.
     entry.runners.retain(|id| !app.runner_removed(*id));
@@ -134,11 +148,15 @@ pub(super) fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp, b
     design::settings_field(ui, "Name", |ui| {
         ui.add(design::singleline(&mut entry.name).char_limit(80));
     });
-    design::settings_field(ui, crate::tr!("Absoluter Programmpfad auf dem Runner"), |ui| {
-        if let Some(executable) = entry.command.first_mut() {
-            ui.add(design::singleline(executable).char_limit(512));
-        }
-    });
+    design::settings_field(
+        ui,
+        crate::tr!("Absoluter Programmpfad auf dem Runner"),
+        |ui| {
+            if let Some(executable) = entry.command.first_mut() {
+                ui.add(design::singleline(executable).char_limit(512));
+            }
+        },
+    );
     let mut remove = None;
     for (index, value) in entry.command.iter_mut().enumerate().skip(1) {
         ui.horizontal(|ui| {
@@ -147,8 +165,13 @@ pub(super) fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp, b
                     .hint_text(design::input_hint(&format!("Argument {index}")))
                     .char_limit(512),
             );
-            if design::icon_button(ui, egui_phosphor::regular::X, crate::tr!("Argument entfernen"), blocked)
-                .clicked()
+            if design::icon_button(
+                ui,
+                egui_phosphor::regular::X,
+                crate::tr!("Argument entfernen"),
+                blocked,
+            )
+            .clicked()
             {
                 remove = Some(index);
             }
@@ -158,9 +181,13 @@ pub(super) fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp, b
     if let Some(index) = remove {
         entry.command.remove(index);
     }
-    if design::button(ui, egui::Button::new(crate::tr!("Argument hinzufügen")), blocked
-        .or((entry.command.len() >= 32).then_some(crate::tr!("Maximal 32 Befehlsargumente sind erlaubt."))))
-        .clicked()
+    if design::button(
+        ui,
+        egui::Button::new(crate::tr!("Argument hinzufügen")),
+        blocked.or((entry.command.len() >= 32)
+            .then_some(crate::tr!("Maximal 32 Befehlsargumente sind erlaubt."))),
+    )
+    .clicked()
     {
         entry.command.push(String::new());
     }

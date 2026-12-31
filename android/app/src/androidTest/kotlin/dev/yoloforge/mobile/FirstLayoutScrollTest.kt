@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.doOnLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -31,15 +33,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resume
 
 /** Multiple scroll/focus requests may wait while a session's controls are first mounted. */
 @RunWith(AndroidJUnit4::class)
 class FirstLayoutScrollTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun pendingScrollRequestsCompleteWhenSessionControlsGetTheirFirstLayout() {
+    @Test
+    fun pendingScrollRequestsCompleteWhenSessionControlsGetTheirFirstLayout() {
         val completed = AtomicInteger()
         compose.setContent {
             val list = rememberLazyListState()
@@ -56,15 +57,15 @@ class FirstLayoutScrollTest {
                     mounted = true
                 }
             }
-            if (mounted) LazyRow(state = list) {
-                items(3) { Text("Session $it", Modifier.width(160.dp)) }
-            }
+            if (mounted)
+                LazyRow(state = list) { items(3) { Text("Session $it", Modifier.width(160.dp)) } }
         }
         compose.waitForIdle()
         assertEquals(2, completed.get())
     }
 
-    @Test fun overflowOpensWhileSessionScrollRequestsAwaitTheirFirstLayout() {
+    @Test
+    fun overflowOpensWhileSessionScrollRequestsAwaitTheirFirstLayout() {
         val completed = AtomicInteger()
         var actions = 0
         lateinit var anchor: TextView
@@ -74,11 +75,19 @@ class FirstLayoutScrollTest {
             Column {
                 Row(Modifier.fillMaxWidth()) {
                     Spacer(Modifier.weight(1f))
-                    AndroidView(factory = { TextView(it).apply { text = "⋮"; anchor = this } })
+                    AndroidView(
+                        factory = {
+                            TextView(it).apply {
+                                text = "⋮"
+                                anchor = this
+                            }
+                        }
+                    )
                 }
-                if (mounted) LazyRow(state = list) {
-                    items(3) { Text("Session $it", Modifier.width(160.dp)) }
-                }
+                if (mounted)
+                    LazyRow(state = list) {
+                        items(3) { Text("Session $it", Modifier.width(160.dp)) }
+                    }
             }
             LaunchedEffect(Unit) {
                 suspendCancellableCoroutine<Unit> { continuation ->

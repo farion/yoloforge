@@ -215,13 +215,18 @@ pub(super) async fn project_ticket_routes_expose_revision_conflicts_and_durable_
     assert_eq!(error.code, ErrorCode::RevisionConflict);
     assert_eq!(error.current_revision, Some(Revision(2)));
     assert_eq!(error.request_id, stale_id);
-    let view = request(&client, &server, reqwest::Method::GET, "/v1/desktop/view?view=tasks")
-        .send()
-        .await
-        .unwrap()
-        .json::<desktop_reads::ViewResponse>()
-        .await
-        .unwrap();
+    let view = request(
+        &client,
+        &server,
+        reqwest::Method::GET,
+        "/v1/desktop/view?view=tasks",
+    )
+    .send()
+    .await
+    .unwrap()
+    .json::<desktop_reads::ViewResponse>()
+    .await
+    .unwrap();
     assert_eq!(view.snapshot.event_cursor, 3);
     assert_eq!(view.rows[0].status, TicketState::Backlog);
     let page = request(

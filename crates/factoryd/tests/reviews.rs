@@ -237,7 +237,8 @@ fn review_pins_profile_and_source_and_only_matching_test_evidence_can_authorize_
     db.execute_batch("CREATE FUNCTION fail_review_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE TRIGGER fail_review BEFORE INSERT ON reviews FOR EACH ROW EXECUTE FUNCTION fail_review_fn();").unwrap();
     assert!(store.request_integration(s.id, request.clone()).is_err());
     assert_eq!(rev(&store, s.id), request.expected_revision);
-    db.execute_batch("DROP TRIGGER fail_review ON reviews").unwrap();
+    db.execute_batch("DROP TRIGGER fail_review ON reviews")
+        .unwrap();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
     let threads = (0..2)
         .map(|_| {

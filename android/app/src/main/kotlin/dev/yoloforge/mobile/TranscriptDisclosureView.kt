@@ -15,9 +15,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -66,20 +66,38 @@ internal class TranscriptDisclosureView(
     initial: TranscriptDisclosureState,
     private val toggle: () -> Unit,
 ) : AbstractComposeView(context) {
-    private var state by mutableStateOf(initial)
+    var state by mutableStateOf(initial)
+        private set
 
     // XML/tooling construction has no side effects or lazy content to load.
-    constructor(context: Context) : this(context,
-        TranscriptDisclosureState(AnnotatedString(""), false, false, false, null, ""), {})
+    constructor(
+        context: Context
+    ) : this(
+        context,
+        TranscriptDisclosureState(AnnotatedString(""), false, false, false, null, ""),
+        {},
+    )
 
-    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
-    fun state(): TranscriptDisclosureState = state
-    fun update(next: TranscriptDisclosureState) { state = next }
+    init {
+        setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
+        )
+    }
+
+    fun update(next: TranscriptDisclosureState) {
+        state = next
+    }
+
     fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
         val text = SpannableString(state.caption.text)
         for (span in state.caption.spanStyles) {
             if (span.item.color != Color.Unspecified) {
-                text.setSpan(ForegroundColorSpan(span.item.color.toArgb()), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                text.setSpan(
+                    ForegroundColorSpan(span.item.color.toArgb()),
+                    span.start,
+                    span.end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
             }
         }
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
@@ -89,7 +107,9 @@ internal class TranscriptDisclosureView(
             while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
             val line = text.subSequence(start, end)
             if (!TextPolicy.blank(line.toString())) {
-                result.addFirst(OpenCodeTranscript.PreviewLine(line, state.color, start == 0 && state.working))
+                result.addFirst(
+                    OpenCodeTranscript.PreviewLine(line, state.color, start == 0 && state.working)
+                )
             }
             end = start - 1
         }
@@ -97,7 +117,9 @@ internal class TranscriptDisclosureView(
     }
 
     @Composable
-    override fun Content() { YoloTheme { TranscriptDisclosureScreen(state, toggle) } }
+    override fun Content() {
+        YoloTheme { TranscriptDisclosureScreen(state, toggle) }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,34 +130,66 @@ internal fun TranscriptDisclosureScreen(state: TranscriptDisclosureState, toggle
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        positionProvider =
+            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(state.tooltip) } },
         state = rememberTooltipState(),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = if (state.activityGroup) 14.dp else 0.dp).semantics {
-                contentDescription = state.description()
-                stateDescription = state.statusDescription
-            }.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = toggle),
+            Modifier.fillMaxWidth()
+                .padding(horizontal = if (state.activityGroup) 14.dp else 0.dp)
+                .semantics {
+                    contentDescription = state.description()
+                    stateDescription = state.statusDescription
+                }
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = toggle,
+                ),
             horizontalArrangement = Arrangement.spacedBy(if (state.activityGroup) 0.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (state.activityGroup) {
-                Box(Modifier.size(0.dp, 17.dp).wrapContentWidth(Alignment.Start, unbounded = true)) {
-                    if (state.working) Box(Modifier.offset(x = (-14).dp)) { TranscriptDisclosureActivity() }
+                Box(
+                    Modifier.size(0.dp, 17.dp).wrapContentWidth(Alignment.Start, unbounded = true)
+                ) {
+                    if (state.working)
+                        Box(Modifier.offset(x = (-14).dp)) { TranscriptDisclosureActivity() }
                 }
             } else if (state.working) TranscriptDisclosureActivity()
             if (state.activityGroup) {
-                Text(if (state.open) "- " else "+ ",
-                    color = Color(if (pressed || focused || hovered) FactoryStyle.TEXT else state.color),
-                    fontFamily = FontFamily.Monospace, fontSize = 14.sp)
-            } else Icon(painterResource(state.icon), null, Modifier.size(16.dp), tint = Color(state.iconColor))
+                Text(
+                    if (state.open) "- " else "+ ",
+                    color =
+                        Color(
+                            if (pressed || focused || hovered) FactoryStyle.TEXT else state.color
+                        ),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                )
+            } else
+                Icon(
+                    painterResource(state.icon),
+                    null,
+                    Modifier.size(16.dp),
+                    tint = Color(state.iconColor),
+                )
             Text(
-                state.caption, color = Color(if (pressed || focused || hovered) FactoryStyle.TEXT else state.color),
+                state.caption,
+                color =
+                    Color(if (pressed || focused || hovered) FactoryStyle.TEXT else state.color),
                 maxLines = if (state.factory || state.activityGroup) 1 else Int.MAX_VALUE,
-                overflow = if (state.middleEllipsis) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
-                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                overflow =
+                    if (state.middleEllipsis) TextOverflow.MiddleEllipsis
+                    else TextOverflow.Ellipsis,
+                style =
+                    TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
             )
         }
     }
@@ -164,8 +218,11 @@ internal fun TranscriptDisclosureActivity() {
         val step = minOf(size.width / 2, size.height / 3)
         val side = step * .72f
         positions.forEachIndexed { index, point ->
-            drawRect(Color(colors[(head + colors.size - index) % colors.size]),
-                Offset(point.first * step, (point.second + .25f) * step), Size(side, side))
+            drawRect(
+                Color(colors[(head + colors.size - index) % colors.size]),
+                Offset(point.first * step, (point.second + .25f) * step),
+                Size(side, side),
+            )
         }
     }
 }

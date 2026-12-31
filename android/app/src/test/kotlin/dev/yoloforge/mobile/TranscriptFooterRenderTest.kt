@@ -24,7 +24,8 @@ import org.robolectric.annotation.GraphicsMode
 class TranscriptFooterRenderTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun outcomeStaysWithTheLastFooterWordInsteadOfWrappingIntoAnIconOnlyLine() {
+    @Test
+    fun outcomeStaysWithTheLastFooterWordInsteadOfWrappingIntoAnIconOnlyLine() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val footer = TranscriptFooter("native-model · 8.8 s · 17.7 tok/s").mark("succeeded")
         val description = footer.description { context.getString(it) }
@@ -33,7 +34,9 @@ class TranscriptFooterRenderTest {
             Box(Modifier.width(220.dp)) { YoloTheme { TranscriptFooterScreen(footer) } }
         }
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithContentDescription(description).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+        compose.onNodeWithContentDescription(description).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult
+        ) {
             it(layouts)
         }
         val layout = layouts.single()

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Package independently installable YoloForge components; never include runtime state."""
+
 import argparse
 import hashlib
 import plistlib
@@ -52,27 +53,45 @@ def main():
             # Generated from the canonical transparent logo in assets/icons.
             shutil.copy2(ROOT / "deploy/yoloforge.icns", contents / "Resources/YoloForge.icns")
             with (contents / "Info.plist").open("wb") as file:
-                plistlib.dump({
-                    "CFBundleExecutable": binary,
-                    "CFBundleIdentifier": "de.yoloforge.desktop",
-                    "CFBundleName": "YoloForge",
-                    "CFBundleIconFile": "YoloForge",
-                    "CFBundleShortVersionString": version.split("-")[0],
-                    "CFBundleVersion": version.split("-")[0],
-                    "CFBundlePackageType": "APPL",
-                    "NSHighResolutionCapable": True,
-                }, file)
+                plistlib.dump(
+                    {
+                        "CFBundleExecutable": binary,
+                        "CFBundleIdentifier": "de.yoloforge.desktop",
+                        "CFBundleName": "YoloForge",
+                        "CFBundleIconFile": "YoloForge",
+                        "CFBundleShortVersionString": version.split("-")[0],
+                        "CFBundleVersion": version.split("-")[0],
+                        "CFBundlePackageType": "APPL",
+                        "NSHighResolutionCapable": True,
+                    },
+                    file,
+                )
         shutil.copy2(args.binaries / binary, binary_dir / binary)
         executables = {binary_dir / binary}
         shutil.copy2(ROOT / "LICENSE", package / "LICENSE")
         if args.kind in ("server", "runner", "gui"):
-            shutil.copytree(ROOT / "crates/factory-opencode/caveman", package / "token-saving-licenses")
+            shutil.copytree(
+                ROOT / "crates/factory-opencode/caveman", package / "token-saving-licenses"
+            )
         if args.kind == "server":
             shutil.copy2(ROOT / "scripts/install-rtk.py", package / "install-rtk.py")
-            shutil.copy2(ROOT / "crates/factory-opencode/rtk-distribution.json", package / "rtk-distribution.json")
-            for source in ("deploy/package/Dockerfile", "deploy/package/compose.yaml", "scripts/factory-backup.py", "scripts/migrate-factory-store.py", "scripts/cleanup-deployment-cache.py", "deploy/install-opencode.sh"):
+            shutil.copy2(
+                ROOT / "crates/factory-opencode/rtk-distribution.json",
+                package / "rtk-distribution.json",
+            )
+            for source in (
+                "deploy/package/Dockerfile",
+                "deploy/package/compose.yaml",
+                "scripts/factory-backup.py",
+                "scripts/migrate-factory-store.py",
+                "scripts/cleanup-deployment-cache.py",
+                "deploy/install-opencode.sh",
+            ):
                 shutil.copy2(ROOT / source, package / Path(source).name)
-            executables.update(package / name for name in ("factory-backup.py", "migrate-factory-store.py", "install-opencode.sh"))
+            executables.update(
+                package / name
+                for name in ("factory-backup.py", "migrate-factory-store.py", "install-opencode.sh")
+            )
             shutil.copytree(ROOT / "docs", package / "docs")
             (package / "README.md").write_text(
                 f"# YoloForge server {args.version}\n\n"
@@ -82,7 +101,8 @@ def main():
                 "Use a stable Compose project name across upgrades:\n\n"
                 "    docker compose -p yoloforge up -d --build\n\n"
                 "See docs/deployment.md for ownership, backup and upgrade instructions.\n",
-                encoding="utf-8")
+                encoding="utf-8",
+            )
         elif args.kind == "gui":
             shutil.copy2(ROOT / "docs/image-viewer.md", package / "IMAGE-VIEWER.md")
             shutil.copy2(ROOT / "deploy/OPENCODE-LICENSE", package / "OPENCODE-LICENSE")
@@ -113,7 +133,9 @@ def main():
                 output.add(package, arcname=name, filter=archive_mode)
     with archive.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
-    archive.with_name(archive.name + ".sha256").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    archive.with_name(archive.name + ".sha256").write_text(
+        f"{digest}  {archive.name}\n", encoding="ascii"
+    )
     print(archive)
 
 

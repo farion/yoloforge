@@ -1,9 +1,9 @@
 #[path = "support/task_submission.rs"]
 mod task_submission_support;
-use task_submission_support::task_submission;
 use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
+use task_submission_support::task_submission;
 
 fn project(store: &Store) -> Project {
     store
@@ -38,13 +38,24 @@ fn submission(project: ProjectId, draft: bool) -> SubmitTask {
 }
 
 fn assert_no_implementation(store: &Store, ticket: TicketId) {
-    let snapshot=store.snapshot().unwrap();
-    assert!(snapshot.tickets.iter().find(|t|t.id==ticket).unwrap().execution_command.is_none());
+    let snapshot = store.snapshot().unwrap();
+    assert!(snapshot
+        .tickets
+        .iter()
+        .find(|t| t.id == ticket)
+        .unwrap()
+        .execution_command
+        .is_none());
     // Draft naming is independent of implementation and may prepare its
     // read-only controller while the draft itself remains unassigned.
-    assert!(snapshot.streams.iter().all(|s|s.ticket_ids.is_empty()));
-    assert!(snapshot.commands.iter().all(|c|c.kind==CommandKind::PrepareWorkspace
-        || c.agent_spec.as_ref().is_some_and(|s|s.role=="orchestrator" && s.read_only)));
+    assert!(snapshot.streams.iter().all(|s| s.ticket_ids.is_empty()));
+    assert!(snapshot
+        .commands
+        .iter()
+        .all(|c| c.kind == CommandKind::PrepareWorkspace
+            || c.agent_spec
+                .as_ref()
+                .is_some_and(|s| s.role == "orchestrator" && s.read_only)));
 }
 
 #[test]
@@ -52,17 +63,27 @@ fn opening_a_queued_editor_does_not_block_the_scheduler_or_change_the_revision()
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let p = project(&store);
     let original = store.submit_task(submission(p.id, false)).unwrap();
-    let request = BeginTaskEdit { request_id: RequestId::new(), expected_revision: original.revision,
-        keep_queued: true, edit_token: None };
+    let request = BeginTaskEdit {
+        request_id: RequestId::new(),
+        expected_revision: original.revision,
+        keep_queued: true,
+        edit_token: None,
+    };
     let opened = store.begin_task_edit(original.id, request.clone()).unwrap();
     assert_eq!(opened.ticket, original);
-    assert_eq!(store.begin_task_edit(original.id, request).unwrap().ticket, original);
+    assert_eq!(
+        store.begin_task_edit(original.id, request).unwrap().ticket,
+        original
+    );
     assert_eq!(store.snapshot().unwrap().tickets[0], original);
     store.autostart_runner(RunnerId::new()).unwrap();
     store.scheduler_tick().unwrap();
     let queued = store.snapshot().unwrap();
     assert!(queued.editable_tasks.contains_key(&original.id));
-    assert!(queued.commands.iter().any(|c| c.kind == CommandKind::PrepareWorkspace));
+    assert!(queued
+        .commands
+        .iter()
+        .any(|c| c.kind == CommandKind::PrepareWorkspace));
     let mut save = submission(p.id, false);
     save.task.id = Some(original.id);
     save.task.expected_revision = original.revision;
@@ -116,7 +137,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
     );
     store.autostart_runner(RunnerId::new()).unwrap();
     store.scheduler_tick().unwrap();
-    assert_no_implementation(&store,original.id);
+    assert_no_implementation(&store, original.id);
     assert!(store
         .create_stream(CreateStream {
             request_id: RequestId::new(),
@@ -163,9 +184,13 @@ fn tasks_cannot_be_edited_after_automatic_work_session_assignment() {
     let p = project(&store);
     let original = store.submit_task(submission(p.id, false)).unwrap();
     // This fixture starts after the separate title request has produced a name.
-    factoryd::database::Connection::open_test(&path).unwrap().execute(
-        "UPDATE tickets SET intent_title='Datei prüfen' WHERE id=$1",
-        [original.id.to_string()]).unwrap();
+    factoryd::database::Connection::open_test(&path)
+        .unwrap()
+        .execute(
+            "UPDATE tickets SET intent_title='Datei prüfen' WHERE id=$1",
+            [original.id.to_string()],
+        )
+        .unwrap();
     store.autostart_runner(RunnerId::new()).unwrap();
     store.scheduler_tick().unwrap();
     let snapshot = store.snapshot().unwrap();
@@ -350,7 +375,7 @@ fn drafts_survive_restart_cannot_be_scheduled_or_manually_assigned_and_release_i
     assert_eq!(store.submit_task(draft).unwrap(), ticket);
     store.autostart_runner(runner).unwrap();
     store.scheduler_tick().unwrap();
-    assert_no_implementation(&store,ticket.id);
+    assert_no_implementation(&store, ticket.id);
     assert!(matches!(
         store.create_stream(CreateStream {
             request_id: RequestId::new(),
@@ -404,7 +429,10 @@ fn current_task_replay_requires_the_same_submission_fingerprint() {
     let p = project(&store);
     let body = submission(p.id, false).task;
     let old = store.submit_task(task_submission(body.clone())).unwrap();
-    assert_eq!(store.submit_task(task_submission(body.clone())).unwrap(), old);
+    assert_eq!(
+        store.submit_task(task_submission(body.clone())).unwrap(),
+        old
+    );
     assert!(matches!(
         store.submit_task(SubmitTask {
             runner_selection: None,
@@ -466,9 +494,17 @@ fn history_summaries_do_not_load_or_modify_large_original_event_bodies() {
         assert!(serde_json::to_vec(&page).unwrap().len() <= 200_000);
         assert!(page.events.iter().all(|e| e.payload.get("files").is_none()));
     }
-    assert_eq!(store.task_payload(ticket.id).unwrap().files, vec![file.clone()]);
-    assert!(store.events(0, 100).unwrap().events.iter()
-        .any(|e| e.aggregate_id == ticket.id.to_string() && e.payload.to_string().contains(&file.data)));
+    assert_eq!(
+        store.task_payload(ticket.id).unwrap().files,
+        vec![file.clone()]
+    );
+    assert!(store
+        .events(0, 100)
+        .unwrap()
+        .events
+        .iter()
+        .any(|e| e.aggregate_id == ticket.id.to_string()
+            && e.payload.to_string().contains(&file.data)));
 }
 
 #[tokio::test]

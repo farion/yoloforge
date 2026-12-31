@@ -14,14 +14,38 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class AndroidLintRegressionTest {
-    @Test fun historyActivityViewHasTheAndroidToolsConstructor() {
+    @Test
+    fun historyActivityViewHasTheAndroidToolsConstructor() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val view = IntentHistoryActivityView::class.java.getConstructor(Context::class.java)
-            .newInstance(context)
+        val view =
+            IntentHistoryActivityView::class
+                .java
+                .getConstructor(Context::class.java)
+                .newInstance(context)
         assertSame(context, view.context)
     }
 
-    @Test fun devicePreferencesAddTheFormatMarkerWithoutLosingExistingSettings() {
+    @Test
+    fun activitySerializesCredentialReadsAndRequiresLoginBeforeCreatingAClient() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val context =
+            object : ContextWrapper(activity) {
+                override fun getApplicationContext(): Context = this
+
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    assertTrue(Thread.holdsLock(activity))
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+        activity.vault = Vault(context, "signed-out-client")
+        val failure = assertThrows(Exception::class.java) { activity.api() }
+        assertEquals("Bitte anmelden", failure.message)
+        assertNull(activity.activeApi)
+        assertFalse(Thread.holdsLock(activity))
+    }
+
+    @Test
+    fun devicePreferencesAddTheFormatMarkerWithoutLosingExistingSettings() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         val preferences = activity.getPreferences(Context.MODE_PRIVATE)
         val edit = preferences.edit()
@@ -29,23 +53,38 @@ class AndroidLintRegressionTest {
         edit.putString("intent-submit-mode", IntentSubmitMode.DRAFT_NEXT.name)
         assertTrue(edit.commit())
         val current = requireNotNull(DevicePreferences.read(activity))
-        assertEquals(DevicePreferencesFormat.marker(), current.getString(DevicePreferencesFormat.MARKER, null))
-        assertEquals(IntentSubmitMode.DRAFT_NEXT.name, current.getString("intent-submit-mode", null))
-        assertTrue(DevicePreferences.confirm(activity, "direct-action/https://factory.example/chat/message"))
+        assertEquals(
+            DevicePreferencesFormat.marker(),
+            current.getString(DevicePreferencesFormat.MARKER, null),
+        )
+        assertEquals(
+            IntentSubmitMode.DRAFT_NEXT.name,
+            current.getString("intent-submit-mode", null),
+        )
+        assertTrue(
+            DevicePreferences.confirm(
+                activity,
+                "direct-action/https://factory.example/chat/message",
+            )
+        )
         assertTrue(current.getBoolean("direct-action/https://factory.example/chat/message", false))
     }
 
-    @Test fun vaultInitializationCommitsSynchronouslyAndRetriesAFailedCommit() {
+    @Test
+    fun vaultInitializationCommitsSynchronouslyAndRetriesAFailedCommit() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = context.getSharedPreferences("lint-vault", Context.MODE_PRIVATE)
         val edit = preferences.edit()
         edit.clear()
         assertTrue(edit.commit())
         val tracked = CommitPreferences(preferences)
-        val wrapped = object : ContextWrapper(context) {
-            override fun getApplicationContext(): Context = this
-            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = tracked
-        }
+        val wrapped =
+            object : ContextWrapper(context) {
+                override fun getApplicationContext(): Context = this
+
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                    tracked
+            }
         val vault = Vault(wrapped)
         tracked.failCommit = true
         assertThrows(IllegalStateException::class.java) { vault.get("absent") }
@@ -60,7 +99,8 @@ class AndroidLintRegressionTest {
         assertEquals(2, tracked.commits)
     }
 
-    private class CommitPreferences(private val delegate: SharedPreferences) : SharedPreferences by delegate {
+    private class CommitPreferences(private val delegate: SharedPreferences) :
+        SharedPreferences by delegate {
         var failCommit = false
         var commits = 0
 
@@ -82,7 +122,8 @@ class AndroidLintRegressionTest {
                     return !failCommit && editor.commit()
                 }
 
-                override fun apply() = throw AssertionError("Vault migration must check synchronous commit failures")
+                override fun apply() =
+                    throw AssertionError("Vault migration must check synchronous commit failures")
             }
         }
     }

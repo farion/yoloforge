@@ -9,14 +9,25 @@ fn relocate_idle_runner(root: &Path, target: &Path) -> Result<()> {
     // The catalog lock serializes launchers. Windows requires the child
     // handles closed before renaming their parent. Move journal, WAL, token
     // and workspaces as one directory before opening the new log and cwd.
-    ensure!(runner_locks_released(root).context(RestoreDeferred)?, RestoreDeferred);
-    ensure!(!target.try_exists()?, "Runner storage already exists: {}", target.display());
-    fs::rename(root, target).with_context(|| format!("{} -> {}",root.display(),target.display()))
+    ensure!(
+        runner_locks_released(root).context(RestoreDeferred)?,
+        RestoreDeferred
+    );
+    ensure!(
+        !target.try_exists()?,
+        "Runner storage already exists: {}",
+        target.display()
+    );
+    fs::rename(root, target)
+        .with_context(|| format!("{} -> {}", root.display(), target.display()))
         .context(RestoreDeferred)
 }
 
-#[cfg(all(test,windows))]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/relocate.rs"));
+#[cfg(all(test, windows))]
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/local_runners/relocate.rs"
+));
 
 pub(super) fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>) -> Result<()> {
     let root = runner.root()?;
@@ -25,7 +36,10 @@ pub(super) fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>)
     if let Some(process) = find_process(runner, &root)? {
         ensure!(!owned_factory || crate::persistence::owns_local_runner(runner.id, process.pid),
             "Älterer lokaler Runner läuft noch. Bitte gezielt beenden; fremde Prozesse werden nicht verändert.");
-        ensure!(instance.is_none(), crate::tr!("Runner wurde noch nicht vollständig beendet"));
+        ensure!(
+            instance.is_none(),
+            crate::tr!("Runner wurde noch nicht vollständig beendet")
+        );
         return Ok(());
     }
     ensure!(
@@ -37,7 +51,9 @@ pub(super) fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>)
         let target = factory_platform::runner_paths::root(runner.id)?;
         relocate_idle_runner(&root, &target)?;
         target
-    } else { root };
+    } else {
+        root
+    };
     let managed = root.join("managed-opencode.json");
     if !managed.exists() {
         // Keep this endpoint stable across runner/GUI restarts for journal recovery.
@@ -64,8 +80,12 @@ pub(super) fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>)
     let mut command = Command::new(runner_executable()?);
     #[cfg(windows)]
     if !runner.legacy {
-        command.env("YF_PREVIOUS_RUNNER_ROOT", crate::persistence::data_dir()?
-            .join("runners").join(runner.id.to_string()));
+        command.env(
+            "YF_PREVIOUS_RUNNER_ROOT",
+            crate::persistence::data_dir()?
+                .join("runners")
+                .join(runner.id.to_string()),
+        );
     }
     crate::persistence::configure_bundled_opencode(&mut command)?;
     if let Some(instance) = instance {
@@ -108,7 +128,9 @@ pub(super) fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>)
     if owned_factory {
         return crate::persistence::spawn_owned(runner.id.to_string(), &mut command);
     }
-    let mut child = command.env_remove(factory_platform::GUI_LIFETIME_PIPE).spawn()?;
+    let mut child = command
+        .env_remove(factory_platform::GUI_LIFETIME_PIPE)
+        .spawn()?;
     // Reap eventual exits but keep the runner independent of GUI lifetime.
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -148,13 +170,22 @@ pub(super) async fn start_and_confirm(_client: &FactoryClient, runner: &LocalRun
 
 pub(super) fn factory_temporarily_unavailable(error: &anyhow::Error) -> bool {
     match error.downcast_ref::<ClientError>() {
-        Some(ClientError::Transport(_) | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout) => true,
-        Some(ClientError::Http { status, .. }) => status.is_server_error() || status.as_u16() == 429,
+        Some(
+            ClientError::Transport(_)
+            | ClientError::RequestTimeout
+            | ClientError::DesktopSnapshotTimeout,
+        ) => true,
+        Some(ClientError::Http { status, .. }) => {
+            status.is_server_error() || status.as_u16() == 429
+        }
         _ => false,
     }
 }
 
-pub(super) async fn confirm_start(runner: &LocalRunner, expected: Option<InstanceId>) -> Result<()> {
+pub(super) async fn confirm_start(
+    runner: &LocalRunner,
+    expected: Option<InstanceId>,
+) -> Result<()> {
     let root = runner.root()?;
     let started = tokio::time::Instant::now();
     // Process replacement is confirmed locally, even while Factory is offline.
@@ -171,15 +202,27 @@ pub(super) async fn confirm_start(runner: &LocalRunner, expected: Option<Instanc
             }
             bail!("{}", startup_diagnostic(&root, &runner.name));
         }
-        if control_endpoint(runner,&root)?.is_some_and(|endpoint|
-            restart_confirmed(&endpoint,expected) && endpoint.request("ping").is_ok()) {return Ok(());}
-        if tokio::time::Instant::now() >= deadline {break;}
+        if control_endpoint(runner, &root)?.is_some_and(|endpoint| {
+            restart_confirmed(&endpoint, expected) && endpoint.request("ping").is_ok()
+        }) {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    ensure!(find_process(runner, &root)?.is_some(), "{}", startup_diagnostic(&root, &runner.name));
-    bail!("{}", crate::tr!(
+    ensure!(
+        find_process(runner, &root)?.is_some(),
+        "{}",
+        startup_diagnostic(&root, &runner.name)
+    );
+    bail!(
+        "{}",
+        crate::tr!(
         "Die lokale Runner-Steuerung hat die gestartete Instanz nach 15 Sekunden nicht bestätigt."
-    ))
+    )
+    )
 }
 
 pub(super) fn startup_diagnostic(root: &Path, name: &str) -> String {
@@ -211,7 +254,9 @@ pub(super) fn startup_diagnostic(root: &Path, name: &str) -> String {
 pub(super) async fn stop(runner: &LocalRunner) -> Result<()> {
     let root = runner.root()?;
     // An enrollment can be removed before its first local launch.
-    if !root.try_exists()? { return Ok(()); }
+    if !root.try_exists()? {
+        return Ok(());
+    }
     if let Some(endpoint) = control_endpoint(runner, &root)? {
         if endpoint.request("ping").is_ok() {
             endpoint.request("stop")?;

@@ -1,39 +1,45 @@
 #!/usr/bin/env python3
-"""Generate Android's state vocabulary and the user-facing catalogue.
+"""Generate the shared Kotlin state vocabulary and the user-facing catalogue.
 
 The TSV is the only hand-maintained vocabulary. --check is safe in CI.
 This script does not read or modify any database.
 """
+
 import argparse
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "shared/intent-states.tsv"
-KOTLIN = ROOT / "android/app/src/main/kotlin/dev/yoloforge/mobile/IntentState.kt"
+KOTLIN = ROOT / "android/shared/src/commonMain/kotlin/dev/yoloforge/mobile/IntentState.kt"
 DOC = ROOT / "docs/intent-states.md"
 
 
 def progress(row, settings):
-    matches = [count for count in (0, 2, 3, 4, 5)
-               if row[1] in settings[f"progress_{count}"].split(",")]
+    matches = [
+        count for count in (0, 2, 3, 4, 5) if row[1] in settings[f"progress_{count}"].split(",")
+    ]
     assert len(matches) <= 1, row[0]
     fallback = (3 if row[2] == "InProgress" else 2) if row[3] == "Validation" else 1
     return (matches[0] if matches else fallback, row[1] in settings["progress_active"].split(","))
 
 
 def milestone_input(row, settings):
-    matches = [index for index in range(5) if row[1] in settings[f"progress_input_{index}"].split(",")]
+    matches = [
+        index for index in range(5) if row[1] in settings[f"progress_input_{index}"].split(",")
+    ]
     assert len(matches) <= 1, row[0]
     return matches[0] if matches else -1
 
 
 def outputs():
     text = CONTRACT.read_text(encoding="utf-8")
-    settings = dict(line[2:].split("=", 1) for line in text.splitlines()
-                    if line.startswith("# ") and "=" in line)
-    rows = [line.split("\t") for line in text.splitlines()
-             if line and not line.startswith("#")]
+    settings = dict(
+        line[2:].split("=", 1)
+        for line in text.splitlines()
+        if line.startswith("# ") and "=" in line
+    )
+    rows = [line.split("\t") for line in text.splitlines() if line and not line.startswith("#")]
     details = {}
     for line in (ROOT / "shared/intent-state-details.tsv").read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#"):
@@ -49,8 +55,24 @@ def outputs():
     for key, value in settings.items():
         if key.startswith("progress_"):
             assert set(value.split(",")) <= {row[1] for row in rows}, key
-    allowed = {"edit", "cancel", "prompt", "retry", "validate", "reopen", "enqueue",
-               "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual", "implementation_prompt"}
+    allowed = {
+        "edit",
+        "cancel",
+        "prompt",
+        "retry",
+        "validate",
+        "reopen",
+        "enqueue",
+        "answer",
+        "implement",
+        "close",
+        "reconcile",
+        "handoff",
+        "approve",
+        "accept",
+        "manual",
+        "implementation_prompt",
+    }
     for row in rows:
         parent = next(candidate for candidate in rows if candidate[1] == row[2])
         assert parent[1] == parent[2]
@@ -59,23 +81,43 @@ def outputs():
         assert len(actions) == len(set(actions)) and set(actions) <= allowed
     quote = lambda value: json.dumps(value, ensure_ascii=False)
     by_variant = {row[1]: row[0] for row in rows}
+
     def attention(row):
-        return (row[2] in settings["attention_lifecycles"].split(",")
-                 or row[1] in settings["attention_states"].split(",")
-                 or row[1] in settings["pill_error"].split(",")
-                or bool(set(row[6].split(",")) & set(settings["attention_actions"].split(","))))
+        return (
+            row[2] in settings["attention_lifecycles"].split(",")
+            or row[1] in settings["attention_states"].split(",")
+            or row[1] in settings["pill_error"].split(",")
+            or bool(set(row[6].split(",")) & set(settings["attention_actions"].split(",")))
+        )
+
     def tone(row):
-        matches = [value for value in ("neutral", "warning", "error")
-                   if row[1] in settings["tone_" + value].split(",")]
+        matches = [
+            value
+            for value in ("neutral", "warning", "error")
+            if row[1] in settings["tone_" + value].split(",")
+        ]
         assert len(matches) <= 1
-        return matches[0] if matches else (
-            "error" if row[1] in settings["pill_error"].split(",") else
-            "warning" if row[1] in settings["pill_user"].split(",") else "info")
+        return (
+            matches[0]
+            if matches
+            else (
+                "error"
+                if row[1] in settings["pill_error"].split(",")
+                else "warning"
+                if row[1] in settings["pill_user"].split(",")
+                else "info"
+            )
+        )
+
     def pill_status(row):
-        matches = [value for value in ("ready", "working", "technical", "user", "error", "inactive")
-                   if row[1] in settings["pill_" + value].split(",")]
+        matches = [
+            value
+            for value in ("ready", "working", "technical", "user", "error", "inactive")
+            if row[1] in settings["pill_" + value].split(",")
+        ]
         assert len(matches) == 1, row[0]
         return matches[0]
+
     waits = {}
     for seconds in (60, 300, 900):
         for variant in settings[f"wait_yellow_{seconds}"].split(","):
@@ -85,23 +127,44 @@ def outputs():
         assert variant not in waits
         waits[variant] = -1
     assert set(waits) == set(settings["pill_technical"].split(","))
-    kotlin = ["// Generated by scripts/generate-intent-states.py; do not edit.",
-              "package dev.yoloforge.mobile", "", "internal enum class IntentState(",
-              "    @JvmField val code: String, @JvmField val lifecycle: String, @JvmField val column: String,",
-              "    @JvmField val de: String, @JvmField val en: String, @JvmField val actions: String,",
-              "    @JvmField val attention: Boolean, @JvmField val tone: String, @JvmField val pillStatus: String,",
-              "    @JvmField val completedMilestones: Int, @JvmField val milestoneWorking: Boolean,",
-               "    @JvmField val milestoneInput: Int, @JvmField val detailDe: String, @JvmField val detailEn: String,",
-               "    @JvmField val waitYellowAfterMs: Long,",
-              ") {"]
+    composer = {}
+    for mode in ("supplement", "discussion", "interject", "answer", "locked", "rework"):
+        for variant in settings[f"composer_{mode}"].split(","):
+            assert variant not in composer, f"Duplicate composer state: {variant}"
+            composer[variant] = mode.upper()
+    assert set(composer) == set(by_variant), set(composer) ^ set(by_variant)
+    kotlin = [
+        "// Generated by scripts/generate-intent-states.py; do not edit.",
+        "package dev.yoloforge.mobile",
+        "",
+        "enum class IntentState(",
+        "    val code: String, val lifecycle: String, val column: String,",
+        "    val de: String, val en: String, val actions: String,",
+        "    private val attention: Boolean, private val tone: String, val pillStatus: String,",
+        "    val completedMilestones: Int, val milestoneWorking: Boolean,",
+        "    val milestoneInput: Int, private val detailDe: String, private val detailEn: String,",
+        "    val waitYellowAfterMs: Long, internal val composerMode: IntentHistoryPolicy.Mode,",
+        ") {",
+    ]
     for row in rows:
         code, variant, parent, column, de, en, actions = row
         completed, working = progress(row, settings)
-        kotlin.append("    " + variant + "(" + ",".join(map(quote,
-            [code, by_variant[parent], column, de, en, actions])) + ","
-            + str(attention(row)).lower() + "," + quote(tone(row)) + "," + quote(pill_status(row))
-             + f",{completed},{str(working).lower()},{milestone_input(row, settings)},"
-              + ",".join(map(quote, details[variant])) + f",{waits.get(variant, -1)}L),")
+        kotlin.append(
+            "    "
+            + variant
+            + "("
+            + ",".join(map(quote, [code, by_variant[parent], column, de, en, actions]))
+            + ","
+            + str(attention(row)).lower()
+            + ","
+            + quote(tone(row))
+            + ","
+            + quote(pill_status(row))
+            + f",{completed},{str(working).lower()},{milestone_input(row, settings)},"
+            + ",".join(map(quote, details[variant]))
+            + f",{waits.get(variant, -1)}L,"
+            + f"IntentHistoryPolicy.Mode.{composer[variant]}),"
+        )
     kotlin[-1] = kotlin[-1][:-1] + ";"
     kotlin += [
         "",
@@ -119,63 +182,82 @@ def outputs():
         "",
         "    companion object {",
         "        const val CAPABILITY = " + quote(settings["capability"]),
-        "        @JvmStatic fun parse(code: String?): IntentState = entries.firstOrNull { it.code == code }",
+        "        fun parse(code: String?): IntentState = entries.firstOrNull { it.code == code }",
         '            ?: throw IllegalArgumentException("Unsupported Intent state: $code")',
         "    }",
-        "}", "",
+        "}",
+        "",
     ]
-    columns = {"Orchestrator": "Orchestrator", "Implementer": "Implementer",
-               "Validation": "Validierung", "Completed": "Nicht im Overview",
-               "Hidden": "Nicht im Overview"}
-    doc = ["# Gemeinsamer Intent-Zustandsvertrag", "",
-           "Generiert aus `shared/intent-states.tsv`. Android und Desktop verwenden",
-           "dieselben Zustandskennungen, Bezeichnungen und Aktionsregeln.",
-           "Freitext ist kein Eingang dieses Vertrags.", "",
-           "**Implementierungsstatus:** Gemeinsamer Vertrag für Factory/API, Runner,",
-           "Desktop-GUI und Android, durch Vertrags- und Ablaufprüfungen abgesichert.",
-             "Schema 91 trennt Factory-Integration von lokalen Kopien und Runner-Abgleichen.",
-             "Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Reviews.", "",
-              "Schema 135 trennt konkrete Fehler, automatische Wiederholung und erforderliche Nutzeraktivität;",
-              "Desktop und Android teilen die Statusnamen, Farben und Tooltip-Beschreibungen.",
-              "Der konkrete Runner-Wiederanlaufschritt wird als typisierte Aktion übertragen;",
-             "Diagnosetexte bestimmen keinen Intent-Status.", "",
-             "Seit Schema 146 gibt es keine manuelle Pause/Fortsetzen-Aktion für einzelne Intents.",
-             "Der Scheduler löst bestehende manuelle Pausen automatisch auf; eingefrorene Container",
-             "werden vom zuständigen Runner aufgetaut. Projektpausen, interne Stopps bei Löschung",
-             "und technische Fehlerbehandlung bleiben erhalten.", "",
-             "Seit Schema 97 bleiben technisch abgeschlossene Intents in `Wartet auf Abnahme`,",
-            "bis ein Benutzer den Intent abnimmt. `accepted` erscheint als `Abgeschlossen` im Archiv.",
-            "Die Abnahme verändert weder das Git-Ergebnis noch die bisherige Session.",
-           "`draft` und `cancelled` werden nie im Overview angezeigt.", "",
-            "`done` bezeichnet einen früheren Abschluss; `waiting_acceptance` wartet nach einem",
-            "Review ohne Git-Übernahme auf die Abnahme.",
-            "`target_main_confirmed` bezeichnet aus Kompatibilitätsgründen den Git-Abschluss",
-            "im maßgeblichen Factory-Stand. Eine lokale Kopie oder ein Runner-Abgleich",
-            "ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.",
-             "Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.",
-             "Lokale Änderungen werden ausschließlich",
-            "nach ausdrücklichem Einreichen zur Factory übertragen.", "",
-               f"Erforderliches koordiniertes Update: Factory/API ({settings['capability']}), Runner,",
-           "Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich",
-           "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.", "",
-            "Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,",
-              "technical = wartend: zunächst blau, nach 1/5/15 Minuten gelb gemäß Vertrag;",
-              "Compaction-Abgleichen bleibt dauerhaft blau. user = lila, error = rot, inactive = grau.",
-              "Zeitbasis ist `state_changed_unix_ms`, nicht die letzte Aktualisierung.",
-              "Wiederholte Beobachtungen desselben Wartens setzen diese Zeit nicht zurück.",
-              "Warten zeigt eine ruhende Uhr, keine aktive Agentenarbeit. Farbwechsel erfolgen lokal.",
-             "UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.", "",
-             "Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,",
-             "Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt",
-              "die Integrationsstufe als erledigt. Wartet ein Meilenstein auf eine Nutzeraktion,",
-               "ist sein Icon lila und animiert nicht.", "",
-             "| Kennung | Deutsch | English | Overview | Pill-Status | Gelb nach |",
-             "| --- | --- | --- | --- | --- | --- |"]
+    columns = {
+        "Orchestrator": "Orchestrator",
+        "Implementer": "Implementer",
+        "Validation": "Validierung",
+        "Completed": "Nicht im Overview",
+        "Hidden": "Nicht im Overview",
+    }
+    doc = [
+        "# Gemeinsamer Intent-Zustandsvertrag",
+        "",
+        "Generiert aus `shared/intent-states.tsv`. Android und Desktop verwenden",
+        "dieselben Zustandskennungen, Bezeichnungen und Aktionsregeln.",
+        "Freitext ist kein Eingang dieses Vertrags.",
+        "",
+        "**Implementierungsstatus:** Gemeinsamer Vertrag für Factory/API, Runner,",
+        "Desktop-GUI und Android, durch Vertrags- und Ablaufprüfungen abgesichert.",
+        "Schema 91 trennt Factory-Integration von lokalen Kopien und Runner-Abgleichen.",
+        "Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Reviews.",
+        "",
+        "Schema 135 trennt konkrete Fehler, automatische Wiederholung und erforderliche Nutzeraktivität;",
+        "Desktop und Android teilen die Statusnamen, Farben und Tooltip-Beschreibungen.",
+        "Der konkrete Runner-Wiederanlaufschritt wird als typisierte Aktion übertragen;",
+        "Diagnosetexte bestimmen keinen Intent-Status.",
+        "",
+        "Seit Schema 146 gibt es keine manuelle Pause/Fortsetzen-Aktion für einzelne Intents.",
+        "Der Scheduler löst bestehende manuelle Pausen automatisch auf; eingefrorene Container",
+        "werden vom zuständigen Runner aufgetaut. Projektpausen, interne Stopps bei Löschung",
+        "und technische Fehlerbehandlung bleiben erhalten.",
+        "",
+        "Seit Schema 97 bleiben technisch abgeschlossene Intents in `Wartet auf Abnahme`,",
+        "bis ein Benutzer den Intent abnimmt. `accepted` erscheint als `Abgeschlossen` im Archiv.",
+        "Die Abnahme verändert weder das Git-Ergebnis noch die bisherige Session.",
+        "`draft` und `cancelled` werden nie im Overview angezeigt.",
+        "",
+        "`done` bezeichnet einen früheren Abschluss; `waiting_acceptance` wartet nach einem",
+        "Review ohne Git-Übernahme auf die Abnahme.",
+        "`target_main_confirmed` bezeichnet aus Kompatibilitätsgründen den Git-Abschluss",
+        "im maßgeblichen Factory-Stand. Eine lokale Kopie oder ein Runner-Abgleich",
+        "ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.",
+        "Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.",
+        "Lokale Änderungen werden ausschließlich",
+        "nach ausdrücklichem Einreichen zur Factory übertragen.",
+        "",
+        f"Erforderliches koordiniertes Update: Factory/API ({settings['capability']}), Runner,",
+        "Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich",
+        "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.",
+        "",
+        "Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,",
+        "technical = wartend: zunächst blau, nach 1/5/15 Minuten gelb gemäß Vertrag;",
+        "Compaction-Abgleichen bleibt dauerhaft blau. user = lila, error = rot, inactive = grau.",
+        "Zeitbasis ist `state_changed_unix_ms`, nicht die letzte Aktualisierung.",
+        "Wiederholte Beobachtungen desselben Wartens setzen diese Zeit nicht zurück.",
+        "Warten zeigt eine ruhende Uhr, keine aktive Agentenarbeit. Farbwechsel erfolgen lokal.",
+        "UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.",
+        "",
+        "Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,",
+        "Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt",
+        "die Integrationsstufe als erledigt. Wartet ein Meilenstein auf eine Nutzeraktion,",
+        "ist sein Icon lila und animiert nicht.",
+        "",
+        "| Kennung | Deutsch | English | Overview | Pill-Status | Gelb nach |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
     for code, variant, parent, column, de, en, actions in rows:
         overview = "Warten auf Abnahme" if "accept" in actions.split(",") else columns[column]
         wait = waits.get(variant)
         threshold = "dauerhaft blau" if wait == -1 else f"{wait // 60000} min" if wait else "—"
-        doc.append(f"| `{code}` | {de} | {en} | {overview} | {pill_status([code, variant])} | {threshold} |")
+        doc.append(
+            f"| `{code}` | {de} | {en} | {overview} | {pill_status([code, variant])} | {threshold} |"
+        )
     return {KOTLIN: "\n".join(kotlin), DOC: "\n".join(doc) + "\n"}
 
 

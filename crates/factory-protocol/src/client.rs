@@ -2,42 +2,61 @@ use crate::*;
 use anyhow::{ensure, Context, Result};
 use reqwest::{header, Client, StatusCode, Url};
 use std::{fmt, time::Duration};
+mod command_changes;
 mod live;
+mod native_git;
+mod queue_observation;
 mod report_stream;
 mod snapshot_upload;
-mod native_git;
-mod command_changes;
-mod queue_observation;
-pub use queue_observation::QueueObservation;
 pub use live::EventFeed;
+pub use queue_observation::QueueObservation;
 
 async fn changed_sync_cursor<F, W>(after: RequestId, mut read: F) -> Result<RequestId, ClientError>
-where F: FnMut() -> W, W: std::future::Future<Output=Result<RequestId, ClientError>> {
+where
+    F: FnMut() -> W,
+    W: std::future::Future<Output = Result<RequestId, ClientError>>,
+{
     loop {
         let cursor = read().await?;
-        if cursor != after { return Ok(cursor); }
+        if cursor != after {
+            return Ok(cursor);
+        }
     }
 }
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/sync_event_keepalives_do_not_return_work_and_transport_errors_do_not_retry.rs"));
 
-fn management_timeout(method:&str,path:&str)->Option<Duration> {
-    let seconds=if method=="POST" && path.starts_with("/v1/model-settings/accesses/")
-        && path.ends_with("/openai/oauth/complete") {310}
-    else if method=="PUT" && path.starts_with("/v1/projects/") && path.ends_with("/mirror") {25}
-    else if method=="POST" && path.starts_with("/v1/projects/") && path.ends_with("/merger/open") {30}
-    else if method=="POST" && path.starts_with("/v1/projects/") && path.ends_with("/releases") {20}
-    else {return None;};
+fn management_timeout(method: &str, path: &str) -> Option<Duration> {
+    let seconds = if method == "POST"
+        && path.starts_with("/v1/model-settings/accesses/")
+        && path.ends_with("/openai/oauth/complete")
+    {
+        310
+    } else if method == "PUT" && path.starts_with("/v1/projects/") && path.ends_with("/mirror") {
+        25
+    } else if method == "POST"
+        && path.starts_with("/v1/projects/")
+        && path.ends_with("/merger/open")
+    {
+        30
+    } else if method == "POST" && path.starts_with("/v1/projects/") && path.ends_with("/releases") {
+        20
+    } else {
+        return None;
+    };
     Some(Duration::from_secs(seconds))
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/slow_merger_reads_do_not_change_runner_or_write_timeouts.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/client/support/slow_merger_reads_do_not_change_runner_or_write_timeouts.rs"
+));
 
 #[derive(Clone)]
 pub struct FactoryClient {
-    queue_wait_seconds:u8,
+    queue_wait_seconds: u8,
     http: Client,
     streams: Client,
     bundles: Client,
@@ -47,10 +66,16 @@ pub struct FactoryClient {
     reports: std::sync::Arc<report_stream::Streams>,
     snapshot_uploads: snapshot_upload::Uploads,
     git_headers: std::sync::Arc<Vec<String>>,
-    command_changes:command_changes::Changes,
-    intent_documents:moka::sync::Cache<TicketId,(header::HeaderValue,
-        std::sync::Arc<crate::desktop_reads::IntentDocument>,u32)>,
-    queue_observer:Option<std::sync::Arc<dyn Fn(QueueObservation)+Send+Sync>>,
+    command_changes: command_changes::Changes,
+    intent_documents: moka::sync::Cache<
+        TicketId,
+        (
+            header::HeaderValue,
+            std::sync::Arc<crate::desktop_reads::IntentDocument>,
+            u32,
+        ),
+    >,
+    queue_observer: Option<std::sync::Arc<dyn Fn(QueueObservation) + Send + Sync>>,
 }
 
 #[derive(Debug)]
@@ -74,19 +99,26 @@ impl fmt::Display for ClientError {
             Self::Transport(detail) => write!(f, "Factory transport failed: {detail}"),
             Self::RequestTimeout => write!(f, "Factory request timed out"),
             Self::DesktopSnapshotTimeout => write!(f, "Desktop snapshot timed out (15 s)"),
-            Self::DesktopReadTooLarge => write!(f,"Scoped desktop response exceeds 200,000 bytes"),
-            Self::UnsupportedIntentState => write!(f,
-                "Factory und Client für eindeutige Intent-Zustände gemeinsam aktualisieren"),
+            Self::DesktopReadTooLarge => write!(f, "Scoped desktop response exceeds 200,000 bytes"),
+            Self::UnsupportedIntentState => write!(
+                f,
+                "Factory und Client für eindeutige Intent-Zustände gemeinsam aktualisieren"
+            ),
             Self::Http {
                 status,
                 code,
                 current_revision,
                 detail,
             } => {
-                write!(f, "Factory HTTP {status} ({code:?}); aktuelle Revision: {current_revision:?}")?;
-                if let Some(detail) = detail { write!(f, "; {detail}")?; }
+                write!(
+                    f,
+                    "Factory HTTP {status} ({code:?}); aktuelle Revision: {current_revision:?}"
+                )?;
+                if let Some(detail) = detail {
+                    write!(f, "; {detail}")?;
+                }
                 Ok(())
-            },
+            }
             Self::InvalidResponse => write!(f, "Ungueltige Factory-Antwort"),
         }
     }
@@ -96,24 +128,26 @@ impl std::error::Error for ClientError {}
 impl ClientError {
     pub fn transient(&self) -> bool {
         match self {
-            Self::Transport(_) | Self::RequestTimeout | Self::DesktopSnapshotTimeout=>true,
-            Self::Http {status,..}=>status.is_server_error() || status.as_u16()==429,
-            _=>false,
+            Self::Transport(_) | Self::RequestTimeout | Self::DesktopSnapshotTimeout => true,
+            Self::Http { status, .. } => status.is_server_error() || status.as_u16() == 429,
+            _ => false,
         }
     }
 
     fn request(error: reqwest::Error) -> Self {
-        if error.is_timeout() { return Self::RequestTimeout; }
+        if error.is_timeout() {
+            return Self::RequestTimeout;
+        }
         // Never retain URL credentials, query strings or request headers.
         // Keep the entire underlying TLS/TCP/HTTP chain, not just reqwest's
         // generic "error sending request" or "error decoding response body".
-        let error=error.without_url();
-        let mut detail=error.to_string();
-        let mut source=std::error::Error::source(&error);
-        while let Some(cause)=source {
+        let error = error.without_url();
+        let mut detail = error.to_string();
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
             detail.push_str(": ");
             detail.push_str(&cause.to_string());
-            source=cause.source();
+            source = cause.source();
         }
         Self::Transport(crate::runner_diagnostics::redact(&detail))
     }
@@ -121,13 +155,22 @@ impl ClientError {
     /// A prepared deletion is an irreversible import fence, not temporary
     /// capacity contention. Retiring imports never acknowledges local deletion.
     pub fn session_purging(&self) -> bool {
-        matches!(self, Self::Http { status: StatusCode::CONFLICT,
-            code: Some(ErrorCode::SessionPurging), .. })
+        matches!(
+            self,
+            Self::Http {
+                status: StatusCode::CONFLICT,
+                code: Some(ErrorCode::SessionPurging),
+                ..
+            }
+        )
     }
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/session_deletion_is_a_typed_import_fence_not_a_generic_conflict.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/client/support/session_deletion_is_a_typed_import_fence_not_a_generic_conflict.rs"
+));
 
 fn http_failure_detail(path: &str, error: Option<&ApiError>) -> String {
     // Never log a URL's query, userinfo, request body or authorization headers.
@@ -136,9 +179,13 @@ fn http_failure_detail(path: &str, error: Option<&ApiError>) -> String {
         Some(error) => format!("{path}: {}", error.message),
         None => format!("{path}: HTTP response contains no structured Factory error"),
     };
-    if detail.len() <= 3072 { return detail; }
+    if detail.len() <= 3072 {
+        return detail;
+    }
     let mut end = 3069;
-    while !detail.is_char_boundary(end) { end -= 1; }
+    while !detail.is_char_boundary(end) {
+        end -= 1;
+    }
     format!("{}…", &detail[..end])
 }
 
@@ -146,7 +193,10 @@ fn http_failure_detail(path: &str, error: Option<&ApiError>) -> String {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/http_rejection_preserves_the_operation_and_server_reason_without_request_secrets.rs"));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/management_timeout_is_not_reported_as_an_unreachable_factory.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/client/support/management_timeout_is_not_reported_as_an_unreachable_factory.rs"
+));
 
 #[cfg(test)]
 #[path = "../tests/unit/client/error_tests.rs"]
@@ -166,57 +216,90 @@ impl From<ClientError> for RequestFailure {
     }
 }
 
-mod requests_sync;
+mod requests_commands;
 mod requests_desktop;
 mod requests_execution;
+mod requests_registration;
+mod requests_releases;
+mod requests_session_control;
 mod requests_sessions;
-mod requests_commands;
+mod requests_sync;
 mod runner_presence;
-pub use runner_presence::{RunnerPresence,PresenceError};
+pub use runner_presence::{PresenceError, RunnerPresence};
 
 impl FactoryClient {
     /// Dedicated background queue consumers may wait; interactive reads stay immediate.
-    pub fn waiting_for_work(&self,seconds:u8)->Self {
-        let mut client=self.clone();
-        client.queue_wait_seconds=seconds.min(20);
+    pub fn waiting_for_work(&self, seconds: u8) -> Self {
+        let mut client = self.clone();
+        client.queue_wait_seconds = seconds.min(20);
         client
     }
 
-    async fn queue<T:serde::de::DeserializeOwned>(
-        &self,path:String,registration:RegistrationId,
-    )->Result<T,ClientError> {
-        let http=if self.queue_wait_seconds>0 {&self.streams} else {&self.http};
-        self.queue_request(http.get(format!("{}{path}",self.base)),registration).await
+    async fn queue<T: serde::de::DeserializeOwned>(
+        &self,
+        path: String,
+        registration: RegistrationId,
+    ) -> Result<T, ClientError> {
+        let http = if self.queue_wait_seconds > 0 {
+            &self.streams
+        } else {
+            &self.http
+        };
+        self.queue_request(http.get(format!("{}{path}", self.base)), registration)
+            .await
     }
 
-    async fn queue_post<T:serde::de::DeserializeOwned>(
-        &self,path:String,registration:RegistrationId,
-    )->Result<T,ClientError> {
-        let http=if self.queue_wait_seconds>0 {&self.streams} else {&self.http};
-        self.queue_request(http.post(format!("{}{path}",self.base)),registration).await
+    async fn queue_post<T: serde::de::DeserializeOwned>(
+        &self,
+        path: String,
+        registration: RegistrationId,
+    ) -> Result<T, ClientError> {
+        let http = if self.queue_wait_seconds > 0 {
+            &self.streams
+        } else {
+            &self.http
+        };
+        self.queue_request(http.post(format!("{}{path}", self.base)), registration)
+            .await
     }
 
-    async fn queue_request<T:serde::de::DeserializeOwned>(
-        &self,request:reqwest::RequestBuilder,registration:RegistrationId,
-    )->Result<T,ClientError> {
-        let streaming=self.queue_wait_seconds>0;
-        let request=if streaming {request.header(reqwest::header::ACCEPT,"text/event-stream")} else {request};
-        let response=request
-            .header(RUNNER_HEADER,registration.to_string())
-            .query(&[("wait_seconds",self.queue_wait_seconds)])
-            .timeout(Duration::from_secs(if streaming {3605} else {5})).send().await;
-        if response.as_ref().is_ok_and(|r|r.status().is_success()
-            && r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
-                .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
+    async fn queue_request<T: serde::de::DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+        registration: RegistrationId,
+    ) -> Result<T, ClientError> {
+        let streaming = self.queue_wait_seconds > 0;
+        let request = if streaming {
+            request.header(reqwest::header::ACCEPT, "text/event-stream")
+        } else {
+            request
+        };
+        let response = request
+            .header(RUNNER_HEADER, registration.to_string())
+            .query(&[("wait_seconds", self.queue_wait_seconds)])
+            .timeout(Duration::from_secs(if streaming { 3605 } else { 5 }))
+            .send()
+            .await;
+        if response.as_ref().is_ok_and(|r| {
+            r.status().is_success()
+                && r.headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.split(';').next() == Some("text/event-stream"))
+        }) {
             self.observe_queue(QueueObservation::Connected);
-            let value=live::queue_value(response.map_err(ClientError::request)?).await?;
+            let value = live::queue_value(response.map_err(ClientError::request)?).await?;
             self.observe_queue(QueueObservation::Received);
             return Ok(value);
         }
-        if streaming && response.as_ref().is_ok_and(|response| response.status().is_success()) {
+        if streaming
+            && response
+                .as_ref()
+                .is_ok_and(|response| response.status().is_success())
+        {
             return Err(ClientError::InvalidResponse);
         }
-        let value=Self::decode(response).await?;
+        let value = Self::decode(response).await?;
         self.observe_queue(QueueObservation::Connected);
         self.observe_queue(QueueObservation::Received);
         Ok(value)
@@ -224,35 +307,51 @@ impl FactoryClient {
 
     fn with_ping(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let ping = self.ping_ms.load(std::sync::atomic::Ordering::Relaxed);
-        if ping == u64::MAX { request } else { request.header("x-factory-ping-ms", ping) }
+        if ping == u64::MAX {
+            request
+        } else {
+            request.header("x-factory-ping-ms", ping)
+        }
     }
 
     fn record_ping(&self, started: std::time::Instant) {
         // HTTP request/response round trip, not ICMP or time since last contact.
         let elapsed = started.elapsed().as_millis().clamp(1, 60_000) as u64;
-        self.ping_ms.store(elapsed, std::sync::atomic::Ordering::Relaxed);
+        self.ping_ms
+            .store(elapsed, std::sync::atomic::Ordering::Relaxed);
     }
 
-    async fn read_desktop_snapshot(&self, paged_intents: bool) -> Result<(Snapshot, Option<std::net::IpAddr>), ClientError> {
+    async fn read_desktop_snapshot(
+        &self,
+        paged_intents: bool,
+    ) -> Result<(Snapshot, Option<std::net::IpAddr>), ClientError> {
         let request = self.http.get(format!("{}/v1/desktop/snapshot", self.base));
-        let request = if paged_intents { request.query(&[("paged_intents", true)]) } else { request };
+        let request = if paged_intents {
+            request.query(&[("paged_intents", true)])
+        } else {
+            request
+        };
         let response = request.timeout(Duration::from_secs(15)).send().await;
         if response.as_ref().is_err_and(reqwest::Error::is_timeout) {
             return Err(ClientError::DesktopSnapshotTimeout);
         }
-        let peer = response.as_ref().ok()
+        let peer = response
+            .as_ref()
+            .ok()
             .and_then(reqwest::Response::remote_addr)
             .map(|addr| addr.ip());
         let snapshot = match response {
-            Ok(response) if response.status().is_success() => response.json().await.map_err(|error| {
-                if error.is_timeout() {
-                    ClientError::DesktopSnapshotTimeout
-                } else if error.is_body() {
-                    ClientError::request(error)
-                } else {
-                    ClientError::InvalidResponse
-                }
-            })?,
+            Ok(response) if response.status().is_success() => {
+                response.json().await.map_err(|error| {
+                    if error.is_timeout() {
+                        ClientError::DesktopSnapshotTimeout
+                    } else if error.is_body() {
+                        ClientError::request(error)
+                    } else {
+                        ClientError::InvalidResponse
+                    }
+                })?
+            }
             other => Self::decode(other).await?,
         };
         Ok((snapshot, peer))
@@ -285,7 +384,10 @@ impl FactoryClient {
     }
 
     pub fn from_env(url: &str) -> Result<Self> {
-        let token = match (std::env::var("FACTORY_TOKEN"), std::env::var_os("FACTORY_TOKEN_FILE")) {
+        let token = match (
+            std::env::var("FACTORY_TOKEN"),
+            std::env::var_os("FACTORY_TOKEN_FILE"),
+        ) {
             (Ok(_), Some(_)) => anyhow::bail!("Set only FACTORY_TOKEN or FACTORY_TOKEN_FILE"),
             (Ok(token), None) => token,
             (Err(_), Some(path)) => std::fs::read_to_string(path)
@@ -331,7 +433,10 @@ impl FactoryClient {
         let mut auth = header::HeaderValue::from_str(&format!("Bearer {token}"))?;
         auth.set_sensitive(true);
         headers.insert(header::AUTHORIZATION, auth);
-        headers.insert(VERSION_HEADER, header::HeaderValue::from_str(&PROTOCOL_VERSION.to_string())?);
+        headers.insert(
+            VERSION_HEADER,
+            header::HeaderValue::from_str(&PROTOCOL_VERSION.to_string())?,
+        );
         headers.insert(
             "x-factory-client-id",
             header::HeaderValue::from_str(&desktop_id.unwrap_or_default().to_string())?,
@@ -357,59 +462,90 @@ impl FactoryClient {
             header::HeaderValue::from_static(kind),
         );
         if matches!(kind, "desktop" | "cli" | "runner") {
-            headers.insert("x-factory-client-os",
-                header::HeaderValue::from_static(client_operating_system()));
-            headers.insert("x-factory-client-version",
-                header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")));
+            headers.insert(
+                "x-factory-client-os",
+                header::HeaderValue::from_static(client_operating_system()),
+            );
+            headers.insert(
+                "x-factory-client-version",
+                header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+            );
         }
-        let builder = || Client::builder()
+        let builder = || {
+            Client::builder()
                 .default_headers(headers.clone())
                 .no_proxy()
                 // Stream requests override the total deadline, not the limit
                 // for DNS/TCP/TLS establishment.
                 .connect_timeout(Duration::from_secs(5))
-                .redirect(reqwest::redirect::Policy::none());
+                .redirect(reqwest::redirect::Policy::none())
+        };
         Ok(Self {
-            queue_wait_seconds:0,
-            command_changes:Default::default(),
-            intent_documents:moka::sync::Cache::builder().max_capacity(32*1024*1024)
-                .weigher(|_,entry:&(header::HeaderValue,std::sync::Arc<desktop_reads::IntentDocument>,u32)|entry.2)
+            queue_wait_seconds: 0,
+            command_changes: Default::default(),
+            intent_documents: moka::sync::Cache::builder()
+                .max_capacity(32 * 1024 * 1024)
+                .weigher(
+                    |_,
+                     entry: &(
+                        header::HeaderValue,
+                        std::sync::Arc<desktop_reads::IntentDocument>,
+                        u32,
+                    )| entry.2,
+                )
                 .build(),
-            queue_observer:None,
+            queue_observer: None,
             http: builder().timeout(Duration::from_secs(5)).build()?,
             // Presence sends keepalives every 30 s, queues every 10 s.
             // A silent stream must reconnect instead of waiting for its
             // one-hour/day total deadline; each successful read resets this.
             // Keep this separate from long-running non-streaming management.
-            streams: builder().timeout(Duration::from_secs(5))
-                .read_timeout(Duration::from_secs(75)).build()?,
+            streams: builder()
+                .timeout(Duration::from_secs(5))
+                .read_timeout(Duration::from_secs(75))
+                .build()?,
             // No whole-request deadline: creating or uploading a full pack can take a while.
             bundles: builder().build()?,
             base: url.trim_end_matches('/').to_owned(),
             ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             gzip_reports: Default::default(),
-            reports: std::sync::Arc::new(report_stream::Streams::new(builder().http1_only().build()?)),
+            reports: std::sync::Arc::new(report_stream::Streams::new(
+                builder().http1_only().build()?,
+            )),
             snapshot_uploads: Default::default(),
-            git_headers: std::sync::Arc::new(headers.iter().map(|(key,value)|
-                format!("{}: {}",key.as_str(),value.to_str().expect("validated HTTP header"))).collect()),
+            git_headers: std::sync::Arc::new(
+                headers
+                    .iter()
+                    .map(|(key, value)| {
+                        format!(
+                            "{}: {}",
+                            key.as_str(),
+                            value.to_str().expect("validated HTTP header")
+                        )
+                    })
+                    .collect(),
+            ),
         })
     }
 
     async fn decode<T: serde::de::DeserializeOwned>(
         response: Result<reqwest::Response, reqwest::Error>,
     ) -> Result<T, ClientError> {
-        Self::decode_sized(response).await.map(|(value,_)|value)
+        Self::decode_sized(response).await.map(|(value, _)| value)
     }
 
     async fn decode_sized<T: serde::de::DeserializeOwned>(
         response: Result<reqwest::Response, reqwest::Error>,
-    ) -> Result<(T,usize), ClientError> {
+    ) -> Result<(T, usize), ClientError> {
         let response = response.map_err(ClientError::request)?;
         let status = response.status();
         if !status.is_success() {
             if status == reqwest::StatusCode::FORBIDDEN {
                 // Paths identify the denied operation without exposing credentials or payloads.
-                eprintln!("Factory access denied: {} (HTTP 403)", response.url().path());
+                eprintln!(
+                    "Factory access denied: {} (HTTP 403)",
+                    response.url().path()
+                );
             }
             let path = response.url().path().to_owned();
             let error = response.json::<ApiError>().await.ok();
@@ -427,7 +563,9 @@ impl FactoryClient {
         // server committed the request. Receipt-backed release reports must be
         // able to retry it. Only a fully received, invalid payload is permanent.
         let body = response.bytes().await.map_err(ClientError::request)?;
-        serde_json::from_slice(&body).map(|value|(value,body.len())).map_err(|_| ClientError::InvalidResponse)
+        serde_json::from_slice(&body)
+            .map(|value| (value, body.len()))
+            .map_err(|_| ClientError::InvalidResponse)
     }
 
     pub async fn snapshot(&self) -> Result<Snapshot, ClientError> {
@@ -441,45 +579,122 @@ impl FactoryClient {
     }
     /// Read-only runtime context scoped to a runner credential.
     pub async fn runner_snapshot(&self, runner: RunnerId) -> Result<Snapshot, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/snapshot", self.base)).send().await).await
+        Self::decode(
+            self.http
+                .get(format!("{}/v1/runners/{runner}/snapshot", self.base))
+                .send()
+                .await,
+        )
+        .await
     }
     /// Bounded presence candidates scoped to a runner credential.
-    pub async fn runner_presence_candidates(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/presence-candidates", self.base)).send().await).await
+    pub async fn runner_presence_candidates(
+        &self,
+        runner: RunnerId,
+    ) -> Result<Vec<RunnerCommand>, ClientError> {
+        Self::decode(
+            self.http
+                .get(format!(
+                    "{}/v1/runners/{runner}/presence-candidates",
+                    self.base
+                ))
+                .send()
+                .await,
+        )
+        .await
     }
-    pub async fn command_execution_context(&self, id: CommandId) -> Result<CommandExecutionContext, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/commands/{id}/execution-context", self.base)).send().await).await
+    pub async fn command_execution_context(
+        &self,
+        id: CommandId,
+    ) -> Result<CommandExecutionContext, ClientError> {
+        Self::decode(
+            self.http
+                .get(format!("{}/v1/commands/{id}/execution-context", self.base))
+                .send()
+                .await,
+        )
+        .await
     }
-    pub async fn hosting_candidates(&self, project: ProjectId, runner: RunnerId) -> Result<Vec<CommandId>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/projects/{project}/hosting-candidates/{runner}", self.base)).send().await).await
+    pub async fn hosting_candidates(
+        &self,
+        project: ProjectId,
+        runner: RunnerId,
+    ) -> Result<Vec<CommandId>, ClientError> {
+        Self::decode(
+            self.http
+                .get(format!(
+                    "{}/v1/projects/{project}/hosting-candidates/{runner}",
+                    self.base
+                ))
+                .send()
+                .await,
+        )
+        .await
     }
-    pub async fn list_projects(&self, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
-        let mut req=self.http.get(format!("{}/v1/projects", self.base));
-        if let Some(id)=before {req=req.query(&[("before",id)]);}
+    pub async fn list_projects(
+        &self,
+        before: Option<&str>,
+    ) -> Result<desktop_reads::ResourceListPage, ClientError> {
+        let mut req = self.http.get(format!("{}/v1/projects", self.base));
+        if let Some(id) = before {
+            req = req.query(&[("before", id)]);
+        }
         Self::decode(req.send().await).await
     }
-    pub async fn list_streams(&self, project: Option<ProjectId>, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+    pub async fn list_streams(
+        &self,
+        project: Option<ProjectId>,
+        before: Option<&str>,
+    ) -> Result<desktop_reads::ResourceListPage, ClientError> {
         let mut req = self.http.get(format!("{}/v1/streams", self.base));
-        if let Some(p) = project { req = req.query(&[("project", p.to_string())]); }
-        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        if let Some(p) = project {
+            req = req.query(&[("project", p.to_string())]);
+        }
+        if let Some(id) = before {
+            req = req.query(&[("before", id)]);
+        }
         Self::decode(req.send().await).await
     }
-    pub async fn list_commands(&self, stream: Option<StreamId>, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+    pub async fn list_commands(
+        &self,
+        stream: Option<StreamId>,
+        before: Option<&str>,
+    ) -> Result<desktop_reads::ResourceListPage, ClientError> {
         let mut req = self.http.get(format!("{}/v1/commands", self.base));
-        if let Some(s) = stream { req = req.query(&[("stream", s.to_string())]); }
-        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        if let Some(s) = stream {
+            req = req.query(&[("stream", s.to_string())]);
+        }
+        if let Some(id) = before {
+            req = req.query(&[("before", id)]);
+        }
         Self::decode(req.send().await).await
     }
-    pub async fn list_questions(&self, command: Option<CommandId>, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+    pub async fn list_questions(
+        &self,
+        command: Option<CommandId>,
+        before: Option<&str>,
+    ) -> Result<desktop_reads::ResourceListPage, ClientError> {
         let mut req = self.http.get(format!("{}/v1/questions", self.base));
-        if let Some(c) = command { req = req.query(&[("command", c.to_string())]); }
-        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        if let Some(c) = command {
+            req = req.query(&[("command", c.to_string())]);
+        }
+        if let Some(id) = before {
+            req = req.query(&[("before", id)]);
+        }
         Self::decode(req.send().await).await
     }
-    pub async fn list_tickets(&self, project: Option<ProjectId>, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+    pub async fn list_tickets(
+        &self,
+        project: Option<ProjectId>,
+        before: Option<&str>,
+    ) -> Result<desktop_reads::ResourceListPage, ClientError> {
         let mut req = self.http.get(format!("{}/v1/tickets", self.base));
-        if let Some(p) = project { req = req.query(&[("project", p.to_string())]); }
-        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        if let Some(p) = project {
+            req = req.query(&[("project", p.to_string())]);
+        }
+        if let Some(id) = before {
+            req = req.query(&[("before", id)]);
+        }
         Self::decode(req.send().await).await
     }
     pub async fn create_project(&self, body: &CreateProject) -> Result<Project, ClientError> {
@@ -526,107 +741,47 @@ impl FactoryClient {
         )
         .await
     }
-    pub async fn register(&self, body: &RegisterRunner) -> Result<Registration, ClientError> {
-        self.register_with_native_boot(body, None).await
-    }
-    pub async fn register_with_native_boot(
-        &self, body: &RegisterRunner, native_boot: Option<&NativeRunnerBoot>,
-    ) -> Result<Registration, ClientError> {
-        self.register_with_workspace(body, native_boot, None).await
-    }
-
-    pub async fn enroll_runner(&self, runner: RunnerId, name: &str) -> Result<DeviceCredential, ClientError> {
-        Self::decode(self.http.post(format!("{}/v1/desktop/runners/{runner}/enroll", self.base))
-            .json(&RunnerName { name: name.to_owned() }).send().await).await
-    }
-
-    pub async fn remove_runner(&self, runner: RunnerId) -> Result<(), ClientError> {
-        Self::decode(self.http.delete(format!("{}/v1/desktop/runners/{runner}", self.base)).send().await).await
-    }
-
-    pub async fn register_with_workspace(
-        &self, body: &RegisterRunner, native_boot: Option<&NativeRunnerBoot>, workspace: Option<&std::path::Path>,
-    ) -> Result<Registration, ClientError> {
-        self.register_successor(body,native_boot,workspace,None).await
-    }
-    pub async fn register_successor(
-        &self, body:&RegisterRunner,native_boot:Option<&NativeRunnerBoot>,workspace:Option<&std::path::Path>,
-        previous:Option<RegistrationId>,
-    )->Result<Registration,ClientError> {
-        let mut request = self.http.post(format!("{}/v1/runners/register", self.base)).json(body);
-        if let Some(previous)=previous {request=request.header(RUNNER_HEADER,previous.to_string());}
-        if let Some(boot) = native_boot {
-            request = request.header(NATIVE_RUNNER_BOOT_HEADER, format!("{}:{}", boot.machine, boot.boot));
-        }
-        // Quote the workspace path to escape control bytes in the header.
-        if let Some(path) = workspace.and_then(|path| path.to_str()).filter(|path| path.len() <= 2048) {
-            if let Ok(value) = serde_json::to_string(path) {
-                request = request.header(RUNNER_WORKSPACE_HEADER, value);
-            }
-        }
-        let response=request.send().await.map_err(ClientError::request)?;
-        let gzip=response.headers().get(header::ACCEPT_ENCODING).is_some_and(|v|v=="gzip");
-        let reports=response.headers().get(REPORT_STREAM_HEADER).is_some_and(|v|v=="1");
-        let registration=Self::decode(Ok(response)).await?;
-        self.reports.enable(reports);
-        self.gzip_reports.store(gzip,std::sync::atomic::Ordering::Relaxed);
-        Ok(registration)
-    }
-    /// Releases this instance's registration on shutdown.
-    pub async fn depart(&self, id: RunnerId, registration: RegistrationId) -> Result<(), ClientError> {
-        let response = self.http.delete(format!("{}/v1/runners/{id}/registrations/{registration}", self.base))
-            .timeout(Duration::from_secs(2)).send().await.map_err(ClientError::request)?;
-        let status = response.status();
-        if status.is_success() { Ok(()) } else { Err(ClientError::Http { status, code: None, current_revision: None, detail: None }) }
-    }
-    pub async fn heartbeat(
-        &self,
-        id: RunnerId,
-        body: &Heartbeat,
-    ) -> Result<Registration, ClientError> {
-        let started = std::time::Instant::now();
-        let result = Self::decode(
-            self.with_ping(self.http
-                .post(format!("{}/v1/runners/{id}/heartbeat", self.base))
-                .timeout(Duration::from_secs(15))
-                .json(body))
-                .send()
-                .await,
-        )
-        .await;
-        if result.is_ok() { self.record_ping(started); }
-        result
-    }
 }
 
 /// Check compatibility before deserializing newer required row fields. An old
 /// server must produce an upgrade instruction, not a misleading JSON failure.
-pub(crate) fn validate_intent_state_envelope(body:&[u8])->Result<(),ClientError> {
+pub(crate) fn validate_intent_state_envelope(body: &[u8]) -> Result<(), ClientError> {
     #[derive(serde::Deserialize)]
     struct StateHeader {
-        status:String,
-        state_changed_unix_ms:Option<u64>,
+        status: String,
+        state_changed_unix_ms: Option<u64>,
     }
     #[derive(serde::Deserialize)]
     struct SnapshotHeader {
         #[serde(default)]
-        server_capabilities:Vec<String>,
+        server_capabilities: Vec<String>,
         #[serde(default)]
-        tickets:Vec<StateHeader>,
+        tickets: Vec<StateHeader>,
         #[serde(default)]
-        intent_archive_context:Vec<StateHeader>,
+        intent_archive_context: Vec<StateHeader>,
     }
     #[derive(serde::Deserialize)]
     struct Envelope {
-        snapshot:SnapshotHeader,
+        snapshot: SnapshotHeader,
         #[serde(default)]
-        rows:Vec<StateHeader>,
+        rows: Vec<StateHeader>,
     }
-    let envelope:Envelope=serde_json::from_slice(body).map_err(|_|ClientError::InvalidResponse)?;
-    if !envelope.snapshot.server_capabilities.iter().any(|c|c==INTENT_STATE_CAPABILITY)
-        || envelope.rows.iter().chain(&envelope.snapshot.tickets)
+    let envelope: Envelope =
+        serde_json::from_slice(body).map_err(|_| ClientError::InvalidResponse)?;
+    if !envelope
+        .snapshot
+        .server_capabilities
+        .iter()
+        .any(|c| c == INTENT_STATE_CAPABILITY)
+        || envelope
+            .rows
+            .iter()
+            .chain(&envelope.snapshot.tickets)
             .chain(&envelope.snapshot.intent_archive_context)
-            .any(|row|TicketState::parse(&row.status).is_none() || row.state_changed_unix_ms.is_none()) {
+            .any(|row| {
+                TicketState::parse(&row.status).is_none() || row.state_changed_unix_ms.is_none()
+            })
+    {
         return Err(ClientError::UnsupportedIntentState);
     }
     Ok(())

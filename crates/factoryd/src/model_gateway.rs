@@ -9,22 +9,24 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use factory_protocol::models::{
+    is_copilot_access, KeyModelProvider, COPILOT_INTEGRATION, OPENCODE_FREE_ACCESS,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use factory_protocol::models::{is_copilot_access, KeyModelProvider, COPILOT_INTEGRATION, OPENCODE_FREE_ACCESS};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use subtle::ConstantTimeEq;
 use url::Url;
 
-pub(super) mod key_provider;
-mod copilot;
-mod native_tokens;
 mod catalog;
-mod usage;
-pub(crate) mod google_usage;
-pub(super) mod opencode_free;
 pub(super) mod claude_agent;
+mod copilot;
+pub(crate) mod google_usage;
+pub(super) mod key_provider;
+mod native_tokens;
+pub(super) mod opencode_free;
+mod usage;
 
 const CODEX: &str = "https://chatgpt.com/backend-api/codex/responses";
 
@@ -40,8 +42,8 @@ struct Registration {
 #[derive(Clone)]
 pub struct Gateway(Arc<Inner>);
 
-type NativeGrant=(String,String,Vec<String>);
-type NativeRequest=tokio::sync::OnceCell<Option<Value>>;
+type NativeGrant = (String, String, Vec<String>);
+type NativeRequest = tokio::sync::OnceCell<Option<Value>>;
 
 struct Inner {
     central: Registration,
@@ -51,12 +53,12 @@ struct Inner {
     #[cfg(test)]
     copilot_test_upstream: Option<String>,
     pending: tokio::sync::Mutex<BTreeMap<String, PendingAuth>>,
-    resolving: tokio::sync::Mutex<BTreeMap<NativeGrant,std::sync::Weak<NativeRequest>>>,
+    resolving: tokio::sync::Mutex<BTreeMap<NativeGrant, std::sync::Weak<NativeRequest>>>,
     usage_cache: tokio::sync::Mutex<BTreeMap<String, usage::Cached>>,
     usage_view: tokio::sync::Mutex<usage::UsageView>,
     google_usage: tokio::sync::Mutex<google_usage::Cache>,
     google_usage_wake: tokio::sync::Notify,
-    status_observations: tokio::sync::Mutex<BTreeMap<(String,Option<String>), StatusObservation>>,
+    status_observations: tokio::sync::Mutex<BTreeMap<(String, Option<String>), StatusObservation>>,
 }
 
 struct StatusObservation {
@@ -69,10 +71,17 @@ impl Gateway {
     /// Desktop-managed runners authenticate with their revocable, runner-scoped
     /// device credential. Operator/admin control tokens are not model keys.
     async fn allows_runner(&self, headers: &HeaderMap, store: &Store) -> bool {
-        if self.allows(headers) { return true; }
-        let Some(token) = headers.get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "))
-            .filter(|v| (32..=100).contains(&v.len())) else { return false; };
+        if self.allows(headers) {
+            return true;
+        }
+        let Some(token) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .filter(|v| (32..=100).contains(&v.len()))
+        else {
+            return false;
+        };
         let token = token.to_owned();
         let store = store.clone();
         matches!(tokio::task::spawn_blocking(move || store.authenticate_device(&token)).await,
@@ -169,13 +178,24 @@ impl Gateway {
             .ok()?
     }
 
-    async fn native_snapshot(&self, credential_id: &str) -> Result<Value, factory_protocol::provider_usage::UsageIssue> {
+    async fn native_snapshot(
+        &self,
+        credential_id: &str,
+    ) -> Result<Value, factory_protocol::provider_usage::UsageIssue> {
         use factory_protocol::provider_usage::UsageIssue;
-        let entry = self.entries().await.ok_or_else(|| {
-            eprintln!("OpenAI status: central OpenCode credential inventory request failed");
-            UsageIssue::RequestFailed
-        })?.into_iter().find(|entry|
-            entry.id == credential_id && entry.integration_id == "openai" && entry.value["type"] == "oauth")
+        let entry = self
+            .entries()
+            .await
+            .ok_or_else(|| {
+                eprintln!("OpenAI status: central OpenCode credential inventory request failed");
+                UsageIssue::RequestFailed
+            })?
+            .into_iter()
+            .find(|entry| {
+                entry.id == credential_id
+                    && entry.integration_id == "openai"
+                    && entry.value["type"] == "oauth"
+            })
             .ok_or(UsageIssue::AuthenticationRequired)?;
         let response = self.0.client.post(format!("{}/api/rpc/yoloforge.native-auth/resolve",
             self.0.central.url.trim_end_matches('/')))
@@ -195,11 +215,18 @@ impl Gateway {
         })?;
         if !status.is_success() {
             let code = match body["type"].as_str() {
-                Some(code @ ("rpc.unavailable" | "rpc.invalid_input" | "rpc.method_not_found"
-                    | "rpc.invalid_output" | "rpc.internal")) => code,
+                Some(
+                    code @ ("rpc.unavailable"
+                    | "rpc.invalid_input"
+                    | "rpc.method_not_found"
+                    | "rpc.invalid_output"
+                    | "rpc.internal"),
+                ) => code,
                 _ => "other",
             };
-            eprintln!("OpenAI status: native authorization RPC returned HTTP {status}, code={code}");
+            eprintln!(
+                "OpenAI status: native authorization RPC returned HTTP {status}, code={code}"
+            );
             return Err(UsageIssue::RequestFailed);
         }
         let snapshot = body.get("output").ok_or_else(|| {
@@ -208,28 +235,49 @@ impl Gateway {
             UsageIssue::RequestFailed
         })?;
         if snapshot["credential"].get("refresh").is_some()
-            || snapshot["credential"]["access"].as_str().is_none_or(str::is_empty)
-            || snapshot["credential"]["expires"].as_u64().is_none_or(|expires|expires<=crate::unix_ms())
-            || snapshot["credential"]["accountID"].as_str().is_none_or(str::is_empty) {
+            || snapshot["credential"]["access"]
+                .as_str()
+                .is_none_or(str::is_empty)
+            || snapshot["credential"]["expires"]
+                .as_u64()
+                .is_none_or(|expires| expires <= crate::unix_ms())
+            || snapshot["credential"]["accountID"]
+                .as_str()
+                .is_none_or(str::is_empty)
+        {
             eprintln!("OpenAI status: native authorization RPC returned an incomplete or expired credential");
             return Err(UsageIssue::RequestFailed);
         }
         Ok(snapshot.clone())
     }
 
-    async fn native_input(&self, alias: &str, credential_id: &str, models: &[String]) -> Option<Value> {
+    async fn native_input(
+        &self,
+        alias: &str,
+        credential_id: &str,
+        models: &[String],
+    ) -> Option<Value> {
         let provider = factory_opencode::native_access::integration(alias)?;
-        let entry = self.entries().await?.into_iter().find(|entry|
-            entry.id == credential_id && entry.integration_id == provider)?;
-        let method = if provider == "openai" || provider == "github-copilot" { "oauth" } else { "key" };
-        if entry.value["type"] != method { return None; }
+        let entry = self
+            .entries()
+            .await?
+            .into_iter()
+            .find(|entry| entry.id == credential_id && entry.integration_id == provider)?;
+        let method = if provider == "openai" || provider == "github-copilot" {
+            "oauth"
+        } else {
+            "key"
+        };
+        if entry.value["type"] != method {
+            return None;
+        }
         let mut input = json!({"providerID":provider,"models":models,
             "connection":{"type":"credential","id":entry.id,"label":entry.label,"method":method}});
         if provider == "github-copilot" {
             copilot::from_entry(&entry)?;
         }
         if let Some(provider) = KeyModelProvider::from_access_id(alias) {
-            let credential = key_provider::from_entry(provider,&entry)?;
+            let credential = key_provider::from_entry(provider, &entry)?;
             if let Some(endpoint) = key_provider::native_endpoint(&credential) {
                 input["endpoint"] = json!(endpoint);
             }
@@ -237,39 +285,70 @@ impl Gateway {
         Some(input)
     }
 
-    async fn native_access_snapshot(&self, alias: &str, credential_id: &str, models: &[String]) -> Option<Value> {
+    async fn native_access_snapshot(
+        &self,
+        alias: &str,
+        credential_id: &str,
+        models: &[String],
+    ) -> Option<Value> {
         // Every caller has already checked its own runner token and current grant.
         // Share only overlapping RPCs. No completed credential is held by the map.
-        let key=(alias.to_owned(),credential_id.to_owned(),models.to_vec());
-        let request={
-            let mut active=self.0.resolving.lock().await;
-            active.retain(|_,entry|entry.strong_count()!=0);
-            match active.get(&key).and_then(|entry|entry.upgrade()).filter(|rpc|rpc.get().is_none()) {
-                Some(rpc)=>rpc,
-                None=>{
-                    let rpc=Arc::new(NativeRequest::new());
-                    active.insert(key,Arc::downgrade(&rpc));
+        let key = (alias.to_owned(), credential_id.to_owned(), models.to_vec());
+        let request = {
+            let mut active = self.0.resolving.lock().await;
+            active.retain(|_, entry| entry.strong_count() != 0);
+            match active
+                .get(&key)
+                .and_then(|entry| entry.upgrade())
+                .filter(|rpc| rpc.get().is_none())
+            {
+                Some(rpc) => rpc,
+                None => {
+                    let rpc = Arc::new(NativeRequest::new());
+                    active.insert(key, Arc::downgrade(&rpc));
                     rpc
                 }
             }
         };
-        let value=request.get_or_init(||self.resolve_native(alias,credential_id,models)).await.as_ref()?;
-        (value["credential"]["expires"].as_u64()?>crate::unix_ms()).then(||value.clone())
+        let value = request
+            .get_or_init(|| self.resolve_native(alias, credential_id, models))
+            .await
+            .as_ref()?;
+        (value["credential"]["expires"].as_u64()? > crate::unix_ms()).then(|| value.clone())
     }
 
-    async fn resolve_native(&self, alias: &str, credential_id: &str, models: &[String]) -> Option<Value> {
-        let input = self.native_input(alias,credential_id,models).await?;
-        let response = self.0.client.post(format!("{}/api/rpc/yoloforge.native-auth/resolve",
-            self.0.central.url.trim_end_matches('/')))
-            .basic_auth("opencode",Some(&self.0.central.password))
-            .timeout(Duration::from_secs(30)).json(&json!({"input":input}))
-            .send().await.ok()?.error_for_status().ok()?;
+    async fn resolve_native(
+        &self,
+        alias: &str,
+        credential_id: &str,
+        models: &[String],
+    ) -> Option<Value> {
+        let input = self.native_input(alias, credential_id, models).await?;
+        let response = self
+            .0
+            .client
+            .post(format!(
+                "{}/api/rpc/yoloforge.native-auth/resolve",
+                self.0.central.url.trim_end_matches('/')
+            ))
+            .basic_auth("opencode", Some(&self.0.central.password))
+            .timeout(Duration::from_secs(30))
+            .json(&json!({"input":input}))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
         let body = key_provider::read_json(response).await?;
         let snapshot = body.get("output")?;
         if snapshot["credential"].get("refresh").is_some()
-            || snapshot["credential"]["expires"].as_u64().is_none_or(|expires|expires<=crate::unix_ms())
+            || snapshot["credential"]["expires"]
+                .as_u64()
+                .is_none_or(|expires| expires <= crate::unix_ms())
             || !snapshot["models"].is_array()
-            || snapshot["provider"]["id"].as_str() != factory_opencode::native_access::integration(alias) {
+            || snapshot["provider"]["id"].as_str()
+                != factory_opencode::native_access::integration(alias)
+        {
             return None;
         }
         Some(snapshot.clone())
@@ -277,27 +356,54 @@ impl Gateway {
 
     /// Prepare a native account alias in the existing central OpenCode. Only
     /// control metadata crosses this boundary; generation stays in OpenCode.
-    pub async fn prepare_native_merger(&self, store: Store, alias: &str, directory: &str) -> Result<()> {
-        let id=self.binding(store.clone(),alias.to_owned()).await.context("Native model access is not connected")?;
-        let alias=alias.to_owned();
-        let access=tokio::task::spawn_blocking(move ||store.factory_models()).await?
-            .map_err(|error|anyhow::anyhow!("Factory model catalog: {error:?}"))?
-            .accesses.into_iter().find(|access|access.id==alias).context("Native model access is missing")?;
-        let mut input = self.native_input(&access.id,&id,&access.models).await
+    pub async fn prepare_native_merger(
+        &self,
+        store: Store,
+        alias: &str,
+        directory: &str,
+    ) -> Result<()> {
+        let id = self
+            .binding(store.clone(), alias.to_owned())
+            .await
+            .context("Native model access is not connected")?;
+        let alias = alias.to_owned();
+        let access = tokio::task::spawn_blocking(move || store.factory_models())
+            .await?
+            .map_err(|error| anyhow::anyhow!("Factory model catalog: {error:?}"))?
+            .accesses
+            .into_iter()
+            .find(|access| access.id == alias)
+            .context("Native model access is missing")?;
+        let mut input = self
+            .native_input(&access.id, &id, &access.models)
+            .await
             .context("Native model credential or endpoint is unavailable")?;
-        input.as_object_mut().expect("native input").remove("models");
+        input
+            .as_object_mut()
+            .expect("native input")
+            .remove("models");
         input["access"] = json!({"id":access.id,"name":access.name,"models":access.models});
-        self.bind_native_location(directory,input).await
+        self.bind_native_location(directory, input).await
     }
 
     async fn bind_native_location(&self, directory: &str, input: Value) -> Result<()> {
-        const PATH:&str="/api/rpc/yoloforge.native-auth/bind";
-        let response=self.0.client.post(format!("{}{PATH}",self.0.central.url.trim_end_matches('/')))
-            .query(&[("location[directory]",directory)])
-            .basic_auth("opencode",Some(&self.0.central.password)).timeout(Duration::from_secs(30))
+        const PATH: &str = "/api/rpc/yoloforge.native-auth/bind";
+        let response = self
+            .0
+            .client
+            .post(format!(
+                "{}{PATH}",
+                self.0.central.url.trim_end_matches('/')
+            ))
+            .query(&[("location[directory]", directory)])
+            .basic_auth("opencode", Some(&self.0.central.password))
+            .timeout(Duration::from_secs(30))
             .json(&json!({"input":input}))
-            .send().await.map_err(|_|anyhow::anyhow!("OpenCode native-auth/bind transport unavailable"))?;
-        factory_opencode::RequestFailure::check_response(response,reqwest::Method::POST,PATH).await?;
+            .send()
+            .await
+            .map_err(|_| anyhow::anyhow!("OpenCode native-auth/bind transport unavailable"))?;
+        factory_opencode::RequestFailure::check_response(response, reqwest::Method::POST, PATH)
+            .await?;
         Ok(())
     }
 
@@ -315,18 +421,24 @@ impl Gateway {
         let provider = factory_protocol::models::KeyModelProvider::from_access_id(&alias);
         let copilot = is_copilot_access(&alias);
         let credential_id = match tokio::task::spawn_blocking({
-            let store=store.clone();
-            let alias=alias.clone();
-            move ||store.model_binding(&alias)
-        }).await {
-            Ok(Ok(Some(id)))=>id,
-            Ok(Ok(None))=>return "not_connected",
-            _=>return "unavailable",
+            let store = store.clone();
+            let alias = alias.clone();
+            move || store.model_binding(&alias)
+        })
+        .await
+        {
+            Ok(Ok(Some(id))) => id,
+            Ok(Ok(None)) => return "not_connected",
+            _ => return "unavailable",
         };
         let ready = match provider {
-            Some(provider) => key_provider::credential(self, provider, &credential_id).await.is_some(),
+            Some(provider) => key_provider::credential(self, provider, &credential_id)
+                .await
+                .is_some(),
             None if copilot => copilot::credential(self, &credential_id).await.is_some(),
-            None => native_tokens::resolve(self,store.clone(),&alias,&credential_id).await.is_some(),
+            None => native_tokens::resolve(self, store.clone(), &alias, &credential_id)
+                .await
+                .is_some(),
         };
         if ready {
             "ready"
@@ -337,18 +449,22 @@ impl Gateway {
 
     /// UI status never waits for the credential inventory or provider RPC.
     /// Cache only the resulting state, never the inventory or authorization data.
-    async fn observed_access_status(&self, _store: Store, alias: String) -> Value {
-        let view=self.0.usage_view.lock().await;
-        let Some((_,bindings))=view.identity.as_ref() else {
+    async fn observed_access_status(&self, alias: String) -> Value {
+        let view = self.0.usage_view.lock().await;
+        let Some((_, bindings)) = view.identity.as_ref() else {
             return json!({"state":"checking","checked_unix_ms":null,"refreshing":true});
         };
-        if !view.catalog.as_ref().is_some_and(|catalog|catalog.accesses.iter().any(|access|access.id==alias)) {
+        if !view
+            .catalog
+            .as_ref()
+            .is_some_and(|catalog| catalog.accesses.iter().any(|access| access.id == alias))
+        {
             return json!({"state":"not_connected","checked_unix_ms":null,"refreshing":false});
         }
-        let key=(alias.clone(),bindings.get(&alias).cloned());
+        let key = (alias.clone(), bindings.get(&alias).cloned());
         drop(view);
-        let cache=self.0.status_observations.lock().await;
-        let Some(entry)=cache.get(&key) else {
+        let cache = self.0.status_observations.lock().await;
+        let Some(entry) = cache.get(&key) else {
             return json!({"state":"checking","checked_unix_ms":null,"refreshing":true});
         };
         json!({"state":entry.state,"checked_unix_ms":entry.checked,"refreshing":entry.loading})
@@ -359,14 +475,19 @@ impl Gateway {
             .client
             .post(format!(
                 "{}/api/integration/{}/connect/oauth{suffix}",
-                self.0.central.url.trim_end_matches('/'), oauth_integration(alias)
+                self.0.central.url.trim_end_matches('/'),
+                oauth_integration(alias)
             ))
             .basic_auth("opencode", Some(&self.0.central.password))
     }
 }
 
 fn oauth_integration(alias: &str) -> &'static str {
-    if is_copilot_access(alias) { COPILOT_INTEGRATION } else { "openai" }
+    if is_copilot_access(alias) {
+        COPILOT_INTEGRATION
+    } else {
+        "openai"
+    }
 }
 
 #[derive(Deserialize)]
@@ -396,37 +517,71 @@ pub(super) fn routes(gateway: Gateway, store: Store) -> Router {
         .route("/v1/model-gateway/catalog", get(catalog))
         .route("/v1/model-access/{access}/native", get(native_access))
         .route("/v1/model-gateway/{access}/responses", post(responses))
-        .route("/v1/model-gateway/{access}/chat/completions", post(key_provider::chat))
-        .route("/v1/model-gateway/{access}/messages", post(key_provider::messages))
-        .route("/v1/model-gateway/{access}/models/{operation}", post(key_provider::gemini))
+        .route(
+            "/v1/model-gateway/{access}/chat/completions",
+            post(key_provider::chat),
+        )
+        .route(
+            "/v1/model-gateway/{access}/messages",
+            post(key_provider::messages),
+        )
+        .route(
+            "/v1/model-gateway/{access}/models/{operation}",
+            post(key_provider::gemini),
+        )
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state((gateway, store))
 }
 
 async fn native_access(
-    State((gateway,store)): State<(Gateway,Store)>, Path(alias): Path<String>, headers: HeaderMap,
+    State((gateway, store)): State<(Gateway, Store)>,
+    Path(alias): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
-    if !gateway.allows_runner(&headers,&store).await {
-        return error(StatusCode::UNAUTHORIZED,"Factory runner authorization required");
+    if !gateway.allows_runner(&headers, &store).await {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "Factory runner authorization required",
+        );
     }
     if factory_opencode::native_access::integration(&alias).is_none() {
-        return error(StatusCode::BAD_REQUEST,"This access does not use a native provider");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "This access does not use a native provider",
+        );
     }
-    let lookup=alias.clone();
-    let Ok(Ok(grant)) = tokio::task::spawn_blocking(move ||store.native_model_grant(&lookup)).await else {
-        return error(StatusCode::SERVICE_UNAVAILABLE,"Factory model catalog unavailable");
+    let lookup = alias.clone();
+    let Ok(Ok(grant)) =
+        tokio::task::spawn_blocking(move || store.native_model_grant(&lookup)).await
+    else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Factory model catalog unavailable",
+        );
     };
-    let Some((binding,models)) = grant else {
-        return error(StatusCode::NOT_FOUND,"Factory model access unavailable");
+    let Some((binding, models)) = grant else {
+        return error(StatusCode::NOT_FOUND, "Factory model access unavailable");
     };
     let Some(id) = binding else {
-        return error(StatusCode::NOT_FOUND,"Native model access is not connected");
+        return error(
+            StatusCode::NOT_FOUND,
+            "Native model access is not connected",
+        );
     };
-    let Some(mut snapshot) = gateway.native_access_snapshot(&alias,&id,&models).await else {
-        return error(StatusCode::SERVICE_UNAVAILABLE,"Native OpenCode provider authorization failed; check the Factory OpenCode log");
+    let Some(mut snapshot) = gateway.native_access_snapshot(&alias, &id, &models).await else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Native OpenCode provider authorization failed; check the Factory OpenCode log",
+        );
     };
-    snapshot["models"].as_array_mut().expect("validated models")
-        .retain(|model|model["id"].as_str().is_some_and(|id|models.iter().any(|allowed|allowed==id)));
+    snapshot["models"]
+        .as_array_mut()
+        .expect("validated models")
+        .retain(|model| {
+            model["id"]
+                .as_str()
+                .is_some_and(|id| models.iter().any(|allowed| allowed == id))
+        });
     private_json(snapshot)
 }
 
@@ -472,8 +627,14 @@ async fn responses(
     Json(mut data): Json<Value>,
 ) -> Response {
     if is_copilot_access(&alias) {
-        return copilot::relay((gateway, store), alias, headers, data,
-            factory_protocol::models::ModelTransport::Responses).await;
+        return copilot::relay(
+            (gateway, store),
+            alias,
+            headers,
+            data,
+            factory_protocol::models::ModelTransport::Responses,
+        )
+        .await;
     }
     if !gateway.allows_runner(&headers, &store).await {
         return error(StatusCode::UNAUTHORIZED, "Factory model key required");
@@ -487,8 +648,10 @@ async fn responses(
     let Some(credential_id) = gateway.binding(store.clone(), alias.clone()).await else {
         return error(StatusCode::NOT_FOUND, "Factory model access unavailable");
     };
-    let catalog_store=store.clone();
-    let Ok(Ok(settings)) = tokio::task::spawn_blocking(move || catalog_store.factory_models()).await else {
+    let catalog_store = store.clone();
+    let Ok(Ok(settings)) =
+        tokio::task::spawn_blocking(move || catalog_store.factory_models()).await
+    else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Factory model catalog unavailable",
@@ -510,9 +673,14 @@ async fn responses(
     body.insert("store".into(), Value::Bool(false));
     body.insert("stream".into(), Value::Bool(true));
     body.remove("max_output_tokens");
-    body.entry("instructions")
-        .or_insert_with(|| json!(factory_core::embedded_prompt!("shared/responses-instructions.md")));
-    let Some(credential) = native_tokens::resolve(&gateway,store.clone(),&alias,&credential_id).await else {
+    body.entry("instructions").or_insert_with(|| {
+        json!(factory_core::embedded_prompt!(
+            "shared/responses-instructions.md"
+        ))
+    });
+    let Some(credential) =
+        native_tokens::resolve(&gateway, store.clone(), &alias, &credential_id).await
+    else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Factory model access not ready",
@@ -653,54 +821,12 @@ fn private_json(body: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }
 
-async fn clean_credential(gateway: &Gateway, id: &str) -> bool {
-    let mut url = Url::parse(&gateway.0.central.url).expect("validated central URL");
-    url.path_segments_mut().expect("validated central URL").pop_if_empty().extend(["api", "credential", id]);
-    gateway.0.client.delete(url)
-        .basic_auth("opencode", Some(&gateway.0.central.password))
-        .timeout(Duration::from_secs(5))
-        .send().await.is_ok_and(|r| r.status().is_success() || r.status() == StatusCode::NOT_FOUND)
-}
-
-pub(super) fn start_credential_cleanup(gateway: Gateway, store: Store, stopping: Arc<std::sync::atomic::AtomicBool>) {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return; };
-    runtime.spawn(async move {
-        let channel=store.0.work_wakeups.background("model-credential-cleanup");
-        loop {
-            if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
-            let changed=channel.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let db = store.clone();
-            let retry=match tokio::task::spawn_blocking(move || db.model_credentials_to_clean()).await {
-                Ok(Ok(ids))=>{
-                    let full=ids.len()==16;
-                    let mut failed=false;
-                    for id in ids {
-                        if clean_credential(&gateway, &id).await {
-                            let db = store.clone();
-                            failed|=!matches!(tokio::task::spawn_blocking(move || db.finish_model_credential_cleanup(&id)).await,Ok(Ok(())));
-                        } else {failed=true;}
-                    }
-                    if full && !failed {continue;}
-                    failed
-                },
-                _=>true,
-            };
-            if retry {
-                let _=tokio::time::timeout(Duration::from_secs(60),changed).await;
-            } else {
-                changed.await;
-            }
-        }
-    });
-}
+mod credential_cleanup;
+use credential_cleanup::clean_credential;
+pub(super) use credential_cleanup::start_credential_cleanup;
 
 include!("model_gateway/authentication.rs");
 
 #[cfg(test)]
 #[path = "../tests/unit/model_gateway/tests.rs"]
 mod tests;
-#[cfg(test)]
-#[path = "../tests/unit/model_gateway/credential_cleanup_tests.rs"]
-mod credential_cleanup_tests;

@@ -4,33 +4,54 @@
 use super::*;
 
 pub fn is_role(role: &str) -> bool {
-    matches!(role, "orchestrator" | "orchestrator-question" | "orchestrator-memory")
+    matches!(
+        role,
+        "orchestrator" | "orchestrator-question" | "orchestrator-memory"
+    )
 }
 
 pub fn is_command(command: &RunnerCommand) -> bool {
     command.runner_id == super::factory_merger::actor()
-        && command.agent_spec.as_ref().is_some_and(|agent| is_role(&agent.role))
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|agent| is_role(&agent.role))
 }
 
 pub(super) fn controller(tx: &Transaction<'_>, project: ProjectId) -> Result<Workstream> {
-    Store::create_stream_in(tx, &CreateStream {
-        request_id: RequestId::new(), project_id: project,
-        runner_id: super::factory_merger::actor(), goal: "Orchestrator".into(),
-        ticket_ids: vec![],
-    })
+    Store::create_stream_in(
+        tx,
+        &CreateStream {
+            request_id: RequestId::new(),
+            project_id: project,
+            runner_id: super::factory_merger::actor(),
+            goal: "Orchestrator".into(),
+            ticket_ids: vec![],
+        },
+    )
 }
 
-pub(super) fn enqueue(tx: &Transaction<'_>, stream: StreamId, body: &EnqueueCommand,
-    role: &str, pinned: Option<&factory_protocol::models::ModelSelection>, intent_key: Option<&str>) -> Result<RunnerCommand> {
+pub(super) fn enqueue(
+    tx: &Transaction<'_>,
+    stream: StreamId,
+    body: &EnqueueCommand,
+    role: &str,
+    pinned: Option<&factory_protocol::models::ModelSelection>,
+    intent_key: Option<&str>,
+) -> Result<RunnerCommand> {
     if !is_role(role) || body.kind != CommandKind::RunAgent {
-        return Err(StoreError::Invalid("Orchestrator accepts only model evaluations"));
+        return Err(StoreError::Invalid(
+            "Orchestrator accepts only model evaluations",
+        ));
     }
     let mut owner = super::work::stream(tx, stream)?;
     if owner.revision != body.expected_revision {
         return Err(StoreError::RevisionConflict(owner.revision));
     }
     if owner.runner_id != super::factory_merger::actor() {
-        return Err(StoreError::Invalid("Orchestrator runs exclusively on the Factory"));
+        return Err(StoreError::Invalid(
+            "Orchestrator runs exclusively on the Factory",
+        ));
     }
     let mut profile = super::relational::load_project(tx, owner.project_id)?.profile;
     let selected = match pinned {
@@ -40,33 +61,72 @@ pub(super) fn enqueue(tx: &Transaction<'_>, stream: StreamId, body: &EnqueueComm
     if let Some(model) = selected.as_ref() {
         super::models::require_available(tx, model)?;
         super::models::apply(&mut profile, model);
-        profile.reasoning_variant = super::models::command_reasoning(tx,owner.project_id,intent_key,"orchestrator",model)?;
+        profile.reasoning_variant = super::models::command_reasoning(
+            tx,
+            owner.project_id,
+            intent_key,
+            "orchestrator",
+            model,
+        )?;
     }
     if profile.provider_id.is_empty() || profile.model_id.is_empty() {
-        return Err(StoreError::Invalid("Orchestrator-Modell in den Factory-Settings konfigurieren."));
+        return Err(StoreError::Invalid(
+            "Orchestrator-Modell in den Factory-Settings konfigurieren.",
+        ));
     }
     super::token_budgets::admit(tx, owner.project_id, role)?;
-    let prompt = body.prompt.clone().ok_or(StoreError::Invalid("Orchestrator prompt missing"))?;
+    let prompt = body
+        .prompt
+        .clone()
+        .ok_or(StoreError::Invalid("Orchestrator prompt missing"))?;
     let mut command = command(&owner, profile, prompt, role);
     command.intent_key = intent_key.map(str::to_owned);
     Store::queue_command(tx, &mut owner, &mut command)?;
-    tx.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
-        VALUES($1,$2,'')", params![command.id.to_string(), owner.project_id.to_string()])?;
+    tx.execute(
+        "INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
+        VALUES($1,$2,'')",
+        params![command.id.to_string(), owner.project_id.to_string()],
+    )?;
     Ok(command)
 }
 
-fn command(owner: &Workstream, profile: ExecutionProfile, prompt: String, role: &str) -> RunnerCommand {
+fn command(
+    owner: &Workstream,
+    profile: ExecutionProfile,
+    prompt: String,
+    role: &str,
+) -> RunnerCommand {
     RunnerCommand {
-        id: CommandId::new(), intent_key: None, stream_id: owner.id,
-        runner_id: super::factory_merger::actor(), ownership_epoch: owner.ownership_epoch,
-        kind: CommandKind::RunAgent, state: CommandState::Pending, result: None,
-        workspace_spec: None, agent_progress: None, created_unix_ms: crate::unix_ms(),
+        id: CommandId::new(),
+        intent_key: None,
+        stream_id: owner.id,
+        runner_id: super::factory_merger::actor(),
+        ownership_epoch: owner.ownership_epoch,
+        kind: CommandKind::RunAgent,
+        state: CommandState::Pending,
+        result: None,
+        workspace_spec: None,
+        agent_progress: None,
+        created_unix_ms: crate::unix_ms(),
         agent_spec: Some(AgentSpec {
-            role: role.into(), prompt, profile, read_only: true, continuation: None,
-            images: vec![], files: vec![], local_mcps: vec![], remote_mcps: vec![],
-            repo_skills: None, factory_skills: vec![], user_prompt: None,
-            factory_handoff: false, discussion: false, manual_turn: false,
-            defer_publication: false, review_of: None, review_source: None,
+            role: role.into(),
+            prompt,
+            profile,
+            read_only: true,
+            continuation: None,
+            images: vec![],
+            files: vec![],
+            local_mcps: vec![],
+            remote_mcps: vec![],
+            repo_skills: None,
+            factory_skills: vec![],
+            user_prompt: None,
+            factory_handoff: false,
+            discussion: false,
+            manual_turn: false,
+            defer_publication: false,
+            review_of: None,
+            review_source: None,
         }),
     }
 }

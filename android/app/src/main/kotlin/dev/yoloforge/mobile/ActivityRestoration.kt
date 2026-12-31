@@ -2,12 +2,12 @@ package dev.yoloforge.mobile
 
 /** Pending navigation restoration, separate from active editors and never containing draft text. */
 internal class ActivityRestoration {
-    @JvmField var endpoint: String? = null
-    @JvmField var editor: String? = null
-    @JvmField var compose = false
-    @JvmField var conversation = false
-    @JvmField var pane = IntentPane.SESSION
-    @JvmField var integrator = false
+    var endpoint: String? = null
+    var editor: String? = null
+    var compose = false
+    var conversation = false
+    var pane = IntentPane.SESSION
+    var integrator = false
 
     fun restore(snapshot: NavigationSnapshot) {
         endpoint = snapshot.endpoint
@@ -45,4 +45,4 @@ internal class ActivityRestoration {
     }
 }
 
-internal data class RestoredConversation(@JvmField val pane: IntentPane, @JvmField val integrator: Boolean)
+internal data class RestoredConversation(val pane: IntentPane, val integrator: Boolean)

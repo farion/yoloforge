@@ -7,7 +7,7 @@ pub use context::{context_values, pending_rollout};
 
 pub const CAPABILITY: &str = "project-releases-v1";
 /// Transport keepalive only: a queued release wakes the waiting receiver immediately.
-pub const LISTEN_SECONDS:u64=10;
+pub const LISTEN_SECONDS: u64 = 10;
 pub const SNAPSHOT_CAPABILITY: &str = "project-release-snapshots-v1";
 /// Logical checkout resolved by the Runner from its confirmed project cache,
 /// never from a personal mirror.
@@ -31,7 +31,10 @@ pub const AGENT_INSTRUCTIONS: &str = factory_core::embedded_prompt!("release/con
 /// Do not generalize this to ordinary failures or uncertain prompt delivery.
 pub fn unsent_agent_turn(command: &RunnerCommand) -> bool {
     command.state == CommandState::Failed
-        && command.agent_spec.as_ref().is_some_and(|spec| spec.role == AGENT_ROLE)
+        && command
+            .agent_spec
+            .as_ref()
+            .is_some_and(|spec| spec.role == AGENT_ROLE)
         && matches!(&command.result, Some(CommandOutput::Agent { agent })
             if agent.phase == AgentPhase::Failed
                 && (agent.summary.starts_with(CONTINUATION_NOT_SENT) || agent.summary == AGENT_CHECKOUT_UNAVAILABLE
@@ -101,14 +104,20 @@ impl Manifest {
     pub fn validate(&self) -> Result<(), &'static str> {
         use crate::settings_values::{valid_key, Kind};
         let mut input_keys = BTreeSet::new();
-        if self.inputs.len() > 32 || self.inputs.iter().any(|input| {
-            !valid_key(&input.key) || !input_keys.insert(&input.key)
-        }) {
+        if self.inputs.len() > 32
+            || self
+                .inputs
+                .iter()
+                .any(|input| !valid_key(&input.key) || !input_keys.insert(&input.key))
+        {
             return Err("Release script inputs must use unique value or secret keys");
         }
         if self.github_publish.as_ref().is_some_and(|step| {
-            step.token.kind != Kind::Secret || step.tag.kind != Kind::Value || step.token.key == step.tag.key
-                || !valid_key(&step.token.key) || !valid_key(&step.tag.key)
+            step.token.kind != Kind::Secret
+                || step.tag.kind != Kind::Value
+                || step.token.key == step.tag.key
+                || !valid_key(&step.token.key)
+                || !valid_key(&step.tag.key)
         }) {
             return Err("GitHub publishing requires a secret token key and a normal tag key");
         }
@@ -159,7 +168,6 @@ impl Manifest {
         }
         Ok(out)
     }
-
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -242,14 +250,21 @@ impl Release {
     }
 
     pub fn duration_ms(&self) -> Option<u64> {
-        if self.status == Status::Running { return None; }
+        if self.status == Status::Running {
+            return None;
+        }
         self.finished_unix_ms?.checked_sub(self.started_unix_ms)
     }
 
     pub fn duration_text(&self) -> Option<String> {
         let seconds = self.duration_ms()? / 1000;
         Some(if seconds >= 3600 {
-            format!("{} h {} min {} s", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            format!(
+                "{} h {} min {} s",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            )
         } else if seconds >= 60 {
             format!("{} min {} s", seconds / 60, seconds % 60)
         } else {
@@ -259,9 +274,14 @@ impl Release {
 
     pub fn display_tag(&self) -> Option<&str> {
         self.tag.as_deref().or_else(|| {
-            ["RESUME_TAG", "RELEASE_TAG", "TAG"].into_iter().find_map(|key| {
-                self.attributes.get(key)?.as_str().filter(|tag| !tag.trim().is_empty())
-            })
+            ["RESUME_TAG", "RELEASE_TAG", "TAG"]
+                .into_iter()
+                .find_map(|key| {
+                    self.attributes
+                        .get(key)?
+                        .as_str()
+                        .filter(|tag| !tag.trim().is_empty())
+                })
         })
     }
 }
@@ -347,7 +367,7 @@ pub struct ReturnCommit {
 pub struct ReturnFailure {
     pub error: String,
     #[serde(default)]
-    pub retry_on_change:bool,
+    pub retry_on_change: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -360,14 +380,21 @@ pub struct ReturnReceipt {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FailureKind { Product, Infrastructure }
+pub enum FailureKind {
+    Product,
+    Infrastructure,
+}
 
 impl FailureKind {
     pub fn from_receipt(receipt: &str) -> Self {
-        if receipt.trim()=="product" {Self::Product} else {Self::Infrastructure}
+        if receipt.trim() == "product" {
+            Self::Product
+        } else {
+            Self::Infrastructure
+        }
     }
     pub fn permits_repair(finish: Option<Status>, failure: Option<Self>) -> bool {
-        finish==Some(Status::Failed) && failure==Some(Self::Product)
+        finish == Some(Status::Failed) && failure == Some(Self::Product)
     }
 }
 

@@ -20,32 +20,36 @@ internal fun MainActivity.opensOverview(intent: Intent): Boolean {
     return uri != null && "yoloforge" == uri.getScheme() && "overview" == uri.getHost()
 }
 
-@Throws(Exception::class)
 internal fun MainActivity.answerDraftKey(q: JSONObject): String {
     return "answer-draft:" + api().base + ":" + q.getString("id") + ":" + q.getLong("revision")
 }
 
-@Throws(Exception::class)
 internal fun MainActivity.draftKey(): String {
-    return IntentDraftState.key(api().base, projectId, convertingDirect, editTicket, composeDirectAction)
+    return IntentDraftState.key(
+        api().base,
+        projectId,
+        convertingDirect,
+        editTicket,
+        composeDirectAction,
+    )
 }
 
-@Throws(Exception::class)
 internal fun MainActivity.saveDraft() {
     if (!composing || prompt == null) return
-    val draft = IntentDraftState(
-        prompt!!.text(),
-        images,
-        promptFiles,
-        composeProjectKnowledge,
-        composeGrillMe,
-        composeRunner,
-        composeOptionsChanged,
-        composeModel,
-        composeMcps,
-        editTicket,
-        editToken
-    )
+    val draft =
+        IntentDraftState(
+            prompt!!.text(),
+            images,
+            promptFiles,
+            composeProjectKnowledge,
+            composeGrillMe,
+            composeRunner,
+            composeOptionsChanged,
+            composeModel,
+            composeMcps,
+            editTicket,
+            editToken,
+        )
     val payload = draft.toJson()
     payload.put("reasoning", composeReasoning)
     vault.put(draftKey(), payload)
