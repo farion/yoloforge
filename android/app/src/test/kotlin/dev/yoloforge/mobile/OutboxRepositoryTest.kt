@@ -204,7 +204,7 @@ class OutboxRepositoryTest {
         Outbox(store).prepare(pending("earlier"))
         Outbox(store).prepare(deletion)
         assertThrows(IllegalStateException::class.java) { Outbox(store).prepare(deletion) }
-        Outbox(store).send(transport { _, _, _ -> receipt("earlier") })
+        Outbox(store).send(transport { _, _, _ -> receipt("earlier") }, false)
         Outbox(store)
             .send(
                 transport { method, target, body ->
@@ -214,7 +214,8 @@ class OutboxRepositoryTest {
                     assertEquals("delete-draft", request.getString("request_id"))
                     assertEquals(8, request.getInt("expected_revision"))
                     JSONObject().put("id", "draft").put("status", "cancelled")
-                }
+                },
+                false,
             )
         assertNull(store.get("pending"))
     }

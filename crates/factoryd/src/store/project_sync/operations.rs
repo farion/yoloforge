@@ -184,7 +184,7 @@ impl Store {
     pub(crate) fn project_sync_status(
         &self,
         project: ProjectId,
-    ) -> Result<(Option<wire::State>, Overview, bool)> {
+    ) -> Result<(Option<wire::State>, Overview, bool, Vec<wire::SyncDelay>)> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let state = state(&tx, project)?;
@@ -198,8 +198,9 @@ impl Store {
             Some(vec![project.to_string()]),
         )?;
         let requires_input = super::super::project_sync_storage::requires_input(&tx, project)?;
+        let delays = super::super::project_sync_storage::sync_delays(&tx, project)?;
         tx.commit()?;
-        Ok((state, overview, requires_input))
+        Ok((state, overview, requires_input, delays))
     }
     pub(in crate::store) fn sync_repo(&self, id: ProjectId, oid: &str) -> Result<PathBuf> {
         let repo = self.2.join(id.to_string());

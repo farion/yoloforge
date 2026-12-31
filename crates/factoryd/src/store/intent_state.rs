@@ -623,6 +623,10 @@ fn integration_note(
 
 pub(super) fn integration_state(row: &factory_protocol::project_sync::Integration) -> TicketState {
     use factory_protocol::project_sync::IntegrationStatus;
+    // Checks record the first complete candidate; publication records the final
+    // candidate after concurrent main changes or automatic repair. Only the
+    // atomic main receipt completes the Intent, never equality with the checked
+    // commit and never an individual device's delivery receipt.
     if row.factory_integrated() {
         TicketState::TargetMainConfirmed
     } else if row.status == IntegrationStatus::Integrated {

@@ -432,9 +432,8 @@ fn git_bytes_with_input(
     if git_operation(args) == "write-tree" && SIMULATE_WRITE_TREE_TIMEOUT.replace(false) {
         bail!("{}", git_timeout_message(repository, args, timeout));
     }
-    let out = tempfile::tempfile()?;
-    let err = tempfile::tempfile()?;
     let mut command = factory_platform::background_command("git");
+    let (out, err) = factory_platform::process::capture(&mut command)?;
     // Git for Windows rejects a long explicit GIT_DIR before core.longpaths
     // applies, and passes that value to helpers such as pack-objects. Address
     // bare repositories by their short name relative to the direct parent.
@@ -487,8 +486,7 @@ fn git_bytes_with_input(
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(env.iter().copied())
         .stdin(input)
-        .stdout(out.try_clone()?);
-    command.stderr(err.try_clone()?).env("LC_ALL", "C");
+        .env("LC_ALL", "C");
     // `git init <path>` loads command configuration before creating the target,
     // unlike both CreateProcess.current_dir and Git's startup-level -C option.
     #[cfg(windows)]
@@ -497,10 +495,26 @@ fn git_bytes_with_input(
     }
     factory_platform::process::isolate(&mut command);
     factory_platform::process::parent_lifetime(&mut command);
-    let mut child = command.spawn()?;
+    let mut log = factory_platform::sync_cli::current_project()
+        .map(|project| factory_platform::sync_cli::CommandLog::new(&project, &command));
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            if let Some(log) = &mut log {
+                log.finish(&Err(std::io::Error::from(error.kind())), &out, &err);
+            }
+            return Err(error.into());
+        }
+    };
     let deadline = Instant::now() + timeout;
     let success = loop {
+        if let Some(log) = &mut log {
+            log.poll(&out, &err);
+        }
         if let Some(status) = child.try_wait()? {
+            if let Some(log) = &mut log {
+                log.finish(&Ok(status), &out, &err);
+            }
             if !status.success() && !(allow_conflict && status.code() == Some(1)) {
                 use std::io::{Read, Seek, SeekFrom};
                 let mut err = err;
@@ -554,6 +568,13 @@ fn git_bytes_with_input(
         if Instant::now() >= deadline {
             // Stop filters/helpers as well as Git itself, then reap the child.
             factory_platform::process::kill_tree(&mut child);
+            if let Some(log) = &mut log {
+                log.finish(
+                    &Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+                    &out,
+                    &err,
+                );
+            }
             bail!("{}", git_timeout_message(repository, args, timeout));
         }
         std::thread::sleep(Duration::from_millis(10));

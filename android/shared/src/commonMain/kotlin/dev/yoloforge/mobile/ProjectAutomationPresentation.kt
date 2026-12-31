@@ -35,8 +35,7 @@ object ProjectAutomationPresentation {
         when (reason) {
             "release_failed" -> "Factory → Integrator: Fehlgeschlagenes Release untersuchen."
             "engineer_release" -> "Projekt-Engineer → Factory: Release-Skript ausführen."
-            "script_changes" ->
-                "Projekt-Engineer → Factory: Skriptänderungen integrieren und validieren."
+            "script_changes" -> "Projekt-Engineer → Factory: Skriptänderungen integrieren."
             "script_conflict" ->
                 "Project Engineer → Integrator: Konflikt beim Integrieren der Skriptänderungen auflösen."
             "validation_retry" ->
@@ -51,7 +50,7 @@ object ProjectAutomationPresentation {
             "queued" -> "Wartet auf Runner"
             "running" -> "In Ausführung"
             "succeeded" -> "Erfolgreich"
-            "interrupted" -> "Wird erneut ausgeführt"
+            "interrupted" -> "Unterbrochen"
             "failed",
             "script_error" -> "Fehlgeschlagen"
             else -> state
@@ -75,11 +74,13 @@ object ProjectAutomationPresentation {
             "running" -> "Validierung läuft"
             "validated" -> "Validierung erfolgreich"
             "rechecked" -> "Durch neueren Validierungslauf ersetzt"
+            "integrated_without_retry" -> "Ohne erneute Validierung in den Factory-Stand übernommen"
+            "automatic_repair" ->
+                "Die Factory leitet die automatische Reparatur nach dem Abbruch ein."
             "repair_product",
             "repair_scripts" -> "Integrator repariert die fehlgeschlagene Validierung"
             "repair_integration" -> "Integrator integriert die Skriptreparatur"
-            "runner_reconnect" ->
-                "Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt"
+            "runner_reconnect" -> "Runner-Verbindung während der Validierung unterbrochen"
             "validation_failed" -> "Validierung fehlgeschlagen"
             "diagnosing" -> "Wartet auf den Integrator"
             else -> action

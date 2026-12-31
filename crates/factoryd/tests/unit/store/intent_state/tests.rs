@@ -1,4 +1,5 @@
 use super::*;
+include!("single_check_completion.rs");
 #[test]
 fn stateless_integration_receipt_waits_for_active_git_merge_only() {
     use TicketState::{TargetMainConfirmed, TargetMainPending};

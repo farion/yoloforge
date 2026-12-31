@@ -249,7 +249,7 @@ async fn project_worker(
     loop {
         let snapshot = input.borrow_and_update().clone();
         let id = snapshot.project.id;
-        let result = async {
+        let result = factory_platform::sync_cli::scope(id, async {
             if watcher.is_none() {
                 let wake = changed.clone();
                 watcher = Some(FileChanges::new(move || wake.notify_one())?);
@@ -326,7 +326,7 @@ async fn project_worker(
             };
             eprintln!("Sync {id} {lane:?}: {} ms", started.elapsed().as_millis());
             result
-        }
+        })
         .await;
         let deadline = match result {
             Ok(true) => {

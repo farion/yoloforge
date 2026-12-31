@@ -31,6 +31,8 @@ pub struct Settings {
     pub task_keep_open: bool,
     pub task_as_draft: bool,
     pub hide_overview_session_activity: bool,
+    /// Only controls the optional sync output display, never sync execution.
+    pub sync_live_cli: bool,
     /// Local device presentation only; never part of a Factory request.
     pub sidebar_collapsed: bool,
     /// Explicit consent for this desktop's Factory; only a path, never a token.

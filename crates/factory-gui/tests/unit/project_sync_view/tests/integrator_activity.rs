@@ -199,6 +199,7 @@ fn merger_input_and_pause_do_not_hide_actual_transfers_or_sync_errors() {
         ..Default::default()
     };
     let mut view = wire::StatusView {
+        delays: vec![],
         copies: None,
         boot_id: snapshot.boot_id,
         state: Some(state),
@@ -355,14 +356,16 @@ fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() 
                 assert!(shows(&output, egui_phosphor::regular::CLOCK));
                 assert!(!shows(&output, egui_phosphor::regular::BOX_ARROW_UP));
             }
-            assert!(shows(
-                &output,
-                if phase == wire::TargetPhase::Waiting {
-                    crate::tr!("Warte auf Bestätigung des Commits durch die Factory.")
-                } else {
-                    crate::tr!("Synchronisieren")
-                }
-            ));
+            let expected = if phase == wire::TargetPhase::Waiting {
+                crate::tr!(
+                    "Lokaler Commit {} · Factory-Commit {}",
+                    "b".repeat(40),
+                    "a".repeat(40)
+                )
+            } else {
+                crate::tr!("Git-Abgleich für {}", "/local/project")
+            };
+            assert!(shows(&output, &expected));
             assert!(!shows(&output, crate::tr!("Lokale Änderungen einreichen")));
             assert!(!shows(&output, crate::tr!("Jetzt direkt übernehmen")));
             let (rect, enabled) = app

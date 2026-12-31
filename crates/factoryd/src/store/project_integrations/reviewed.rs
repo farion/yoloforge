@@ -1,5 +1,5 @@
-// Only the original reviewed snapshot can advance on a clean Git merge.
-// Agent resolutions and repaired candidates contain additional, unreviewed work.
+// Review is not project validation. The first complete merge (including any
+// conflict resolution) is handed to the Intent's single validation budget.
 fn reviewed_tip(source: &str, command: Option<CommandId>, resolution: Option<&str>) -> bool {
     resolution.is_none() && command.is_some_and(|id| source == format!("intent/{id}"))
 }
@@ -11,11 +11,10 @@ fn publish_reviewed(
     head: &str,
     commit: &str,
 ) -> Result<wire::Integration> {
-    advance(db, project, head, commit)?;
     let row = db.query_row(
         &format!(
-            "UPDATE project_integrations SET status='integrated',
-        base_oid=$1,result_oid=$2,processing_token=NULL,processing_until_ms=0,
+            "UPDATE project_integrations SET status='proposed',
+        base_oid=$1,resolution_oid=$2,processing_token=NULL,processing_until_ms=0,
         processing_failed=false,retry_after_ms=0
         WHERE sequence=$3 AND project_id=$4 AND status='queued' AND resolution_oid IS NULL
         RETURNING {FIELDS}"
@@ -23,15 +22,8 @@ fn publish_reviewed(
         params![head, commit, sequence, project.to_string()],
         decode,
     )?;
-    super::git_journal::milestone(
-        db,
-        project,
-        sequence,
-        MergerIntegrationStep::FactoryMerged,
-        commit,
-        None,
-        None,
-    )?;
+    super::project_checks::queue(db, sequence, commit)?;
     super::intent_state::integration_transition(db, project, sequence)?;
+    super::sync_targets::changed(db, project)?;
     Ok(row)
 }

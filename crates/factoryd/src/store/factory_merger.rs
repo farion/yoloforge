@@ -490,16 +490,22 @@ impl Store {
     ) -> Result<()> {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
-        let project = db.query_row(
-            "SELECT project_id FROM factory_merger_executions
-            WHERE command_id=$1 FOR UPDATE",
+        let (project, previous_blocker, previous_retry) = db.query_row(
+            "SELECT project_id,blocker,retry_after_ms FROM factory_merger_executions
+             WHERE command_id=$1 FOR UPDATE",
             [id.to_string()],
-            |r| r.get::<_, String>(0),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, u64>(2)?,
+                ))
+            },
         )?;
-        db.execute(
+        let (current_blocker, current_retry) = db.query_row(
             "UPDATE factory_merger_executions SET prompt_admitted=prompt_admitted OR $1,
-            archive_cursor=$2,blocker=CASE WHEN blocker='git_failed' THEN blocker ELSE $3 END,
-            retry_after_ms=$4 WHERE command_id=$5",
+             archive_cursor=$2,blocker=CASE WHEN blocker='git_failed' THEN blocker ELSE $3 END,
+             retry_after_ms=$4 WHERE command_id=$5 RETURNING blocker,retry_after_ms",
             params![
                 admitted,
                 cursor,
@@ -507,10 +513,19 @@ impl Store {
                 retry_after_ms(blocker, crate::unix_ms()),
                 id.to_string()
             ],
+            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, u64>(1)?)),
         )?;
+        let metadata_changed =
+            previous_blocker != current_blocker || previous_retry != current_retry;
         // Also repairs pre-update commands with an already-recorded blocker,
         // within the retry's write transaction, never in the UI read path.
         integration_observed(&db, &project, id)?;
+        super::sync_targets::delay_changed(
+            &db,
+            project.parse().map_err(|_| StoreError::Internal)?,
+            id,
+            metadata_changed,
+        )?;
         db.commit()?;
         Ok(())
     }
@@ -611,18 +626,17 @@ impl Store {
                         WHERE i.project_id=$2 AND i.sequence=$3 AND i.base_oid=$4 AND COALESCE(i.resolution_oid,i.oid)=$5
                           AND (i.status='conflict' OR (i.status='proposed' AND EXISTS(
                               SELECT 1 FROM project_validation_runs v
-                              JOIN project_integrations checked ON checked.sequence=v.integration
-                              WHERE checked.project_id=i.project_id AND v.commit_oid=i.resolution_oid
-                                  AND v.repair_command=$6 AND v.state IN ('failed','script_error'))))
+                               JOIN project_integration_check_runs owned ON owned.id=v.id
+                               WHERE owned.owner_integration=i.sequence
+                                   AND v.repair_command=$6 AND v.state IN ('failed','script_error','interrupted'))))
                           AND i.merger_command=$6",
                         params![oid,project.to_string(),sequence,base,source,id.to_string()])?!=1 {
                         return Err(StoreError::WorkConflict);
                     }
-                    if oid == source {
-                        // A tooling/cache repair may intentionally leave Git unchanged.
-                        // Run the exact candidate again rather than stranding the proposal.
-                        super::project_checks::retry_failed_candidate(&db, sequence, oid)?;
-                    }
+                    db.execute("UPDATE project_validation_runs SET repair_applied=true
+                        WHERE repair_command=$1 AND id IN (
+                            SELECT id FROM project_integration_check_runs WHERE owner_integration=$2)",
+                        params![id.to_string(),sequence])?;
                     super::project_checks::queue(&db, sequence, oid)?;
                     sequence
                 }

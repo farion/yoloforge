@@ -137,14 +137,14 @@ class ProjectSyncTest {
         }
         integration.put("waiting", 1)
         var sync = ProjectSync.fromStatus(response, project, true)
-        assertEquals(SyncStatus.CURRENT, sync.summary)
-        assertEquals(SyncStatus.CURRENT, sync.factoryStatus(true))
+        assertEquals(SyncStatus.INTEGRATION_WAITING, sync.summary)
+        assertEquals(SyncStatus.INTEGRATION_WAITING, sync.factoryStatus(true))
         integration.put("working", true)
         sync = ProjectSync.fromStatus(response, project, true)
-        assertEquals(SyncStatus.CURRENT, sync.summary)
-        assertEquals(SyncStatus.CURRENT, sync.factoryStatus(true))
+        assertEquals(SyncStatus.RUNNING, sync.summary)
+        assertEquals(SyncStatus.RUNNING, sync.factoryStatus(true))
         integration.put("working", false).put("blocked", true)
-        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, project, true).summary)
+        assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, project, true).summary)
         integration.remove("waiting")
         integration.remove("blocked")
         copies.put("working", true)
@@ -202,7 +202,12 @@ class ProjectSyncTest {
                                 .put("project_sync_status", JSONObject().put("p", evidence))
                         ),
                 )
-        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
+        state
+            .getJSONObject("integration")
+            .put("working", false)
+            .put("blocked", false)
+            .put("waiting", 0)
         evidence.put("syncing", true)
         assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         evidence.put("syncing", false)
@@ -282,7 +287,7 @@ class ProjectSyncTest {
     }
 
     @Test
-    fun validationAndRepairsDoNotChangeCheckoutNavigationOrFactoryReference() {
+    fun legacyValidationDoesNotOverrideActualSyncIntegration() {
         val check =
             JSONObject()
                 .put("integration", 380)
@@ -316,8 +321,8 @@ class ProjectSyncTest {
                     check.put("state", phase).put("repair_state", repair)
                     response.put("requires_input", input)
                     val sync = ProjectSync.fromStatus(response, "p", true)
-                    assertEquals(phase + "/" + repair, SyncStatus.CURRENT, sync.factoryStatus(true))
-                    assertEquals(phase + "/" + repair, SyncStatus.CURRENT, sync.summary)
+                    assertEquals(phase + "/" + repair, SyncStatus.RUNNING, sync.factoryStatus(true))
+                    assertEquals(phase + "/" + repair, SyncStatus.RUNNING, sync.summary)
                     assertEquals(SyncStatus.OFFLINE, sync.factoryStatus(false))
                 }
             }
@@ -458,19 +463,22 @@ class ProjectSyncTest {
                 .put("copies", JSONObject().put("entries", JSONArray().put(copy)))
         assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
         integration.put("waiting", 1)
-        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(
+            SyncStatus.INTEGRATION_WAITING,
+            ProjectSync.fromStatus(response, "p", true).summary,
+        )
         integration.put("working", true)
-        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         integration.put("blocked", true)
-        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         response.put("requires_input", true)
-        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         response.put("requires_input", false)
         copies.put("blocked", true)
-        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         copies.remove("blocked")
         state.put("conflict", JSONArray().put("b".repeat(40)))
-        assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         integration.put("working", false)
         assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, "p", true).summary)
         assertEquals(
@@ -510,7 +518,6 @@ class ProjectSyncTest {
         val sync = ProjectSync.fromStatus(response, "p", true)
         assertEquals(SyncStatus.RUNNING, sync.summary)
         assertEquals(FactoryStyle.BLUE.toLong(), sync.summary.color().toLong())
-        assertTrue(sync.validationMessages().get(0).contains("#1714"))
         check.put("repair_state", "pending")
         assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         check.put("repair_state", "accepted")

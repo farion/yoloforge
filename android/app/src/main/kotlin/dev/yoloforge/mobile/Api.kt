@@ -28,6 +28,14 @@ internal class Api(
     fun request(method: String, path: String, body: JSONObject?): JSONObject =
         requestJson(method, path, body) as JSONObject
 
+    fun syncCli(project: String, cursor: ULong): SyncCliBatch =
+        requestDecoded(
+            "GET",
+            "/v1/projects/$project/sync-cli?after=$cursor",
+            null,
+            SyncCliBatch::decode,
+        )
+
     fun view(query: JSONObject): ApiView {
         val view = ApiView(readView(query), query)
         view.validate()

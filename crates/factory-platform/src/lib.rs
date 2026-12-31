@@ -13,6 +13,7 @@ pub mod process;
 pub mod resources;
 pub mod runner_control;
 pub mod runner_paths;
+pub mod sync_cli;
 pub mod sync_retry;
 
 pub const GUI_LIFETIME_PIPE: &str = "YOLOFORGE_GUI_LIFETIME_PIPE";

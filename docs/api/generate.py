@@ -313,6 +313,7 @@ def document(gateway=False):
             "project_sync_routes::local_targets": "factory_protocol::project_sync::TargetPage",
             "project_sync_routes::merger_git_log": "factory_protocol::project_sync::MergerGitLog",
             "project_sync_routes::status": "factory_protocol::project_sync::StatusView",
+            "sync_cli::read": "factory_protocol::sync_cli::CliPage",
             "indexed_desktop_view": "factory_protocol::desktop_reads::ViewResponse",
             "indexed_desktop_view_json": "factory_protocol::desktop_reads::ViewResponse",
             "settings_values::factory_list": "factory_protocol::settings_values::Catalog",
@@ -326,6 +327,9 @@ def document(gateway=False):
         }
         if handler in known_responses:
             op["responses"]["200"] = response(rust_schema.schema(known_responses[handler], file))
+        if handler in ("sync_cli::runner", "sync_cli::desktop"):
+            op["responses"].pop("200", None)
+            op["responses"]["204"] = {"description": "Output accepted"}
         if handler == "work_routes::pending_session_interrupts":
             op["description"] += (
                 " Independent cancellation lane. Waits up to 20 seconds for pending command IDs, waking on committed runner work; preserves queued prompts."

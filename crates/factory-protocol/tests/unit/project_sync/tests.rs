@@ -30,10 +30,40 @@ fn sync_card_metadata_is_optional_for_older_factories() {
     .unwrap();
     assert!(view.comparison.is_none());
     assert!(view.copies.is_none());
+    assert!(view.delays.is_empty());
+    assert!(serde_json::to_value(&view).unwrap().get("delays").is_none());
     assert!(page.comparison.is_none());
     assert!(page.entries[0].operating_system.is_none());
     assert!(page.entries[0].connected.is_none());
     assert!(page.entries[0].error.is_none());
+}
+
+#[test]
+fn sync_delays_round_trip_concrete_causes_and_optional_retry_and_owner() {
+    let command = CommandId::new();
+    let mut view: StatusView = serde_json::from_value(serde_json::json!({
+        "boot_id": factory_core::BootId::new(), "state": null, "runners": []
+    }))
+    .unwrap();
+    view.delays = vec![
+        SyncDelay {
+            source: "desktop/device-a".into(),
+            integration: 42,
+            command: Some(command),
+            blocker: "Factory-Git-Aktion fetch: Verbindung zurückgesetzt.".into(),
+            retry_at_ms: Some(12_000),
+        },
+        SyncDelay {
+            source: "personal/device-b".into(),
+            integration: 43,
+            command: None,
+            blocker: "Das Projekt ist pausiert.".into(),
+            retry_at_ms: None,
+        },
+    ];
+    let encoded = serde_json::to_value(&view).unwrap();
+    let decoded: StatusView = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.delays, view.delays);
 }
 
 #[test]

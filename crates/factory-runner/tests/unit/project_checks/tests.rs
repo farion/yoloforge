@@ -1,4 +1,5 @@
 use super::*;
+include!("start_admission.rs");
 
 #[tokio::test]
 async fn validation_output_batches_preserve_all_text_without_one_request_per_line() {
@@ -65,7 +66,7 @@ async fn validation_bash_uses_relative_script_and_preserves_failures() {
 }
 
 #[test]
-fn lease_and_reporting_failures_request_an_automatic_retry_not_code_repair() {
+fn lease_and_reporting_failures_remain_distinct_from_script_errors() {
     let error = anyhow::Error::new(ValidationInterrupted("Factory unavailable".into()))
         .context("Cannot publish validation output");
     let update = execution_error(42, &error);

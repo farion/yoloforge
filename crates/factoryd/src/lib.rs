@@ -78,6 +78,7 @@ mod skill_routes;
 mod snapshot_work;
 mod statistics_routes;
 mod supervisor_routes;
+mod sync_cli;
 mod termination_routes;
 mod work_routes;
 use access::*;
@@ -203,6 +204,7 @@ struct App {
     bundle_uploads: Arc<tokio::sync::Semaphore>,
     file_previews: Arc<file_preview::Broker>,
     runner_diagnostics: Arc<runner_diagnostics::Broker>,
+    sync_cli: Arc<sync_cli::Hub>,
 }
 
 mod runner_queue;

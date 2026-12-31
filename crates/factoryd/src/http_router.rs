@@ -92,6 +92,7 @@ pub fn router_with_shutdown(
         bundle_uploads: Arc::new(tokio::sync::Semaphore::new(1)),
         file_previews: Default::default(),
         runner_diagnostics: Default::default(),
+        sync_cli: sync_cli::Hub::start(),
     };
     desktop_observations::start(state.clone());
     resources::routes()

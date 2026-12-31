@@ -1,29 +1,58 @@
 use anyhow::{ensure, Context, Result};
-use std::{path::Path, process::Stdio, time::Duration};
-use tokio::{io::AsyncWriteExt, process::Command};
+use std::{
+    io::{Read, Seek, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::Duration,
+};
 
 #[cfg(test)]
 #[path = "../../../tests/unit/client/lfs_upload.rs"]
 mod tests;
 
 fn git(repository: &Path) -> Command {
-    let mut command = Command::from(factory_platform::background_command("git"));
+    let mut command = factory_platform::background_command("git");
     command
         .current_dir(repository)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .kill_on_drop(true);
+        .env("GIT_TERMINAL_PROMPT", "0");
     command
 }
 
 async fn output(repository: &Path, args: &[&str]) -> Result<String> {
-    let result = tokio::time::timeout(Duration::from_secs(60), git(repository).args(args).output())
+    let mut command = git(repository);
+    let (mut stdout, stderr) = factory_platform::process::capture(&mut command)?;
+    command.args(args).stdin(Stdio::null());
+    let status = observed_status(command, Duration::from_secs(60), &stdout, &stderr)
         .await
-        .context("Zeitlimit beim Ermitteln der LFS-Objekte erreicht")??;
+        .context("Git konnte die LFS-Objekte nicht ermitteln")?;
     ensure!(
-        result.status.success(),
+        status.success(),
         "Git konnte die LFS-Konfiguration oder die LFS-Objekte des Commits nicht lesen"
     );
-    Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
+    stdout.rewind()?;
+    let mut bytes = Vec::new();
+    stdout.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
+}
+
+async fn observed_status(
+    command: Command,
+    timeout: Duration,
+    stdout: &std::fs::File,
+    stderr: &std::fs::File,
+) -> std::io::Result<std::process::ExitStatus> {
+    if let Some(project) = factory_platform::sync_cli::current_project() {
+        factory_platform::process::status_observed(
+            command,
+            timeout,
+            &project,
+            stdout.try_clone()?,
+            stderr.try_clone()?,
+        )
+        .await
+    } else {
+        factory_platform::process::status(command, timeout).await
+    }
 }
 
 /// The Factory Git transport carries Git objects, not Forgejo LFS content.
@@ -70,7 +99,12 @@ pub(super) async fn before_submission(repository: &Path, commits: &[String]) -> 
         objects.sort_unstable();
         objects.dedup();
         let remote = endpoint.strip_suffix("/info/lfs").unwrap_or(&endpoint);
-        let mut child = git(repository)
+        let mut stdin = tempfile::tempfile()?;
+        stdin.write_all((objects.join("\n") + "\n").as_bytes())?;
+        stdin.rewind()?;
+        let mut command = git(repository);
+        let (stdout, stderr) = factory_platform::process::capture(&mut command)?;
+        command
             .args([
                 "-c",
                 &format!("lfs.url={endpoint}"),
@@ -84,21 +118,10 @@ pub(super) async fn before_submission(repository: &Path, commits: &[String]) -> 
                 "yoloforge-lfs",
                 "--stdin",
             ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("Git LFS konnte für den Upload nicht gestartet werden")?;
-        let mut stdin = child.stdin.take().context("Git-LFS-Eingabe fehlt")?;
-        let status = tokio::time::timeout(Duration::from_secs(60 * 60), async {
-            stdin
-                .write_all((objects.join("\n") + "\n").as_bytes())
-                .await?;
-            drop(stdin);
-            child.wait().await
-        })
+            .stdin(stdin);
+        let status = observed_status(command, Duration::from_secs(60 * 60), &stdout, &stderr)
         .await
-        .context("Git-LFS-Upload hat das Zeitlimit erreicht; Commit wurde nicht eingereicht")??;
+        .context("Git-LFS-Upload fehlgeschlagen oder Zeitlimit erreicht; Commit wurde nicht eingereicht")?;
         ensure!(
             status.success(),
             "Git-LFS-Upload fehlgeschlagen; Schreibzugriff und LFS-Objekte prüfen. Commit wurde nicht eingereicht"

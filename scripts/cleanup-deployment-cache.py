@@ -50,9 +50,7 @@ def expired_archives(root, now, days=7, keep=2, *, after_rollout=False):
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )
-            result.extend(
-                p for p in archives[keep:] if after_rollout or p.stat().st_mtime < cutoff
-            )
+            result.extend(p for p in archives[keep:] if after_rollout or p.stat().st_mtime < cutoff)
     return result
 
 

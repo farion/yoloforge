@@ -155,6 +155,14 @@ impl Backend {
                 .unwrap_or_else(|_|"Desktop".into()).chars().take(80).collect::<String>();
             let permits=std::sync::Arc::new(tokio::sync::Semaphore::new(4));
             let mut workers=tokio::task::JoinSet::new();
+            let cli_client = client.clone();
+            let cli_configuration = configuration.clone();
+            let cli_name = name.clone();
+            let _cli = AbortTask(tokio::spawn(async move {
+                cli_client.forward_sync_cli(None, &cli_name, |project| {
+                    cli_configuration.borrow().iter().any(|copy| copy.project == project)
+                }).await
+            }));
             let mut active=std::collections::BTreeMap::<(ProjectId,String),
                 (crate::persistence::LocalCopy,tokio::task::AbortHandle)>::new();
             loop {
@@ -200,6 +208,7 @@ impl Backend {
         // Persist independently of the worker: it may be waiting for presence,
         // busy with a transfer, or torn down immediately after the click.
         self.runtime.spawn_blocking(move || {
+            let _project = factory_platform::sync_cli::ProjectScope::new(project);
             let scope = format!("{project}/{desktop}");
             if let Err(error) = crate::personal_checkout::QuietPeriod::request_now(&path, &scope) {
                 sender.send(Event::LocalSyncFailure(project, error.to_string()));

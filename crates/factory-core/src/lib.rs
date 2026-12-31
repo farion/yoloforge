@@ -27,6 +27,8 @@ pub use native_questions::*;
 mod project_logo;
 pub use project_logo::*;
 mod archive_files;
+mod diagnostic_redaction;
+pub use diagnostic_redaction::{redact_diagnostic, redact_git_output};
 pub mod direct_recovery;
 pub mod prompts;
 pub use archive_files::*;

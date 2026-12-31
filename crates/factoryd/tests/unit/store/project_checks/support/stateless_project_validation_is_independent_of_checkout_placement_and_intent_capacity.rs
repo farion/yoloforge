@@ -1,6 +1,6 @@
 #[test]
 fn stateless_project_validation_is_independent_of_checkout_placement_and_intent_capacity() {
-    assert!(CLAIM_CHECK.contains("i.resolution_oid=v.commit_oid"));
+    assert!(CLAIM_CHECK.contains("project_integration_check_runs"));
     assert!(CLAIM_CHECK.contains("NOT p.paused"));
     assert!(CLAIM_CHECK.contains("FOR UPDATE OF v SKIP LOCKED"));
     for dependency in [

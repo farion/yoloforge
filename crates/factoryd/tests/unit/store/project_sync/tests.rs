@@ -628,7 +628,7 @@ fn validate_fixture_candidate(store: &Store, project: ProjectId, runner: RunnerI
         params![project.to_string(),runner.to_string()]).unwrap();
     let registration = RegistrationId::new();
     let job = store
-        .claim_project_check(runner, registration)
+        .claim_project_check(runner, registration, false)
         .unwrap()
         .expect("pending validation");
     assert_eq!(job.project, project);

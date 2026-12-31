@@ -278,6 +278,10 @@ class AutomationHistoryTest {
         )
         progress.put("status", "proposed")
         assertEquals(
+            "Merge-Ergebnis liegt der Factory zur Übernahme vor",
+            IntegrationPresentation.integrationStatus(progress),
+        )
+        assertEquals(
             "Validierung wartet auf geeigneten Projekt-Runner",
             IntegrationPresentation.integrationStatus(progress.put("validation_state", "queued")),
         )
