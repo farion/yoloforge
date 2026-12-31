@@ -701,7 +701,7 @@ impl Store {
                                 "SELECT e.sequence
                     FROM events e WHERE e.aggregate_id=$1 AND e.kind='task.workspace_requeued'
                     AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
-                    AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence)
+                     AND n.kind IN ('scheduler.started','intent.action','task.saved') AND n.sequence>e.sequence)
                     ORDER BY sequence DESC NULLS LAST LIMIT 1",
                                 [t.id.to_string()],
                                 |row| row.get(0),

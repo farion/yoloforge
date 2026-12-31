@@ -170,23 +170,29 @@ class ContractTransportTest : ContractFixture() {
     @Test
     fun releaseFailureNoticesSkipHistoryAndDuplicatesButSurviveRestart() {
         val notices = ReleaseFailureNotices()
-        assertTrue(notices.observe("factory-a", releaseSnapshot("boot-a", 10, 9)).isEmpty())
+        assertTrue(notices.observe("factory-a", releaseSnapshot("boot-a", 10, 9), "demo").isEmpty())
         val fresh = releaseSnapshot("boot-a", 14, 14, 12, 12, 15, 9)
+        fresh
+            .getJSONArray("release_failures")
+            .put(JSONObject().put("sequence", 13).put("project", "other"))
         assertEquals(
             mutableListOf<Long>(12L, 14L),
             notices
-                .observe("factory-a", fresh)
+                .observe("factory-a", fresh, "demo")
                 .stream()
                 .map<Long> { event: JSONObject? -> requireNotNull(event).optLong("sequence") }
                 .collect(Collectors.toList()),
         )
-        assertTrue(notices.observe("factory-a", fresh).isEmpty())
-        assertTrue(notices.observe("factory-a", releaseSnapshot("boot-a", 13, 13)).isEmpty())
+        assertTrue(notices.observe("factory-a", fresh, "demo").isEmpty())
+        assertTrue(notices.observe("factory-a", fresh, "other").isEmpty())
+        assertTrue(
+            notices.observe("factory-a", releaseSnapshot("boot-a", 13, 13), "demo").isEmpty()
+        )
         assertEquals(
             1,
-            notices.observe("factory-a", releaseSnapshot("boot-b", 16, 16)).size.toLong(),
+            notices.observe("factory-a", releaseSnapshot("boot-b", 16, 16), "demo").size.toLong(),
         )
-        assertTrue(notices.observe("factory-b", fresh).isEmpty())
+        assertTrue(notices.observe("factory-b", fresh, "demo").isEmpty())
     }
 
     @Test

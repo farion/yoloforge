@@ -324,7 +324,7 @@ impl Store {
     }
 }
 
-fn clear_assignment(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
+pub(super) fn clear_assignment(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     routing::close_clarification(tx, ticket.id)?;
     if let Some(command) = ticket.execution_command {
         questions::close(tx, command)?;

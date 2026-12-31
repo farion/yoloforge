@@ -128,7 +128,7 @@ internal fun MainActivity.probeConnection() {
 }
 
 internal fun MainActivity.showReleaseFailures(endpoint: String, fresh: JSONObject) {
-    for (failure in releaseNotices.observe(endpoint, fresh)) {
+    for (failure in releaseNotices.observe(endpoint, fresh, projectId)) {
         val project = IntentFlow.field(failure, "project")
         var name = ""
         for (item in records(fresh.optJSONArray("projects"))) if (project == item.optString("id")) {
