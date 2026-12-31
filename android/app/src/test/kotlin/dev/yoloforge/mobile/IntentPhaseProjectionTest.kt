@@ -12,6 +12,29 @@ import org.junit.Test
 
 class IntentPhaseProjectionTest {
     @Test
+    fun coldSessionContextIncludesOlderRunsWithoutReadingHistoricalPages() {
+        ArchiveHttpFixture().use { http ->
+            val path = "/v1/desktop/intents/demo/context"
+            http.reply(
+                "$path?complete=true",
+                json =
+                    """{"payload":{"id":"demo"},"inputs":{},"history":{},
+                    "context":{"intent":{"id":"demo"},"commands":[{"id":"old"},{"id":"current"}],
+                    "review_outcomes":{"old":"approved"}}}""",
+            )
+            val context = requireNotNull(IntentSessionContext.read(http.client, "demo"))
+            assertEquals(
+                listOf("old", "current"),
+                IntentFlow.records(context.getJSONArray("commands")).map { it.getString("id") },
+            )
+            assertEquals("approved", context.getJSONObject("review_outcomes").getString("old"))
+            assertEquals(1, http.count("$path?complete=true"))
+            assertEquals(0, http.count(path))
+            assertEquals(0, http.count("$path?before=4"))
+        }
+    }
+
+    @Test
     fun overviewUsesIntegrationActivityInsteadOfThePreviousImplementer() {
         val implementer = JSONObject().put("id", "implementer").put("kind", "run_agent")
         val merger = JSONObject().put("id", "merger").put("kind", "run_agent")

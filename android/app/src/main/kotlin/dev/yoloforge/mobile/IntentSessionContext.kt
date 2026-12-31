@@ -11,29 +11,13 @@ internal object IntentSessionContext {
             IntentFlow.field(ticket, "id") && context.optBoolean("integration_pending")
     }
 
-    fun read(client: Api, intent: String): JSONObject? {
-        val context =
-            try {
-                client.optionalObject(path(intent))
-            } catch (failure: Api.HttpFailure) {
-                if (failure.status != 404) throw failure
-                null
-            } ?: return null
-        if (intent != IntentFlow.field(context.optJSONObject("intent"), "id")) return null
-        var before = context.optLong("next_before")
-        while (before > 0) {
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val older = client.request("GET", "${path(intent)}?before=$before", null)
-            for (key in listOf("commands", "streams", "questions")) {
-                context.put(key, merge(older.optJSONArray(key), context.optJSONArray(key)))
-            }
-            mergeReviewOutcomes(context, older, false)
-            val next = older.optLong("next_before")
-            check(next < before) { "Intent context cursor did not advance" }
-            before = next
+    fun read(client: Api, intent: String): JSONObject? =
+        try {
+            readCompleteIntentDocument(intent) { client.request("GET", it, null) }.context
+        } catch (failure: Api.HttpFailure) {
+            if (failure.status != 404) throw failure
+            null
         }
-        return context
-    }
 
     fun refreshIntegration(client: Api, intent: String, cached: JSONObject): JSONObject {
         val latest = client.optionalObject(path(intent))
@@ -57,16 +41,15 @@ internal object IntentSessionContext {
         }
         context.put("integration", latest.optJSONObject("integration"))
         context.put("integration_pending", latest.optBoolean("integration_pending"))
-        mergeReviewOutcomes(context, latest, true)
+        mergeReviewOutcomes(context, latest)
         return context
     }
 
-    private fun mergeReviewOutcomes(context: JSONObject, page: JSONObject, overwrite: Boolean) {
+    private fun mergeReviewOutcomes(context: JSONObject, page: JSONObject) {
         val source = page.optJSONObject("review_outcomes") ?: return
         val existing = context.optJSONObject("review_outcomes")
-        val outcomes = (if (overwrite) existing?.shallowCopy() else existing) ?: JSONObject()
-        for (id in source.keys()) if (overwrite || !outcomes.has(id))
-            outcomes.put(id, source.getString(id))
+        val outcomes = existing?.shallowCopy() ?: JSONObject()
+        for (id in source.keys()) outcomes.put(id, source.getString(id))
         context.put("review_outcomes", outcomes)
     }
 

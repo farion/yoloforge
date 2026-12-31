@@ -361,26 +361,28 @@ class AppIntentOverviewTest : AppFlowFixture() {
                         .put("id", "route")
                         .put("created_unix_ms", 0)
                         .put("agent_spec", JSONObject().put("role", "orchestrator"))
-                factory.reply(
-                    "GET /v1/desktop/intents/intent/context",
-                    200,
+                val ticket = sample.getJSONArray("tickets").getJSONObject(0)
+                val context =
                     JSONObject()
-                        .put("intent", sample.getJSONArray("tickets").getJSONObject(0))
-                        .put("commands", commands)
+                        .put("intent", ticket)
+                        .put("commands", JSONArray(commands.toString()).put(route))
                         .put("streams", sample.getJSONArray("streams"))
-                        .put("next_before", 4)
                         .put(
                             "integration",
                             JSONObject(
-                                "{\"progress\":{\"status\":\"integrated\"},\"steps\":[{\"kind\":\"conflict\",\"at_ms\":2}]}"
+                                """{"progress":{"status":"integrated"},"steps":[{"kind":"conflict","at_ms":2}]}"""
                             ),
                         )
-                        .toString(),
-                )
+                factory.reply("GET /v1/desktop/intents/intent/context", 200, context.toString())
                 factory.reply(
-                    "GET /v1/desktop/intents/intent/context?before=4",
+                    "GET /v1/desktop/intents/intent/context?complete=true",
                     200,
-                    JSONObject().put("commands", JSONArray().put(route)).toString(),
+                    JSONObject()
+                        .put("context", context)
+                        .put("payload", ticket)
+                        .put("inputs", JSONObject().put("entries", JSONArray()))
+                        .put("history", JSONObject().put("entries", JSONArray()))
+                        .toString(),
                 )
                 // Overview and subsequent scoped snapshots contain only current turns, not
                 // historical phases.

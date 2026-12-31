@@ -134,7 +134,11 @@ class NavigationLoadingRegressionTest {
                 assertFalse(detail.rows!!.getJSONObject(0).has("prompt"))
                 assertEquals(2, factory.count("POST " + Api.VIEW_PATH))
                 assertEquals(1, factory.count("GET /v1/tasks/intent"))
-                assertEquals(2, factory.count("GET /v1/desktop/intents/intent/context"))
+                assertEquals(
+                    2,
+                    factory.count("GET /v1/desktop/intents/intent/context?complete=true"),
+                )
+                assertEquals(0, factory.count("GET /v1/desktop/intents/intent/context"))
                 assertEquals(1, factory.count("GET /v1/model-settings"))
             }
         }
