@@ -3,6 +3,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY prompts ./prompts
+COPY shared ./shared
+COPY docs/chat-administration.md ./docs/chat-administration.md
 COPY vendor ./vendor
 COPY spikes/opencode/Cargo.toml ./spikes/opencode/Cargo.toml
 COPY spikes/opencode/src ./spikes/opencode/src
