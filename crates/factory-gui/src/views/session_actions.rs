@@ -122,6 +122,17 @@ impl App {
         };
         let draft = t.status == TicketState::Draft;
         let offline = design::offline(self.online);
+        if factory_protocol::models::task_model_editable(t)
+            && server_supports(
+                s,
+                factory_protocol::models::INTENT_MODEL_SELECTION_CAPABILITY,
+            )
+            && item(ui, crate::tr!("Modell ändern"), offline).clicked()
+        {
+            self.dialog = Some(Dialog::SessionOptions(
+                crate::directs::OptionsDialog::open_intent(self, t),
+            ));
+        }
         if t.status.permits("edit") && (draft || s.editable_tasks.contains_key(&t.id)) {
             let edit = item(ui, crate::tr!("Bearbeiten …"), offline);
             #[cfg(test)]

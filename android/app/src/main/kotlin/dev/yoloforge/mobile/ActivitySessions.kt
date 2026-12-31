@@ -505,9 +505,11 @@ internal fun MainActivity.showSessionOptions(
     path: String?,
     current: JSONObject?,
     stillActive: () -> Boolean,
+    intentRevision: Long? = null,
 ) {
     val initial = current == null
-    val note = if (initial) null else "Gilt ab dem nächsten OpenCode-Turn."
+    val note =
+        if (initial || intentRevision != null) null else "Gilt ab dem nächsten OpenCode-Turn."
     if (model) {
         val models: MutableList<DirectOptions.Model> =
             ArrayList<DirectOptions.Model>(options.models)
@@ -547,9 +549,17 @@ internal fun MainActivity.showSessionOptions(
                             live.initialOptionsView!!.selectModel(chosen)
                             live.refreshInitialReasoning()
                         } else {
+                            val request = newRequest()
                             val body: JSONObject =
-                                newRequest()
-                                    .put(
+                                if (intentRevision != null)
+                                    IntentModels.selectionRequest(
+                                        request.getString("request_id"),
+                                        intentRevision,
+                                        requireNotNull(models.get(chosen).value),
+                                        reasoning,
+                                    )
+                                else
+                                    request.put(
                                         "change",
                                         JSONObject()
                                             .put(

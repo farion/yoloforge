@@ -90,7 +90,10 @@ pub(super) fn routes() -> Router<App> {
             "/v1/projects/{id}/agents/{role}/cleanup",
             post(desktop::delete_project_agent_sessions),
         )
-        .route("/v1/tasks/{id}/models", get(model_routes::task))
+        .route(
+            "/v1/tasks/{id}/models",
+            get(model_routes::task).put(model_routes::set_task),
+        )
         .route(
             "/v1/model-settings",
             get(model_routes::factory).put(model_routes::set_factory),

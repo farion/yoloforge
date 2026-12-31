@@ -338,3 +338,25 @@ pub struct TaskModels {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reasoning: BTreeMap<String, Reasoning>,
 }
+
+pub const INTENT_MODEL_SELECTION_CAPABILITY: &str = "intent-model-selection-v1";
+
+/// Changes only an unstarted Intent's Implementer selection, not its input or routing.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetTaskModel {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub implementer: ModelSelection,
+    pub reasoning: Reasoning,
+}
+
+pub fn task_model_editable(ticket: &factory_core::Ticket) -> bool {
+    !ticket.draft
+        && ticket.execution_command.is_none()
+        && ticket.requested_session.is_none()
+        && matches!(
+            ticket.status.lifecycle(),
+            factory_core::TicketState::Backlog | factory_core::TicketState::Ready
+        )
+}

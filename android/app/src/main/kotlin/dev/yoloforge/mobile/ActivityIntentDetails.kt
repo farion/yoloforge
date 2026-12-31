@@ -269,6 +269,8 @@ internal fun MainActivity.intentDetailActions(
             actions.put("Entwurf bearbeiten", { beginDraftEdit(ticket) })
         }
     } else if (online) {
+        if (flow.supports(IntentModels.CAPABILITY) && IntentModels.editable(ticket))
+            actions.put("Modell ändern", { openIntentModel(ticket) })
         if (flow.editable(ticket)) {
             actions.put("Bearbeiten", { beginDraftEdit(ticket) })
             actions.put("Aus der Queue nehmen", { beginDraftEdit(ticket, false) })

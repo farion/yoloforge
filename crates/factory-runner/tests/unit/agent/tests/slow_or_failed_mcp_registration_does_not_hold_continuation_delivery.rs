@@ -411,7 +411,7 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
         let mut session = json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.session_root()},"location":{"directory":"/prepared"},
             "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
             "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
-            "model":{"providerID":spec.profile.provider_id,"id":if matches!(mode,28|49) {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8|36|43) {"interrupted"} else {"succeeded"}}});
+            "model":{"providerID":spec.profile.provider_id,"id":if matches!(mode,28|49|53) {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8|36|43) {"interrupted"} else {"succeeded"}}});
         match mode {
             50 => session["data"]["metadata"]["factory_command"] = json!(CommandId::new()),
             51 => session["data"]["location"]["directory"] = json!("/different"),

@@ -2,6 +2,7 @@ use super::*;
 use factory_protocol::models::*;
 use std::collections::HashSet;
 mod claude_catalog;
+mod task_selection;
 #[path = "models/reasoning.rs"]
 mod reasoning;
 pub(super) use reasoning::for_command as command_reasoning;

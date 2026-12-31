@@ -175,6 +175,21 @@ async fn reconcile_case_with_recovery(
             .unwrap();
             retained = recovery_journal.receive(record.command.clone()).unwrap();
         }
+        mode.store(53, Ordering::SeqCst);
+        capture(&mut retained, &args).await.unwrap();
+        assert_eq!(retained.excerpt.as_ref().unwrap().session_id, session);
+        let completed = step(&recovery_journal, &mut retained, &args, None)
+            .await
+            .unwrap();
+        assert_eq!(completed.phase, AgentPhase::Succeeded);
+        assert_eq!(completed.summary, "Finished and tested");
+        assert_eq!(retained.command.session_id(), session);
+        assert_eq!(retained.agent.as_ref().unwrap().workspace, workspace);
+        assert_eq!(
+            retained.command.agent_spec.as_ref().unwrap().profile.model_id,
+            "test",
+            "Completion must not rewrite the original command's model"
+        );
         for changed_identity in [50, 51, 52] {
             mode.store(changed_identity, Ordering::SeqCst);
             let rejected = step(&recovery_journal, &mut retained, &args, None)

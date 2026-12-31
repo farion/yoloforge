@@ -238,6 +238,17 @@ pub(super) async fn task(State(app): State<App>, Path(id): Path<TicketId>) -> Re
     db_call(RequestId::new(), move || app.store.task_models(id)).await
 }
 
+pub(super) async fn set_task(
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    body: Result<Json<SetTaskModel>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return invalid();
+    };
+    db_call(body.request_id, move || app.store.set_task_model(id, body)).await
+}
+
 pub(super) async fn submit(
     State(app): State<App>,
     body: Result<Json<SubmitTaskWithModel>, JsonRejection>,

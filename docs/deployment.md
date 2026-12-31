@@ -11,6 +11,24 @@ GUI und Runner verwenden beim Server-Upgrade die bereits vorhandenen
 Main-Sync- und Release-Endpunkte. Ein neuer Tag-Endpunkt ist keine Voraussetzung
 für die Veröffentlichung des Updates oder den Release-Start.
 
+### Modellwechsel bei wartenden und laufenden Intents
+
+Wartende, noch nicht gestartete Intents ändern ihre Implementer-Auswahl über
+`PUT /v1/tasks/{id}/models` mit der aktuellen Intent-Revision. Der Auftrag bleibt
+eingereiht: Prompt, Anhänge, Runner-Zuordnung, Routing, Wartebeginn und die
+Modellzuweisungen anderer Rollen bleiben erhalten. Desktop und Android verwenden
+dafür die bestehende Modellauswahl; der Server kündigt
+`intent-model-selection-v1` als Fähigkeit an.
+
+Gestartete Ausführungen verwenden weiterhin die Session-Einstellungen und deren
+dauerhafte Zustellung. Ein Modellwechsel gilt ab der nächsten nativen
+Turn-Grenze, ohne laufende Tools abzubrechen. Das ursprüngliche Command-Profil
+bleibt als historische Auftragszuweisung erhalten; es ist nach der
+Promptzustellung kein Merkmal der Session-Identität. Session-ID,
+Factory-Eigentümer und Arbeitsverzeichnis werden weiterhin geprüft.
+Nach einem Runner-Update werden erhaltene Sessions erneut abgeglichen, sodass
+auch vor dem Update abgeschlossene Antworten in den regulären Review übergehen.
+
 ### Archivabfragen und native Nachrichten-Metadaten
 
 Factory-Schema 159 und Runner-Journal 36 erhalten freie native

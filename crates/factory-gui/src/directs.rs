@@ -8,6 +8,7 @@ use factory_core::*;
 use factory_protocol::desktop_reads::{self, DirectsAttention, NavigationCounts};
 use factory_protocol::{directs::*, models::ModelSelection, AnswerQuestion, Snapshot};
 use serde_json::{json, Value};
+mod intent_options;
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -337,6 +338,7 @@ pub(crate) struct OptionsDialog {
     pub(crate) kind: OptionKind,
     project: ProjectId,
     initial: Option<CommandId>,
+    intent: Option<(TicketId, Revision)>,
     root: CommandId,
     read: Option<u64>,
     write: Option<u64>,
@@ -361,6 +363,7 @@ impl OptionsDialog {
             kind,
             project: tab.project,
             initial: initial.map(|d| d.id),
+            intent: None,
             root: initial.map_or(tab.root, |d| d.root_command_id.unwrap_or(tab.root)),
             read: None,
             write: None,
@@ -392,6 +395,9 @@ impl OptionsDialog {
     }
 
     fn path(&self) -> String {
+        if let Some((id, _)) = self.intent {
+            return format!("/v1/tasks/{id}/models");
+        }
         format!("/v1/commands/{}/session-options", self.root)
     }
 
@@ -417,7 +423,7 @@ impl OptionsDialog {
             match result
                 .as_ref()
                 .ok()
-                .and_then(|value| serde_json::from_value::<SessionOptions>(value.clone()).ok())
+                .and_then(|value| self.receive_options(value.clone()))
             {
                 Some(options) => {
                     self.loaded = true;
@@ -462,7 +468,7 @@ impl OptionsDialog {
                 if !self.loaded {
                     return;
                 }
-                if self.initial.is_none() {
+                if self.initial.is_none() && self.intent.is_none() {
                     ui.label(crate::tr!("Gilt ab dem nächsten OpenCode-Turn."));
                 }
                 match self.kind {
@@ -557,6 +563,12 @@ impl OptionsDialog {
                 }
             }
             return true;
+        }
+        if self.intent.is_some() {
+            if let Some(body) = self.intent_body() {
+                self.write = Some(app.write(self.kind.title(), "PUT", self.path(), body));
+            }
+            return false;
         }
         let change = match self.kind {
             OptionKind::Model => self

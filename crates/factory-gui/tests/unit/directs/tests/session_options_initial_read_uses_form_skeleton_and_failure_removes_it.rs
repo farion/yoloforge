@@ -9,6 +9,7 @@ fn session_options_initial_read_uses_form_skeleton_and_failure_removes_it() {
         kind: OptionKind::Model,
         project: app.settings.project.unwrap(),
         initial: None,
+        intent: None,
         root: CommandId::new(),
         read: Some(900),
         write: None,
