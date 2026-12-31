@@ -21,13 +21,7 @@ pub(crate) fn receive_document(
     id: TicketId,
     document: factory_protocol::desktop_reads::IntentDocument,
 ) {
-    app.session_workspaces.extend(
-        document
-            .context
-            .workspaces
-            .iter()
-            .map(|(id, path)| (*id, path.clone())),
-    );
+    app.receive_intent_context(id, Ok(document.context));
     for tab in app.tabs.iter_mut().filter(|tab| tab.intent == Some(id)) {
         let state = &mut tab.intent_history;
         state.payload.value = Some(document.payload.clone());
@@ -47,9 +41,6 @@ pub(crate) fn receive_document(
         state.events_loaded = true;
         state.next_input = None;
         state.next_event = None;
-        state
-            .commands
-            .extend(document.context.commands.iter().map(|c| (c.id, c.clone())));
         state.facts_current = !state.facts_changed_during_document;
         state.facts_changed_during_document = false;
         state.revision += 1;
@@ -224,11 +215,17 @@ impl Row {
                     prompt.show(ui, app, *color);
                 }
                 Self::Result(_, result, _) => {
-                    factory_action(
-                        ui,
-                        &serde_json::to_string_pretty(result).unwrap_or_default(),
-                        None,
-                    );
+                    let details = serde_json::to_string_pretty(result).unwrap_or_default();
+                    if matches!(result, CommandOutput::Agent { .. }) {
+                        conversation::factory_action_colored(
+                            ui,
+                            crate::tr!("Merge erfolgreich durchgeführt."),
+                            Some(&details),
+                            crate::app::GREEN,
+                        );
+                    } else {
+                        factory_action(ui, &details, None);
+                    }
                 }
             }
             let height = conversation::line_height(ui);
@@ -540,27 +537,26 @@ fn order_runs(
     entries.sort_by_key(|(id, _)| (commands.get(id).map_or(0, |c| c.created_unix_ms), *id));
 }
 
-pub(crate) fn navigation(app: &mut App, _ui: &mut egui::Ui, index: usize, menu: &egui::Response) {
-    let mut commands = app.tabs[index]
-        .intent_history
-        .commands
-        .values()
-        .cloned()
-        .collect::<Vec<_>>();
-    for command in app.tabs[index].phase_commands.values() {
-        if !commands.iter().any(|c| c.id == command.id) {
-            commands.push(command.clone());
-        }
-    }
-    commands.sort_by_key(|c| (c.created_unix_ms, c.id));
+pub(crate) fn navigation(app: &mut App, index: usize, menu: &egui::Response, open: bool) {
     let mut jump = None;
-    egui::Popup::menu(menu).show(|ui| {
-        for (i, c) in commands.iter().enumerate() {
-            let number = commands[..=i]
-                .iter()
-                .filter(|previous| intent_run_stage(previous) == intent_run_stage(c))
-                .count();
-            let option = ui.selectable_label(false, sections::label(c, number));
+    let popup = egui::Popup::menu(menu);
+    let popup = if open {
+        popup.open_memory(egui::SetOpenCommand::Bool(true))
+    } else {
+        popup
+    };
+    popup.show(|ui| {
+        let mut commands = app.tabs[index]
+            .intent_history
+            .commands
+            .values()
+            .collect::<Vec<_>>();
+        commands.sort_by_key(|c| (c.created_unix_ms, c.id));
+        let mut attempts = BTreeMap::new();
+        for c in commands {
+            let number = attempts.entry(intent_run_stage(c)).or_insert(0);
+            *number += 1;
+            let option = ui.selectable_label(false, sections::label(c, *number));
             #[cfg(test)]
             ui.data_mut(|d| {
                 d.insert_temp(
@@ -575,7 +571,7 @@ pub(crate) fn navigation(app: &mut App, _ui: &mut egui::Ui, index: usize, menu: 
         }
     });
     #[cfg(test)]
-    _ui.data_mut(|d| {
+    menu.ctx.data_mut(|d| {
         d.insert_temp(egui::Id::new("test-intent-jump-menu"), menu.rect);
     });
     if let Some(jump) = jump {

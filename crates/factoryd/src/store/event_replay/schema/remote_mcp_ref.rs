@@ -6,34 +6,5 @@ pub(super) const HISTORY_REMOTE_MCP_REF: Table = Table {
     path: &[],
     depth: 0,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["revision"],
-            name: "revision",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::REMOTE_MCP_REF,
 };

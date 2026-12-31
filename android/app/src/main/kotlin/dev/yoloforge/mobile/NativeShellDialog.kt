@@ -2,14 +2,12 @@ package dev.yoloforge.mobile
 
 import android.content.Context
 import android.widget.LinearLayout
-import org.json.JSONObject
 
 /** Dismissal owns only this view, never a native process. */
-internal class NativeShellDialog(context: Context, initial: JSONObject) :
+internal class NativeShellDialog(context: Context, initial: NativeShell) :
     OutputDialogWindow(context, "Shell", "Shell schließen", null) {
-    val shellId = initial.optString("id")
-    private var rendered = ""
-    private var shellRevision = 0L
+    val shellId = initial.id
+    private var rendered: Pair<NativeShell, String?>? = null
     private var current = initial
     private var failure: String? = null
 
@@ -17,8 +15,8 @@ internal class NativeShellDialog(context: Context, initial: JSONObject) :
         refresh(initial)
     }
 
-    fun refresh(shell: JSONObject) {
-        if (shell.optString("id") != shellId || shell.optLong("revision") < shellRevision) return
+    fun refresh(shell: NativeShell) {
+        if (!current.acceptsUpdate(shell)) return
         current = shell
         failure = null
         render()
@@ -31,28 +29,18 @@ internal class NativeShellDialog(context: Context, initial: JSONObject) :
 
     private fun render() {
         val shell = current
-        val version = shell.toString() + failure.orEmpty()
+        val version = shell to failure
         if (rendered == version) return
-        shellRevision = shell.optLong("revision")
         rendered = version
         val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(TranscriptPanelView.plain(context, shell.command, FactoryStyle.TEXT, true))
         content.addView(
-            TranscriptPanelView.plain(context, shell.optString("command"), FactoryStyle.TEXT, true)
-        )
-        content.addView(
-            TranscriptPanelView.plain(
-                context,
-                "Status: ${shell.optString("status")}",
-                FactoryStyle.MUTED,
-                true,
-            )
+            TranscriptPanelView.plain(context, "Status: ${shell.status}", FactoryStyle.MUTED, true)
         )
         failure?.let {
             content.addView(TranscriptPanelView.plain(context, it, FactoryStyle.RED, true))
         }
-        content.addView(
-            TranscriptPanelView.plain(context, shell.optString("output"), FactoryStyle.TEXT, true)
-        )
+        content.addView(TranscriptPanelView.plain(context, shell.output, FactoryStyle.TEXT, true))
         replaceContent(content, atEnd())
     }
 }

@@ -5,15 +5,12 @@ import android.widget.LinearLayout
 import androidx.core.view.isEmpty
 import dev.yoloforge.mobile.ConversationHistory.currentTurnEnded
 import dev.yoloforge.mobile.ConversationHistory.sources
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.PhaseStatus
 import dev.yoloforge.mobile.IntentFlow.RunPhase
 import dev.yoloforge.mobile.MainActivity.Companion.DISCUSSION_PROMPT
 import dev.yoloforge.mobile.MainActivity.Companion.IMPLEMENTATION_PROMPT
 import dev.yoloforge.mobile.MainActivity.Companion.MANUAL_PROMPT
-import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.TranscriptAnchors.restore
-import dev.yoloforge.mobile.Updates.latest
 import java.util.stream.Collectors
 import org.json.JSONObject
 

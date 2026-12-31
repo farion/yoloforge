@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile
 
+import dev.yoloforge.mobile.ProjectAutomationPresentation.validationTitle
 import kotlin.math.min
 import org.json.JSONArray
 import org.json.JSONException
@@ -22,40 +23,7 @@ internal object ProjectAutomation {
         return path.matches("/v1/projects/[^/]+/merger/retry".toRegex())
     }
 
-    fun blocker(code: String): String {
-        return when (code) {
-            "" -> ""
-            "server_upgrade" -> "Factory und App für den Integrator gemeinsam aktualisieren."
-            "workspace_failed" -> "Der Integrator-Arbeitsbereich konnte nicht vorbereitet werden."
-            "prompt_unconfirmed" ->
-                "Der Prompt ist bisher weder im OpenCode-Verlauf noch in der Inbox sichtbar."
-            "legacy_takeover_required",
-            "worker_missing" ->
-                "Die Factory wartet auf die Übernahme des bestehenden Integrators. Arbeitsstand und Verlauf bleiben erhalten."
-            "model_missing" ->
-                "Integrator-Modell oder Zugang nicht bereit. Prüfe Default-Modelle und Provider in den Desktop-Settings."
-            "factory_state" -> "Prüfe zuerst den Factory-Stand unter Synchronisierung."
-            "paused" -> "Projekt pausiert. Setze die Verarbeitung im Projektmenü fort."
-            "busy" ->
-                "Der Integrator wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot."
-            "agent_failed" ->
-                "Die Factory setzt die Konfliktlösung nach einer kurzen Wartezeit automatisch fort. Arbeitsstand und Verlauf bleiben erhalten."
-            "execution_idle" -> "OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis."
-            "opencode_unavailable" ->
-                "Die Factory erreicht OpenCode nicht. Ein automatischer Wiederholungsversuch folgt."
-            "archive_failed" ->
-                "Der Integrator-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log."
-            "git_failed" ->
-                "Git-Integration fehlgeschlagen. Prüfe Factory-Log und Git-Speicher. Ein automatischer Wiederholungsversuch folgt."
-            "validation_failed" -> "Validierung fehlgeschlagen"
-            else -> "Integrator meldet: " + code
-        }
-    }
-
-    private fun validationTitle(intentKey: String, integration: Long): String {
-        return if (intentKey.isEmpty()) "Integration #" + integration + " validieren"
-        else intentKey + " für die Integration validieren"
-    }
+    fun blocker(code: String): String = ProjectAutomationPresentation.blocker(code)
 
     fun stepDone(entry: TimelineEntry): Boolean {
         return "validations" != entry.kind || !entry.value.isNull("finished_ms")
@@ -64,98 +32,61 @@ internal object ProjectAutomation {
     fun stepFailed(entry: TimelineEntry): Boolean {
         return when (entry.kind) {
             "validations" ->
-                mutableListOf<String>("failed", "script_error")
-                    .contains(entry.value.optString("state"))
+                ProjectAutomationHistory.validationFailed(entry.value.optString("state"))
 
             "git_operations" ->
                 entry.value.optBoolean("spawn_failed") || entry.value.optInt("exit_code", -1) != 0
 
             "integration_events" ->
-                mutableListOf<String>("conflict", "target_blocked")
-                    .contains(entry.value.optString("step"))
+                entry.value.optString("step") in setOf("conflict", "target_blocked")
 
             else -> false
         }
     }
 
-    fun engineerTimeline(view: JSONObject): MutableList<TimelineEntry> {
-        val entries = timeline(view)
-        entries.removeIf { entry: TimelineEntry? ->
-            when (entry!!.kind) {
-                "handoffs" -> !engineerHandoff(entry.value)
-                "history" ->
-                    IntentFlow.records(view.optJSONArray("handoffs")).stream().noneMatch {
-                        handoff: JSONObject? ->
-                        ProjectAutomation.engineerHandoff(handoff!!) &&
-                            entry.value.optString("id") == handoff.optString("release")
-                    }
-
-                else -> true
+    fun engineerTimeline(view: JSONObject): MutableList<TimelineEntry> =
+        ProjectAutomationHistory.engineer(
+            buildList {
+                addFactoryRows(view, "handoffs")
+                addFactoryRows(view, "history")
             }
-        }
-        return entries
-    }
+        )
 
-    private fun engineerHandoff(handoff: JSONObject): Boolean {
-        return "engineer_release" == handoff.optString("reason") &&
-            !handoff.isNull("release") &&
-            handoff.isNull("integration")
-    }
-
-    fun timeline(view: JSONObject): MutableList<TimelineEntry> {
-        val entries: MutableList<TimelineEntry> = ArrayList<TimelineEntry>()
-        for (kind in
-            arrayOf<String>(
-                "git_operations",
-                "validations",
-                "integration_events",
-                "handoffs",
-                "history",
-            )) {
-            val values = view.optJSONArray(kind)
-            if (values == null) continue
-            for (i in 0..<values.length()) {
-                val value = values.optJSONObject(i)
-                if (value == null) continue
-                if (
-                    "history" == kind &&
-                        entries.stream().noneMatch { entry: TimelineEntry? ->
-                            "handoffs" == entry!!.kind &&
-                                "engineer_release" == entry.value.optString("reason") &&
-                                value.optString("id") == entry.value.optString("release")
-                        }
-                )
-                    continue
-                var time =
-                    value.optLong(
-                        when (kind) {
-                            "integration_events",
-                            "handoffs" -> "at_ms"
-                            "history" -> "started_unix_ms"
-                            else -> "started_ms"
-                        }
-                    )
-                if ("validations" == kind) time = value.optLong("queued_ms", time)
-                entries.add(TimelineEntry(kind, value, time))
-                if (
-                    "validations" == kind &&
-                        mutableListOf<String>("failed", "script_error")
-                            .contains(value.optString("state")) &&
-                        !value.isNull("finished_ms") &&
-                        mutableListOf<String>(
-                                "repair_product",
-                                "repair_scripts",
-                                "repair_integration",
-                            )
-                            .contains(value.optString("next_action"))
-                )
-                    entries.add(
-                        TimelineEntry("validation_handoff", value, value.optLong("finished_ms"))
-                    )
+    fun timeline(view: JSONObject): MutableList<TimelineEntry> =
+        ProjectAutomationHistory.merger(
+            buildList {
+                for (kind in
+                    listOf(
+                        "git_operations",
+                        "validations",
+                        "integration_events",
+                        "handoffs",
+                        "history",
+                    )) addFactoryRows(view, kind)
             }
+        )
+
+    private fun MutableList<TimelineEntry>.addFactoryRows(view: JSONObject, kind: String) {
+        for (value in IntentFlow.records(view.optJSONArray(kind))) {
+            val time =
+                when (kind) {
+                    "integration_events",
+                    "handoffs" -> value.optLong("at_ms")
+                    "history" -> value.optLong("started_unix_ms")
+                    "validations" -> value.optLong("queued_ms", value.optLong("started_ms"))
+                    else -> value.optLong("started_ms")
+                }
+            add(TimelineEntry(kind, value, time))
+            if (
+                "validations" == kind &&
+                    !value.isNull("finished_ms") &&
+                    ProjectAutomationHistory.validationHandsOff(
+                        value.optString("state"),
+                        value.optString("next_action"),
+                    )
+            )
+                add(TimelineEntry("validation_handoff", value, value.optLong("finished_ms")))
         }
-        sort(entries)
-        return entries
     }
 
     fun intentTimeline(
@@ -185,52 +116,12 @@ internal object ProjectAutomation {
         for (entry in log) entries.add(
             TimelineEntry("intent_log", entry, entry.optLong("created_unix_ms"))
         )
-        sort(entries)
+        ProjectAutomationHistory.sort(entries)
         return entries
     }
 
-    private fun sort(entries: MutableList<TimelineEntry>) {
-        entries.sortWith(
-            compareBy<TimelineEntry> { it.time }
-                .thenBy { entry ->
-                    when (entry.kind) {
-                        "handoffs",
-                        "intent_log" -> 1
-                        "validation_handoff" -> 3
-                        else -> 2
-                    }
-                }
-                .thenBy { entry ->
-                    when (entry.kind) {
-                        "git_operations",
-                        "integration_events",
-                        "handoffs",
-                        "intent_log" -> entry.value.optLong("sequence")
-
-                        "validations",
-                        "validation_handoff" -> entry.value.optLong("integration")
-                        else -> 0
-                    }
-                }
-                .thenBy { entry ->
-                    when (entry.kind) {
-                        "git_operations" -> 0
-                        "integration_events" -> 1
-                        "validations" -> 3
-                        "validation_handoff" -> 4
-                        "handoffs" -> 5
-                        "history" -> 6
-                        else -> 7
-                    }
-                }
-                .thenBy { entry ->
-                    if ("native_script" == entry.kind) entry.key else entry.value.optString("id")
-                }
-        )
-    }
-
     fun withNativeScripts(
-        factory: MutableList<TimelineEntry>,
+        factory: List<TimelineEntry>,
         rows: List<ConversationHistory.Message>,
     ): MutableList<TimelineEntry> {
         val entries: MutableList<TimelineEntry> = ArrayList<TimelineEntry>(factory)
@@ -239,7 +130,7 @@ internal object ProjectAutomation {
             val parts = TranscriptNativeProjection.nativeParts(row.value)
             if (parts == null) continue
             for (i in 0..<parts.length()) {
-                val part = parts.optJSONObject(i)
+                val part = parts.optJSONObject(i) ?: continue
                 if (scriptCommand(part).isEmpty()) continue
                 val time = timestamp(IntentFlow.child(part, "state"), "start", messageTime(row))
                 entries.add(
@@ -252,107 +143,52 @@ internal object ProjectAutomation {
                 )
             }
         }
-        sort(entries)
+        ProjectAutomationHistory.sort(entries)
         return entries
     }
 
     fun scriptCommand(tool: JSONObject?): String {
         if (
             tool == null ||
-                !mutableListOf<String>(
-                        "tool",
-                        "tool-call",
-                        "tool_call",
-                        "tool-result",
-                        "tool_result",
-                    )
-                    .contains(tool.optString("type")) ||
-                !mutableListOf<String>("bash", "shell")
-                    .contains(tool.optString("tool", tool.optString("name")))
+                !ProjectAutomationScripts.isShellTool(
+                    tool.optString("type"),
+                    tool.optString("tool", tool.optString("name")),
+                )
         )
             return ""
         val state = tool.optJSONObject("state")
-        val status = toolStatus(tool)
-        if ("pending" == status && timestamp(state, "start", -1) < 0) return ""
-        var input = if (state == null) null else state.opt("input")
-        if (input == null || input === JSONObject.NULL) input = tool.opt("input")
+        val input = state?.opt("input")?.takeUnless { it === JSONObject.NULL } ?: tool.opt("input")
         val command =
-            if (input is JSONObject) IntentFlow.field(input, "command")
-            else if (input is String) input else ""
-        for (segment in
-            command.split("[;|&\n]".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()) {
-            val words =
-                segment
-                    .trim { it <= ' ' }
-                    .split("\\s+".toRegex())
-                    .dropLastWhile { it.isEmpty() }
-                    .toTypedArray()
-            var executable = unquote(words[0])
-            if (mutableListOf<String>("bash", "sh", "/bin/bash", "/bin/sh").contains(executable)) {
-                executable = ""
-                for (i in 1..<words.size) if (!words[i].startsWith("-")) {
-                    executable = unquote(words[i])
-                    break
-                }
+            when (input) {
+                is JSONObject -> IntentFlow.field(input, "command")
+                is String -> input
+                else -> ""
             }
-            if (
-                mutableListOf<String>(
-                        ".factory/validate.sh",
-                        "./.factory/validate.sh",
-                        ".factory/release.sh",
-                        "./.factory/release.sh",
-                    )
-                    .contains(executable)
-            )
-                return command
-        }
-        return ""
-    }
-
-    private fun unquote(word: String): String {
-        return word.replace("^[\"']+|[\"']+$".toRegex(), "")
+        return ProjectAutomationScripts.command(
+            command,
+            toolStatus(tool),
+            timestamp(state, "start", -1) >= 0,
+        )
     }
 
     fun toolStatus(tool: JSONObject): String {
-        val details = tool.optJSONObject("state")
-        if (
-            details != null &&
-                details.opt("status") is String &&
-                !details.getString("status").trim { it <= ' ' }.isEmpty()
-        )
-            return details.getString("status")
-        return if (
-            tool.opt("status") is String && !tool.getString("status").trim { it <= ' ' }.isEmpty()
-        )
-            tool.getString("status")
-        else ""
-    }
-
-    fun toolRunning(tool: JSONObject): Boolean {
-        val status = toolStatus(tool)
-        return "running" == status || "streaming" == status
-    }
-
-    fun nativeScriptStatus(tool: JSONObject): String {
-        val state = toolStatus(tool)
-        return when (state) {
-            "running",
-            "streaming" -> status("running")
-            "pending" -> "Noch nicht gestartet"
-            "completed",
-            "success" -> status("succeeded")
-            "failed",
-            "error" -> status("failed")
-            else -> state
+        val state = tool.optJSONObject("state")
+        return TranscriptNativeProjection.string(state, "status").takeIf {
+            TextPolicy.trim(it).isNotEmpty()
         }
+            ?: TranscriptNativeProjection.string(tool, "status").takeIf {
+                TextPolicy.trim(it).isNotEmpty()
+            }
+            ?: ""
     }
 
-    fun scriptCaption(tool: JSONObject?): String {
-        val command = scriptCommand(tool)
-        val first = command.split("\\r\\n|\\r|\\n".toRegex(), limit = 2).toTypedArray()[0]
-        if (first.length > 100) return first.substring(0, 100) + "…"
-        return if (command == first) first else first + "…"
-    }
+    fun toolRunning(tool: JSONObject): Boolean = ProjectAutomationScripts.running(toolStatus(tool))
+
+    fun nativeScriptStatus(tool: JSONObject): String =
+        ProjectAutomationPresentation.nativeScriptStatus(toolStatus(tool))
+
+    fun scriptCaption(tool: JSONObject?): String =
+        ProjectAutomationScripts.caption(scriptCommand(tool))
 
     fun messageTime(message: ConversationHistory.Message): Long {
         val value = message.value
@@ -363,20 +199,8 @@ internal object ProjectAutomation {
         )
     }
 
-    private fun timestamp(value: JSONObject?, field: String?, fallback: Long): Long {
-        val time = if (value == null) null else value.optJSONObject("time")
-        return if (time == null) fallback else time.optLong(field, fallback)
-    }
-
-    fun chronological(
-        messages: List<ConversationHistory.Message>
-    ): List<ConversationHistory.Message> {
-        return messages.sortedWith(
-            compareBy<ConversationHistory.Message> { messageTime(it) }
-                .thenBy { it.source }
-                .thenBy { it.sequence }
-        )
-    }
+    private fun timestamp(value: JSONObject?, field: String, fallback: Long): Long =
+        value?.optJSONObject("time")?.optLong(field, fallback) ?: fallback
 
     fun ownedMessages(
         view: JSONObject,
@@ -392,76 +216,25 @@ internal object ProjectAutomation {
         return messages.filter { it.source in commands }
     }
 
-    fun handoff(reason: String): String {
-        return when (reason) {
-            "release_failed" -> "Factory → Integrator: Fehlgeschlagenes Release untersuchen."
-            "engineer_release" -> "Projekt-Engineer → Factory: Release-Skript ausführen."
-            "script_changes" ->
-                "Projekt-Engineer → Factory: Skriptänderungen integrieren und validieren."
-            "script_conflict" ->
-                "Project Engineer → Integrator: Konflikt beim Integrieren der Skriptänderungen auflösen."
-            "validation_retry" ->
-                "Projekt-Engineer → Factory: Validierung nach der Diagnose erneut ausführen."
-            "product_repair" -> "Factory → Integrator: Fehlgeschlagene Validierung reparieren."
-            "validation_failed" -> "Factory → Integrator: Fehlgeschlagene Validierung reparieren."
-            else -> reason
-        }
-    }
+    fun handoff(reason: String): String = ProjectAutomationPresentation.handoff(reason)
 
-    fun status(state: String): String {
-        return when (state) {
-            "queued" -> "Wartet auf Runner"
-            "running" -> "In Ausführung"
-            "succeeded" -> "Erfolgreich"
-            "interrupted" -> "Wird erneut ausgeführt"
-            "failed",
-            "script_error" -> "Fehlgeschlagen"
-            else -> state
-        }
-    }
+    fun status(state: String): String = ProjectAutomationPresentation.status(state)
 
-    fun action(action: String): String {
-        return when (action) {
-            "waiting_runner" -> "Wartet auf geeigneten Projekt-Runner"
-            "running" -> "Validierung läuft"
-            "validated" -> "Validierung erfolgreich"
-            "rechecked" -> "Durch neueren Validierungslauf ersetzt"
-            "repair_product" -> "Integrator repariert die fehlgeschlagene Validierung"
-            "repair_integration" -> "Integrator integriert die Skriptreparatur"
-            "repair_scripts" -> "Integrator repariert die fehlgeschlagene Validierung"
-            "runner_reconnect" ->
-                "Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt"
-            "validation_failed" -> "Validierung fehlgeschlagen"
-            "diagnosing" -> "Wartet auf den Integrator"
-            else -> action
-        }
-    }
+    fun action(action: String): String = ProjectAutomationPresentation.action(action)
 
-    fun color(state: String): Int {
-        return when (state) {
-            "succeeded" -> FactoryStyle.GREEN
-            "failed",
-            "script_error" -> FactoryStyle.RED
-            "running" -> FactoryStyle.BLUE
-            else -> FactoryStyle.AMBER
-        }
-    }
+    fun color(state: String): Int = ProjectAutomationPresentation.color(state)
 
-    fun details(run: JSONObject): String {
-        return "$ bash .factory/validate.sh\nCommit: " +
-            run.optString("commit") +
-            "\nRunner: " +
-            IntentFlow.field(run, "runner") +
-            "\n" +
-            (if (run.isNull("finished_ms")) "Laufend oder wartend"
-            else (run.optLong("finished_ms") - run.optLong("started_ms")).toString() + " ms") +
-            " · Exit: " +
-            (if (run.isNull("exit_code")) "—" else run.optInt("exit_code")) +
-            "\n" +
-            action(run.optString("next_action")) +
-            "\n\n" +
-            run.optString("log")
-    }
+    fun details(run: JSONObject): String =
+        ProjectAutomationPresentation.validationDetails(
+            commit = run.optString("commit"),
+            runner = IntentFlow.field(run, "runner"),
+            elapsedMs =
+                if (run.isNull("finished_ms")) null
+                else run.optLong("finished_ms") - run.optLong("started_ms"),
+            exitCode = if (run.isNull("exit_code")) null else run.optInt("exit_code"),
+            nextAction = run.optString("next_action"),
+            log = run.optString("log"),
+        )
 
     fun validationToOpen(view: JSONObject, integration: Long): JSONObject? {
         val runs = orderedValidations(view.optJSONArray("validations"))
@@ -478,7 +251,7 @@ internal object ProjectAutomation {
             .distinctBy { it.key }
             .map { it.value }
             .toMutableList()
-            .also { sort(it) }
+            .also(ProjectAutomationHistory::sort)
 
     fun intentIntegrationCommand(state: String?, submission: Boolean): String {
         return (if (submission)
@@ -514,17 +287,7 @@ internal object ProjectAutomation {
             "conflict" -> "Git-Konflikt erkannt"
             "agent" -> intentIntegrationCommand(state, false)
             "candidate" -> "Integrator hat die Reparatur zur Validierung übergeben"
-            "validation" ->
-                "Integrationsvalidierung · " +
-                    when (state) {
-                        "queued" -> "Wartet auf Runner"
-                        "running" -> "In Ausführung"
-                        "succeeded" -> "Erfolgreich"
-                        "interrupted" -> "Wird erneut ausgeführt"
-                        "failed",
-                        "script_error" -> "Fehlgeschlagen"
-                        else -> state
-                    }
+            "validation" -> "Integrationsvalidierung · " + status(state)
 
             "integrated" -> "Im Factory-Stand übernommen"
             else -> step.toString()
@@ -567,8 +330,7 @@ internal object ProjectAutomation {
                 val step = steps.get(i)
                 if ("validation" != step.optString("kind")) continue
                 if (
-                    mutableListOf<String>("failed", "script_error")
-                        .contains(step.optString("state")) &&
+                    ProjectAutomationHistory.validationFailed(step.optString("state")) &&
                         IntentFlow.field(step, "commit") == IntentFlow.field(progress, "commit")
                 )
                     return if (progress.optBoolean("working"))
@@ -589,11 +351,32 @@ internal object ProjectAutomation {
     }
 
     internal class TimelineEntry(
-        val kind: String,
+        override val kind: String,
         val value: JSONObject,
-        val time: Long,
+        override val time: Long,
         val key: String = "",
-    )
+    ) : AutomationHistoryRow {
+        override val sequence =
+            when (kind) {
+                "git_operations",
+                "integration_events",
+                "handoffs",
+                "intent_log" -> value.optLong("sequence")
+                "validations",
+                "validation_handoff" -> value.optLong("integration")
+                else -> 0L
+            }
+        override val identity = if (kind == "native_script") key else value.optString("id")
+        override val integration =
+            value.optLong("integration").takeUnless { value.isNull("integration") }
+        override val release =
+            if (kind == "handoffs")
+                ProjectAutomationHistory.releaseHandoff(
+                    value.optString("reason"),
+                    IntentFlow.field(value, "release").ifEmpty { null },
+                )
+            else null
+    }
 
     internal class Task(val key: String) {
         var metadata: JSONObject? = null
@@ -708,30 +491,17 @@ internal object ProjectAutomation {
                 val ids = metadata.optJSONArray("commands")
                 if (ids != null) for (i in 0..<ids.length()) commands.put(ids.optString(i), key)
             }
-            val owned: MutableMap<String, Task> = LinkedHashMap<String, Task>()
-            for (previous in tasks.values) {
-                val key =
-                    if (previous.key.startsWith("command/"))
-                        commands.getOrDefault(previous.key.substring(8), previous.key)
-                    else previous.key
-                val task = owned.computeIfAbsent(key) { key -> Task(key) }
-                if (previous.metadata != null) task.metadata = previous.metadata
-                task.steps.putAll(previous.steps)
-                task.messages.putAll(previous.messages)
+            reassignCommands()
+            for (metadata in metadataRows) {
+                val key = "integration/" + metadata.optLong("integration")
+                tasks.getOrPut(key) { Task(key) }.metadata = metadata
             }
-            tasks.clear()
-            tasks.putAll(owned)
-            for (metadata in metadataRows) tasks
-                .computeIfAbsent("integration/" + metadata.optLong("integration")) { key ->
-                    Task(key)
-                }
-                .metadata = metadata
             // Older servers still provide their current integration, but no job ownership.
             val progress = IntegrationPresentation.integrationProgress(view)
             if (
                 progress != null &&
-                    metadataRows.stream().noneMatch { m: JSONObject? ->
-                        m!!.optLong("integration") == progress.optLong("integration")
+                    metadataRows.none { metadata ->
+                        metadata.optLong("integration") == progress.optLong("integration")
                     }
             ) {
                 try {
@@ -750,18 +520,15 @@ internal object ProjectAutomation {
             }
             for (entry in entries) {
                 val step =
-                    entry.kind +
-                        "/" +
-                        entry.value.optString("id", entry.value.optString("sequence", entry.key))
+                    "${entry.kind}/${entry.value.optString("id", entry.value.optString("sequence", entry.key))}"
                 val key =
-                    if (!entry.value.isNull("integration"))
-                        "integration/" + entry.value.optLong("integration")
-                    else if ("git_operations" == entry.kind)
-                        (if (!entry.value.isNull("batch"))
-                            "git-batch/" + entry.value.optLong("batch")
-                        else "sync/legacy")
-                    else "step/" + step
-                tasks.computeIfAbsent(key) { key -> Task(key) }.steps.put(step, entry)
+                    ProjectAutomationHistory.taskKey(
+                        entry.kind,
+                        step,
+                        entry.integration,
+                        entry.value.optLong("batch").takeUnless { entry.value.isNull("batch") },
+                    )
+                tasks.getOrPut(key) { Task(key) }.steps[step] = entry
             }
             for (message in messages) {
                 val key = commands.getOrDefault(message.source, "command/" + message.source)
@@ -769,9 +536,32 @@ internal object ProjectAutomation {
                     message.source +
                         "/" +
                         message.value.optString("id", message.sequence.toString())
-                tasks.computeIfAbsent(key) { key -> Task(key) }.messages.put(id, message)
+                tasks.getOrPut(key) { Task(key) }.messages[id] = message
             }
             return ArrayList<Task>(tasks.values)
         }
+
+        private fun reassignCommands() {
+            if (tasks.keys.none { owner(it) != it }) return
+            val owned =
+                tasks.values
+                    .groupBy { owner(it.key) }
+                    .mapValues { (key, previous) ->
+                        val task = tasks[key] ?: Task(key)
+                        if (previous.size != 1 || previous.single() !== task) {
+                            // Temporary command tasks contain only messages. Keep the parent and
+                            // source order.
+                            val messages = buildMap { previous.forEach { putAll(it.messages) } }
+                            task.messages.clear()
+                            task.messages.putAll(messages)
+                        }
+                        task
+                    }
+            tasks.clear()
+            tasks.putAll(owned)
+        }
+
+        private fun owner(key: String): String =
+            if (key.startsWith("command/")) commands[key.removePrefix("command/")] ?: key else key
     }
 }

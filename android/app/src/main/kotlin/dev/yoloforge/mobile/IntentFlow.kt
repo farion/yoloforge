@@ -133,36 +133,6 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
         snapshot.optJSONObject("runner_names")?.optString(id)?.takeIf { it.isNotBlank() }
             ?: find("runners", id)?.optString("name")?.takeIf { it.isNotBlank() }
 
-    internal data class DirectActivity(
-        val label: String,
-        val working: Boolean,
-        val failed: Boolean,
-    ) {
-
-        constructor(label: String, working: Boolean) : this(label, working, false)
-
-        fun color(): Int {
-            return if (failed) FactoryStyle.RED
-            else if (working) FactoryStyle.BLUE
-            else if (label.startsWith("Wartet auf ")) FactoryStyle.AMBER
-            else
-                when (label) {
-                    "Eingabe nötig",
-                    "Deine Antwort erforderlich",
-                    "Freigabe erforderlich",
-                    "Bereit" -> FactoryStyle.PURPLE
-                    "Neuer Chat" -> FactoryStyle.MUTED
-                    "Projekt pausiert" -> FactoryStyle.AMBER
-                    "Prompt wartet auf den aktuellen Turn",
-                    "In Warteschlange" -> FactoryStyle.AMBER
-                    "Keine Verbindung zur Factory.",
-                    "Warte auf Runner-Verbindung …" -> FactoryStyle.AMBER
-                    "Fertig" -> FactoryStyle.GREEN
-                    else -> Companion.pillColor(label)
-                }
-        }
-    }
-
     internal enum class DirectsAttention(val icon: Int, val color: Int, val hint: String) {
         IDLE(0, FactoryStyle.BLUE, ""),
         WORKING(R.drawable.ic_gear_six, FactoryStyle.BLUE, "Arbeitende Sessions"),
@@ -342,23 +312,6 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
         fun root(command: JSONObject?): String {
             val root: String = field(child(spec(command), "continuation"), "root_command_id")
             return if (root.isEmpty()) field(command, "id") else root
-        }
-
-        fun valueAgentName(role: String): String {
-            return when (role) {
-                "implementer" -> "Implementer"
-                "reviewer" -> "Reviewer"
-                "merger",
-                "integrator" -> "Integrator"
-                "direct" -> "Chat"
-                "release-agent" -> "Projekt-Engineer"
-                "supervisor" -> "Supervisor"
-                "orchestrator",
-                "orchestrator-question" -> "Orchestrator"
-                "memorizer",
-                "orchestrator-memory" -> "Memorizer"
-                else -> role
-            }
         }
 
         fun runRole(command: JSONObject?): String {
@@ -563,43 +516,6 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
             return null
         }
 
-        fun acceptedPromptActivity(
-            current: DirectActivity,
-            awaitingExecution: Boolean,
-        ): DirectActivity =
-            if (awaitingExecution && current.label == "Fertig")
-                DirectActivity("Antwort wird vorbereitet …", true)
-            else current
-
-        internal fun directStartupLabel(summary: String): String? {
-            if (!summary.startsWith("direct-start:")) {
-                if (summary.startsWith("Wartet auf MCP: "))
-                    return "Warte auf MCP: " + summary.substring("Wartet auf MCP: ".length)
-                return if (TextPolicy.blank(summary)) null else summary
-            }
-            val parts =
-                summary
-                    .substring("direct-start:".length)
-                    .split(":".toRegex(), limit = 2)
-                    .toTypedArray()
-            val detail: String? = if (parts.size == 2) parts[1] else ""
-            return when (parts[0]) {
-                "clone" -> "Klone Repository"
-                "fetch" -> "Aktualisiere Git-Stand"
-                "init_repository" -> "Initialisiere Repository"
-                "worktree" -> "Lege Worktree an"
-                "harness" -> "Richte OpenCode-Konfiguration ein"
-                "runner" -> "Warte auf Runner"
-                "opencode" -> "Prüfe OpenCode"
-                "opencode_retry" -> "OpenCode nicht erreichbar – erneuter Versuch"
-                "session" -> "Erstelle Session"
-                "mcp" -> "Verbinde MCP: " + detail
-                "mcp_wait" -> "Warte auf MCP: " + detail
-                "send" -> "Sende Prompt an OpenCode"
-                else -> summary
-            }
-        }
-
         fun directPromptReceived(command: JSONObject?): Boolean {
             return "run_agent" == field(command, "kind") &&
                 ("succeeded" == field(command, "state") ||
@@ -683,20 +599,7 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
                     "waiting"
             )
                 return FactoryStyle.BLUE
-            return stateColor(state(ticket))
-        }
-
-        internal fun stateColor(state: IntentState): Int {
-            return when (state.pillStatus()) {
-                "ready" -> FactoryStyle.GREEN
-                "working" -> FactoryStyle.BLUE
-                "technical" ->
-                    if (state.waitYellowAfterMs < 0) FactoryStyle.BLUE else FactoryStyle.AMBER
-                "user" -> FactoryStyle.PURPLE
-                "error" -> FactoryStyle.RED
-                "inactive" -> FactoryStyle.MUTED
-                else -> throw IncompatibleServer()
-            }
+            return intentPillColor(state(ticket))
         }
 
         internal fun indexedOverviewAttention(
@@ -768,67 +671,6 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
             if (status == "Fertig" || status == "Abgeschlossen") return FactoryStyle.GREEN
             if (status == "Entwurf" || status == "Abgebrochen") return FactoryStyle.MUTED
             return FactoryStyle.BLUE
-        }
-
-        fun pillColor(status: String): Int {
-            for (state in IntentState.entries) if (state.de == status || state.en == status)
-                return stateColor(state)
-            val value = status.lowercase()
-            if (
-                value.contains("offline") ||
-                    value.contains("deaktiviert") ||
-                    value.contains("pausiert") ||
-                    mutableSetOf<String>(
-                            "Entwurf",
-                            "Abgebrochen",
-                            "Archiv",
-                            "Archiviert",
-                            "Geschlossen",
-                            "Session geschlossen",
-                            "Runtime beendet",
-                        )
-                        .contains(status)
-            )
-                return FactoryStyle.MUTED
-            if (
-                value.contains("fehlgeschlagen") ||
-                    value.contains("blockiert") ||
-                    value.contains("abgelehnt")
-            )
-                return FactoryStyle.RED
-            if (
-                value.contains("wartet auf opencode") ||
-                    value.contains("antwort gespeichert") ||
-                    value.contains("wiederholung") ||
-                    value.contains("eingereiht") ||
-                    value.contains("wartet auf runner") ||
-                    value.contains("wartet auf session") ||
-                    value.contains("wartet auf start") ||
-                    value.contains("orchestrator wartet") ||
-                    value.contains("wartet auf laufzeit") ||
-                    value.contains("wartet auf ausführungsumgebung") ||
-                    value.contains("warte auf") ||
-                    value == "wartend"
-            )
-                return FactoryStyle.AMBER
-            if (
-                value.contains("antwort") ||
-                    value.contains("entscheidung") ||
-                    value.contains("abnahme") ||
-                    value.contains("eingabe") ||
-                    value.contains("einreichen") ||
-                    value == "offen"
-            )
-                return FactoryStyle.PURPLE
-            return when (status) {
-                "Abgeschlossen",
-                "Fertig",
-                "Beantwortet",
-                "Bereit",
-                "Synchron",
-                "Verbunden" -> FactoryStyle.GREEN
-                else -> FactoryStyle.BLUE
-            }
         }
     }
 }

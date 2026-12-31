@@ -4,6 +4,7 @@ package dev.yoloforge.mobile
 object FactoryColors {
     const val PANEL: Int = 0xff16191f.toInt()
     const val SHELL: Int = 0xff13161c.toInt()
+    const val INPUT: Int = 0xff12151b.toInt()
     const val CELL: Int = 0xff1b1f27.toInt()
     const val HINT: Int = 0xff747c8a.toInt()
     const val CONTROL: Int = 0xff2a303b.toInt()
@@ -16,10 +17,14 @@ object FactoryColors {
     const val GREEN: Int = 0xff5dcb89.toInt()
     const val AMBER: Int = -0xb41ac
     const val RED: Int = 0xfff8746b.toInt()
+    const val PURPLE: Int = -0x4b7015
     const val PETROL: Int = 0xff41adb5.toInt()
+    const val FLOW_HEADER: Int = -0xe2ddd5
     const val FLOW_CARD: Int = -0xdfccb5
     const val SUBAGENT_BACKGROUND: Int = -0xeedcdd
     const val SUBAGENT_ACCENT: Int = -0xb04361
+
+    fun tileFill(opaqueColor: Int): Int = (opaqueColor and 0x00ffffff) or -0x34000000
 
     fun pillFill(color: Int): Int {
         // Same opaque light card-pill fill as desktop, regardless of its surface.

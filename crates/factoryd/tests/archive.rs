@@ -2,6 +2,12 @@ use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
 use serde_json::json;
+#[path = "support/agent.rs"]
+mod agent_fixture;
+#[path = "support/project.rs"]
+mod project_fixture;
+#[path = "support/stream.rs"]
+mod stream_fixture;
 
 fn finish_agent(store: &Store, c: &RunnerCommand, summary: String) {
     store
@@ -41,99 +47,17 @@ fn finish_agent(store: &Store, c: &RunnerCommand, summary: String) {
 }
 
 fn command(store: &Store) -> RunnerCommand {
-    let p = store
-        .create_project(CreateProject {
-            logo: None,
-            key: None,
-            request_id: RequestId::new(),
-            name: "archive".into(),
-            repository: "/repo".into(),
-            base_branch: "main".into(),
-        })
+    let project = project_fixture::create_project(store, "archive", "/repo");
+    agent_fixture::configure_openai(store, &project, "gpt-6-astra");
+    let stream = store
+        .create_stream(stream_fixture::stream_request(
+            project.id,
+            RunnerId::new(),
+            "archive",
+            vec![],
+        ))
         .unwrap();
-    store
-        .update_profile(
-            p.id,
-            UpdateProfile {
-                request_id: RequestId::new(),
-                expected_revision: p.revision,
-                profile: ExecutionProfile {
-                    provider_id: "openai".into(),
-                    model_id: "gpt-6-astra".into(),
-                    ..Default::default()
-                },
-            },
-        )
-        .unwrap();
-    let runner = RunnerId::new();
-    let s = store
-        .create_stream(CreateStream {
-            request_id: RequestId::new(),
-            project_id: p.id,
-            runner_id: runner,
-            goal: "archive".into(),
-            ticket_ids: vec![],
-        })
-        .unwrap();
-    let prep = store
-        .enqueue(
-            s.id,
-            EnqueueCommand {
-                request_id: RequestId::new(),
-                expected_revision: s.revision,
-                kind: CommandKind::PrepareWorkspace,
-                prompt: None,
-            },
-        )
-        .unwrap();
-    store
-        .acknowledge(
-            runner,
-            prep.id,
-            AckCommand {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-            },
-        )
-        .unwrap();
-    store
-        .complete(
-            runner,
-            prep.id,
-            CommandResult {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-                result: CommandOutput::Workspace {
-                    workspace: Workspace {
-                        path: "/prepared".into(),
-                        branch: s.branch,
-                        base_commit: "a".repeat(40),
-                    },
-                },
-            },
-        )
-        .unwrap();
-    let c = store
-        .enqueue(
-            s.id,
-            EnqueueCommand {
-                request_id: RequestId::new(),
-                expected_revision: store.snapshot().unwrap().streams[0].revision,
-                kind: CommandKind::RunAgent,
-                prompt: Some("Archive test".into()),
-            },
-        )
-        .unwrap();
-    store
-        .acknowledge(
-            runner,
-            c.id,
-            AckCommand {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-            },
-        )
-        .unwrap()
+    agent_fixture::start_agent(store, &stream, "/prepared", "Archive test")
 }
 
 #[path = "archive/cleanup.rs"]

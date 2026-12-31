@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.yoloforge.mobile.ModelLabels.label
-import dev.yoloforge.mobile.PromptDelivery.target
 
 internal fun MainActivity.dismissFlyout() {
     val drawer = flyout

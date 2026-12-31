@@ -13,9 +13,6 @@ internal data class PendingDelivery(
     val directAction: String? = null,
     val initialChatPrompt: String? = null,
 ) {
-    val requestId: String
-        get() = body().getString("request_id")
-
     fun body(): JSONObject = JSONObject(bodyJson)
 
     fun toJson(): JSONObject =
@@ -32,6 +29,9 @@ internal data class PendingDelivery(
             }
 
     companion object {
+        fun requestId(record: JSONObject): String =
+            record.getJSONObject("body").getString("request_id")
+
         fun fromJson(value: JSONObject): PendingDelivery =
             PendingDelivery(
                 endpoint = value.getString("base"),

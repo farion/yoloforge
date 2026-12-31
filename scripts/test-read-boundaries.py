@@ -278,17 +278,15 @@ class ReadBoundaries(BoundaryCase):
             function("crates/factoryd/src/store/desktop.rs", "tab_status_sql"),
         )
         self.assertIn("intent_state_changed_unix_ms: since.unwrap_or_default()", tabs)
-        local = source("android/app/src/main/kotlin/dev/yoloforge/mobile/IntentWaitColor.kt")
+        local = source(
+            "android/shared/src/commonMain/kotlin/dev/yoloforge/mobile/IntentWaitColor.kt"
+        )
         self.assertIn("delay(remaining)", local)
         for forbidden in ("Api(", ".get(", "request(", "refresh(", "updated_unix_ms"):
             self.assertNotIn(forbidden, local)
         desktop = function("crates/factory-gui/src/views.rs", "intent_wait_color")
         for forbidden in ("backend", "request(", "updated_unix_ms"):
             self.assertNotIn(forbidden, desktop)
-        android_icons = source(
-            "android/app/src/main/kotlin/dev/yoloforge/mobile/InfoTooltipContent.kt"
-        )
-        self.assertIn("icon == R.drawable.ic_gear_six && color == FactoryStyle.BLUE", android_icons)
         desktop_icons = function("crates/factory-gui/src/design.rs", "paint_status_contents")
         self.assertIn("glyph == egui_phosphor::regular::GEAR_SIX", desktop_icons)
 

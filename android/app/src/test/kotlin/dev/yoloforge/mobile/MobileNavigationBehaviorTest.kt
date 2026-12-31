@@ -242,11 +242,42 @@ class MobileNavigationBehaviorTest {
     }
 
     @Test
+    fun laneAddsOnlyVisibleCardsInOrderAndOnlyOffersExpansionAboveTwenty() {
+        val lane = OverviewLane(activity, "Review", R.drawable.ic_pulse, false, false)
+        fun render(count: Int, expanded: Boolean, expectedShown: Int, action: String?) {
+            val added = mutableListOf<Int>()
+            lane.setCards(count, expanded, added::add) { error("Rendering must not toggle") }
+            assertEquals((0 until expectedShown).toList(), added)
+            assertEquals(
+                listOfNotNull(action),
+                lane.cards.descendants
+                    .filterIsInstance<CollectionContent>()
+                    .flatMap { it.textBlocks() }
+                    .toList(),
+            )
+        }
+        render(0, false, 0, null)
+        render(20, false, 20, null)
+        render(20, true, 20, null)
+        render(
+            23,
+            false,
+            20,
+            activity.resources.getQuantityString(R.plurals.overview_more_intents, 3, 3),
+        )
+        render(23, true, 23, activity.getString(R.string.overview_show_less))
+    }
+
+    @Test
     fun sectionMenuShowsOnlyTheRoleAndRunNumberEvenForDatedCommands() {
-        val command =
-            JSONObject("""{"agent_spec":{"role":"reviewer"},"created_unix_ms":1710000000000}""")
-        assertEquals("Reviewer · Lauf 2", activity.intentHistorySectionLabel(command, 2))
-        command.getJSONObject("agent_spec").put("role", "merger")
-        assertEquals("Agent Merge · Lauf 3", activity.intentHistorySectionLabel(command, 3))
+        val commands =
+            listOf("merger", "reviewer", "merger", "reviewer", "merger").mapIndexed { i, role ->
+                JSONObject(
+                    """{"id":"run$i","agent_spec":{"role":"$role"},"created_unix_ms":1710000000000}"""
+                )
+            }
+        val labels = activity.intentHistorySectionLabels(commands)
+        assertEquals("Reviewer · Lauf 2", labels["run3"])
+        assertEquals("Agent Merge · Lauf 3", labels["run4"])
     }
 }

@@ -12,11 +12,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -27,6 +29,23 @@ import org.junit.Test
 
 class InfrastructureComposeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun openDeliveryDetailsRefreshAndDisappearWithTheIssue() {
+        fun work(message: String) =
+            RunnerWork.project(listOf(RunnerIssue("Result delivery 1", message, true)), emptyList())
+        var state by mutableStateOf(work("offline"))
+        compose.setContent { YoloTheme { RunnerWorkScreen(state.entries) } }
+        compose.onNodeWithText("Result delivery 1: offline").assertDoesNotExist()
+        compose.onNodeWithText("Technische Details").performClick()
+        compose.onNodeWithText("Result delivery 1: offline").assertExists()
+        compose.runOnIdle { state = work("timeout") }
+        compose.onNodeWithText("Result delivery 1: timeout").assertExists()
+        compose.onNodeWithText("Result delivery 1: offline").assertDoesNotExist()
+        compose.runOnIdle { state = RunnerWork.project(emptyList(), emptyList()) }
+        compose.onNodeWithText("Technische Details").assertDoesNotExist()
+        compose.onNodeWithText("Keine laufenden Tätigkeiten.").assertExists()
+    }
 
     private fun nodes() =
         listOf(
@@ -56,7 +75,7 @@ class InfrastructureComposeTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                 YoloTheme {
                     Box(Modifier.requiredWidth(width.dp).background(Color(FactoryStyle.PANEL))) {
-                        InfrastructureScreen(nodes(), clicked::add)
+                        InfrastructureScreen(nodes(), { painterResource(it.icon) }, clicked::add)
                     }
                 }
             }

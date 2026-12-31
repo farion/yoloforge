@@ -86,7 +86,7 @@ fn chat_attention_and_connection_waits_are_not_normal_prompt_activity() {
         .find(|r| r.id == runner)
         .unwrap()
         .connection = ConnectionState::Unreachable;
-    let waiting = status(s, &direct, true, false, false);
+    let waiting = status(s, &direct);
     assert_eq!(
         (waiting.label.as_deref(), waiting.color, waiting.working),
         (
@@ -105,14 +105,14 @@ fn chat_attention_and_connection_waits_are_not_normal_prompt_activity() {
         s.commands[0].id,
         factory_protocol::interactive::InteractiveState::NeedsInput,
     );
-    let approval = status(s, &direct, true, false, false);
+    let approval = status(s, &direct);
     assert_eq!(
         (approval.label.as_deref(), approval.color, approval.working),
         (Some(crate::tr!("Freigabe erforderlich")), PURPLE, false)
     );
     s.questions[0].external.kind = QuestionKind::Form;
     assert_eq!(
-        status(s, &direct, true, false, false).label.as_deref(),
+        status(s, &direct).label.as_deref(),
         Some(crate::tr!("Deine Antwort erforderlich"))
     );
 }
@@ -129,18 +129,18 @@ fn completed_answer_preserves_server_decision_until_handled() {
         stream_id: Some(command.stream_id),
         ..crate::tests::fixture_chat(s.projects[0].id, Some(command.id))
     };
-    let attention = status(s, &direct, true, false, true);
+    let attention = status(s, &direct);
     assert_eq!(attention.label.as_deref(), Some(crate::tr!("Bereit")));
     assert_eq!(attention.glyph, egui_phosphor::regular::CHAT_CIRCLE_TEXT);
     assert_eq!(attention.color, crate::app::PURPLE);
-    assert!(!status(s, &direct, true, false, true).working);
+    assert!(!attention.working);
     direct.decision_pending = false;
     assert_eq!(
-        status(s, &direct, true, false, true).label.as_deref(),
+        status(s, &direct).label.as_deref(),
         Some(crate::tr!("Fertig"))
     );
     direct.current_command_id = None;
-    let empty = status(s, &direct, true, false, false);
+    let empty = status(s, &direct);
     assert_eq!(empty.label.as_deref(), Some(crate::tr!("Neuer Chat")));
     assert_eq!(empty.color, MUTED);
 }

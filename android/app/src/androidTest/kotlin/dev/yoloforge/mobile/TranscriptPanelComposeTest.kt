@@ -98,6 +98,38 @@ class TranscriptPanelComposeTest {
     }
 
     @Test
+    fun unsupportedQuestionRendersVerbatimWithoutAnAnswerBadgeOrAction() {
+        val question =
+            OpenCodeQuestion.forHistory(
+                JSONObject(
+                    """{"id":"legacy","state":"rejected","external":{"kind":"form","payload":{"questions":[{"question":"**Choose?**","extension":{"custom":true}}]}},"answer":[["<literal>"]]}"""
+                )
+            )
+        val plaintext = requireNotNull(question.plaintext())
+        lateinit var rows: LinearLayout
+        compose.setContent {
+            AndroidView(
+                factory = { owner ->
+                    LinearLayout(owner).apply {
+                        orientation = LinearLayout.VERTICAL
+                        rows = this
+                        OpenCodeTranscript(this).questionPlaintext(question.id(), plaintext)
+                    }
+                }
+            )
+        }
+
+        compose.onNodeWithText(plaintext).assertIsDisplayed()
+        compose.onAllNodesWithText("Beantwortet").assertCountEquals(0)
+        compose.onAllNodesWithText("Antwort senden").assertCountEquals(0)
+        compose.runOnIdle {
+            val panel = rows.getChildAt(0) as TranscriptPanelView
+            assertEquals("message/question/legacy/0", panel.tag)
+            assertEquals(listOf(plaintext), panel.textBlocks())
+        }
+    }
+
+    @Test
     fun followUpLinksCanBeOpenedInAnyOrderUntilConfirmed() {
         val opened = mutableListOf<String>()
         val title = "Folge-Intent erstellen …"

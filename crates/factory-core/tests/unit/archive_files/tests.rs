@@ -1,4 +1,47 @@
 use super::*;
+
+#[test]
+fn attachment_limits_apply_independently_in_document_order() {
+    let mut parts = vec![
+        serde_json::json!({ARCHIVE_FILES_KEY:[{"uri":"ignored","data":"AA==","mime":"text/plain"}]}),
+        serde_json::json!({"uri":"file:0","mime":"text/plain","name":"first"}),
+        serde_json::json!({"uri":"file:0","mime":"text/plain","name":"duplicate"}),
+        serde_json::json!({"mime":"image/png","data":"invalid"}),
+    ];
+    for i in 1..=17 {
+        parts.push(serde_json::json!({"children":[
+            {"uri":format!("file:{i}"),"mime":"text/plain"},
+            {"uri":"data:image/png;base64,eA==","mime":"image/png","name":format!("{i}.png")}
+        ]}));
+    }
+    let document = serde_json::Value::Array(parts);
+    let references = archive_file_references(&document);
+    assert_eq!(references.len(), 16);
+    assert_eq!(references[0].1, "first");
+    assert_eq!(references[15].0, "file:15");
+    assert_eq!(references[15].1, "attachment.bin");
+    let files = archive_inline_files(&document);
+    assert_eq!(files.len(), 16);
+    assert_eq!(files[0].status, "invalid_inline_data_or_over_limit");
+    assert_eq!(files[15].name, "15.png");
+    assert_eq!(files[15].bytes().unwrap().unwrap(), b"x");
+}
+
+#[test]
+fn attachment_depth_includes_level_32_and_excludes_deeper_data() {
+    let mut value = serde_json::json!({"uri":"file:proof","mime":"text/plain","data":"eA=="});
+    for _ in 0..32 {
+        value = serde_json::Value::Array(vec![value]);
+    }
+    assert!(has_archive_inline_files(&value));
+    assert_eq!(archive_inline_files(&value).len(), 1);
+    assert_eq!(archive_file_references(&value).len(), 1);
+    let deeper = serde_json::Value::Array(vec![value]);
+    assert!(!has_archive_inline_files(&deeper));
+    assert!(archive_inline_files(&deeper).is_empty());
+    assert!(archive_file_references(&deeper).is_empty());
+}
+
 #[test]
 fn inline_presence_matches_capture_including_invalid_payloads_and_depth_limit() {
     let file = serde_json::json!({"mime":"image/png","uri":"data:image/png;base64,eA=="});

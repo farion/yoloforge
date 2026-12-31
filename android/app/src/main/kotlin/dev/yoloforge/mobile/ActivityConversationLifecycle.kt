@@ -4,7 +4,6 @@ import android.os.SystemClock
 import android.widget.LinearLayout
 import androidx.core.view.size
 import dev.yoloforge.mobile.ChatViewportRestore.plan
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.TranscriptAnchors.offset
 import dev.yoloforge.mobile.TranscriptAnchors.restore
 import org.json.JSONException
@@ -242,6 +241,7 @@ internal fun ActivityConversation.close() {
         with(this@close) {
             stop()
             reads.close()
+            unifiedHistory?.cancelDocument()
             saveUiState()
         }
     }

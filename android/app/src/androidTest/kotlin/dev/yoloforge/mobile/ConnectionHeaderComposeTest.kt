@@ -28,14 +28,14 @@ class ConnectionHeaderComposeTest {
         var width by mutableStateOf(240)
         val items =
             (0 until 6).map {
-                ConnectionHeader.Item(
+                ConnectionItem(
                     "runner:$it",
                     "Runner with a very long name $it",
                     "1.2.3",
                     R.drawable.ic_desktop,
                     FactoryStyle.GREEN,
-                    ProjectSync.Status.CURRENT,
-                    "Full runner details $it",
+                    SyncStatus.CURRENT,
+                    InfoTooltip("Runner with a very long name $it", "Full runner details $it"),
                 )
             }
         lateinit var header: ConnectionHeaderView
@@ -54,10 +54,14 @@ class ConnectionHeaderComposeTest {
         for (next in listOf(240, 320, 280)) {
             compose.runOnIdle { width = next }
             compose
-                .onNodeWithContentDescription("Full runner details 0")
+                .onNodeWithContentDescription(
+                    "Runner with a very long name 0\nFull runner details 0"
+                )
                 .assertWidthIsEqualTo((next / 4).dp)
             compose
-                .onNodeWithContentDescription("Full runner details 5")
+                .onNodeWithContentDescription(
+                    "Runner with a very long name 5\nFull runner details 5"
+                )
                 .performScrollTo()
                 .performClick()
         }
@@ -66,7 +70,7 @@ class ConnectionHeaderComposeTest {
             header.render(items) { opened.add("new:$it") }
         }
         compose
-            .onNodeWithContentDescription("Full runner details 0")
+            .onNodeWithContentDescription("Runner with a very long name 0\nFull runner details 0")
             .performScrollTo()
             .performClick()
         compose.runOnIdle { assertEquals("new:runner:0", opened.last()) }
@@ -74,35 +78,35 @@ class ConnectionHeaderComposeTest {
 
     @Test
     fun syncStatusHasExplicitSemanticsAndFactoryContentRemainsVisibleWithoutAProject() {
-        var status by mutableStateOf<ProjectSync.Status?>(ProjectSync.Status.CURRENT)
+        var status by mutableStateOf<SyncStatus?>(SyncStatus.CURRENT)
         compose.setContent {
             YoloTheme {
                 ConnectionHeaderScreen(
                     listOf(
-                        ConnectionHeader.Item(
+                        ConnectionItem(
                             "factory",
                             "Factory",
                             "1.2.3",
                             R.drawable.ic_factory,
                             FactoryStyle.GREEN,
                             status,
-                            "Factory details",
+                            InfoTooltip("Factory", "Factory details"),
                         )
                     )
                 ) {}
             }
         }
-        for (next in ProjectSync.Status.values()) {
+        for (next in SyncStatus.entries) {
             compose.runOnIdle { status = next }
             compose
-                .onNodeWithContentDescription("Factory details")
+                .onNodeWithContentDescription("Factory\nFactory details")
                 .assert(
                     SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, next.label)
                 )
         }
         compose.runOnIdle { status = null }
         compose
-            .onNodeWithContentDescription("Factory details")
+            .onNodeWithContentDescription("Factory\nFactory details")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, ""))
         compose.onNodeWithText("Factory", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("1.2.3", useUnmergedTree = true).assertExists()

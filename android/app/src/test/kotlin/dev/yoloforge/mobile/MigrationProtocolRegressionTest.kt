@@ -54,13 +54,18 @@ class MigrationProtocolRegressionTest {
         val images = JSONArray().put(JSONObject().put("name", "image.png").put("data", "fixture"))
         val submission =
             JSONObject()
+                .put("request_id", "nested")
                 .put("files", files)
                 .put("images", images)
                 .put("task", JSONObject().put("request_id", "once"))
         val pending = JSONObject().put("request_id", "local").put("submission", submission)
         val wire = Outbox.wireBody("/v1/directs/chat/prompt", pending).getJSONObject("submission")
-        assertEquals(files.toString(), wire.getJSONArray("files").toString())
-        assertEquals(images.toString(), wire.getJSONArray("images").toString())
+        assertSame(files, wire.getJSONArray("files"))
+        assertSame(images, wire.getJSONArray("images"))
+        assertFalse(wire.has("request_id"))
+        assertFalse(wire.getBoolean("include_project_knowledge"))
+        assertFalse(submission.has("include_project_knowledge"))
+        assertEquals("nested", submission.getString("request_id"))
         assertEquals("local", pending.getString("request_id"))
     }
 }

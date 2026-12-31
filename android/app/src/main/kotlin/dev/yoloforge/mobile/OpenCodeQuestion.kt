@@ -11,6 +11,7 @@ internal data class OpenCodeQuestion(
     val row: JSONObject,
     val payload: JSONObject?,
     val fields: List<JSONObject>,
+    private val raw: Boolean = false,
 ) {
     fun id(): String = row.optString("id")
 
@@ -19,6 +20,8 @@ internal data class OpenCodeQuestion(
     fun beforeSource(): Boolean = field(child(payload, "metadata"), "kind") == "websearch.provider"
 
     fun version(): String = "${id()}:${row.optLong("revision")}"
+
+    fun plaintext(): String? = if (raw) row.toString(2) else null
 
     fun automaticAnswerDetails(): Pair<String, String>? {
         if (row.isNull("answer") || IntentFlow.factoryHandoff(row)) return null
@@ -65,7 +68,8 @@ internal data class OpenCodeQuestion(
     }
 
     fun matchesPart(part: JSONObject): Boolean =
-        part.optString("name", part.optString("tool")) == "question" &&
+        !raw &&
+            part.optString("name", part.optString("tool")) == "question" &&
             (identifiesPart(part) || matchesPrompts(part))
 
     fun identifiesPart(part: JSONObject): Boolean {
@@ -86,9 +90,13 @@ internal data class OpenCodeQuestion(
 
     fun matchesPrompts(part: JSONObject): Boolean {
         val prompts = QuestionToolPresentation.prompts(part)
-        if (prompts.isEmpty() || prompts.size != fields.size) return false
+        val sourceFields =
+            if (raw) payload?.optJSONArray("fields") ?: payload?.optJSONArray("questions") else null
+        if (prompts.isEmpty() || prompts.size != (sourceFields?.length() ?: fields.size))
+            return false
         return prompts.indices.all {
-            val body = field(fields[it], "description")
+            val schema = if (sourceFields != null) sourceFields.optJSONObject(it) else fields[it]
+            val body = field(schema, "description").ifEmpty { field(schema, "question") }
             !TextPolicy.blank(body) && body == field(prompts[it], "question")
         }
     }
@@ -171,6 +179,25 @@ internal data class OpenCodeQuestion(
     }
 
     companion object {
+        private val nativeFieldKeys =
+            setOf(
+                "key",
+                "type",
+                "title",
+                "description",
+                "options",
+                "required",
+                "hidden",
+                "when",
+                "custom",
+                "default",
+                "minLength",
+                "maxLength",
+                "minItems",
+                "maxItems",
+            )
+        private val nativeOptionKeys = setOf("value", "label", "description")
+
         private fun choices(question: OpenCodeQuestion, draft: JSONObject?): List<Choice> {
             val stored = child(draft, "fields")?.takeIf { draft?.optInt("version") == 1 } ?: draft
             val saved = question.row.optJSONObject("answer")
@@ -197,28 +224,83 @@ internal data class OpenCodeQuestion(
                     row.optString("orchestration_note") != "automation pending"
         }
 
+        /** History keeps the complete receipt even when neither answer editor supports it. */
+        fun forHistory(row: JSONObject): OpenCodeQuestion =
+            from(row)
+                ?: OpenCodeQuestion(
+                    row,
+                    child(child(row, "external"), "payload"),
+                    emptyList(),
+                    raw = true,
+                )
+
+        fun allowsInlineAnswer(row: JSONObject): Boolean {
+            if (IntentFlow.factoryHandoff(row) || ConversationQuestions.metadata(row)) return false
+            val external = child(row, "external")
+            val payload = child(external, "payload") ?: return false
+            return when (field(external, "kind")) {
+                "permission" -> true
+                "form" ->
+                    !questionForm(payload) &&
+                        !payload.has("questions") &&
+                        formFields(payload)?.all {
+                            FormFieldUi.supportsType(it.optString("type"))
+                        } == true
+                else -> false
+            }
+        }
+
+        private fun identifiedQuestion(payload: JSONObject): Boolean =
+            field(child(payload, "metadata"), "kind") in setOf("question", "websearch.provider")
+
+        private fun questionForm(payload: JSONObject): Boolean =
+            identifiedQuestion(payload) || field(payload, "title") == "Questions"
+
+        private fun formFields(payload: JSONObject): List<JSONObject>? {
+            val schemas = payload.optJSONArray("fields") ?: return null
+            val fields = records(schemas)
+            if (fields.isEmpty() || fields.size != schemas.length()) return null
+            val keys = fields.map { it.opt("key") }
+            if (keys.any { it !is String || it.isBlank() } || keys.toSet().size != fields.size)
+                return null
+            return fields
+        }
+
+        private fun supportsNativeField(schema: JSONObject): Boolean {
+            if (schema.keys().asSequence().any { it !in nativeFieldKeys }) return false
+            if (schema.opt("type") != "string" && schema.opt("type") != "multiselect") return false
+            if (schema.optBoolean("hidden")) return false
+            if (!schema.isNull("when") && schema.optJSONArray("when")?.length() != 0) return false
+            if (schema.isNull("options")) return true
+            val options = schema.optJSONArray("options") ?: return false
+            return (0 until options.length()).all { i ->
+                val option = options.optJSONObject(i)
+                option != null &&
+                    option.opt("value") is String &&
+                    option.keys().asSequence().all { it in nativeOptionKeys }
+            }
+        }
+
+        /** Native reply controls accept only their own supported receipt schemas. */
         fun from(row: JSONObject?): OpenCodeQuestion? {
             val external = child(row, "external")
             val payload = child(external, "payload")
             if (IntentFlow.factoryHandoff(row))
                 return OpenCodeQuestion(requireNotNull(row), payload, emptyList())
             if (field(external, "kind") != "form" || payload == null) return null
-            val fields = records(payload.optJSONArray("fields"))
-            val identified =
-                field(child(payload, "metadata"), "kind") in setOf("question", "websearch.provider")
-            if (fields.isEmpty() || !identified && field(payload, "title") != "Questions")
+            if (
+                ConversationQuestions.metadata(requireNotNull(row)) ||
+                    payload.has("questions") ||
+                    !questionForm(payload)
+            )
                 return null
+            val fields = formFields(payload) ?: return null
+            val identified = identifiedQuestion(payload)
             for ((i, field) in fields.withIndex()) {
-                if (
-                    (field.optString("type") != "string" && !multiple(field)) ||
-                        field.optBoolean("hidden") ||
-                        records(field.optJSONArray("when")).isNotEmpty() ||
-                        field.optString("key").isEmpty() ||
-                        !identified && field.optString("key") != "q$i"
-                )
+                if (!supportsNativeField(field) || !identified && field.optString("key") != "q$i")
                     return null
             }
-            return OpenCodeQuestion(requireNotNull(row), payload, fields)
+            return OpenCodeQuestion(row, payload, fields)
         }
 
         fun multiple(field: JSONObject): Boolean = field.optString("type") == "multiselect"

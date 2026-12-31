@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.PromptDeliveryNotices.changed
 import org.json.JSONObject
 
@@ -47,6 +46,16 @@ internal fun MainActivity.selectProject(project: String?) {
     if (projectId != project) {
         chatListShell = null
         intentListShell = null
+        sessionArchive = false
+        intentQuery = ""
+        intentBucket = IntentFlow.CURRENT
+        when (viewQuery.optString("view")) {
+            "tasks",
+            "sessions" -> {
+                viewQuery = JSONObject()
+                viewKey = ""
+            }
+        }
         overviewScrolls = null
         overviewMotion = null
         overviewScrollY?.fill(0)

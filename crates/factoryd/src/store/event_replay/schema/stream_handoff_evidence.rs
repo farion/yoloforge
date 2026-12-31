@@ -176,11 +176,5 @@ pub(super) const HISTORY_STREAM_HANDOFF_EVIDENCE_STREAM_TICKET_IDS: Table = Tabl
     path: &["stream", "ticket_ids"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::TICKET_ID,
 };

@@ -1,6 +1,103 @@
 use super::*;
 
 #[tokio::test]
+async fn legacy_session_posts_keep_registration_routes_and_typed_payloads() {
+    use super::snapshot_upload::tests::{client, server};
+    use serde_json::json;
+    let mut replies = vec![("200 OK", "null", std::time::Duration::ZERO); 3];
+    replies.push(("200 OK", "[]", std::time::Duration::ZERO));
+    let (base, requests) = server(replies).await;
+    let client = client(base);
+    let runner = RunnerId::new();
+    let reg = RegistrationId::new();
+    let id = CommandId::new();
+    let settled = RequestId::new();
+    assert!(client
+        .poll_session_prompt_queue(
+            runner,
+            reg,
+            id,
+            &SessionPromptQueuePoll {
+                ownership_epoch: 7,
+                after: 12,
+                seal: true,
+            }
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert!(client
+        .poll_session_interrupt(
+            runner,
+            reg,
+            id,
+            &SessionInterruptPoll {
+                ownership_epoch: 7,
+                settled: Some(settled),
+                native_session_present: Some(false),
+            }
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert!(client
+        .poll_session_selection(
+            runner,
+            reg,
+            id,
+            &crate::directs::SessionSelectionPoll {
+                ownership_epoch: 7,
+                settled: Some(settled),
+            }
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert!(client
+        .sync_questions(
+            runner,
+            reg,
+            id,
+            &QuestionSnapshot {
+                ownership_epoch: 7,
+                family: true,
+                questions: vec![],
+            }
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    let expected = [
+        (
+            "prompt-queue",
+            json!({"ownership_epoch":7,"after":12,"seal":true}),
+        ),
+        (
+            "interrupt",
+            json!({"ownership_epoch":7,"settled":settled,"native_session_present":false}),
+        ),
+        ("selection", json!({"ownership_epoch":7,"settled":settled})),
+        (
+            "questions",
+            json!({"ownership_epoch":7,"family":true,"questions":[]}),
+        ),
+    ];
+    for (request, (path, body)) in requests.await.unwrap().iter().zip(expected) {
+        let (headers, raw) = request.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with(&format!(
+            "POST /v1/runners/{runner}/commands/{id}/{path} HTTP/"
+        )));
+        assert!(headers
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case(&format!("{RUNNER_HEADER}: {reg}"))));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(raw).unwrap(),
+            body
+        );
+    }
+}
+
+#[tokio::test]
 async fn overlapping_control_probes_keep_independent_receipts_and_reuse_connections() {
     use axum::{
         extract::ws::{Message, WebSocketUpgrade},

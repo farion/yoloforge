@@ -95,23 +95,12 @@ class IntentLoadingViewportTest {
     @Test
     fun readersRetainTheirReadinessAcrossBackgroundRefreshes() {
         val state = IntentHistoryState()
-        state.page = ConversationHistory.Page(emptyList(), false, true)
-        assertFalse(state.contextLoaded)
-        assertFalse(state.detailsLoaded)
-        assertFalse(state.inputsLoaded)
-        assertFalse(state.eventsLoaded)
-        state.contextLoaded = true
-        state.detailsLoaded = true
-        state.inputsLoaded = true
-        state.eventsLoaded = true
-        val archive = state.page
-        assertNotNull(archive)
-        // Background requests retain successful area readiness and its content.
-        state.older = true
+        val archive = ConversationHistory.Page(emptyList(), false, true)
+        state.publish(archive)
+        state.beginDocument()
+        state.archiveChanged("other", JSONObject())
+        state.cancelDocument()
         assertSame(archive, state.page)
-        assertTrue(
-            state.contextLoaded && state.detailsLoaded && state.inputsLoaded && state.eventsLoaded
-        )
     }
 
     @Test

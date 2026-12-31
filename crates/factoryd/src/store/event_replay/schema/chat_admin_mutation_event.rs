@@ -87,36 +87,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_TASK_IMAGES: T
     path: &["operation", "body", "task", "images"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_IMAGE,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_E00D6ADB6BEA: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_e00d6adb6bea",
@@ -124,50 +95,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_E00D6ADB6BEA: Tab
     path: &["operation", "body", "task", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["status"],
-            name: "status",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["sha256"],
-            name: "sha256",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["bytes"],
-            name: "bytes",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::DELETED_INPUT_EVIDENCE,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_FILES: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_files",
@@ -175,36 +103,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_FILES: Table =
     path: &["operation", "body", "files"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_FILE,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_69488CB6C799: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_69488cb6c799",
@@ -212,50 +111,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_69488CB6C799: Tab
     path: &["operation", "body", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["status"],
-            name: "status",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["sha256"],
-            name: "sha256",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["bytes"],
-            name: "bytes",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::DELETED_INPUT_EVIDENCE,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_IMAGES: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_images",
@@ -263,36 +119,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_IMAGES: Table 
     path: &["operation", "body", "images"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_IMAGE,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_RUNNER_IDS: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_runner_ids",
@@ -300,13 +127,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_RUNNER_IDS: Ta
     path: &["operation", "body", "runner_ids"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::RUNNER_ID,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_0213DDCD748C: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_0213ddcd748c",
@@ -314,50 +135,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_0213DDCD748C: Tab
     path: &["operation", "body", "settings", "accesses"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["models"],
-            name: "models",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["transports"],
-            name: "transports",
-            kind: Kind::Map,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["details"],
-            name: "details",
-            kind: Kind::Map,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::MODEL_ACCESS,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_3F4312F22B8A: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_3f4312f22b8a",
@@ -365,13 +143,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_3F4312F22B8A: Tab
     path: &["models"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_DD36768D811B: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_dd36768d811b",
@@ -379,13 +151,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_DD36768D811B: Tab
     path: &["transports"],
     depth: 2,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::MODEL_TRANSPORT,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_2B3032A62DDF: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_2b3032a62ddf",
@@ -393,29 +159,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_2B3032A62DDF: Tab
     path: &["details"],
     depth: 2,
     named: true,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["variants"],
-            name: "variants",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::MODEL_DETAILS,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_2DA66FA061D4: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_2da66fa061d4",
@@ -423,13 +167,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_2DA66FA061D4: Tab
     path: &["variants"],
     depth: 3,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_96E79547E9D0: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_96e79547e9d0",
@@ -437,29 +175,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_96E79547E9D0: Tab
     path: &["operation", "body", "settings", "reasoning"],
     depth: 1,
     named: true,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mode"],
-            name: "mode",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::REASONING,
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_PERMISSIONS: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_permissions",
@@ -467,29 +183,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_PERMISSIONS: T
     path: &["operation", "body", "permissions"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["capability"],
-            name: "capability",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["resource"],
-            name: "resource",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PERMISSION,
 };
 #[path = "chat_admin_mutation_event/operation_body.rs"]
 mod operation_body;

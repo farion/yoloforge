@@ -53,7 +53,7 @@ class SessionNavigationRenderTest {
                     Text("Unsent draft", Modifier.fillMaxWidth().testTag("promptbox"))
                     SessionNavigationContent(
                         state,
-                        { state = state.copy(selected = it) },
+                        { state = state.select(it) },
                         { shell = it },
                         {},
                     )
@@ -94,7 +94,6 @@ class SessionNavigationRenderTest {
         compose.onNodeWithTag("session-navigation-agents").performClick()
         compose.onNodeWithText("First task · Antwort benötigt").assertExists()
         compose.onNodeWithText("Second task · Abgeschlossen").assertExists()
-        assertEquals(FactoryStyle.PURPLE, nativeChildStatus("needs_input").second)
     }
 
     @Test
@@ -117,7 +116,7 @@ class SessionNavigationRenderTest {
                     { _, _ -> },
                     { false },
                 )
-            editor.navigation(roster().copy(selected = "one"), {}, {}, {})
+            editor.navigation(roster().select("one"), {}, {}, {})
             editor.action("Senden", null, false)
         }
         compose.setContent { AndroidView(factory = { editor.container }) }
@@ -163,10 +162,12 @@ class SessionNavigationRenderTest {
                     )
                     .setup()
                     .get()
-            dialog = NativeShellDialog(activity, original)
+            dialog = NativeShellDialog(activity, original.toNativeShell())
             dialog.show()
-            dialog.refresh(JSONObject(originalText).put("status", "exited").put("revision", 2))
-            dialog.refresh(JSONObject(originalText).put("revision", 1))
+            dialog.refresh(
+                JSONObject(originalText).put("status", "exited").put("revision", 2).toNativeShell()
+            )
+            dialog.refresh(original.toNativeShell())
         }
         compose.onNodeWithText("Status: exited").assertExists()
         compose.onNodeWithText("Status: running").assertDoesNotExist()

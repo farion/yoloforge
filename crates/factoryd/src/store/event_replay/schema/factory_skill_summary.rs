@@ -71,13 +71,7 @@ pub(super) const HISTORY_FACTORY_SKILL_SUMMARY_FILES: Table = Table {
     path: &["files"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_FACTORY_SKILL_SUMMARY___YOLOFORGE_DELETED_INPUTS_V1: Table = Table {
     name: "history_factory_skill_summary___yoloforge_deleted_inputs_v1",
@@ -85,48 +79,5 @@ pub(super) const HISTORY_FACTORY_SKILL_SUMMARY___YOLOFORGE_DELETED_INPUTS_V1: Ta
     path: &["__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["status"],
-            name: "status",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["sha256"],
-            name: "sha256",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["bytes"],
-            name: "bytes",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::DELETED_INPUT_EVIDENCE,
 };

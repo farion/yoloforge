@@ -4,7 +4,6 @@ import android.text.format.DateFormat
 import android.util.Log
 import android.view.View
 import android.widget.TextView
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import java.util.Date
 import org.json.JSONObject
 

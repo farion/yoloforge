@@ -61,7 +61,7 @@ internal class ConversationArchiveReader(
 
     fun finalScanComplete(source: String): Boolean = cache[source]?.complete == true
 
-    fun loadedSources(): Set<String> = cache.keys.toSet()
+    fun hasSource(id: String): Boolean = id in sources && cache.containsKey(id)
 
     fun document(
         client: Api,
@@ -88,12 +88,6 @@ internal class ConversationArchiveReader(
             emptyWindowExcerpts.remove(id)
         }
         liveTail = emptyList()
-        return page(client, true)
-    }
-
-    fun openAt(client: Api, sources: List<String>, target: String): Page {
-        this.sources = sources.toList()
-        if (!cache.containsKey(target)) remember(client, target, latest(client, target))
         return page(client, true)
     }
 

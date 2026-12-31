@@ -2,37 +2,12 @@ package dev.yoloforge.mobile
 
 import android.content.Context
 import android.util.Log
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,21 +16,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
-
-internal data class ReleaseLogUi(
-    val title: String,
-    val status: String?,
-    val color: Int,
-    val details: List<String>,
-    val script: String?,
-    val running: Boolean,
-    val cancel: Boolean,
-    val connectionLost: Boolean,
-    val offline: Boolean,
-    val failed: Boolean,
-    val loading: Boolean,
-    val log: String?,
-)
 
 internal object ReleaseLogProjection {
     fun project(
@@ -86,7 +46,7 @@ internal object ReleaseLogProjection {
         return ReleaseLogUi(
             run?.let { ProjectRelease.title(it) } ?: "Release",
             status,
-            status?.let { IntentFlow.pillColor(it) } ?: FactoryStyle.MUTED,
+            status?.let { pillColor(it) } ?: FactoryStyle.MUTED,
             details,
             run?.let { "Skriptversion: " + it.optString("script") },
             run?.optString("status") == "running",
@@ -229,71 +189,13 @@ private class ReleaseOutputBody(context: Context, private val cancel: () -> Unit
 
     @Composable
     override fun Content() {
-        state?.let { YoloTheme { ReleaseOutputScreen(it, cancel) } }
-    }
-}
-
-@Composable
-internal fun ReleaseOutputScreen(state: ReleaseLogUi, cancel: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        state.status?.let {
-            Row(
-                Modifier.background(
-                        Color(FactoryStyle.pillFill(state.color)),
-                        RoundedCornerShape(6.dp),
-                    )
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                val icon = FactoryStyle.labeledStatusIcon(it, state.color)
-                if (icon != 0)
-                    Icon(painterResource(icon), null, Modifier.size(12.dp), tint = Color.White)
-                Text(it, color = Color.White, fontSize = 12.sp)
-            }
-        }
-        state.details.take(2).forEach { ReleaseDetail(it) }
-        state.script?.let {
-            Row {
-                if (state.running) TranscriptDisclosureActivity()
-                ReleaseDetail(it)
-            }
-        }
-        state.details.drop(2).forEach { ReleaseDetail(it) }
-        if (state.cancel) TextButton(onClick = cancel) { Text("Release abbrechen") }
-        if (state.connectionLost)
-            ReleaseDetail("Runner nicht erreichbar. Das Skript kann noch laufen.")
-        Text("Release-Log", color = Color(FactoryStyle.MUTED), fontSize = 13.sp)
-        if (state.offline) ReleaseDetail("Keine Verbindung zur Factory.")
-        else if (state.failed) ReleaseDetail("Release-Log konnte nicht geladen werden.")
-        else if (state.loading)
-            Canvas(Modifier.fillMaxWidth().height(144.dp)) {
-                repeat(5) { line ->
-                    drawRect(
-                        Color(FactoryStyle.CELL),
-                        Offset(0f, line * 26.dp.toPx()),
-                        Size(size.width * if (line % 2 == 0) .85f else .65f, 14.dp.toPx()),
-                    )
+        val current = state ?: return
+        YoloTheme {
+            val icon =
+                current.status?.let {
+                    statusPillIcon(FactoryStyle.labeledStatusIcon(it, current.color))?.painter
                 }
-            }
-        state.log?.let {
-            SelectionContainer {
-                Text(
-                    it,
-                    color = Color(FactoryStyle.TEXT),
-                    style =
-                        TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                )
-            }
+            ReleaseOutputScreen(current, AndroidTranscriptPlatform, icon, cancel)
         }
     }
-}
-
-@Composable
-private fun ReleaseDetail(text: String) {
-    SelectionContainer { Text(text, color = Color(FactoryStyle.TEXT), fontSize = 15.sp) }
 }

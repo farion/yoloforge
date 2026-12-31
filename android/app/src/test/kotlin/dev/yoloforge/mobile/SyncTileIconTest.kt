@@ -11,14 +11,14 @@ class SyncTileIconTest {
                 SyncTile(
                     "Desktop",
                     "/checkout",
-                    ProjectSync.Status.LOCAL_CHANGES,
+                    SyncStatus.LOCAL_CHANGES,
                     "",
                     "",
                     autoSubmitAtMs = due,
                 )
-            assertEquals(R.drawable.ic_box_arrow_up, tile.icon())
-            val waiting = tile.copy(status = ProjectSync.Status.INTEGRATION_WAITING)
-            assertEquals(R.drawable.ic_clock, waiting.icon())
+            assertEquals(R.drawable.ic_box_arrow_up, tile.status.icon())
+            val waiting = tile.copy(status = SyncStatus.INTEGRATION_WAITING)
+            assertEquals(R.drawable.ic_clock, waiting.status.icon())
         }
     }
 }

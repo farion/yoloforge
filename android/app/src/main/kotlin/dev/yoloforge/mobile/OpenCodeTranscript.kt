@@ -565,10 +565,7 @@ internal class OpenCodeTranscript(
         status: String,
         automatic: Pair<String, String>? = null,
     ) {
-        flushTools()
-        // A question can move when an older page arrives; its scroll anchor moves with it.
-        messageKey = "question/$id"
-        blockOrdinal = 0
+        startQuestion(id)
         addBlock(TranscriptPanelView.question(context, text, status == "Beantwortet", fileDialog))
         if (answer.isNotEmpty()) user(answer)
         if (automatic != null) {
@@ -585,6 +582,17 @@ internal class OpenCodeTranscript(
         }
         if (status.isNotEmpty() && status != "Beantwortet")
             line(rows, status, MUTED).tag = blockKey()
+    }
+
+    fun questionPlaintext(id: String, text: String) {
+        startQuestion(id)
+        addLogBlock(mono(text, TEXT))
+    }
+
+    private fun startQuestion(id: String) {
+        flushTools()
+        messageKey = "question/$id"
+        blockOrdinal = 0
     }
 
     private fun userPrompt(text: String) {

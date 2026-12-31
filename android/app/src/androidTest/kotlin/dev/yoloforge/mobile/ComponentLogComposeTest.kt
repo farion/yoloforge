@@ -2,6 +2,7 @@ package dev.yoloforge.mobile
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,24 +23,33 @@ class ComponentLogComposeTest {
 
     private fun state(online: Boolean = true, loading: Boolean = false) =
         ComponentLogUiState(
-            listOf(ComponentLog.Source("", "Alle Komponenten"), ComponentLog.Source("GUI", "GUI")),
+            listOf(
+                ComponentLog.Source("", "Alle Komponenten"),
+                ComponentLog.Source("GUI", "GUI"),
+                ComponentLog.Source("Factory", "Factory"),
+            ),
             "",
             (40 downTo 1).map {
                 ComponentLog.Entry(0, "Factory", "entry-$it", it.toLong(), "factory.event")
             },
-            mapOf("Factory" to "Factory"),
             online,
             loading,
-            true,
         )
+
+    @Composable
+    private fun LogConsole(state: ComponentLogUiState, select: (String) -> Unit = {}) {
+        YoloTheme {
+            Box(Modifier.height(400.dp)) {
+                ComponentLogScreen(state, Long::toString, { SkeletonScreen(it) }, select)
+            }
+        }
+    }
 
     @Test
     fun initialViewShowsNewestAtBottomAndRecompositionKeepsSelection() {
         var state by mutableStateOf(state())
         val selected = ArrayList<String>()
-        compose.setContent {
-            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, selected::add) } }
-        }
+        compose.setContent { LogConsole(state, selected::add) }
         compose.onNodeWithText("entry-40", substring = true).assertIsDisplayed()
         val newest =
             compose
@@ -64,9 +74,7 @@ class ComponentLogComposeTest {
     fun sourceSelectionIsExplicitAndNewestInsertionsPreserveTheScrolledRowAndOffset() {
         var state by mutableStateOf(state())
         val selected = ArrayList<String>()
-        compose.setContent {
-            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, selected::add) } }
-        }
+        compose.setContent { LogConsole(state, selected::add) }
         compose.onNodeWithTag("component-log-rows").performScrollToIndex(10)
         val before =
             compose
@@ -78,7 +86,7 @@ class ComponentLogComposeTest {
             state =
                 state.copy(
                     rows =
-                        listOf(ComponentLog.Entry(0, "Factory", "new", 41, "factory.event")) +
+                        listOf(ComponentLog.Entry(0, "GUI", "local-40", 40, "log.message")) +
                             state.rows
                 )
         }
@@ -89,6 +97,9 @@ class ComponentLogComposeTest {
                 .positionInRoot
                 .y
         assertEquals(before, after, 1f)
+        compose.onNodeWithTag("component-log-rows").performScrollToIndex(0)
+        compose.onNodeWithText("local-40", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("entry-40", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Alle Komponenten").performClick()
         compose.onNodeWithText("GUI").performClick()
         compose.runOnIdle { assertEquals(listOf("GUI"), selected) }
@@ -97,9 +108,7 @@ class ComponentLogComposeTest {
     @Test
     fun bottomFollowsNewRowsIncludingRowsTallerThanTheViewport() {
         var state by mutableStateOf(state())
-        compose.setContent {
-            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } }
-        }
+        compose.setContent { LogConsole(state) }
         compose.runOnIdle {
             state =
                 state.copy(
@@ -130,9 +139,7 @@ class ComponentLogComposeTest {
     @Test
     fun delayedFirstLoadAndSourceChangeStartAtBottom() {
         var state by mutableStateOf(state().copy(rows = emptyList(), loading = true))
-        compose.setContent {
-            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } }
-        }
+        compose.setContent { LogConsole(state) }
         compose.runOnIdle { state = state() }
         compose.onNodeWithText("entry-40", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("component-log-rows").performScrollToIndex(20)
@@ -143,9 +150,7 @@ class ComponentLogComposeTest {
     @Test
     fun loadingOlderRowsKeepsReadingPositionAndReturningToBottomResumesFollowing() {
         var state by mutableStateOf(state())
-        compose.setContent {
-            YoloTheme { Box(Modifier.height(400.dp)) { ComponentLogScreen(state, {}) } }
-        }
+        compose.setContent { LogConsole(state) }
         compose.onNodeWithTag("component-log-rows").performScrollToIndex(20)
         val before =
             compose

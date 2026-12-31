@@ -593,7 +593,7 @@ impl App {
                 .tabs
                 .iter()
                 .position(|tab| tab.direct_id == Some(direct.id));
-            let status = self.direct_current_activity_status(s, direct, index);
+            let status = self.direct_current_activity(s, direct, index);
             let offline = crate::runner_status::Offline::direct(s, direct, &status);
             let (label, color) = (status.label.as_deref().unwrap_or_default(), status.color);
             let shown = offline.label(label);

@@ -293,7 +293,7 @@ class CollectionsComposeTest {
             SyncTile(
                 "Runner",
                 "/workspace",
-                ProjectSync.Status.CURRENT,
+                SyncStatus.CURRENT,
                 "123456789abcdef",
                 "Referenzstand",
                 messages = listOf("Literal **Text**"),

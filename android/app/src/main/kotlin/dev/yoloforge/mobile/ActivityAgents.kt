@@ -5,14 +5,9 @@ import android.view.View
 import android.widget.LinearLayout
 import androidx.core.view.size
 import dev.yoloforge.mobile.HeaderNavigation.addAction
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
-import dev.yoloforge.mobile.IntentSessionContext.read
 import dev.yoloforge.mobile.MainActivity.Companion.PROJECT_AGENTS
 import dev.yoloforge.mobile.MainActivity.ProjectAgent
 import dev.yoloforge.mobile.MainActivity.ProjectAgentStatus
-import dev.yoloforge.mobile.ModelLabels.label
-import dev.yoloforge.mobile.ProjectUsage.read
-import dev.yoloforge.mobile.Updates.latest
 import java.util.stream.Collectors
 import org.json.JSONArray
 import org.json.JSONObject

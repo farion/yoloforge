@@ -169,27 +169,5 @@ pub(super) const HISTORY_PROJECT_MODEL_SETTINGS_REASONING: Table = Table {
     path: &["reasoning"],
     depth: 1,
     named: true,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mode"],
-            name: "mode",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::REASONING,
 };

@@ -15,9 +15,7 @@ fn action_lifecycle_keeps_previous_offers_and_archived_receipts() {
     });
     app.fixture_snapshot_mut().questions.clear();
     app.fixture_snapshot_mut().directs.push(direct.clone());
-    assert!(
-        crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false).working
-    );
+    assert!(crate::directs::status(app.snapshot.as_ref().unwrap(), &direct).working);
     app.open_direct(&direct);
     let entry = Arc::new(ArchivedMessage {
         sequence: 1,

@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::types::FromSql;
 
 pub(in super::super) fn load(
     db: &Connection,
@@ -138,130 +139,84 @@ pub(super) fn load_payloads(
         return Ok(payloads);
     }
 
-    let mut options: BTreeMap<(i64, i64), Vec<NativeFormOption>> = BTreeMap::new();
-    {
-        let mut stmt = db.prepare(
-            "SELECT payload_id,field_position,option_position,option_value,label,description
-             FROM question_form_options
-             WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
-             ORDER BY payload_id,field_position,option_position",
-        )?;
-        let mut rows = stmt.query([command])?;
-        while let Some(row) = rows.next()? {
-            let key = (row.get::<_, i64>(0)?, row.get::<_, i64>(1)?);
-            let position: i64 = row.get(2)?;
-            let values = options.entry(key).or_default();
-            ensure!(
-                position == values.len() as i64,
-                "Form option positions have a gap; restore the original journal"
-            );
-            values.push(NativeFormOption {
+    let mut options = load_ordered_field_rows(
+        db,
+        command,
+        "Form option",
+        "SELECT payload_id,field_position,option_position,option_value,label,description
+         FROM question_form_options
+         WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
+         ORDER BY payload_id,field_position,option_position",
+        |row| {
+            Ok(NativeFormOption {
                 value: row.get(3)?,
                 label: row.get(4)?,
                 description: row.get(5)?,
-            });
-        }
-    }
+            })
+        },
+    )?;
 
-    let mut conditions: BTreeMap<(i64, i64), Vec<NativeFormCondition>> = BTreeMap::new();
-    {
-        let mut stmt = db.prepare("SELECT payload_id,field_position,condition_position,dependency_key,comparison,
+    let mut conditions = load_ordered_field_rows(
+        db,
+        command,
+        "Form condition",
+        "SELECT payload_id,field_position,condition_position,dependency_key,comparison,
                 expected_value_kind,expected_value_text,expected_value_boolean,
                 expected_value_signed,expected_value_unsigned,expected_value_real,expected_value_negative_zero
-             FROM question_form_conditions
-             WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
-             ORDER BY payload_id,field_position,condition_position",
-        )?;
-        let mut rows = stmt.query([command])?;
-        while let Some(row) = rows.next()? {
-            let key = (row.get::<_, i64>(0)?, row.get::<_, i64>(1)?);
-            let position: i64 = row.get(2)?;
-            let values = conditions.entry(key).or_default();
-            ensure!(
-                position == values.len() as i64,
-                "Form condition positions have a gap; restore the original journal"
-            );
-            values.push(NativeFormCondition {
+         FROM question_form_conditions
+         WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
+         ORDER BY payload_id,field_position,condition_position",
+        |row| {
+            Ok(NativeFormCondition {
                 key: row.get(3)?,
                 op: parse_comparison(&row.get::<_, String>(4)?)?,
-                value: decode_native_value(
+                value: read_form_value(
+                    row,
                     &row.get::<_, String>(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                    row.get(8)?,
-                    row.get(9)?,
-                    restored_real(row, "expected_value")?,
+                    6,
+                    "expected_value",
                     Vec::new(),
                 )?,
-            });
-        }
-    }
+            })
+        },
+    )?;
 
-    let mut defaults: BTreeMap<(i64, i64), Vec<String>> = BTreeMap::new();
-    {
-        let mut stmt = db.prepare(
-            "SELECT payload_id,field_position,selection_position,selection
-             FROM question_form_default_selections
-             WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
-             ORDER BY payload_id,field_position,selection_position",
-        )?;
-        let mut rows = stmt.query([command])?;
-        while let Some(row) = rows.next()? {
-            let key = (row.get::<_, i64>(0)?, row.get::<_, i64>(1)?);
-            let position: i64 = row.get(2)?;
-            let values = defaults.entry(key).or_default();
-            ensure!(
-                position == values.len() as i64,
-                "Default selection positions have a gap; restore the original journal"
-            );
-            values.push(row.get(3)?);
-        }
-    }
+    let mut defaults = load_ordered_field_rows(
+        db,
+        command,
+        "Default selection",
+        "SELECT payload_id,field_position,selection_position,selection
+         FROM question_form_default_selections
+         WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
+         ORDER BY payload_id,field_position,selection_position",
+        |row| Ok(row.get(3)?),
+    )?;
 
-    let mut legacy_options: BTreeMap<(i64, i64), Vec<NativeLegacyOption>> = BTreeMap::new();
-    {
-        let mut stmt = db.prepare(
-            "SELECT payload_id,question_position,option_position,label,description
-             FROM question_legacy_options
-             WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
-             ORDER BY payload_id,question_position,option_position",
-        )?;
-        let mut rows = stmt.query([command])?;
-        while let Some(row) = rows.next()? {
-            let key = (row.get::<_, i64>(0)?, row.get::<_, i64>(1)?);
-            let position: i64 = row.get(2)?;
-            let values = legacy_options.entry(key).or_default();
-            ensure!(
-                position == values.len() as i64,
-                "Legacy option positions have a gap; restore the original journal"
-            );
-            values.push(NativeLegacyOption {
+    let mut legacy_options = load_ordered_field_rows(
+        db,
+        command,
+        "Legacy option",
+        "SELECT payload_id,question_position,option_position,label,description
+         FROM question_legacy_options
+         WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
+         ORDER BY payload_id,question_position,option_position",
+        |row| {
+            Ok(NativeLegacyOption {
                 label: row.get(3)?,
                 description: row.get(4)?,
-            });
-        }
-    }
+            })
+        },
+    )?;
 
-    let mut answer_selections: BTreeMap<(i64, String), Vec<String>> = BTreeMap::new();
-    {
-        let mut stmt = db.prepare(
-            "SELECT payload_id,field_key,selection_position,selection
-             FROM question_native_answer_selections
-             WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
-             ORDER BY payload_id,field_key,selection_position",
-        )?;
-        let mut rows = stmt.query([command])?;
-        while let Some(row) = rows.next()? {
-            let key = (row.get::<_, i64>(0)?, row.get::<_, String>(1)?);
-            let position: i64 = row.get(2)?;
-            let values = answer_selections.entry(key).or_default();
-            ensure!(
-                position == values.len() as i64,
-                "Native answer selection positions have a gap; restore the original journal"
-            );
-            values.push(row.get(3)?);
-        }
-    }
+    let mut answer_selections = AnswerSelections::<i64>::load(
+        db,
+        command,
+        "Native",
+        "SELECT payload_id,field_key,selection_position,selection
+         FROM question_native_answer_selections
+         WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
+         ORDER BY payload_id,field_key,selection_position",
+    )?;
 
     {
         let mut stmt = db.prepare(
@@ -339,39 +294,17 @@ pub(super) fn load_payloads(
                     } else {
                         Vec::new()
                     };
-                    Some(decode_native_value(
+                    Some(read_form_value(
+                        row,
                         &kind,
-                        row.get("default_value_text")?,
-                        row.get("default_value_boolean")?,
-                        row.get("default_value_signed")?,
-                        row.get("default_value_unsigned")?,
-                        restored_real(row, "default_value")?,
+                        row.as_ref().column_index("default_value_text")?,
+                        "default_value",
                         selections,
                     )?)
                 }
             };
-            let minimum = match row.get::<_, Option<String>>("minimum_kind")? {
-                None => None,
-                Some(kind) => Some(decode_native_number(
-                    &kind,
-                    row.get("minimum_text")?,
-                    row.get("minimum_boolean")?,
-                    row.get("minimum_signed")?,
-                    row.get("minimum_unsigned")?,
-                    restored_real(row, "minimum")?,
-                )?),
-            };
-            let maximum = match row.get::<_, Option<String>>("maximum_kind")? {
-                None => None,
-                Some(kind) => Some(decode_native_number(
-                    &kind,
-                    row.get("maximum_text")?,
-                    row.get("maximum_boolean")?,
-                    row.get("maximum_signed")?,
-                    row.get("maximum_unsigned")?,
-                    restored_real(row, "maximum")?,
-                )?),
-            };
+            let minimum = read_form_bound(row, "minimum_kind", "minimum")?;
+            let maximum = read_form_bound(row, "maximum_kind", "maximum")?;
             let conditions_present = row.get::<_, Option<i64>>("conditions_present")?.is_some();
             let options_present = row.get::<_, Option<i64>>("options_present")?.is_some();
             fields.push(NativeFormField {
@@ -383,30 +316,22 @@ pub(super) fn load_payloads(
                     .get::<_, Option<i64>>("required")?
                     .map(|value| value != 0),
                 hidden: row.get::<_, Option<i64>>("hidden")?.map(|value| value != 0),
-                when: if conditions_present {
-                    Some(
-                        conditions
-                            .remove(&(payload_id, field_position))
-                            .unwrap_or_default(),
-                    )
-                } else {
-                    None
-                },
+                when: conditions_present.then(|| {
+                    conditions
+                        .remove(&(payload_id, field_position))
+                        .unwrap_or_default()
+                }),
                 format: row.get("string_format")?,
                 min_length: parse_u64(row.get("min_length")?)?,
                 max_length: parse_u64(row.get("max_length")?)?,
                 pattern: row.get("pattern")?,
                 placeholder: row.get("placeholder")?,
                 default,
-                options: if options_present {
-                    Some(
-                        options
-                            .remove(&(payload_id, field_position))
-                            .unwrap_or_default(),
-                    )
-                } else {
-                    None
-                },
+                options: options_present.then(|| {
+                    options
+                        .remove(&(payload_id, field_position))
+                        .unwrap_or_default()
+                }),
                 custom: row.get::<_, Option<i64>>("custom")?.map(|value| value != 0),
                 minimum,
                 maximum,
@@ -459,51 +384,26 @@ pub(super) fn load_payloads(
         }
     }
 
-    {
-        let mut answers: BTreeMap<i64, NativeFormAnswer> = BTreeMap::new();
-        let mut stmt = db.prepare("SELECT payload_id,field_key,answer_value_kind,answer_value_text,
-                answer_value_boolean,answer_value_signed,answer_value_unsigned,answer_value_real,answer_value_negative_zero
-             FROM question_native_answers
-             WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
-             ORDER BY payload_id,field_key",
-        )?;
-        let mut rows = stmt.query([command])?;
-        while let Some(row) = rows.next()? {
-            let payload_id: i64 = row.get(0)?;
-            let key: String = row.get(1)?;
-            let chosen = answer_selections
-                .remove(&(payload_id, key.clone()))
-                .unwrap_or_default();
-            let value = decode_native_value(
-                &row.get::<_, String>(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-                restored_real(row, "answer_value")?,
-                chosen,
-            )?;
-            ensure!(
-                answers
-                    .entry(payload_id)
-                    .or_default()
-                    .insert(key, value)
-                    .is_none(),
-                "Duplicate native answer field; restore the original journal"
-            );
-        }
-        for (payload_id, answer) in answers {
-            match payloads
-                .get_mut(&payload_id)
-                .context("Native answer references a missing payload")?
-                .state
-                .as_mut()
-            {
-                Some(NativeFormState::Answered { answer: slot }) => *slot = answer,
-                _ => bail!(
-                    "Native answer exists without an answered question state; restore the original journal"
-                ),
-            }
+    let answers = answer_selections.load_answers(
+        db,
+        command,
+        "SELECT payload_id,field_key,answer_value_kind,answer_value_text,
+                 answer_value_boolean,answer_value_signed,answer_value_unsigned,answer_value_real,answer_value_negative_zero
+         FROM question_native_answers
+         WHERE payload_id IN (SELECT payload_id FROM question_payloads WHERE command_id=?1)
+         ORDER BY payload_id,field_key",
+    )?;
+    for (payload_id, answer) in answers {
+        match payloads
+            .get_mut(&payload_id)
+            .context("Native answer references a missing payload")?
+            .state
+            .as_mut()
+        {
+            Some(NativeFormState::Answered { answer: slot }) => *slot = answer,
+            _ => bail!(
+                "Native answer exists without an answered question state; restore the original journal"
+            ),
         }
     }
 
@@ -523,10 +423,7 @@ pub(super) fn load_payloads(
         legacy_options.is_empty(),
         "Legacy options reference a missing question; restore the original journal"
     );
-    ensure!(
-        answer_selections.is_empty(),
-        "Native answer selections reference a missing field; restore the original journal"
-    );
+    answer_selections.check_consumed()?;
     Ok(payloads)
 }
 
@@ -640,67 +537,149 @@ pub(super) fn load_replies(
     Ok(replies)
 }
 
-pub(super) fn load_reply_answers(
+fn load_reply_answers(
     db: &Connection,
     command: &str,
 ) -> Result<BTreeMap<String, NativeFormAnswer>> {
-    let mut selections: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-    {
-        let mut stmt = db.prepare(
-            "SELECT request_id,field_key,selection_position,selection
-             FROM question_reply_answer_selections WHERE command_id=?1
-             ORDER BY request_id,field_key,selection_position",
-        )?;
-        let mut rows = stmt.query([command])?;
-        while let Some(row) = rows.next()? {
-            let key = (row.get::<_, String>(0)?, row.get::<_, String>(1)?);
-            let position: i64 = row.get(2)?;
-            let values = selections.entry(key).or_default();
-            ensure!(
-                position == values.len() as i64,
-                "Reply answer selection positions have a gap; restore the original journal"
-            );
-            values.push(row.get(3)?);
-        }
+    let mut selections = AnswerSelections::load(
+        db,
+        command,
+        "Reply",
+        "SELECT request_id,field_key,selection_position,selection
+         FROM question_reply_answer_selections WHERE command_id=?1
+         ORDER BY request_id,field_key,selection_position",
+    )?;
+    let answers = selections.load_answers(
+        db,
+        command,
+        "SELECT request_id,field_key,answer_value_kind,answer_value_text,
+                 answer_value_boolean,answer_value_signed,answer_value_unsigned,answer_value_real,answer_value_negative_zero
+         FROM question_reply_answer_values WHERE command_id=?1
+         ORDER BY request_id,field_key",
+    )?;
+    selections.check_consumed()?;
+    Ok(answers)
+}
+
+/// Load ordered child rows whose first three columns are the owner, field and position.
+fn load_ordered_field_rows<Owner: FromSql + Ord, Field: FromSql + Ord, Item>(
+    db: &Connection,
+    command: &str,
+    relation: impl std::fmt::Display,
+    sql: &str,
+    read: impl Fn(&Row<'_>) -> Result<Item>,
+) -> Result<BTreeMap<(Owner, Field), Vec<Item>>> {
+    let mut fields = BTreeMap::<_, Vec<_>>::new();
+    let mut stmt = db.prepare(sql)?;
+    let mut rows = stmt.query([command])?;
+    while let Some(row) = rows.next()? {
+        let key = (row.get(0)?, row.get(1)?);
+        let position: i64 = row.get(2)?;
+        let values = fields.entry(key).or_default();
+        ensure!(
+            position == values.len() as i64,
+            "{relation} positions have a gap; restore the original journal"
+        );
+        values.push(read(row)?);
     }
-    let mut answers: BTreeMap<String, NativeFormAnswer> = BTreeMap::new();
-    {
-        let mut stmt = db.prepare("SELECT request_id,field_key,answer_value_kind,answer_value_text,
-                answer_value_boolean,answer_value_signed,answer_value_unsigned,answer_value_real,answer_value_negative_zero
-             FROM question_reply_answer_values WHERE command_id=?1
-             ORDER BY request_id,field_key",
+    Ok(fields)
+}
+
+fn read_form_value(
+    row: &Row<'_>,
+    kind: &str,
+    text_column: usize,
+    prefix: &str,
+    selections: Vec<String>,
+) -> Result<NativeFormValue> {
+    decode_native_value(
+        kind,
+        row.get(text_column)?,
+        row.get(text_column + 1)?,
+        row.get(text_column + 2)?,
+        row.get(text_column + 3)?,
+        restored_real(row, prefix)?,
+        selections,
+    )
+}
+
+fn read_form_bound(
+    row: &Row<'_>,
+    kind_column: &str,
+    prefix: &str,
+) -> Result<Option<NativeFormNumber>> {
+    let column = row.as_ref().column_index(kind_column)?;
+    let Some(kind) = row.get::<_, Option<String>>(column)? else {
+        return Ok(None);
+    };
+    Ok(Some(decode_native_number(
+        &kind,
+        row.get(column + 1)?,
+        row.get(column + 2)?,
+        row.get(column + 3)?,
+        row.get(column + 4)?,
+        restored_real(row, prefix)?,
+    )?))
+}
+
+// Both answer layouts put the owning ID and field key first; their owner ID
+// types differ, but the scalar columns and ordered selection rows are identical.
+struct AnswerSelections<Owner> {
+    source: &'static str,
+    fields: BTreeMap<(Owner, String), Vec<String>>,
+}
+
+impl<Owner: FromSql + Ord + Clone> AnswerSelections<Owner> {
+    fn load(db: &Connection, command: &str, source: &'static str, sql: &str) -> Result<Self> {
+        let fields = load_ordered_field_rows(
+            db,
+            command,
+            format_args!("{source} answer selection"),
+            sql,
+            |row| Ok(row.get(3)?),
         )?;
+        Ok(Self { source, fields })
+    }
+
+    fn load_answers(
+        &mut self,
+        db: &Connection,
+        command: &str,
+        sql: &str,
+    ) -> Result<BTreeMap<Owner, NativeFormAnswer>> {
+        let mut answers = BTreeMap::<_, NativeFormAnswer>::new();
+        let mut stmt = db.prepare(sql)?;
         let mut rows = stmt.query([command])?;
         while let Some(row) = rows.next()? {
-            let request: String = row.get(0)?;
+            let owner: Owner = row.get(0)?;
             let key: String = row.get(1)?;
-            let chosen = selections
-                .remove(&(request.clone(), key.clone()))
+            let chosen = self
+                .fields
+                .remove(&(owner.clone(), key.clone()))
                 .unwrap_or_default();
-            let value = decode_native_value(
-                &row.get::<_, String>(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-                restored_real(row, "answer_value")?,
-                chosen,
-            )?;
+            let kind: String = row.get(2)?;
+            let value = read_form_value(row, &kind, 3, "answer_value", chosen)?;
             ensure!(
                 answers
-                    .entry(request)
+                    .entry(owner)
                     .or_default()
                     .insert(key, value)
                     .is_none(),
-                "Duplicate reply answer field; restore the original journal"
+                "Duplicate {} answer field; restore the original journal",
+                self.source.to_ascii_lowercase()
             );
         }
+        Ok(answers)
     }
-    ensure!(
-        selections.is_empty(),
-        "Reply answer selections reference a missing field; restore the original journal"
-    );
-    Ok(answers)
+
+    fn check_consumed(self) -> Result<()> {
+        ensure!(
+            self.fields.is_empty(),
+            "{} answer selections reference a missing field; restore the original journal",
+            self.source
+        );
+        Ok(())
+    }
 }
 
 pub(super) fn decode_reply(

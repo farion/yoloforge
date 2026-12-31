@@ -15,9 +15,10 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 
-/** Shared policy for credential-free clients. Callers own headers and redirect decisions. */
+/** Shared transport configuration. Callers own credentials, status and redirect decisions. */
 fun HttpClientConfig<*>.configureTransport() {
     followRedirects = false
+    expectSuccess = false
     install(HttpTimeout)
 }
 

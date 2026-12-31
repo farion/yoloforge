@@ -31,16 +31,17 @@ internal class Outbox(private val store: RecordStore) {
         )
 
     fun prepare(request: PendingDelivery) {
+        val saved = request.toJson()
+        PendingDelivery.requestId(saved)
         synchronized(Vault::class.java) {
-            request.requestId // Validate before persisting, retaining the existing local key.
             val current = store.get("pending")
-            if (current == null) store.put("pending", request.toJson())
+            if (current == null) store.put("pending", saved)
             else {
                 check(canEnqueue(current, request.endpoint, request.method, request.path)) {
                     "Ein gespeicherter Auftrag muss zuerst zugestellt werden"
                 }
                 val following = current.optJSONArray("following") ?: JSONArray()
-                following.put(request.toJson())
+                following.put(saved)
                 store.put("pending", current.put("following", following))
             }
         }
@@ -65,14 +66,18 @@ internal class Outbox(private val store: RecordStore) {
     ): JSONObject? {
         val pending =
             synchronized(Vault::class.java) { store.get("pending")?.let(PendingDelivery::fromJson) }
-        if (expectedRequest != null)
-            check(pending?.requestId == expectedRequest) { "Outbox request changed" }
-        if (pending == null) return null
+        if (pending == null) {
+            check(expectedRequest == null) { "Outbox request changed" }
+            return null
+        }
+        val savedBody = pending.body()
+        val requestId = savedBody.getString("request_id")
+        check(expectedRequest == null || requestId == expectedRequest) { "Outbox request changed" }
         if (transport.endpoint != pending.endpoint)
             throw Exception("Auftrag gehoert zu einer anderen Factory")
         val method = pending.method
         val path = pending.path
-        val body = wireBody(path, pending.body())
+        val body = wireBody(path, savedBody)
         try {
             if (
                 reconcile &&
@@ -88,7 +93,7 @@ internal class Outbox(private val store: RecordStore) {
                     check(body.getString("request_id") == run.optString("id")) {
                         "Unexpected release receipt"
                     }
-                    clear(pending, false)
+                    clear(pending, requestId, false)
                     return run
                 } catch (failure: Api.HttpFailure) {
                     if (failure.status != 404) throw failure
@@ -112,7 +117,7 @@ internal class Outbox(private val store: RecordStore) {
                     run.optBoolean("cancel_requested") ||
                         run.optString("status") in listOf("succeeded", "failed", "cancelled")
                 ) {
-                    clear(pending, false)
+                    clear(pending, requestId, false)
                     return run
                 }
             }
@@ -129,19 +134,22 @@ internal class Outbox(private val store: RecordStore) {
                 if (store.get(key) == null)
                     store.put(key, JSONObject().put("prompt", pending.initialChatPrompt))
             }
-            clear(pending, false)
+            clear(pending, requestId, false)
             return result as? JSONObject
         } catch (failure: Api.HttpFailure) {
-            if (rejected(failure.status)) clear(pending, true)
+            if (rejected(failure.status)) clear(pending, requestId, true)
             throw failure
         }
     }
 
-    private fun clear(sent: PendingDelivery, restoreDraft: Boolean) {
+    private fun clear(sent: PendingDelivery, requestId: String, restoreDraft: Boolean) {
         synchronized(Vault::class.java) {
             val record = store.get("pending") ?: return
-            val current = PendingDelivery.fromJson(record)
-            if (current.endpoint != sent.endpoint || current.requestId != sent.requestId) return
+            if (
+                record.getString("base") != sent.endpoint ||
+                    PendingDelivery.requestId(record) != requestId
+            )
+                return
             if (restoreDraft && sent.path == "/v1/tasks") {
                 val body = sent.body()
                 val key = "draft:${sent.endpoint}:${body.getString("project_id")}"
@@ -195,10 +203,13 @@ internal class Outbox(private val store: RecordStore) {
             val direct = path.startsWith("/v1/directs/") && body.optJSONObject("submission") != null
             if (!direct && path != "/v1/tasks/submit" && path != "/v1/tasks/submit-with-model")
                 return body
-            val copy = JSONObject(body.toString())
+            // Only the envelope and submission change; attachments can be large.
+            val copy = body.shallowCopy()
             val submission =
                 if (direct || path == "/v1/tasks/submit-with-model")
-                    copy.optJSONObject("submission")
+                    body.optJSONObject("submission")?.shallowCopy()?.also {
+                        copy.put("submission", it)
+                    }
                 else copy
             copy.remove("request_id")
             submission?.remove("request_id")

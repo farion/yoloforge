@@ -404,9 +404,7 @@ impl App {
                 Event::IntentContext(id, result) => self.receive_intent_context(id, result),
                 Event::IntentDocument(id, result) => match result {
                     Ok(document) => {
-                        let document = *document;
-                        self.receive_intent_context(id, Ok(document.context.clone()));
-                        crate::intent_history_view::receive_document(self, id, document);
+                        crate::intent_history_view::receive_document(self, id, *document)
                     }
                     Err(error) => self.receive_intent_context(id, Err(error)),
                 },

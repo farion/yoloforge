@@ -246,13 +246,7 @@ pub(super) const HISTORY_CHECKPOINT_SPEC_SOURCE_COMMANDS: Table = Table {
     path: &["source_commands"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::COMMAND_ID,
 };
 pub(super) const HISTORY_CHECKPOINT_SPEC_STOPPED_RUNTIMES: Table = Table {
     name: "history_checkpoint_spec_stopped_runtimes",
@@ -311,11 +305,5 @@ pub(super) const HISTORY_CHECKPOINT_SPEC_CONTEXT_TICKET_IDS: Table = Table {
     path: &["context", "ticket_ids"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::TICKET_ID,
 };

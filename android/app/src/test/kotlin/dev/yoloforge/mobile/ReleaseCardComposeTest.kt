@@ -114,7 +114,7 @@ class ReleaseCardComposeTest {
     }
 
     @Test
-    fun statusKeepsItsRightEdgeWithAndWithoutRepairAction() {
+    fun statusLeadsAndRepairTrailsTheTitleLikeDesktop() {
         val canFix = mutableStateOf(false)
         val width = mutableStateOf(240.dp)
         compose.setContent {
@@ -154,9 +154,12 @@ class ReleaseCardComposeTest {
                 compose
                     .onNodeWithContentDescription("Release im Chat reparieren")
                     .getUnclippedBoundsInRoot()
-            assertEquals("Repair must not shift status left", withoutAction.right, withAction.right)
-            assertEquals("Status stays at the right padding", tile.right - 12.dp, withAction.right)
-            assertTrue("Repair must not overlap status", action.right <= withAction.left)
+            val title =
+                compose.onNodeWithText("v1.2.3", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertEquals(withoutAction.left, withAction.left)
+            assertEquals(tile.left + 12.dp, withAction.left)
+            assertTrue(withAction.right <= title.left && title.right <= action.left)
+            assertEquals(tile.right - 12.dp, action.right)
         }
     }
 

@@ -2,9 +2,6 @@ package dev.yoloforge.mobile
 
 import android.util.Log
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
-import dev.yoloforge.mobile.ModelLabels.label
-import dev.yoloforge.mobile.PromptDelivery.actions
 import java.util.stream.Collectors
 import org.json.JSONObject
 

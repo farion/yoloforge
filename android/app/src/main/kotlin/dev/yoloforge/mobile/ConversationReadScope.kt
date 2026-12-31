@@ -27,6 +27,10 @@ internal class ConversationReadScope(
         scope.launch { serial.withLock { runInterruptible { read() } } }
     }
 
+    fun navigation(read: () -> Unit) {
+        scope.launch { runInterruptible { read() } }
+    }
+
     override fun close() {
         scope.cancel()
     }

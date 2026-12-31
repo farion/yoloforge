@@ -15,7 +15,9 @@ data class ConnectionUiState(
 data class ConnectionDetails(val pendingCount: Int?, val role: String?)
 
 /** A source represents one authenticated client, not just one server address. */
-interface ConnectionDetailsSource {
+interface ConnectionDetailsSource<out Session : Any> {
+    /** The client's identity, or null once the host no longer holds the client. */
+    val session: Session?
     val endpoint: String
 
     suspend fun load(): ConnectionDetails

@@ -19,6 +19,80 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class IntentDetailsViewModelTest {
+    @Test
+    fun completeReadUsesOneDocumentForHistoryPromptAndModel() {
+        val calls = mutableListOf<String>()
+        val details =
+            CompleteIntentDetails.read("intent") { path ->
+                calls += path
+                document()
+            }
+        assertEquals(listOf("/v1/desktop/intents/intent/context?complete=true"), calls)
+        assertEquals("Vollständiger Prompt", IntentText.prompt(details.payload))
+        assertEquals("model", details.model?.getString("access_id"))
+        assertEquals(
+            listOf("neu\nDetails", "Diskussion offen", "alt", "unbekannt"),
+            details.history.entries.map { it.message },
+        )
+        assertNull(details.history.next)
+    }
+
+    @Test
+    fun completeReadRejectsAnotherIntentAndEveryTruncatedSection() {
+        for (section in listOf("context", "inputs", "history")) {
+            val raw = document()
+            raw.getJSONObject(section).put("next_before", 9)
+            assertThrows(IllegalStateException::class.java) {
+                CompleteIntentDetails.read("intent") { raw }
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            CompleteIntentDetails.read("other") { document() }
+        }
+    }
+
+    @Test
+    fun reuseRequiresThePublishedHistoryAndMatchingIntentRevision() {
+        val raw = document()
+        val payload = raw.getJSONObject("payload")
+        val published =
+            IntentHistoryState().apply {
+                details = IntentHistoryDetails(payload, raw.getJSONObject("settings"))
+                events[1] = JSONObject().put("message", "alt")
+                events[2] = JSONObject().put("message", "neu")
+            }
+        assertNull(CompleteIntentDetails.cached(payload, published, true))
+        published.publish(
+            ConversationHistory.Page(emptyList(), hasOlder = false, confirmedEmpty = true)
+        )
+        assertNull(CompleteIntentDetails.cached(payload, published, false))
+        assertNull(CompleteIntentDetails.cached(JSONObject("""{"id":"other"}"""), published, true))
+        assertNull(
+            CompleteIntentDetails.cached(
+                JSONObject("""{"id":"intent","revision":4}"""),
+                published,
+                true,
+            )
+        )
+        val details = requireNotNull(CompleteIntentDetails.cached(payload, published, true))
+        assertEquals(listOf("neu", "alt"), details.history.entries.map { it.message })
+        assertNull(details.history.next)
+        assertEquals("model", details.model?.getString("access_id"))
+    }
+
+    private fun document() =
+        JSONObject(
+            """
+            {
+              "context": {"intent":{"id":"intent","revision":3}, "next_before":null},
+              "payload": {"id":"intent","revision":3,"prompt":"Vollständiger Prompt"},
+              "inputs": {"entries":[], "next_before":null},
+              "settings": {"revision":3,"models":{"implementer":{"access_id":"model"}}},
+              "history": {"entries":[{"message":"neu","log":"Details"},{"message":"Diskussion offen"},{"message":"alt"},"unbekannt"],"next_before":null}
+            }
+            """
+        )
+
     private fun entry(message: String) =
         IntentHistoryEntry(123, message, "warning", "prompt", "command")
 
@@ -31,6 +105,28 @@ class IntentDetailsViewModelTest {
 
             override suspend fun models() = models.invoke()
         }
+
+    @Test
+    fun draftDoesNotOfferOrReadHistoryAndCanStillLoadItsModel() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val model = IntentDetailsViewModel()
+            val selection = JSONObject().put("access_id", "draft-model")
+            model.open(
+                reader({ error("No history for drafts") }, { selection }),
+                autoHistory = false,
+                model = true,
+                history = false,
+            )
+            model.loadHistory()
+            runCurrent()
+            assertNull(model.state.value.history.before)
+            assertEquals(selection, model.state.value.model)
+            model.close()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test
     fun projectionKeepsLiteralMessagesAndOnlySuppressesTheExistingDiscussionOpenNote() {
@@ -102,7 +198,7 @@ class IntentDetailsViewModelTest {
             model.loadHistory()
             runCurrent()
             assertEquals(listOf(0L), calls)
-            assertTrue(model.state.value.loading)
+            assertTrue(model.state.value.history.loading)
             gate.complete(IntentHistoryPage(listOf(entry("first")), 10))
             runCurrent()
             model.loadHistory()
@@ -110,8 +206,11 @@ class IntentDetailsViewModelTest {
             model.loadHistory()
             runCurrent()
             assertEquals(listOf(0L, 10L), calls)
-            assertEquals(listOf("first", "older"), model.state.value.entries.map { it.message })
-            assertNull(model.state.value.before)
+            assertEquals(
+                listOf("first", "older"),
+                model.state.value.history.entries.map { it.message },
+            )
+            assertNull(model.state.value.history.before)
             model.close()
         } finally {
             Dispatchers.resetMain()
@@ -139,17 +238,17 @@ class IntentDetailsViewModelTest {
             model.loadHistory()
             runCurrent()
             assertEquals(2, calls)
-            assertEquals(10L, model.state.value.before)
-            assertEquals(listOf(entry("first")), model.state.value.entries)
-            assertEquals("Verlauf konnte nicht geladen werden.", model.state.value.historyError)
-            assertFalse(model.state.value.loading)
+            assertEquals(10L, model.state.value.history.before)
+            assertEquals(listOf(entry("first")), model.state.value.history.entries)
+            assertEquals("Verlauf konnte nicht geladen werden.", model.state.value.history.error)
+            assertFalse(model.state.value.history.loading)
             runCurrent()
             assertEquals(2, calls)
             model.loadHistory()
             runCurrent()
             assertEquals(3, calls)
-            assertNull(model.state.value.historyError)
-            assertEquals(2, model.state.value.entries.size)
+            assertNull(model.state.value.history.error)
+            assertEquals(2, model.state.value.history.entries.size)
             model.close()
         } finally {
             Dispatchers.resetMain()
@@ -168,7 +267,7 @@ class IntentDetailsViewModelTest {
             runCurrent()
             old.complete(IntentHistoryPage(listOf(entry("old")), null))
             runCurrent()
-            assertEquals(listOf(entry("new")), model.state.value.entries)
+            assertEquals(listOf(entry("new")), model.state.value.history.entries)
             model.close()
             model.loadHistory()
             assertEquals(IntentDetailReads(), model.state.value)
@@ -191,9 +290,9 @@ class IntentDetailsViewModelTest {
                 true,
             )
             runCurrent()
-            assertTrue(model.state.value.loaded)
+            assertTrue(model.state.value.history.loaded)
             assertTrue(model.state.value.modelFailed)
-            assertEquals(listOf(entry("ready")), model.state.value.entries)
+            assertEquals(listOf(entry("ready")), model.state.value.history.entries)
             model.open(reader({ error("History not requested") }), false, true)
             runCurrent()
             assertNull(model.state.value.model)

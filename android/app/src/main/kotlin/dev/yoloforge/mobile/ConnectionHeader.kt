@@ -6,35 +6,12 @@ import dev.yoloforge.mobile.FactoryStyle.MUTED
 import dev.yoloforge.mobile.FactoryStyle.label
 import dev.yoloforge.mobile.IntentFlow.Companion.color
 import dev.yoloforge.mobile.IntentFlow.Companion.field
-import dev.yoloforge.mobile.IntentFlow.Companion.pillColor
 import dev.yoloforge.mobile.IntentFlow.Companion.records
 import java.util.Collections
 import org.json.JSONObject
 
 /** Snapshot/status projection; rendering never initiates a status request. */
 internal object ConnectionHeader {
-    data class Item(
-        val key: String,
-        val name: String,
-        val detail: String,
-        val icon: Int,
-        val color: Int,
-        val sync: ProjectSync.Status?,
-        val info: InfoTooltip,
-    ) {
-        constructor(
-            key: String,
-            name: String,
-            detail: String,
-            icon: Int,
-            color: Int,
-            sync: ProjectSync.Status?,
-            hint: String,
-        ) : this(key, name, detail, icon, color, sync, InfoTooltip(name, hint))
-
-        fun hint() = info.plainText()
-    }
-
     fun items(
         snapshot: JSONObject?,
         presence: JSONObject?,
@@ -44,8 +21,8 @@ internal object ConnectionHeader {
         connection: String,
         color: Int,
         now: Long,
-    ): List<Item> {
-        val items = ArrayList<Item>()
+    ): List<ConnectionItem> {
+        val items = ArrayList<ConnectionItem>()
         val factorySync = if (project == null) null else sync.factoryStatus(online)
         val version = if (online) field(snapshot, "server_version") else connection
         val nodes =
@@ -65,7 +42,7 @@ internal object ConnectionHeader {
                 ),
             )
         items.add(
-            Item(
+            ConnectionItem(
                 "factory",
                 "Factory",
                 version,
@@ -80,10 +57,8 @@ internal object ConnectionHeader {
             if (node.kind != Infrastructure.Kind.RUNNER) continue
             val runner = runners.firstOrNull { node.runnerId == field(it, "id") }
             var status =
-                sync.rows.firstOrNull { it.id == node.runnerId }?.status
-                    ?: ProjectSync.Status.UNKNOWN
-            if (!online || field(runner, "connection") != "online")
-                status = ProjectSync.Status.OFFLINE
+                sync.rows.firstOrNull { it.id == node.runnerId }?.status ?: SyncStatus.UNKNOWN
+            if (!online || field(runner, "connection") != "online") status = SyncStatus.OFFLINE
             val runnerVersion = field(runner, "version")
             val fresh = online && field(runner, "connection") == "online" && node.status == "Online"
             val pillStatus =
@@ -110,7 +85,7 @@ internal object ConnectionHeader {
                     )
                     .section("Runner", RunnerRole.label(runner))
             items.add(
-                Item(
+                ConnectionItem(
                     "runner:" + node.runnerId,
                     node.title,
                     runnerVersion,

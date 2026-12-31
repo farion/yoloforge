@@ -2,16 +2,12 @@ package dev.yoloforge.mobile
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import java.lang.ref.WeakReference
 import org.json.JSONObject
 
 /** Activity-scoped connection state; owns no Activity or View references. */
 internal class ConnectionViewModel : ViewModel() {
-    private val repository = ConnectionRepository(viewModelScope)
+    private val repository = ConnectionRepository<Api>(viewModelScope)
     val state = repository.state
-    // The legacy client's diagnostic callback belongs to an Activity.
-    private var client = WeakReference<Api>(null)
-    private var source: LegacyConnectionDetailsSource? = null
 
     fun present(
         next: Api?,
@@ -22,11 +18,7 @@ internal class ConnectionViewModel : ViewModel() {
         active: Boolean,
         internet: Boolean,
         snapshot: JSONObject?,
-    ) {
-        if (next == null || client.get() !== next) {
-            client = WeakReference(next)
-            source = next?.let { LegacyConnectionDetailsSource(it, vault) }
-        }
+    ) =
         repository.present(
             ConnectionUiState(
                 endpoint = next?.base.orEmpty(),
@@ -36,16 +28,13 @@ internal class ConnectionViewModel : ViewModel() {
                 internet = internet,
                 serverVersion = snapshot?.optString("server_version") ?: "",
             ),
-            source,
+            next,
             online,
-        )
-    }
+        ) {
+            LegacyConnectionDetailsSource(it, vault)
+        }
 
     fun refreshDetails() = repository.refreshDetails()
 
-    fun clear() {
-        client.clear()
-        source = null
-        repository.clear()
-    }
+    fun clear() = repository.clear()
 }

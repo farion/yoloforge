@@ -3,14 +3,9 @@ package dev.yoloforge.mobile
 import android.util.Log
 import android.view.View
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.ConversationHistory.sources
-import dev.yoloforge.mobile.IntentSessionContext.read
 import dev.yoloforge.mobile.MainActivity.OverviewTarget
 import dev.yoloforge.mobile.OpenCodeTranscript.PreviewLine
-import dev.yoloforge.mobile.ProjectUsage.read
-import dev.yoloforge.mobile.PromptDelivery.actions
-import dev.yoloforge.mobile.PromptDelivery.target
 import org.json.JSONObject
 
 internal fun MainActivity.loadOverviewText(

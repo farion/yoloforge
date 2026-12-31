@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import android.view.View
 import android.widget.LinearLayout
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal class IntentHistoryState {
@@ -10,21 +11,36 @@ internal class IntentHistoryState {
     val commands = linkedMapOf<String, JSONObject>()
     val inputs = sortedMapOf<Long, JSONObject>()
     val events = sortedMapOf<Long, JSONObject>()
-    val inputPages = IntentHistoryCursors()
-    val eventPages = IntentHistoryCursors()
     var details = IntentHistoryDetails()
-    var nextSection = 0L
-    var nextInput = 0L
-    var nextEvent = 0L
-    var older = false
-    var jump: String? = null
     var page: ConversationHistory.Page? = null
     var restoring = false
-    val loadedSources = mutableSetOf<String>()
-    var detailsLoaded = false
-    var inputsLoaded = false
-    var eventsLoaded = false
-    var contextLoaded = false
+    var questions = JSONArray()
+    private var pending: MutableList<Pair<String, JSONObject>>? = null
+
+    fun beginDocument() {
+        pending = mutableListOf()
+    }
+
+    fun cancelDocument() {
+        pending = null
+    }
+
+    fun archiveChanged(id: String, archive: JSONObject) {
+        val queue = pending
+        if (queue != null) {
+            queue.add(id to archive)
+        } else if (reader.hasSource(id)) {
+            reader.push(id, archive)
+            page = reader.cached()
+        }
+    }
+
+    fun publish(document: ConversationHistory.Page) {
+        val updates = pending.orEmpty()
+        pending = null
+        for ((id, archive) in updates) reader.push(id, archive)
+        page = if (updates.isEmpty()) document else reader.cached() ?: document
+    }
 }
 
 internal fun ActivityConversation.updateUnifiedHistory(
@@ -60,14 +76,12 @@ internal fun ActivityConversation.updateUnifiedHistory(
                     )
                 } || submittedAnswers.isNotEmpty()
         val native = unifiedHistory?.page?.messages.orEmpty()
-        val ended =
-            !sending &&
-                IntentFlow.phase(execution) != "finalizing" &&
-                ConversationHistory.currentTurnEnded(native, IntentFlow.field(execution, "id"))
         val outcome =
-            ConversationHistory.currentTurnOutcome(native, IntentFlow.field(execution, "id"))
-        val failed = ended && outcome in listOf("failed", "error")
-        val paused = ended && outcome == "interrupted"
+            if (sending || IntentFlow.phase(execution) == "finalizing") null
+            else ConversationHistory.currentTurnOutcome(native, IntentFlow.field(execution, "id"))
+        val ended = outcome != null
+        val failed = outcome == "failed" || outcome == "error"
+        val paused = outcome == "interrupted"
         val active =
             online &&
                 !ended &&
@@ -170,7 +184,7 @@ internal fun ActivityConversation.updateUnifiedComposer() {
             updateQuestionTool(flow, openQuestions)
         }
         updateInlineQuestions(
-            (openQuestions.filter { OpenCodeQuestion.from(it) == null } + clarifications)
+            (openQuestions.filter(OpenCodeQuestion::allowsInlineAnswer) + clarifications)
                 .distinctBy { it.optString("id") }
         )
         editor?.let {
@@ -191,7 +205,6 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
     with(owner) {
         if (liveConversation !== this@requestUnifiedHistory || !foreground) return
         stop()
-        if (state.page != null && !historyReady) applyHistory(requireNotNull(state.page))
         if (inFlight) {
             forceNext = forceNext || force
             return
@@ -200,45 +213,33 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
         forceNext = false
         snapshotNext = false
         val id = intent.optString("id")
-        val knownCommands = intentFlow().runs(intent).associateBy { it.optString("id") }
+        val firstContext = !historyReady
+        if (firstContext) {
+            state.beginDocument()
+            viewport.showLoading(true)
+        }
         val oldCommands =
-            IntentHistoryProjection.mergeCommands(knownCommands, state.commands.values.toList())
-        val firstContext = !state.contextLoaded
+            if (firstContext) emptyMap()
+            else
+                IntentHistoryProjection.mergeCommands(
+                    intentFlow().runs(intent).associateBy { it.optString("id") },
+                    state.commands.values.toList(),
+                )
+        val oldQuestions = state.questions
         val oldDetails = state.details
-        val older = state.older
-        val jump = state.jump
-        val sectionBefore = if (older && state.page?.hasOlder != true) state.nextSection else 0L
-        val inputBefore = if (older) state.nextInput else 0L
-        val eventBefore = if (older) state.nextEvent else 0L
+        val lastInput = if (state.inputs.isEmpty()) 0L else state.inputs.lastKey()
+        val lastEvent = if (state.events.isEmpty()) 0L else state.events.lastKey()
         reads.submit {
             try {
                 val client = api()
-                // Publish one document, not a native-only intermediate result.
-                // Context, archive, facts and details must agree before layout.
-                val suffix = if (sectionBefore > 0) "?before=$sectionBefore" else ""
-                val document =
-                    if (firstContext)
-                        client.request("GET", "/v1/desktop/intents/$id/context?complete=true", null)
-                    else null
-                if (document != null) {
-                    check(
-                        document.getJSONObject("payload").getString("id") == id &&
-                            document.getJSONObject("context").optLong("next_before") == 0L &&
-                            document.getJSONObject("inputs").optLong("next_before") == 0L &&
-                            document.getJSONObject("history").optLong("next_before") == 0L
-                    ) {
-                        "Incomplete Intent document"
-                    }
-                }
-                val context =
-                    document?.getJSONObject("context")
-                        ?: client.request("GET", "/v1/desktop/intents/$id/context$suffix", null)
+                val read = client.intentHistoryRead(id, firstContext, lastInput, lastEvent)
+                val document = read.document
+                val context = read.context
                 val commands =
                     IntentHistoryProjection.mergeCommands(
-                            oldCommands,
-                            IntentFlow.records(context.optJSONArray("commands")),
-                        )
-                        .toMutableMap()
+                        if (document == null) oldCommands else emptyMap(),
+                        IntentFlow.records(context.optJSONArray("commands")),
+                    )
                 val ordered =
                     commands.values.sortedWith(
                         compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") })
@@ -250,14 +251,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                                 it.optString("state") != "pending"
                         }
                         .map { it.optString("id") }
-                if (jump != null && commands[jump]?.optString("kind") != "run_agent") {
-                    val detail =
-                        client
-                            .request("GET", "/v1/commands/$jump/execution-context", null)
-                            .optJSONObject("command")
-                    if (detail != null) commands[jump] = detail
-                }
-                var page =
+                val page =
                     if (document != null)
                         state.reader.document(
                             client,
@@ -265,8 +259,6 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                             document.getJSONObject("archives"),
                             commands.values.toList(),
                         )
-                    else if (jump != null && jump in sources)
-                        state.reader.openAt(client, sources, jump)
                     else
                         state.reader.read(
                             client,
@@ -274,8 +266,6 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                             force,
                             context.getJSONObject("intent").optString("execution_command"),
                         )
-                while (page.hasOlder) page = state.reader.older(client)
-                val loadedSources = state.reader.loadedSources()
                 val details =
                     if (document != null)
                         IntentHistoryDetails(
@@ -291,80 +281,36 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                             { client.optionalObject("/v1/tasks/$id/settings") },
                             { client.array("/v1/mcp/local/choices") },
                         )
-                val inputs =
-                    document?.getJSONObject("inputs")
-                        ?: client.request(
-                            "GET",
-                            "/v1/tasks/$id/inputs" +
-                                if (inputBefore > 0) "?before=$inputBefore" else "",
-                            null,
-                        )
-                val events =
-                    document?.getJSONObject("history")
-                        ?: client.request(
-                            "GET",
-                            "/v1/tasks/$id/history" +
-                                if (eventBefore > 0) "?before=$eventBefore" else "",
-                            null,
-                        )
-                val fullQuestions =
-                    questionDetails.read(
-                        client,
-                        IntentFlow.records(context.optJSONArray("questions")),
-                        commands.keys,
-                        null,
-                        true,
-                    )
+                val inputs = IntentFlow.records(read.inputs.getJSONArray("entries"))
+                val events = IntentFlow.records(read.events.getJSONArray("entries"))
+                val incoming = context.getJSONArray("questions")
+                val questions =
+                    if (document != null) incoming
+                    else IntentSessionContext.merge(oldQuestions, incoming)
+                val fullQuestions = IntentFlow.records(questions)
                 val navigationRoot =
                     IntentFlow.root(
                         commands[context.getJSONObject("intent").optString("execution_command")]
                     )
-                val family =
-                    if (navigationRoot.isNotBlank())
-                        client.optionalObject("/v1/commands/$navigationRoot/subagents")
-                    else null
                 ui {
                     if (liveConversation !== this@requestUnifiedHistory || !foreground) {
+                        if (liveConversation === this@requestUnifiedHistory) state.cancelDocument()
                         inFlight = false
                         return@ui
                     }
                     val initial = !historyReady
                     val anchor =
-                        if (scroll.following || jump != null) null
-                        else TranscriptAnchors.capture(messages, scroll)
+                        if (scroll.following) null else TranscriptAnchors.capture(messages, scroll)
                     state.commands.clear()
-                    state.commands.putAll(commands)
+                    ordered.associateByTo(state.commands) { it.getString("id") }
                     state.details = details
-                    state.detailsLoaded = true
-                    state.inputsLoaded = true
-                    state.eventsLoaded = true
-                    state.page = page
-                    state.loadedSources.addAll(loadedSources)
-                    if (older || firstContext) state.nextSection = context.optLong("next_before")
-                    state.contextLoaded = true
-                    state.inputPages.observe(
-                        inputBefore,
-                        inputs.optLong("next_before"),
-                        IntentFlow.records(inputs.optJSONArray("entries")).map {
-                            it.optLong("sequence")
-                        },
-                    )
-                    state.eventPages.observe(
-                        eventBefore,
-                        events.optLong("next_before"),
-                        IntentFlow.records(events.optJSONArray("entries")).map {
-                            it.optLong("sequence")
-                        },
-                    )
-                    state.nextInput = state.inputPages.next()
-                    state.nextEvent = state.eventPages.next()
-                    IntentFlow.records(inputs.optJSONArray("entries")).forEach {
-                        state.inputs[it.optLong("sequence")] = it
+                    if (document != null) {
+                        state.inputs.clear()
+                        state.events.clear()
                     }
-                    IntentFlow.records(events.optJSONArray("entries")).forEach {
-                        state.events[it.optLong("sequence")] = it
-                    }
-                    state.older = false
+                    state.publish(page)
+                    inputs.forEach { state.inputs[it.optLong("sequence")] = it }
+                    events.forEach { state.events[it.optLong("sequence")] = it }
                     val fresh = context.getJSONObject("intent")
                     setSnapshot(
                         IntentHistoryProjection.applyContext(
@@ -379,23 +325,20 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                         else fresh
                     val shownTicket = requireNotNull(ticket)
                     run = commands[shownTicket.optString("execution_command")]
-                    // Question details are read through the established identity API.
+                    state.questions = questions
                     displayedQuestions = fullQuestions
-                    if (family != null) showSubagents(navigationRoot, family)
                     intentReadError = ""
                     renderUnifiedHistory(anchor)
                     updateUnifiedHistory(intentFlow(), run, shownTicket)
                     historyReady = true
                     if (initial) viewport.showPreparedHistory() else viewport.showLoading(false)
-                    hasOlder =
-                        page.hasOlder ||
-                            state.nextSection > 0 ||
-                            state.nextInput > 0 ||
-                            state.nextEvent > 0
+                    hasOlder = page.hasOlder
                     completeHistoryRead()
+                    if (navigationRoot.isNotBlank()) readNavigationPage(navigationRoot)
                 }
             } catch (failure: Exception) {
                 ui {
+                    if (liveConversation === this@requestUnifiedHistory) state.cancelDocument()
                     if (liveConversation !== this@requestUnifiedHistory || !foreground) {
                         inFlight = false
                         return@ui
@@ -426,13 +369,6 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
     with(owner) {
         state.restoring = true
         messages.removeAllViews()
-        for (loaded in listOf(state.detailsLoaded, state.inputsLoaded, state.eventsLoaded)) {
-            if (!loaded)
-                messages.addView(
-                    ContentSkeleton(this, SkeletonKind.HISTORY),
-                    LinearLayout.LayoutParams(-1, dp(112)),
-                )
-        }
         ticket?.let { renderIntentSupport(messages, it) }
         for (error in state.details.errors.values) intentIntegrationLabel(
             messages,
@@ -462,11 +398,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
             panel.tag = key
             messages.addView(panel, LinearLayout.LayoutParams(-1, -2))
         }
-        val commands =
-            state.commands.values.sortedWith(
-                compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") })
-            )
-        val visible = owned.map { it.source }.toSet()
+        val commands = state.commands.values.toList()
         state.details.payload?.let { payload ->
             val header =
                 IntentHistoryActivityView(
@@ -502,16 +434,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         }
         val nativeIds = page.messages.map { it.value.optString("id") }.toSet()
         val blocks = IntentHistoryProjection.sections(commands).toMutableList()
-        val oldest =
-            commands
-                .filter {
-                    it.optString("id") in state.loadedSources || it.optString("id") in visible
-                }
-                .minOfOrNull { it.optLong("created_unix_ms") } ?: Long.MAX_VALUE
-        val eventStart =
-            if (commands.isEmpty() || (!page.hasOlder && state.nextSection == 0L)) 0L else oldest
-        val visibleEvents =
-            state.events.values.filter { it.optLong("created_unix_ms") >= eventStart }
+        val visibleEvents = state.events.values
         commands.forEachIndexed { n, c ->
             if (
                 c.optString("kind") != "run_agent" &&
@@ -544,11 +467,11 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     source = it.optString("command_id").takeIf(String::isNotEmpty),
                 )
         }
-        state.inputs.values
-            .filter {
-                "msg_factory_queue_" + it.optString("request_id").replace("-", "") !in nativeIds
-            }
-            .forEach {
+        val receipts = mutableMapOf<String, JSONObject>()
+        state.inputs.values.forEach {
+            val messageId = IntentHistoryProjection.inputMessageId(it.optString("request_id"))
+            if (messageId in nativeIds) receipts[messageId] = it
+            else {
                 blocks +=
                     IntentHistoryProjection.Fact(
                         if (it.isNull("delivered_unix_ms")) it.optLong("accepted_unix_ms")
@@ -560,37 +483,17 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                         source = it.optString("command_id").takeIf(String::isNotEmpty),
                     )
             }
-        val counts = mutableMapOf<String, Int>()
-        val questions = displayedQuestions.orEmpty().mapNotNull { OpenCodeQuestion.from(it) }
+        }
+        val labels = intentHistorySectionLabels(commands)
+        val questions = displayedQuestions.orEmpty().map(OpenCodeQuestion::forHistory)
         var renderer: OpenCodeTranscript? = null
         var source: String? = null
         for (row in IntentHistoryProjection.merge(owned, blocks, questions)) {
-            if (row.question != null) {
-                if (renderer == null || source != row.question.command()) {
+            val nextSource = row.question?.command() ?: row.native?.source
+            if (nextSource != null) {
+                if (renderer == null || source != nextSource) {
                     renderer?.finish(false)
-                    source = row.question.command()
-                    renderer =
-                        OpenCodeTranscript(
-                                messages,
-                                IntentFlow.spec(state.commands[source]),
-                                expandedTranscriptBlocks,
-                                { previewArchiveImage(it) },
-                                false,
-                                toolLinks(source),
-                                fileLinks(source),
-                                snapshot?.optJSONArray("_model_accesses"),
-                                state.details.mcps,
-                            )
-                            .execution(state.commands[source])
-                }
-                renderQuestions(requireNotNull(renderer), listOf(row.question))
-                continue
-            }
-            val m = row.native
-            if (m != null) {
-                if (renderer == null || source != m.source) {
-                    renderer?.finish(false)
-                    source = m.source
+                    source = nextSource
                     renderer =
                         OpenCodeTranscript(
                                 messages,
@@ -606,38 +509,36 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                             .execution(state.commands[source])
                 }
                 val activeRenderer = requireNotNull(renderer)
+                if (row.question != null) {
+                    renderQuestions(activeRenderer, listOf(row.question))
+                    continue
+                }
+                val m = requireNotNull(row.native)
+                val messageId = m.value.optString("id")
                 activeRenderer.append(
                     m.value,
-                    m.value.optString("id"),
+                    messageId,
                     row.sourceQuestions,
-                    page.prompts[m.value.optString("id")],
+                    page.prompts[messageId],
                 )
-                state.inputs.values
-                    .find {
-                        "msg_factory_queue_" + it.optString("request_id").replace("-", "") ==
-                            m.value.optString("id")
-                    }
-                    ?.let {
-                        activeRenderer.finish(false)
-                        factory(
-                            "intent-receipt/${it.optString("request_id")}",
-                            intentHistoryInputStatus(it),
-                            true,
-                        )
-                    }
+                receipts[messageId]?.let {
+                    activeRenderer.finish(false)
+                    factory(
+                        "intent-receipt/${it.optString("request_id")}",
+                        intentHistoryInputStatus(it),
+                        true,
+                    )
+                }
                 continue
             }
             renderer?.finish(false)
             val block = requireNotNull(row.fact)
             if (block.command != null) {
                 val c = block.command
-                val role = intentHistoryPhase(c)
-                val n = (counts[role] ?: 0) + 1
-                counts[role] = n
                 messages.addView(
                     IntentHistorySectionView(
                             this,
-                            intentHistorySectionTitle(c, n),
+                            labels.getValue(c.getString("id")),
                             IntentHistoryProjection.time(c.optLong("created_unix_ms")),
                         )
                         .apply { tag = block.key },
@@ -718,18 +619,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                 renderer.finish()
             }
         }
-        if (state.jump != null) {
-            val key = "intent-section/${state.jump}"
-            scroll.pauseFollowing()
-            TranscriptAnchors.restore(
-                messages,
-                scroll,
-                TranscriptAnchors.Anchor(key, 0),
-                { liveConversation === this@renderUnifiedHistory },
-                { state.restoring = false },
-            )
-            state.jump = null
-        } else if (anchor != null) {
+        if (anchor != null) {
             TranscriptAnchors.restore(
                 messages,
                 scroll,

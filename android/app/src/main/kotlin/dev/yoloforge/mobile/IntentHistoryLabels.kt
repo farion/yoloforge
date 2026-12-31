@@ -3,28 +3,23 @@ package dev.yoloforge.mobile
 import android.content.Context
 import org.json.JSONObject
 
-internal fun Context.intentHistoryPhase(command: JSONObject): String =
-    when {
-        IntentFlow.discussion(command) -> getString(R.string.intent_phase_discussion)
-        IntentFlow.runRole(command) == "Implementer" ->
-            getString(R.string.intent_phase_implementation)
-        IntentFlow.runRole(command) == "Reviewer" -> getString(R.string.intent_phase_review)
-        IntentFlow.runRole(command) == "Integrator" -> "Agent Merge"
-        else -> IntentFlow.runRole(command)
+internal fun Context.intentHistorySectionLabels(
+    commands: Collection<JSONObject>
+): Map<String, String> {
+    val counts = mutableMapOf<String, Int>()
+    return commands.associate { command ->
+        val role =
+            when {
+                IntentFlow.discussion(command) -> getString(R.string.intent_phase_discussion)
+                else ->
+                    IntentFlow.runRole(command).let {
+                        if (it == "Integrator") "Agent Merge" else it
+                    }
+            }
+        val number = (counts[role] ?: 0) + 1
+        counts[role] = number
+        command.getString("id") to getString(R.string.intent_history_section_title, role, number)
     }
-
-internal fun Context.intentHistorySectionLabel(command: JSONObject, number: Int): String {
-    return intentHistorySectionTitle(command, number)
-}
-
-internal fun Context.intentHistorySectionTitle(command: JSONObject, number: Int): String {
-    val role =
-        when {
-            IntentFlow.discussion(command) -> getString(R.string.intent_phase_discussion)
-            IntentFlow.runRole(command) == "Integrator" -> "Agent Merge"
-            else -> IntentFlow.runRole(command)
-        }
-    return getString(R.string.intent_history_section_title, role, number)
 }
 
 internal fun intentHistoryEventMessage(

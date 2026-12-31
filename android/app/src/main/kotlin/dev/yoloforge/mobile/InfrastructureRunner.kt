@@ -2,55 +2,21 @@ package dev.yoloforge.mobile
 
 import org.json.JSONObject
 
-internal data class RunnerProblem(val message: String, val color: Int)
+internal fun JSONObject.runnerAvailability(online: Boolean) =
+    RunnerAvailability(
+        online && IntentFlow.field(this, "connection") == "online",
+        online && optBoolean("starting"),
+        IntentFlow.field(this, "startup_error"),
+    )
 
-internal data class RunnerCard(
-    val address: String,
-    val versions: String,
-    val type: String,
-    val sync: String,
-    val syncColor: Int,
-    val problems: List<RunnerProblem>,
-    val resources: List<String>,
-    val starting: Boolean = false,
-) {
-    val problemSummary: String
-        get() =
-            when (problems.size) {
-                0 -> "Probleme: keine"
-                1 -> "1 Problem"
-                else -> "${problems.size} Probleme"
-            }
-
-    val problemColor: Int
-        get() =
-            when {
-                problems.isEmpty() -> FactoryStyle.MUTED
-                problems.any { it.color == FactoryStyle.RED } -> FactoryStyle.RED
-                else -> FactoryStyle.AMBER
-            }
-
-    fun facts(): List<String> =
-        listOf(address, versions, type, sync) + problems.map { it.message } + resources
-}
-
-internal fun Infrastructure.projectRunner(
+internal fun Infrastructure.runner(
     runner: JSONObject,
-    activity: Infrastructure.Activity?,
     online: Boolean,
+    activity: RunnerActivity? = null,
 ): Infrastructure.Node {
     val observed = runner.optLong("last_seen_unix_ms")
-    val connection: String = IntentFlow.field(runner, "connection")
-    val fresh = online && "online" == connection
-    val starting = online && runner.optBoolean("starting")
-    val startupError = IntentFlow.field(runner, "startup_error")
-    val color =
-        if (startupError.isNotEmpty()) FactoryStyle.RED
-        else if (starting) FactoryStyle.BLUE
-        else if (fresh) FactoryStyle.GREEN else FactoryStyle.MUTED
-    val status =
-        if (startupError.isNotEmpty()) "Start fehlgeschlagen: $startupError"
-        else if (starting) "Runner wird gestartet …" else if (fresh) "Online" else "Offline"
+    val availability = runner.runnerAvailability(online)
+    val fresh = availability.fresh
     val opencode = runner.optJSONObject("opencode")
     val runtimeVersion: String = IntentFlow.field(opencode, "version")
     val releasing = runner.optBoolean("release_running")
@@ -58,31 +24,37 @@ internal fun Infrastructure.projectRunner(
     val work: MutableList<String> = ArrayList<String>()
     if (releasing) work.add("Release läuft")
     if (activity != null && activity.hasCommands()) work.add(activity.text())
-    var headerActivity = java.lang.String.join(" · ", work)
-    if (!headerActivity.isEmpty() && !fresh) headerActivity += " (letzter Stand)"
-    val (syncText, syncColor) = runnerSync(runner, fresh)
+    var headerActivity = work.joinToString(" · ")
+    if (headerActivity.isNotEmpty() && !fresh) headerActivity += " (letzter Stand)"
+    val sync = runner.optJSONObject("project_sync")
+    val (syncText, syncColor) =
+        infrastructureRunnerSync(
+            sync?.optInt("projects"),
+            sync?.optInt("behind") ?: 0,
+            sync?.optInt("blocked") ?: 0,
+            sync?.optBoolean("syncing") == true,
+            fresh,
+        )
     val card =
         RunnerCard(
             address(runner, fresh),
-            version(IntentFlow.field(runner, "version"), -1) +
-                " · OpenCode " +
-                runtimeVersion.ifEmpty { "—" },
+            infrastructureRunnerVersions(IntentFlow.field(runner, "version"), runtimeVersion),
             RunnerRole.label(runner),
             syncText,
             syncColor,
             runnerProblems(runner),
             resourceFacts(emptyList(), runner.optJSONObject("resources"), fresh),
-            starting,
+            availability.starting,
         )
     return Infrastructure.Node(
         Infrastructure.Kind.RUNNER,
         runner.optString("name", "Runner"),
         RunnerRole.icon(runner),
-        status,
-        color,
+        availability.status,
+        availability.color,
         if (fresh && "unsupported" == IntentFlow.field(opencode, "status")) FactoryStyle.AMBER
-        else color,
-        card.facts(),
+        else availability.color,
+        emptyList(),
         observed,
         fresh && (releasing || syncing || activity != null && activity.active > 0),
         IntentFlow.field(runner, "id"),
@@ -95,12 +67,7 @@ internal fun Infrastructure.runnerProblems(runner: JSONObject): List<RunnerProbl
     IntentFlow.field(runner.optJSONObject("resources"), "workspace_error")
         .takeIf { it.isNotEmpty() }
         ?.let { add(RunnerProblem(it, FactoryStyle.RED)) }
-    for (issue in IntentFlow.records(runner.optJSONArray("issues"))) add(
-        RunnerProblem(
-            IntentFlow.field(issue, "operation") + ": " + IntentFlow.field(issue, "message"),
-            if (automaticallyRetried(issue)) FactoryStyle.AMBER else FactoryStyle.RED,
-        )
-    )
+    for (issue in runnerIssues(runner)) add(RunnerProblem(issue.detail, issue.color))
     val runtime =
         when (IntentFlow.field(runner.optJSONObject("opencode"), "status")) {
             "unavailable" -> "OpenCode: nicht erreichbar"
@@ -111,27 +78,11 @@ internal fun Infrastructure.runnerProblems(runner: JSONObject): List<RunnerProbl
     if (runtime.isNotEmpty()) add(RunnerProblem(runtime, FactoryStyle.AMBER))
 }
 
-internal fun Infrastructure.runnerSync(runner: JSONObject, online: Boolean): Pair<String, Int> {
-    val sync =
-        runner.optJSONObject("project_sync")
-            ?: return when {
-                online && syncing(runner) -> "Sync läuft" to FactoryStyle.BLUE
-                else -> "Sync-Status unbekannt" to FactoryStyle.MUTED
-            }
-    if (sync.optInt("projects") == 0) return "Keine Sync-Projekte" to FactoryStyle.MUTED
-    if (sync.optInt("behind") == 0)
-        return if (online) "Sync aktuell" to FactoryStyle.GREEN
-        else "Sync zuletzt aktuell" to FactoryStyle.MUTED
-    val count = sync.optInt("behind")
-    val behind = if (count == 1) "1 Projekt hinterher" else "$count Projekte hinterher"
-    if (!online) return behind to FactoryStyle.MUTED
-    val blocked = sync.optInt("blocked") > 0
-    return when {
-        sync.optBoolean("syncing") ->
-            (behind +
-                if (blocked) " · Sync blockiert · Andere Syncs laufen" else " · Sync läuft") to
-                FactoryStyle.BLUE
-        blocked -> "$behind · Sync blockiert" to FactoryStyle.AMBER
-        else -> behind to FactoryStyle.AMBER
+internal fun runnerIssues(runner: JSONObject): List<RunnerIssue> =
+    IntentFlow.records(runner.optJSONArray("issues")).map { issue ->
+        RunnerIssue(
+            IntentFlow.field(issue, "operation"),
+            IntentFlow.field(issue, "message"),
+            if (issue.isNull("retrying")) null else issue.optBoolean("retrying"),
+        )
     }
-}

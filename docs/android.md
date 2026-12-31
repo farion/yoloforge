@@ -18,16 +18,53 @@ das gemeinsame Modul für iOS-Geräte und testet es im Simulator.
 
 ### Zuständigkeiten der mobilen Module
 
-- `:shared` stellt unter anderem Eingabe- und Formularzustände, die gemeinsame
-  Compose-Darstellung, Modellkatalog und Ereignisverarbeitung bereit. Der
-  Android-Host bindet native Views, Ressourcen und Berechtigungen an.
-- `HttpTransport.kt` legt die gemeinsamen Regeln für Ktor fest. `AndroidHttp.kt`
+- `:shared` enthält unter anderem Projektkonfiguration, Projektwerte,
+  Übersichtskarten, Session-Navigation und die Zustände für Leseposition und
+  Antwortauswahl. Auch Verbindungsübersicht, Sync-Kacheln, Release-Karten,
+  Release- und Prüfprotokolle, Statistik und die Timeline-Komponenten für
+  Merger und Engineer liegen in `commonMain`.
+- Infrastrukturkarten, Verbindungslinien und Runner-Tätigkeiten einschließlich der technischen
+  Fehlerdetails werden dort dargestellt. Die App übernimmt `runner_activity`
+  direkt. Fehlt diese Übersicht, indiziert sie Befehle und Session-Zustände
+  einmal pro Snapshot, bevor sie die Aktivitäten zählt.
+- `DirectActivity.kt` wertet interaktive Zustände und die Chat-Warteschlange
+  gemeinsam aus. Für eine ausstehende Entscheidung zählt die Befehls-ID des
+  Chats, auch wenn der Befehl selbst erst mit der nächsten Antwort eintrifft.
+  Archivierte Abschlüsse ändern den aktuellen Chatstatus nicht.
+- `ComponentLogProjection.kt` ordnet lokale und serverseitige Logzeilen und
+  erzeugt die anonymisierte Ausgabe. Die Ansicht in `ComponentLogScreen.kt`
+  folgt neuen Einträgen nur am Listenende. Zeitzone, Speicherung und
+  Dateiexport liegen beim Host.
+- Der Android-Host bindet Lifecycle, native Views, Ressourcen, Berechtigungen
+  und geschützte Speicherung an.
+- Beim Aufteilen einer Kotlin-Datei die Android-Anbindung anders benennen als
+  die gemeinsame Datei, etwa `AutomationContentAndroid.kt` und `AutomationContent.kt`.
+  Sonst kann die JVM eine der beiden Klassen für Top-Level-Funktionen verdecken.
+  `android/tools/test_mobile_sources.py` prüft die Dateinamen pro Paket.
+- `FactoryHttp.kt` und `HttpTransport.kt` legen die gemeinsamen Regeln für Ktor fest. `AndroidHttp.kt`
   stellt den OkHttp-Client bereit. Factory-Zugangsdaten gehören ausschließlich
   an den jeweiligen Factory-Request; Update-Downloads prüfen Weiterleitungen
   separat und erhalten keine Factory-Zugangsdaten.
-- Der Modellkatalog wird mit `kotlinx.serialization` dekodiert. Bei dynamischen
-  OpenCode-Inhalten muss die vollständige Nutzlast erhalten bleiben. Der
+- Modellkatalog und Statistik werden mit `kotlinx.serialization` dekodiert.
+  `StatisticsData` trennt Summen von Gruppendaten beim Einlesen der Antwort.
+  Dezimalwerte bleiben Zeichenketten; fehlende Werte erscheinen als „Nicht erfasst“.
+  Beim Aufklappen eines Abschnitts nutzt die App die bereits geladenen Daten.
+- Bei dynamischen OpenCode-Inhalten muss die vollständige Nutzlast erhalten bleiben. Der
   Ereignisstrom setzt über `Last-Event-ID` am letzten verarbeiteten Cursor fort.
+
+### Intent-Verlauf
+
+Bei `intent-history-input-v1` lädt die App den Verlauf mit
+`GET /v1/desktop/intents/{id}/context?complete=true`. Das Dokument enthält
+Läufe, Archive, Fragen, Auftrag, Einstellungen, Eingaben und Factory-Ereignisse.
+Der Skeleton bleibt bis zum Layout sichtbar. Scrollen und Laufauswahl arbeiten
+auf dem veröffentlichten Inhalt. Die Liste zur Subsession-Navigation lädt
+unabhängig davon. „Intent-Verlauf und Aktionen“ kann den bereits veröffentlichten
+Stand derselben Revision übernehmen.
+
+`IntentOpeningNetworkTest` misst auf einem Android-Gerät oder Emulator die
+Zeit von der Kartenaktion bis zum ersten dargestellten Frame. Die Test-Factory
+hält dabei die Subsession-Liste zurück und zählt historische Folgeanfragen.
 
 ## Funktionsumfang
 
@@ -48,6 +85,9 @@ Infrastructure und Log. Die
 Factory-Settings bleiben dem Desktop vorbehalten.
 
 Das blaue **+** rechts neben **Chats** legt einen neuen Chat an. Das blaue **+** rechts neben **Intents** öffnet den Dialog für einen neuen Intent. Die Zähler stehen links davon.
+Beim Projektwechsel öffnen sich die Chat- und Intent-Listen ohne Suchtext
+auf der ersten Seite der aktiven Einträge. Innerhalb desselben Projekts
+bleiben die gewählten Filter beim Aktualisieren erhalten.
 **Folge-Intent erstellen** im Chat öffnet denselben Dialog mit vorausgefülltem
 Auftrag des jeweiligen Vorschlags. Mehrere Vorschläge in einer oder mehreren
 Antworten können in beliebiger Reihenfolge geöffnet werden. Nachdem die Factory den Intent eingereiht oder als Entwurf gespeichert

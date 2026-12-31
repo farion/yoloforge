@@ -2,11 +2,6 @@ use factory_core::{
     direct_recovery::{next_prompt, NextPrompt},
     CommandKind, CommandState, RunnerCommand,
 };
-#[cfg(test)]
-include!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/unit/store/directs/logic/support/imports_2.rs"
-));
 use factory_protocol::directs::DirectQueueWait;
 
 /// Reserve at most eight short candidates, then the full chat ID. Both forms
@@ -179,10 +174,4 @@ pub(in crate::store) fn queue_wait(
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/support/stateless_direct_queue_wait_reports_the_actual_gate_not_idle.rs"));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/support/stateless_direct_queue_only_admits_after_the_current_turn.rs"));
-
-#[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/support/stateless_engineer_fifo_retries_capture_without_replaying_prompts.rs"));
-
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/logic/support/stateless_direct_terminal_stream_reconciliation_preserves_active_turns_and_ownership.rs"));

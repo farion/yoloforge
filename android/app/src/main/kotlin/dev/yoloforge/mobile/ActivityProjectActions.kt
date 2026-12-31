@@ -67,7 +67,7 @@ internal fun MainActivity.project() {
     }
     val render: () -> Unit = {
         list.removeAllViews()
-        val query = intentQuery.trim { it <= ' ' }.lowercase()
+        val query = TextPolicy.trim(intentQuery).lowercase()
         for (ticket in buckets.get(intentBucket)!!) {
             intentCard(list, flow, ticket, false)
         }

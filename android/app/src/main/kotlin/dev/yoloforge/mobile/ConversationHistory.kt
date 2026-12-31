@@ -36,12 +36,14 @@ internal object ConversationHistory {
                     outcome = null
                 }
                 "idle" ->
-                    if (
-                        row.optString("outcome") in
-                            setOf("error", "failed", "succeeded", "interrupted")
-                    ) {
-                        sequence = message.position
-                        outcome = row.optString("outcome")
+                    when (val result = row.optString("outcome")) {
+                        "error",
+                        "failed",
+                        "succeeded",
+                        "interrupted" -> {
+                            sequence = message.position
+                            outcome = result
+                        }
                     }
             }
         }

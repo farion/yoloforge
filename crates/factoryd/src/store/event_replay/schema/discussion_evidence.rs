@@ -129,13 +129,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_FOLLOWUP_PROMPTS: Table = Tab
     path: &["followup_prompts"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS: Table = Table {
     name: "history_discussion_evidence_turns_answers",
@@ -206,155 +200,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_FIELDS: Table = 
     path: &["form", "fields"],
     depth: 3,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["key"],
-            name: "key",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["type"],
-            name: "type",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["title"],
-            name: "title",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["description"],
-            name: "description",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["required"],
-            name: "required",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["hidden"],
-            name: "hidden",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["when"],
-            name: "when",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["format"],
-            name: "format",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["minLength"],
-            name: "minLength",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["maxLength"],
-            name: "maxLength",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["pattern"],
-            name: "pattern",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["placeholder"],
-            name: "placeholder",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["default"],
-            name: "default",
-            kind: Kind::Answer,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["options"],
-            name: "options",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["custom"],
-            name: "custom",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["minimum"],
-            name: "minimum",
-            kind: Kind::Number,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["maximum"],
-            name: "maximum",
-            kind: Kind::Number,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["minItems"],
-            name: "minItems",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["maxItems"],
-            name: "maxItems",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["url"],
-            name: "url",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_QUESTION_FIELD,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_FIELDS_WHEN: Table = Table {
     name: "history_discussion_evidence_turns_answers_form_fields_when",
@@ -362,36 +208,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_FIELDS_WHEN: Tab
     path: &["when"],
     depth: 4,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["key"],
-            name: "key",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["op"],
-            name: "op",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["value"],
-            name: "value",
-            kind: Kind::Answer,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_CONDITION,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_E577C1CF84E2: Table = Table {
     name: "history_discussion_evidence_turns_answers_for_e577c1cf84e2",
@@ -399,13 +216,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_E577C1CF84E2: Tab
     path: &["value"],
     depth: 5,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_0B3FA8D5BE5E: Table = Table {
     name: "history_discussion_evidence_turns_answers_for_0b3fa8d5be5e",
@@ -413,13 +224,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_0B3FA8D5BE5E: Tab
     path: &["default"],
     depth: 4,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_BD8D2A92D13D: Table = Table {
     name: "history_discussion_evidence_turns_answers_for_bd8d2a92d13d",
@@ -427,36 +232,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_BD8D2A92D13D: Tab
     path: &["options"],
     depth: 4,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["value"],
-            name: "value",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["label"],
-            name: "label",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["description"],
-            name: "description",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_OPTION,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_QUESTIONS: Table = Table {
     name: "history_discussion_evidence_turns_answers_form_questions",
@@ -464,50 +240,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_QUESTIONS: Table
     path: &["form", "questions"],
     depth: 3,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["header"],
-            name: "header",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["question"],
-            name: "question",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["multiple"],
-            name: "multiple",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["custom"],
-            name: "custom",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["options"],
-            name: "options",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_LEGACY_QUESTION,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_B1C67CACD74B: Table = Table {
     name: "history_discussion_evidence_turns_answers_for_b1c67cacd74b",
@@ -515,29 +248,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_B1C67CACD74B: Tab
     path: &["options"],
     depth: 4,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["label"],
-            name: "label",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["description"],
-            name: "description",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_LEGACY_OPTION,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_STATE_ANSWER: Table = Table {
     name: "history_discussion_evidence_turns_answers_form_state_answer",
@@ -545,13 +256,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_STATE_ANSWER: Ta
     path: &["form", "state", "answer"],
     depth: 3,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Answer,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::HISTORY_ANSWER_VALUE,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_C54FE2E5DD09: Table = Table {
     name: "history_discussion_evidence_turns_answers_for_c54fe2e5dd09",
@@ -559,13 +264,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_C54FE2E5DD09: Tab
     path: &[],
     depth: 4,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_RESOURCES: Table = Table {
     name: "history_discussion_evidence_turns_answers_form_resources",
@@ -573,13 +272,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_RESOURCES: Table
     path: &["form", "resources"],
     depth: 3,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_SAVE: Table = Table {
     name: "history_discussion_evidence_turns_answers_form_save",
@@ -587,13 +280,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_SAVE: Table = Ta
     path: &["form", "save"],
     depth: 3,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_ANSWER: Table = Table {
     name: "history_discussion_evidence_turns_answers_answer",
@@ -601,13 +288,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_ANSWER: Table = Table
     path: &["answer"],
     depth: 3,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Answer,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::HISTORY_ANSWER_VALUE,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_ANSWER_SELECTIONS: Table = Table {
     name: "history_discussion_evidence_turns_answers_answer_selections",
@@ -615,13 +296,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_ANSWER_SELECTIONS: Ta
     path: &[],
     depth: 4,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP_IMAGES: Table = Table {
     name: "history_discussion_evidence_followup_images",
@@ -629,36 +304,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP_IMAGES: Table = Table {
     path: &["followup", "images"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_IMAGE,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP_FILES: Table = Table {
     name: "history_discussion_evidence_followup_files",
@@ -666,36 +312,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP_FILES: Table = Table {
     path: &["followup", "files"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_FILE,
 };
 pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP___YOLOFO_8C47ED0AEDA7: Table = Table {
     name: "history_discussion_evidence_followup___yolofo_8c47ed0aeda7",
@@ -703,50 +320,7 @@ pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP___YOLOFO_8C47ED0AEDA7: Tab
     path: &["followup", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["status"],
-            name: "status",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["sha256"],
-            name: "sha256",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["bytes"],
-            name: "bytes",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::DELETED_INPUT_EVIDENCE,
 };
 #[path = "discussion_evidence/form.rs"]
 mod form;

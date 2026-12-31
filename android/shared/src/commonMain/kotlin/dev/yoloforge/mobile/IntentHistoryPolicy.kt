@@ -2,6 +2,9 @@ package dev.yoloforge.mobile
 
 /** Input is routed by the current business phase, never the history selection. */
 object IntentHistoryPolicy {
+    /** A truncated live tail must overlap the already published sequence range. */
+    fun hasGap(nextBefore: Long, latestPublished: Long): Boolean = nextBefore > latestPublished
+
     enum class Mode(val label: String) {
         SUPPLEMENT("Ergänzen"),
         DISCUSSION("Senden"),

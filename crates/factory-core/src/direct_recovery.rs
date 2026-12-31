@@ -121,13 +121,7 @@ pub fn next_prompt(
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/direct_recovery/support/stateless_direct_terminal_receipt_clears_stale_thinking_without_reexecution.rs"));
-
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/direct_recovery/support/stateless_direct_queue_only_admits_after_the_current_turn.rs"));
-
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/direct_recovery/support/stateless_direct_terminal_stream_reconciliation_preserves_active_turns_and_ownership.rs"));
-
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/direct_recovery/support/stateless_direct_finished_receipt_repairs_command_and_stream_without_replaying_the_turn.rs"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unit/direct_recovery/tests.rs"
+));

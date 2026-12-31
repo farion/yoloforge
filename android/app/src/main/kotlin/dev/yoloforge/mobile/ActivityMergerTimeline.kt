@@ -10,14 +10,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.core.view.isVisible
 import androidx.core.view.size
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.Api.HttpFailure
-import dev.yoloforge.mobile.ConversationHistory.sources
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
-import dev.yoloforge.mobile.IntentSessionContext.read
 import dev.yoloforge.mobile.ProjectAutomation.TaskList
 import dev.yoloforge.mobile.ProjectAutomation.TimelineEntry
-import dev.yoloforge.mobile.ProjectUsage.read
 import org.json.JSONObject
 
 internal class ActivityMergerTimeline(

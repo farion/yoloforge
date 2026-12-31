@@ -52,10 +52,34 @@ class FeatureKotlinMigration(unittest.TestCase):
             "IntentHistoryPolicy",
             "YoloTheme",
             "ConnectionDetailsScreen",
+            "ConnectionStrip",
+            "ComponentLogProjection",
+            "ComponentLogScreen",
+            "DeliveryFeedback",
+            "DirectActivity",
+            "StatusColors",
+            "InfoTooltip",
+            "InfoTooltipScreen",
+            "InfrastructureCards",
+            "InfrastructureScreen",
+            "InfrastructureTopology",
+            "RunnerActivity",
+            "RunnerWork",
+            "RunnerWorkContent",
             "ProjectChooserScreen",
             "ProjectLogoScreen",
             "ProjectFactoryMenu",
+            "ProjectValuesScreen",
+            "ProjectValueDialogs",
+            "ProjectValueEditor",
+            "ProjectValuesLoader",
             "NavigationContent",
+            "ReleaseCardScreen",
+            "RunOutputScreen",
+            "StatisticsData",
+            "StatisticsScreen",
+            "SyncContent",
+            "SyncStatus",
         ):
             self.assertTrue((shared / PACKAGE / f"{name}.kt").is_file(), name)
             self.assertFalse((ROOT / "kotlin" / PACKAGE / f"{name}.kt").exists(), name)
@@ -65,6 +89,7 @@ class FeatureKotlinMigration(unittest.TestCase):
                 self.assertNotRegex(
                     source, r"(?m)^\s*import\s+(?:android|java|javax|platform|kotlinx\.cinterop)\."
                 )
+                self.assertNotRegex(source, r"(?m)^\s*import\s+org\.json\.")
                 self.assertNotRegex(source, r"\b(?:MainActivity|AndroidView|LocalContext)\b")
 
     def test_ui_tests_pin_espresso_with_public_input_manager_access(self):
@@ -77,7 +102,7 @@ class FeatureKotlinMigration(unittest.TestCase):
         sources = {path: path.read_text(encoding="utf-8") for path in kotlin_files()}
         declarations = {}
         for path, text in sources.items():
-            for function in re.findall(r"\bfun\s+(\w+)\s*\(", text):
+            for function in re.findall(r"\bfun\s+(?:<[^>]+>\s+)?(\w+)\s*\(", text):
                 declarations.setdefault(function, set()).add(path)
         for name, screen in (
             ("ConnectionHeaderView", "ConnectionHeaderScreen"),
@@ -255,7 +280,9 @@ class FeatureKotlinMigration(unittest.TestCase):
         self.assertNotIn(
             "openOutputStream", re.sub(r"DocumentExportRepository\s*\{[^{}]*\}", "", documents)
         )
-        values = (ROOT / "kotlin" / PACKAGE / "ProjectValueDialogs.kt").read_text(encoding="utf-8")
+        values = (ROOT / "kotlin" / PACKAGE / "ProjectValueDialogHost.kt").read_text(
+            encoding="utf-8"
+        )
         self.assertNotIn("handler.post", values)
         workspace = (ROOT / "kotlin" / PACKAGE / "WorkspaceImagePreview.kt").read_text(
             encoding="utf-8"

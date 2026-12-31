@@ -19,8 +19,6 @@ import dev.yoloforge.mobile.MainActivity.Companion.IMPLEMENTATION_PROMPT
 import dev.yoloforge.mobile.MainActivity.Companion.MANUAL_PROMPT
 import dev.yoloforge.mobile.MainActivity.Companion.QUEUED_PROMPT
 import dev.yoloforge.mobile.MainActivity.ProjectAgentStatus
-import dev.yoloforge.mobile.ModelLabels.label
-import dev.yoloforge.mobile.Updates.latest
 import java.io.IOException
 import java.util.UUID
 import org.json.JSONArray
@@ -48,7 +46,10 @@ internal fun projectPath(project: JSONObject): String {
 fun projectLogo(project: JSONObject?): Bitmap? {
     val logo = if (project == null) null else project.optJSONObject("logo")
     if (logo == null) return null
-    val encoded = logo.optString("png_base64")
+    return decodeProjectLogo(logo.optString("png_base64"))
+}
+
+internal fun decodeProjectLogo(encoded: String): Bitmap? {
     if (encoded.isEmpty() || encoded.length > 131072) return null
     try {
         val data = Base64.decode(encoded, Base64.DEFAULT)

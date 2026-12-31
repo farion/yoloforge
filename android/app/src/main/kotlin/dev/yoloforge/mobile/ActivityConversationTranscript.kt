@@ -4,16 +4,9 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import androidx.core.view.isEmpty
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
-import dev.yoloforge.mobile.ConversationHistory.currentTurnEnded
-import dev.yoloforge.mobile.ConversationHistory.currentTurnOutcome
 import dev.yoloforge.mobile.ConversationHistory.sources
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
-import dev.yoloforge.mobile.IntentSessionContext.read
 import dev.yoloforge.mobile.MainActivity.SentSessionPrompt
-import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.OpenCodeWorkingDots.isWorking
-import dev.yoloforge.mobile.ProjectUsage.read
 import dev.yoloforge.mobile.TranscriptPrompt.messageId
 import java.util.IdentityHashMap
 import java.util.stream.Collectors
@@ -214,26 +207,15 @@ internal fun ActivityConversation.renderMessages() {
             var working: Boolean
             if (direct != null) {
                 val command = IntentFlow.field(run, "id")
-                val queuedFollowup =
-                    sentSessionPrompts.entries.stream().anyMatch { e ->
-                        e!!.key.startsWith("msg_factory_queue_") && command == e.value.command
-                    }
-                val ended =
-                    history.finalScanComplete(command) ||
-                        !queuedFollowup && currentTurnEnded(lastMessages, command)
                 // Archived IDs have already been removed from sentSessionPrompts.
-                var status =
-                    flow.directActivity(
-                        direct!!,
-                        run,
-                        online,
-                        sending,
-                        ended,
-                        if (queuedFollowup) null else currentTurnOutcome(lastMessages, command),
-                    )
+                val queuedFollowup =
+                    sentSessionPrompts.any { (id, prompt) ->
+                        id.startsWith("msg_factory_queue_") && command == prompt.command
+                    }
+                var status = flow.directActivity(direct!!, run, online, sending)
                 if (online && !sending && IntentFlow.directOpen(direct)) {
                     status =
-                        IntentFlow.acceptedPromptActivity(
+                        acceptedPromptActivity(
                             status,
                             awaitingRun ||
                                 queuedFollowup ||
@@ -676,6 +658,11 @@ internal fun ActivityConversation.renderQuestions(
                         command,
                         IntentFlow.factoryHandoffTransferred(command, records(array("commands"))),
                     )
+                    continue
+                }
+                val plaintext = q.plaintext()
+                if (plaintext != null) {
+                    renderer.questionPlaintext(q.id(), plaintext)
                     continue
                 }
                 val saved = q.row.optJSONObject("answer")

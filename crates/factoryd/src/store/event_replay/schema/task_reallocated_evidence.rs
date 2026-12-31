@@ -225,36 +225,7 @@ pub(super) const HISTORY_TASK_REALLOCATED_EVIDENCE_TICKET_FILES: Table = Table {
     path: &["ticket", "files"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_FILE,
 };
 pub(super) const HISTORY_TASK_REALLOCATED_EVIDENCE_TICKET_IMAGES: Table = Table {
     name: "history_task_reallocated_evidence_ticket_images",
@@ -262,36 +233,7 @@ pub(super) const HISTORY_TASK_REALLOCATED_EVIDENCE_TICKET_IMAGES: Table = Table 
     path: &["ticket", "images"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_IMAGE,
 };
 pub(super) const HISTORY_TASK_REALLOCATED_EVIDENCE_TICKET_DEPENDS_ON: Table = Table {
     name: "history_task_reallocated_evidence_ticket_depends_on",
@@ -299,13 +241,7 @@ pub(super) const HISTORY_TASK_REALLOCATED_EVIDENCE_TICKET_DEPENDS_ON: Table = Ta
     path: &["ticket", "depends_on"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::TICKET_ID,
 };
 pub(super) const HISTORY_TASK_REALLOCATED_EVIDENCE_TICKET___YO_987DDB9FE604: Table = Table {
     name: "history_task_reallocated_evidence_ticket___yo_987ddb9fe604",
@@ -313,48 +249,5 @@ pub(super) const HISTORY_TASK_REALLOCATED_EVIDENCE_TICKET___YO_987DDB9FE604: Tab
     path: &["ticket", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["status"],
-            name: "status",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["sha256"],
-            name: "sha256",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["bytes"],
-            name: "bytes",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::DELETED_INPUT_EVIDENCE,
 };

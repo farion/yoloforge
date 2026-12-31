@@ -1,13 +1,17 @@
 package dev.yoloforge.mobile
 
-/** App-owned Enter bindings; Foundation's default Shift mapping has no newline command. */
 object ComposerPolicy {
+    fun promptError(text: String, images: Collection<*>, files: Collection<*>): String? =
+        if (text.isBlank() && images.isEmpty() && files.isEmpty()) "Text oder Anhang erforderlich"
+        else null
+
     data class KeyResult(
         val consumed: Boolean,
         val delivery: String? = null,
         val newline: Boolean = false,
     )
 
+    /** App-owned Enter bindings; Foundation's default Shift mapping has no newline command. */
     fun key(
         enter: Boolean,
         ctrl: Boolean,

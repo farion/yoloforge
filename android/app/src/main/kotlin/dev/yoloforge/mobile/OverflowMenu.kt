@@ -27,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,8 +87,8 @@ private constructor(private val anchor: View, private val bounds: OverflowAnchor
     private val context = anchor.context
     private val entries = ArrayList<OverflowRow>()
     private var displayed by mutableStateOf<List<OverflowRow>>(emptyList())
-    private var page by mutableStateOf(0)
-    private var maxHeight by mutableStateOf(1f)
+    private var page by mutableIntStateOf(0)
+    private var maxHeight by mutableFloatStateOf(1f)
     private val completion = PickerCompletion()
     private val view =
         ComposeView(context).apply {

@@ -98,9 +98,6 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
             state.payload.fetch(app, &format!("/v1/tasks/{id}"));
         }
     }
-    for c in app.tabs[index].phase_commands.values() {
-        state.commands.insert(c.id, c.clone());
-    }
     if !state.presented {
         crate::intent_details_view::load_settings(app, index, &ticket);
     }
@@ -373,35 +370,36 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
         // window. Older status events must retain their section before its
         // native messages have been opened.
         rows.push(Row::Section(c.clone(), 0));
-        if c.kind != CommandKind::RunAgent {
-            if let Some(result) = tab
-                .execution_details
-                .get(&c.id)
-                .and_then(|c| c.result.clone())
-                .or_else(|| c.result.clone())
-            {
-                if factory_protocol::intent_history::workspace_error_shown(
-                    visible_events.clone(),
-                    c.id,
-                    &result,
-                ) {
-                    continue;
-                }
-                let at = factory_protocol::intent_history::completion_time(
-                    state.events.values(),
-                    c.id,
-                    c.state,
-                )
-                .or_else(|| {
-                    commands
-                        .iter()
-                        .skip_while(|next| next.id != c.id)
-                        .nth(1)
-                        .map(|next| next.created_unix_ms)
-                })
-                .unwrap_or(u64::MAX);
-                rows.push(Row::Result(c.id, result, at));
+        let detail = tab.execution_details.get(&c.id);
+        let result = if c.kind == CommandKind::RunAgent {
+            detail
+                .and_then(intent_merge_receipt)
+                .or_else(|| intent_merge_receipt(c))
+        } else {
+            detail.and_then(|c| c.result.as_ref()).or(c.result.as_ref())
+        };
+        if let Some(result) = result {
+            if factory_protocol::intent_history::workspace_error_shown(
+                visible_events.clone(),
+                c.id,
+                result,
+            ) {
+                continue;
             }
+            let at = factory_protocol::intent_history::completion_time(
+                state.events.values(),
+                c.id,
+                c.state,
+            )
+            .or_else(|| {
+                commands
+                    .iter()
+                    .skip_while(|next| next.id != c.id)
+                    .nth(1)
+                    .map(|next| next.created_unix_ms)
+            })
+            .unwrap_or(u64::MAX);
+            rows.push(Row::Result(c.id, result.clone(), at));
         }
     }
     // Add complete Factory facts, not another native-session projection.
@@ -487,14 +485,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
     state.layout = layout;
     state.observed_revision = state.revision;
     state.native_revision = native_revision;
-    let target = state
-        .jump
-        .filter(|id| {
-            state.commands.get(id).is_some_and(|c| {
-                c.kind != CommandKind::RunAgent || app.tabs[index].initialized.contains(id)
-            })
-        })
-        .map(|c| egui::Id::new(("intent-section", c)));
+    let target = state.jump.map(|c| egui::Id::new(("intent-section", c)));
     let mut next_anchor = None;
     let mut jumped = false;
     let mut measured_to_end = false;

@@ -4,10 +4,8 @@ import android.content.DialogInterface
 import android.util.Log
 import android.view.View
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.OpenCodeTranscript.ToolKey
 import dev.yoloforge.mobile.ProjectAutomation.TimelineEntry
-import dev.yoloforge.mobile.PromptDelivery.target
 import java.util.concurrent.Callable
 import org.json.JSONObject
 
@@ -171,11 +169,9 @@ internal fun MainActivity.intentLogRow(
     val message = row.optString("message")
     val key = "intent-log/" + row.optLong("sequence")
     val title = message
-    val details = ProjectAutomation.intentLog(row, message)
-    if (
-        details!!.trim { it <= ' ' }.isEmpty() ||
-            details.trim { it <= ' ' } == message.trim { it <= ' ' }
-    ) {
+    val details = ProjectAutomation.intentLog(row, message).orEmpty()
+    val trimmed = TextPolicy.trim(details)
+    if (trimmed.isEmpty() || trimmed == TextPolicy.trim(message)) {
         target.addView(IntentHistoryActivityView(this, title).apply { tag = key })
         return
     }

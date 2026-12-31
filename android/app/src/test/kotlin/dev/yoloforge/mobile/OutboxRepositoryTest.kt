@@ -8,6 +8,22 @@ import org.junit.Test
 class OutboxRepositoryTest {
     private val endpoint = "https://factory.example"
 
+    private fun MemoryRecords.pendingId() =
+        requireNotNull(get("pending")).getJSONObject("body").getString("request_id")
+
+    @Test
+    fun missingRequestIdentityCannotReplaceOrJoinTheQueue() {
+        val store = MemoryRecords()
+        val outbox = Outbox(store)
+        val missing = pending().copy(bodyJson = "{}")
+        assertThrows(org.json.JSONException::class.java) { outbox.prepare(missing) }
+        assertNull(store.get("pending"))
+        outbox.prepare(pending())
+        assertThrows(org.json.JSONException::class.java) { outbox.prepare(missing) }
+        assertEquals("once", store.pendingId())
+        assertFalse(requireNotNull(store.get("pending")).has("following"))
+    }
+
     @Test
     fun initialChatPromptSurvivesRetryAndBecomesAnEditableDraftNotAWireField() {
         val store = MemoryRecords()
@@ -112,10 +128,7 @@ class OutboxRepositoryTest {
         assertThrows(IllegalStateException::class.java) {
             outbox.send(transport { _, _, _ -> receipt("different") }, false)
         }
-        assertEquals(
-            "once",
-            PendingDelivery.fromJson(requireNotNull(store.get("pending"))).requestId,
-        )
+        assertEquals("once", store.pendingId())
         outbox.prepare(pending("new"))
         assertEquals(
             listOf("once", "new"),
@@ -221,10 +234,7 @@ class OutboxRepositoryTest {
             },
             false,
         )
-        assertEquals(
-            "new",
-            PendingDelivery.fromJson(requireNotNull(store.get("pending"))).requestId,
-        )
+        assertEquals("new", store.pendingId())
     }
 
     @Test
@@ -267,10 +277,7 @@ class OutboxRepositoryTest {
             assertThrows(Exception::class.java) {
                 Outbox(store).send(transport { _, _, _ -> throw failure }, false)
             }
-            assertEquals(
-                "once",
-                PendingDelivery.fromJson(requireNotNull(store.get("pending"))).requestId,
-            )
+            assertEquals("once", store.pendingId())
         }
     }
 
@@ -286,10 +293,7 @@ class OutboxRepositoryTest {
         assertThrows(IOException::class.java) {
             Outbox(store).send(transport { _, _, _ -> receipt() }, false)
         }
-        assertEquals(
-            "once",
-            PendingDelivery.fromJson(requireNotNull(store.get("pending"))).requestId,
-        )
+        assertEquals("once", store.pendingId())
     }
 
     @Test

@@ -2,8 +2,6 @@ package dev.yoloforge.mobile
 
 import android.util.Log
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.MainActivity.Companion.LOGGED_BLUE_PROMPT_COMMANDS
 import dev.yoloforge.mobile.MainActivity.Companion.QUEUED_PROMPT
 import dev.yoloforge.mobile.PromptDelivery.target
@@ -94,8 +92,8 @@ internal fun MainActivity.sessionComposer(
                 return@send
             }
             val value = state.text()
-            if (value.trim { it <= ' ' }.isEmpty() && attachments.isEmpty() && files.isEmpty()) {
-                toast("Text oder Anhang erforderlich")
+            ComposerPolicy.promptError(value, attachments, files)?.let {
+                toast(it)
                 return@send
             }
             try {

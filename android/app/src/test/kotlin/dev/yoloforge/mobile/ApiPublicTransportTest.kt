@@ -34,7 +34,7 @@ class ApiPublicTransportTest {
         HttpClient(engine) { configureTransport() }
             .use { client ->
                 val factory = ApiHttp("https://8.8.8.8", "secret", client)
-                assertEquals(200, factory.healthStatus("/v1/health"))
+                assertEquals(200, factory.healthStatus())
                 factory.exchange("GET", "/v1/status", null) { it }
                 runBlocking { factory.events(8) { true } }
                 assertEquals("{}", Updates.download(source, 2, client).decodeToString())

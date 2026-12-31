@@ -6,11 +6,5 @@ pub(super) const HISTORY_STRING: Table = Table {
     path: &[],
     depth: 0,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };

@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.view.View
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.PromptDelivery.target
 import org.json.JSONObject
 
 internal fun MainActivity.launchDocument(intent: Intent, request: Int) {

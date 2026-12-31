@@ -7,7 +7,6 @@ import android.widget.LinearLayout
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.MainActivity.Companion.INTENT_GRILL_ME_CAPABILITY
 import dev.yoloforge.mobile.MainActivity.Companion.INTENT_RUNNER_CAPABILITY
-import dev.yoloforge.mobile.PromptDelivery.actions
 import dev.yoloforge.mobile.TranscriptAnchors.restore
 import java.util.UUID
 import org.json.JSONArray
@@ -189,8 +188,8 @@ internal fun MainActivity.submitDraft(mode: IntentSubmitMode) {
             return
         }
         val value = prompt!!.text()
-        if (value.trim { it <= ' ' }.isEmpty() && images.isEmpty() && promptFiles.isEmpty()) {
-            prompt!!.showError("Text oder Anhang erforderlich")
+        ComposerPolicy.promptError(value, images, promptFiles)?.let {
+            prompt!!.showError(it)
             return
         }
         if (vault.get("pending") != null) {

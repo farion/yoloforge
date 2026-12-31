@@ -2,6 +2,17 @@ package dev.yoloforge.mobile
 
 import org.json.JSONObject
 
+internal fun DeliveryFeedback.update(body: JSONObject, phase: DeliveryPhase) =
+    update(body.optString("prompt_request_id"), body.optString("request_id"), phase)
+
+internal fun DeliveryFeedback.observe(state: JSONObject) =
+    observe(
+        state.optString("prompt_request_id"),
+        state.optString("operation_id"),
+        state.optString("actual"),
+        state.optBoolean("pending"),
+    )
+
 /** Snapshot transition projection; disconnect is a valid transition to no snapshot. */
 internal object PromptDeliveryNotices {
     fun changed(

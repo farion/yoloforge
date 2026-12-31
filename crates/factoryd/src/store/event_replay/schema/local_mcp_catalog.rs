@@ -36,57 +36,7 @@ pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES: Table = Table {
     path: &["entries"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["command"],
-            name: "command",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["runners"],
-            name: "runners",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["all_runners"],
-            name: "all_runners",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["excluded_runners"],
-            name: "excluded_runners",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::LOCAL_MCP,
 };
 pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_COMMAND: Table = Table {
     name: "history_local_mcp_catalog_entries_command",
@@ -94,13 +44,7 @@ pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_COMMAND: Table = Table {
     path: &["command"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_RUNNERS: Table = Table {
     name: "history_local_mcp_catalog_entries_runners",
@@ -108,13 +52,7 @@ pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_RUNNERS: Table = Table {
     path: &["runners"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::RUNNER_ID,
 };
 pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_EXCLUDED_RUNNERS: Table = Table {
     name: "history_local_mcp_catalog_entries_excluded_runners",
@@ -122,11 +60,5 @@ pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_EXCLUDED_RUNNERS: Table = Tab
     path: &["excluded_runners"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::RUNNER_ID,
 };

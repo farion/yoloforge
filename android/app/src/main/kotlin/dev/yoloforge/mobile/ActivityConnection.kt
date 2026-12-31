@@ -1,10 +1,8 @@
 package dev.yoloforge.mobile
 
 import android.util.Log
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.FactoryRoute.internet
 import dev.yoloforge.mobile.McpObservation.watch
-import dev.yoloforge.mobile.PromptDeliveryNotices.changed
 import org.json.JSONObject
 
 internal fun MainActivity.probeConnection() {

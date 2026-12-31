@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile
 
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -11,11 +12,21 @@ internal class LegacyConnectionDetailsSource(
     private val pendingRecord: () -> JSONObject?,
     private val roleRequest: () -> String,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
-) : ConnectionDetailsSource {
+    private val client: WeakReference<Api>? = null,
+) : ConnectionDetailsSource<Api> {
     constructor(
         client: Api,
         vault: Vault,
-    ) : this(client.base, { vault.get("pending") }, detachedRoleReader(client))
+    ) : this(
+        client.base,
+        { vault.get("pending") },
+        detachedRoleReader(client),
+        client = WeakReference(client),
+    )
+
+    // The original client's diagnostic callback belongs to an Activity.
+    override val session: Api?
+        get() = client?.get()
 
     private var role: String? = null
     private var nextRoleRead = Long.MIN_VALUE

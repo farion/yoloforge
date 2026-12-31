@@ -1,6 +1,10 @@
 package dev.yoloforge.mobile
 
 import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -46,13 +50,27 @@ class OverviewLaneComposeTest {
                 }
             )
         }
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        val initialCaption =
+            resources.getQuantityString(
+                R.plurals.overview_lane_count_limit,
+                20,
+                "Implementer",
+                20,
+                3,
+            )
+        compose
+            .onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
+                    hasAnyDescendant(hasText(initialCaption))
+            )
+            .assertExists()
         compose.runOnIdle {
             assertEquals(20, lane.cards.childCount)
             count = 21
             render()
             assertEquals(21, lane.cards.childCount)
         }
-        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
         compose
             .onNodeWithText(resources.getQuantityString(R.plurals.overview_more_intents, 1, 1))
             .performClick()

@@ -1,20 +1,17 @@
 package dev.yoloforge.mobile
 
-import dev.yoloforge.mobile.IntentFlow.Companion
 import dev.yoloforge.mobile.IntentFlow.Companion.agent
 import dev.yoloforge.mobile.IntentFlow.Companion.answerQueued
 import dev.yoloforge.mobile.IntentFlow.Companion.child
 import dev.yoloforge.mobile.IntentFlow.Companion.contains
 import dev.yoloforge.mobile.IntentFlow.Companion.directOpen
 import dev.yoloforge.mobile.IntentFlow.Companion.directPromptReceived
-import dev.yoloforge.mobile.IntentFlow.Companion.directStartupLabel
 import dev.yoloforge.mobile.IntentFlow.Companion.discussion
 import dev.yoloforge.mobile.IntentFlow.Companion.discussionIntent
 import dev.yoloforge.mobile.IntentFlow.Companion.factoryHandoff
 import dev.yoloforge.mobile.IntentFlow.Companion.field
 import dev.yoloforge.mobile.IntentFlow.Companion.intentColor
 import dev.yoloforge.mobile.IntentFlow.Companion.phase
-import dev.yoloforge.mobile.IntentFlow.Companion.pillColor
 import dev.yoloforge.mobile.IntentFlow.Companion.promptWait
 import dev.yoloforge.mobile.IntentFlow.Companion.publicationBlocked
 import dev.yoloforge.mobile.IntentFlow.Companion.result
@@ -23,7 +20,6 @@ import dev.yoloforge.mobile.IntentFlow.Companion.root
 import dev.yoloforge.mobile.IntentFlow.Companion.runRole
 import dev.yoloforge.mobile.IntentFlow.Companion.spec
 import dev.yoloforge.mobile.IntentFlow.Companion.state
-import dev.yoloforge.mobile.IntentFlow.DirectActivity
 import dev.yoloforge.mobile.IntentFlow.DirectsAttention
 import org.json.JSONObject
 
@@ -38,8 +34,9 @@ internal fun IntentFlow.directTitle(direct: JSONObject): String {
     val root: String = field(direct, "root_command_id")
     if (root.isEmpty()) return "Chat"
     val title =
-        field(snapshot.optJSONObject("session_titles"), "ses_factory_" + root.replace("-", ""))
-            .trim { it <= ' ' }
+        TextPolicy.trim(
+            field(snapshot.optJSONObject("session_titles"), "ses_factory_" + root.replace("-", ""))
+        )
     return if (title.isEmpty() || title == "Factory " + root) "Chat" else title
 }
 
@@ -118,7 +115,6 @@ internal fun IntentFlow.directsAttention(
                 find("commands", field(direct, "current_command_id")),
                 true,
                 false,
-                false,
             )
         needsInput = needsInput or (status.color() == FactoryStyle.PURPLE)
         working = working or status.working
@@ -159,51 +155,33 @@ internal fun IntentFlow.directActivity(
     run: JSONObject?,
     online: Boolean,
     sending: Boolean,
-    ended: Boolean,
-    outcome: String? = null,
 ): DirectActivity {
     if (!online) return DirectActivity("Keine Verbindung zur Factory.", false)
     if ("archived" == field(direct, "state")) return DirectActivity("Archiviert", false)
     if (sending) return DirectActivity("Wird gesendet …", true)
-    if (direct.optBoolean("decision_pending")) {
-        if (
-            questions(run).any { q ->
-                !factoryHandoff(q) && field(q, "state") in listOf("pending", "rejected")
-            }
-        )
-            return inputActivity(run)
-        return DirectActivity("Bereit", false)
-    }
-    val queueWait: JSONObject? = child(direct, "queue_wait")
-    when (field(queueWait, "kind")) {
-        "publication" -> return DirectActivity("Wartet auf Git-Übernahme", false)
-        "paused" -> return DirectActivity("Projekt pausiert", false)
-        "admission" -> return DirectActivity("Antwort wird vorbereitet …", true)
-        "current_turn" -> {
-            if (
-                mutableListOf<String>("needs_input", "retry", "finalizing", "recovering")
-                    .contains(field(sessionState(run), "kind"))
+    val id = field(direct, "current_command_id").ifEmpty { field(run, "id") }
+    if (direct.optBoolean("decision_pending")) return inputActivity(id, decision = true)
+    val queueWait = child(direct, "queue_wait")
+    val preparationFailed = direct.optBoolean("preparation_failed")
+    if (queueWait != null) {
+        val current = child(child(snapshot, "session_states"), id)
+        queuedActivity(
+                field(queueWait, "kind"),
+                field(queueWait, "detail"),
+                preparationFailed,
+                current?.optString("kind"),
+                field(current, "detail"),
             ) {
-                val current = interactiveActivity(run)
-                if (current != null) return current
+                inputActivity(id)
             }
-            return DirectActivity("Antwort wird vorbereitet …", true)
-        }
-
-        "retry" ->
-            return DirectActivity(
-                "Automatischer Wiederholungsversuch: " + field(queueWait, "detail"),
-                false,
-                true,
-            )
+            ?.let {
+                return it
+            }
     }
+    if (preparationFailed && run == null) return DirectActivity("Fehlgeschlagen", false, true)
     if (field(direct, "current_command_id").isEmpty()) return DirectActivity("Neuer Chat", false)
     val state: String = field(run, "state")
-    val project = find("projects", field(direct, "project_id"))
-    if ("pending" == state && project != null && project.optBoolean("paused"))
-        return DirectActivity("Projekt pausiert", false)
     if (run == null) {
-        if (direct.optBoolean("preparation_failed")) return DirectActivity("Fehlgeschlagen", false)
         val runner = find("runners", field(child(direct, "selection"), "runner_id"))
         if ("unreachable" == field(runner, "connection"))
             return DirectActivity(runnerFeedback(run, direct), false)
@@ -213,12 +191,17 @@ internal fun IntentFlow.directActivity(
     if (TextPolicy.blank(failure) && "failed" == field(result(run), "phase"))
         failure = field(result(run), "summary")
     if (!TextPolicy.blank(failure)) return DirectActivity(failure, false, true)
-    if (direct.optBoolean("preparation_failed")) return DirectActivity("Fehlgeschlagen", false)
+    if (preparationFailed) return DirectActivity("Fehlgeschlagen", false, true)
     val shared = interactiveActivity(run)
     if (shared != null)
         return if (shared.working && runnerOffline(run))
             DirectActivity(runnerFeedback(run, direct), false)
         else shared
+    if (
+        state == "pending" &&
+            find("projects", field(direct, "project_id"))?.optBoolean("paused") == true
+    )
+        return DirectActivity("Projekt pausiert", false)
     val retrySummary: String = field(child(run, "agent_progress"), "summary")
     if (
         "accepted" == state &&
@@ -227,21 +210,18 @@ internal fun IntentFlow.directActivity(
     )
         return DirectActivity(retrySummary, false, true)
     val status = sessionStatus(run)
-    if ("Braucht Antwort" == status) return inputActivity(run)
+    if ("Braucht Antwort" == status) return inputActivity(id)
     if ("Fehlgeschlagen" == status) return DirectActivity(status, false)
     if (runnerOffline(run)) return DirectActivity(runnerFeedback(run, direct), false)
-    if (
-        !mutableListOf<String>(
-                "Wartet auf Start",
-                "Fertig",
-                "Wird gestartet",
-                "In Bearbeitung",
-                "Wird fortgesetzt",
-                "Wird abgeschlossen",
-            )
-            .contains(status)
-    )
-        return DirectActivity(status, false)
+    when (status) {
+        "Wartet auf Start",
+        "Fertig",
+        "Wird gestartet",
+        "In Bearbeitung",
+        "Wird fortgesetzt",
+        "Wird abgeschlossen" -> Unit
+        else -> return DirectActivity(status, false)
+    }
     if ("pending" == state) {
         val summary: String = field(child(run, "agent_progress"), "summary")
         if (summary.startsWith("direct-start:runner_wait:"))
@@ -250,7 +230,7 @@ internal fun IntentFlow.directActivity(
     }
     if ("prepare_workspace" == field(run, "kind") && "succeeded" == state)
         return DirectActivity("Antwort wird vorbereitet …", true)
-    if ("accepted" == state && "waiting_input" == phase(run)) return inputActivity(run)
+    if ("accepted" == state && "waiting_input" == phase(run)) return inputActivity(id)
     if ("succeeded" == state || "succeeded" == phase(run)) return DirectActivity("Fertig", false)
     val promptWait: DirectActivity? = if ("accepted" == state) promptWait(run) else null
     if (promptWait != null) return promptWait
@@ -265,15 +245,21 @@ internal fun IntentFlow.directActivity(
     )
 }
 
-private fun IntentFlow.inputActivity(run: JSONObject?): DirectActivity {
-    val approval =
-        questions(run).any { q ->
-            !factoryHandoff(q) &&
-                field(q, "state") in listOf("pending", "rejected") &&
-                field(child(q, "external"), "kind") == "permission"
+private fun IntentFlow.inputActivity(id: String, decision: Boolean = false): DirectActivity {
+    var question = false
+    if (id.isNotEmpty())
+        for (row in list("questions")) {
+            if (id != field(row, "command_id") || factoryHandoff(row)) continue
+            when (field(row, "state")) {
+                "pending",
+                "rejected" -> question = true
+                else -> continue
+            }
+            if (field(child(row, "external"), "kind") == "permission")
+                return DirectActivity("Freigabe erforderlich", false)
         }
     return DirectActivity(
-        if (approval) "Freigabe erforderlich" else "Deine Antwort erforderlich",
+        if (decision && !question) "Bereit" else "Deine Antwort erforderlich",
         false,
     )
 }
@@ -288,39 +274,19 @@ internal fun IntentFlow.interactiveActivity(run: JSONObject?): DirectActivity? {
         val label: String? = directStartupLabel(field(child(run, "agent_progress"), "summary"))
         if (label != null) return DirectActivity(label, true)
     }
-    return when (field(state, "kind")) {
-        "preparing",
-        "delivering",
-        "waiting_turn" -> DirectActivity("Antwort wird vorbereitet …", true)
-        "working",
-        "finalizing" -> DirectActivity("Antwort entsteht …", true)
-        "needs_input" -> inputActivity(run)
-        "recovering" -> DirectActivity("Session wird wiederhergestellt", true)
-        "paused" -> DirectActivity("Projekt pausiert", false)
-        "retry" ->
-            DirectActivity(
-                "Automatischer Wiederholungsversuch: " + field(state, "detail"),
-                false,
-                true,
-            )
-
-        "failed" -> DirectActivity("Fehlgeschlagen", false, true)
-        "idle" -> DirectActivity("Fertig", false)
-        else -> null
+    return interactiveActivity(field(state, "kind"), field(state, "detail")) {
+        inputActivity(field(run, "id"))
     }
 }
 
 internal fun IntentFlow.implementationStartupLabel(ticket: JSONObject?): String? {
     val status: IntentState = state(ticket)
-    if (
-        !java.util.List.of<IntentState>(
-                IntentState.ImplementationPreparing,
-                IntentState.ImplementationStarting,
-                IntentState.InProgress,
-            )
-            .contains(status)
-    )
-        return null
+    when (status) {
+        IntentState.ImplementationPreparing,
+        IntentState.ImplementationStarting,
+        IntentState.InProgress -> Unit
+        else -> return null
+    }
     val run = find("commands", field(ticket, "execution_command"))
     val workspace =
         "prepare_workspace" == field(run, "kind") && status == IntentState.ImplementationPreparing
@@ -328,7 +294,7 @@ internal fun IntentFlow.implementationStartupLabel(ticket: JSONObject?): String?
         !workspace &&
             (!agent(run) ||
                 discussion(run) ||
-                !mutableListOf<String>("", "implementer").contains(role(run)))
+                role(run).let { it.isNotEmpty() && it != "implementer" })
     )
         return null
     val base = sessionStatus(run)
@@ -341,6 +307,8 @@ internal fun IntentFlow.implementationStartupLabel(ticket: JSONObject?): String?
         return null
     return directStartupLabel(field(child(run, "agent_progress"), "summary"))
 }
+
+private val interactiveRoles = setOf("direct", "release-agent")
 
 internal fun IntentFlow.sessionStatus(c: JSONObject?, discussion: Boolean): String {
     for (closed in list("session_closures")) if (root(c) == field(closed, "root_command_id"))
@@ -366,7 +334,15 @@ internal fun IntentFlow.sessionStatus(c: JSONObject?, discussion: Boolean): Stri
             }
         if (!pause.isEmpty()) return pause
     }
-    if (needsAnswer(c)) return "Braucht Antwort"
+    val phase = phase(c)
+    val questions = if (phase == "finalizing") emptyList() else questions(c)
+    if (questions.any { OpenCodeQuestion.isOpen(it) }) return "Braucht Antwort"
+    if (
+        field(c, "state") == "accepted" &&
+            phase == "waiting_input" &&
+            (role(c) in interactiveRoles || spec(c)?.optBoolean("manual_turn") == true)
+    )
+        return "Braucht Antwort"
     for (ticket in list("tickets")) if (field(c, "id") == field(ticket, "execution_command")) {
         val action: IntentState = state(ticket)
         if (snapshotSaveFailed(c)) return status(ticket)
@@ -384,27 +360,19 @@ internal fun IntentFlow.sessionStatus(c: JSONObject?, discussion: Boolean): Stri
         "succeeded" -> "Fertig"
         "pending" -> "Wartet auf Start"
         "accepted" ->
-            when (phase(c)) {
+            when (phase) {
                 "starting" -> "Wird gestartet"
                 "finalizing" -> "Wird abgeschlossen"
                 "waiting_input" ->
-                    if (questions(c).stream().anyMatch { q -> Companion.answerQueued(q) })
-                        "Antwort gespeichert – wartet auf OpenCode"
-                    else if (
-                        questions(c).stream().anyMatch { q: JSONObject? ->
-                            !factoryHandoff(q) && "unknown" == field(q, "state")
-                        }
-                    )
-                        "OpenCode prüft die Antwortzustellung"
-                    else if (
-                        discussion &&
-                            questions(c).stream().noneMatch { q: JSONObject? ->
-                                "answered" == field(q, "state")
-                            }
-                    )
-                        "In Bearbeitung"
-                    else "Wird fortgesetzt"
-
+                    when {
+                        questions.any { answerQueued(it) } ->
+                            "Antwort gespeichert – wartet auf OpenCode"
+                        questions.any { !factoryHandoff(it) && field(it, "state") == "unknown" } ->
+                            "OpenCode prüft die Antwortzustellung"
+                        discussion && questions.none { field(it, "state") == "answered" } ->
+                            "In Bearbeitung"
+                        else -> "Wird fortgesetzt"
+                    }
                 "failed",
                 "interrupted" -> "Fehlgeschlagen"
                 "unknown" -> runnerFeedback(c)

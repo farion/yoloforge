@@ -2,54 +2,34 @@ use factory_core::*;
 use factory_protocol::{input_purges::*, *};
 use factoryd::store::{Store, StoreError};
 use serde_json::json;
+#[path = "support/agent.rs"]
+mod agent_fixture;
+#[path = "support/project.rs"]
+mod project_fixture;
+#[path = "support/stream.rs"]
+mod stream_fixture;
+#[path = "support/task_submission.rs"]
+mod task_submission;
 
 fn project(store: &Store) -> Project {
-    let p = store
-        .create_project(CreateProject {
-            request_id: RequestId::new(),
-            key: None,
-            logo: None,
-            name: "Input purge".into(),
-            repository: "/repo".into(),
-            base_branch: "main".into(),
-        })
-        .unwrap();
-    store
-        .update_profile(
-            p.id,
-            UpdateProfile {
-                request_id: RequestId::new(),
-                expected_revision: p.revision,
-                profile: ExecutionProfile {
-                    provider_id: "openai".into(),
-                    model_id: "test".into(),
-                    ..Default::default()
-                },
-            },
-        )
-        .unwrap()
+    let project = project_fixture::create_project(store, "Input purge", "/repo");
+    agent_fixture::configure_openai(store, &project, "test")
 }
 
 fn task(store: &Store, project: ProjectId, draft: bool) -> (Ticket, SubmitTask) {
-    let body = SubmitTask {
-        runner_selection: None,
-        include_project_knowledge: Some(false),
-        grill_me: None,
-        edit_token: None,
-        draft,
-        task: SaveTask {
-            request_id: RequestId::new(),
-            id: None,
-            expected_revision: Revision(0),
-            project_id: project,
-            requested_session: None,
-            prompt: "Inspect this video".into(),
-            images: vec![],
-        },
-        files: vec![
-            PromptFile::from_bytes("private.mkv".into(), b"private attachment bytes").unwrap(),
-        ],
-    };
+    let mut body = task_submission::task_submission(SaveTask {
+        request_id: RequestId::new(),
+        id: None,
+        expected_revision: Revision(0),
+        project_id: project,
+        requested_session: None,
+        prompt: "Inspect this video".into(),
+        images: vec![],
+    });
+    body.draft = draft;
+    body.include_project_knowledge = Some(false);
+    body.files =
+        vec![PromptFile::from_bytes("private.mkv".into(), b"private attachment bytes").unwrap()];
     (store.submit_task(body.clone()).unwrap(), body)
 }
 
@@ -75,83 +55,15 @@ fn complete_cleanup(store: &Store, ticket: TicketId) {
 }
 
 fn executed(store: &Store, ticket: &Ticket) -> RunnerCommand {
-    let runner = RunnerId::new();
     let stream = store
-        .create_stream(CreateStream {
-            request_id: RequestId::new(),
-            project_id: ticket.project_id,
-            runner_id: runner,
-            goal: "Purge test".into(),
-            ticket_ids: vec![ticket.id],
-        })
+        .create_stream(stream_fixture::stream_request(
+            ticket.project_id,
+            RunnerId::new(),
+            "Purge test",
+            vec![ticket.id],
+        ))
         .unwrap();
-    let prep = store
-        .enqueue(
-            stream.id,
-            EnqueueCommand {
-                request_id: RequestId::new(),
-                expected_revision: stream.revision,
-                kind: CommandKind::PrepareWorkspace,
-                prompt: None,
-            },
-        )
-        .unwrap();
-    store
-        .acknowledge(
-            runner,
-            prep.id,
-            AckCommand {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-            },
-        )
-        .unwrap();
-    store
-        .complete(
-            runner,
-            prep.id,
-            CommandResult {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-                result: CommandOutput::Workspace {
-                    workspace: Workspace {
-                        path: "/runner/work".into(),
-                        branch: stream.branch,
-                        base_commit: "a".repeat(40),
-                    },
-                },
-            },
-        )
-        .unwrap();
-    let revision = store
-        .snapshot()
-        .unwrap()
-        .streams
-        .iter()
-        .find(|value| value.id == stream.id)
-        .unwrap()
-        .revision;
-    let command = store
-        .enqueue(
-            stream.id,
-            EnqueueCommand {
-                request_id: RequestId::new(),
-                expected_revision: revision,
-                kind: CommandKind::RunAgent,
-                prompt: Some("Inspect".into()),
-            },
-        )
-        .unwrap();
-    store
-        .acknowledge(
-            runner,
-            command.id,
-            AckCommand {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-            },
-        )
-        .unwrap()
+    agent_fixture::start_agent(store, &stream, "/runner/work", "Inspect")
 }
 
 fn finish(store: &Store, command: &RunnerCommand) {
@@ -500,25 +412,13 @@ fn large_history_cleanup_is_batched_restart_safe_and_preserves_receipt_fencing()
     let (ticket, body) = task(&store, p.id, true);
     let mut rev = ticket.revision;
     for i in 0..300 {
-        let updated = store
-            .submit_task(SubmitTask {
-                runner_selection: None,
-                include_project_knowledge: Some(false),
-                grill_me: None,
-                edit_token: None,
-                draft: true,
-                task: SaveTask {
-                    request_id: RequestId::new(),
-                    id: Some(ticket.id),
-                    expected_revision: rev,
-                    project_id: p.id,
-                    requested_session: None,
-                    prompt: format!("Inspect this video {i}"),
-                    images: vec![],
-                },
-                files: ticket.files.clone(),
-            })
-            .unwrap();
+        let mut edit = body.clone();
+        edit.task.request_id = RequestId::new();
+        edit.task.id = Some(ticket.id);
+        edit.task.expected_revision = rev;
+        edit.task.prompt = format!("Inspect this video {i}");
+        edit.files = ticket.files.clone();
+        let updated = store.submit_task(edit).unwrap();
         rev = updated.revision;
     }
     let db = factoryd::database::Connection::open_test(&path).unwrap();

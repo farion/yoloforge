@@ -100,11 +100,7 @@ class ConnectionHeaderTest {
                 )
         val projects = mutableListOf<String>("current", "pending", "blocked")
         val statuses =
-            mutableListOf<ProjectSync.Status>(
-                ProjectSync.Status.CURRENT,
-                ProjectSync.Status.QUEUED,
-                ProjectSync.Status.RETRYING,
-            )
+            mutableListOf<SyncStatus>(SyncStatus.CURRENT, SyncStatus.QUEUED, SyncStatus.RETRYING)
         for (online in booleanArrayOf(true, false)) {
             for (i in projects.indices) {
                 val project = projects.get(i)
@@ -129,7 +125,7 @@ class ConnectionHeaderTest {
                     if (online) "Online" else "Offline",
                     requireNotNull(item.info.component).status,
                 )
-                assertEquals(if (online) statuses.get(i) else ProjectSync.Status.OFFLINE, item.sync)
+                assertEquals(if (online) statuses.get(i) else SyncStatus.OFFLINE, item.sync)
             }
         }
     }
@@ -150,7 +146,7 @@ class ConnectionHeaderTest {
                             .put("opencode", JSONObject().put("status", "ready"))
                     if (noIntents) runner.put("capabilities", JSONArray().put("no-intents-v1"))
                     val presence = JSONObject().put("runners", JSONArray().put(runner))
-                    val node = Infrastructure.runner(runner, online, 1000)
+                    val node = Infrastructure.runner(runner, online)
                     val item =
                         ConnectionHeader.items(
                                 presence,
@@ -416,15 +412,13 @@ class ConnectionHeaderTest {
         assertEquals(13, items.size.toLong())
         assertEquals("factory", items.get(0).key)
         assertEquals("1.2", items.get(0).detail)
-        assertEquals(ProjectSync.Status.CURRENT, items.get(0).sync)
-        assertEquals(ProjectSync.Status.CURRENT, items.get(1).sync)
+        assertEquals(SyncStatus.CURRENT, items.get(0).sync)
+        assertEquals(SyncStatus.CURRENT, items.get(1).sync)
         assertEquals(R.drawable.ic_cpu.toLong(), items.get(1).icon.toLong())
         assertEquals(R.drawable.ic_cpu.toLong(), items.get(2).icon.toLong())
         assertEquals(FactoryStyle.GREEN.toLong(), items.get(2).color.toLong())
-        assertEquals(ProjectSync.Status.OFFLINE, items.get(12).sync)
-        assertTrue(
-            items.stream().noneMatch { item: ConnectionHeader.Item -> item.key.startsWith("cop") }
-        )
+        assertEquals(SyncStatus.OFFLINE, items.get(12).sync)
+        assertTrue(items.stream().noneMatch { item: ConnectionItem -> item.key.startsWith("cop") })
         val offline =
             ConnectionHeader.items(
                 snapshot,
@@ -437,9 +431,7 @@ class ConnectionHeaderTest {
                 1000,
             )
         assertTrue(
-            offline.stream().allMatch { item: ConnectionHeader.Item ->
-                item.sync == ProjectSync.Status.OFFLINE
-            }
+            offline.stream().allMatch { item: ConnectionItem -> item.sync == SyncStatus.OFFLINE }
         )
         assertEquals("Verbinde...", offline.get(0).detail)
     }
@@ -498,18 +490,18 @@ class ConnectionHeaderTest {
                 true,
             )
         val copy = JSONObject().put("fresh", true).put("commit", "head")
-        assertEquals(ProjectSync.Status.CURRENT, sync.copyStatus(copy, true))
+        assertEquals(SyncStatus.CURRENT, sync.copyStatus(copy, true))
         copy.put("phase", "local_changes")
-        assertEquals(ProjectSync.Status.LOCAL_CHANGES, sync.copyStatus(copy, true))
+        assertEquals(SyncStatus.LOCAL_CHANGES, sync.copyStatus(copy, true))
         copy.put("phase", "unavailable")
-        assertEquals(ProjectSync.Status.UNAVAILABLE, sync.copyStatus(copy, true))
+        assertEquals(SyncStatus.UNAVAILABLE, sync.copyStatus(copy, true))
         copy.put("phase", "syncing")
-        assertEquals(ProjectSync.Status.RUNNING, sync.copyStatus(copy, true))
+        assertEquals(SyncStatus.RUNNING, sync.copyStatus(copy, true))
         copy.put("fresh", false)
-        assertEquals(ProjectSync.Status.COPY_OFFLINE, sync.copyStatus(copy, true))
+        assertEquals(SyncStatus.COPY_OFFLINE, sync.copyStatus(copy, true))
         copy.put("fresh", true).put("phase", "idle").put("commit", "old")
-        assertEquals(ProjectSync.Status.LOCAL_BEHIND, sync.copyStatus(copy, true))
+        assertEquals(SyncStatus.LOCAL_BEHIND, sync.copyStatus(copy, true))
         copy.put("phase", "waiting")
-        assertEquals(ProjectSync.Status.CHECKOUT_WAITING, sync.copyStatus(copy, true))
+        assertEquals(SyncStatus.CHECKOUT_WAITING, sync.copyStatus(copy, true))
     }
 }

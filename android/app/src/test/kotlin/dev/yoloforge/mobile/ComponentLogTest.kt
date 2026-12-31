@@ -36,7 +36,7 @@ class ComponentLogTest {
         assertEquals("/v1/events?after=6", log.latestPath())
         val current = log.entries()
         assertEquals(4, current.size.toLong())
-        assertEquals(2, ComponentLog.indexOf(current, initial.get(0)).toLong())
+        assertSame(initial[0], current[2])
         assertEquals(5, initial.get(0).sequence)
     }
 
@@ -62,8 +62,59 @@ class ComponentLogTest {
         log.gui("new local diagnostic")
         assertEquals("new local diagnostic", log.entries().get(0).message)
         assertSame(combined.get(1), log.entries().get(2))
-        assertEquals(2, ComponentLog.indexOf(log.entries(), combined.get(1)).toLong())
     }
+
+    @Test
+    fun equalTimestampsOrderGuiFirstThenServerBySequenceWithoutReplacingRows() {
+        val log = ComponentLog()
+        val local = ComponentLog.Entry(100, ComponentLog.GUI, "local", 4, "log.message")
+        log.restoreGui(listOf(local))
+        log.accept(page(3, event(4, 100, true), event(3, 100, false)), true)
+        val initial = log.entries()
+        val runner = initial[1]
+
+        log.accept(page(0, event(2, 101, false)), true)
+        log.accept(page(0, event(5, 100, false), event(6, 99, true)), false)
+
+        val current = log.entries()
+        assertEquals(listOf(2L, 4L, 5L, 4L, 3L, 6L), current.map { it.sequence })
+        assertSame(local, current[1])
+        assertSame(runner, current[3])
+        assertEquals(listOf(4L, 4L, 3L), initial.map { it.sequence })
+    }
+
+    @Test
+    fun runnerRenameKeepsRowIdentityAndRawExportsRetainTheirOwnSelectionAndLabels() {
+        val log = ComponentLog()
+        val command = event(2, 0, true)
+        command.getJSONObject("payload").put("runner_id", RUNNER.uppercase())
+        log.accept(page(0, command, event(1, 0, false)), true)
+        log.selected = "runner:$RUNNER"
+        val rows = log.entries()
+        val original = log.export(false)
+
+        assertTrue(
+            log.observeRunners(
+                JSONObject()
+                    .put(
+                        "runners",
+                        JSONArray().put(JSONObject().put("id", RUNNER).put("name", "Ada")),
+                    )
+            )
+        )
+        assertSame(rows, log.entries())
+        val renamed = log.export(false)
+        val anonymous = log.export(true)
+        log.selected = ComponentLog.FACTORY
+
+        assertEquals("yoloforge-log.txt", original.fileName())
+        assertEquals("yoloforge-log-anonymized.txt", anonymous.fileName())
+        assertEquals("—  [Runner · $RUNNER]  Auftrag angenommen · fixture-2\n", original.written())
+        assertEquals("—  [Runner · Ada]  Auftrag angenommen · fixture-2\n", renamed.written())
+        assertEquals("[Runner]  command.accepted\n", anonymous.written())
+    }
+
+    private fun ComponentLog.Export.written() = StringWriter().also(::writeTo).toString()
 
     @Test
     fun changingSignInKeepsLocalNoticesButDropsPreviousFactoryHistory() {

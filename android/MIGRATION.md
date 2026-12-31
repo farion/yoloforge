@@ -5,9 +5,9 @@
 Die zuletzt offenen Implementierungsbereiche sind umgestellt: zentrale
 Activity-/Preview-Worker, Werte-/Secrets-Mutationen sowie Log- und Archivexport.
 Unter `android/app/src/main` gibt es keine Java-Produktionsdateien und keine
-Executor-/Future-basierten Ausführungspfade mehr. Die Geräteabnahme erfordert
-weiterhin ein autorisiertes Android-Gerät; wegen ADB `unauthorized` werden
-Instrumentierungstests nur kompiliert.
+Executor-/Future-basierten Ausführungspfade mehr. Instrumentierungstests
+laufen auch auf dem Android-Emulator. Die folgenden älteren Prüfprotokolle
+beschreiben jeweils die damals verfügbare Geräteverbindung.
 Die zuletzt genannten Inhalte von Drawer, Projekt-/Intent-/Chat-/Agentenlisten,
 Overview sowie Release-/Sync-Seiten sind inzwischen ebenfalls Compose.
 Gemeinsame Headeraktionen einschließlich Zusatzmenüs, die Phasen-/Statusleiste,
@@ -17,8 +17,16 @@ Die ergänzenden Gesprächsaktionen, Rückfragen, Integrator-/Archivdetails,
 Runner-Details und Push-Eingaben sind jetzt ebenfalls Compose.
 Leseaufträge sind lifecycle-gebundene Coroutines; angenommene Mutationen und
 Exporte besitzen davon getrennte Prozess-Lebensdauer. Details im Abschluss unten.
-AGP 9.5.3 kompiliert Kotlin bereits über seine eingebaute Kotlin-Unterstützung
-(2.2.10). Der Compose-Compiler verwendet dieselbe Version. Gradle bleibt Groovy.
+Die Versionen für AGP, Kotlin und Compose Multiplatform stehen in `build.gradle`.
+Die Aufteilung zwischen Android-Host und gemeinsamem Modul sowie die
+Testbefehle beschreibt [der Android-Leitfaden](../docs/android.md).
+
+Für Compose Multiplatform liegen die Infrastrukturansicht, Runner-Tätigkeiten,
+Chatstatus und die Logkonsole in `:shared`. `:app` liest die Android-Snapshots,
+stellt lokale Logzeilen und Zeitformate bereit und bindet die gemeinsamen
+Ansichten in die Activity ein. Die Instrumentierungstests prüfen unter anderem
+das Aktualisieren geöffneter Runner-Details, die Leseposition im Log und die
+Trennung der Listenfilter beim Projektwechsel.
 
 Zusätzlich zu `DoubleEscape`, `EdgeNavigation`, `PromptDelivery`, `SentDraft`
 und den Verbindungsdetails wurden in der Fortsetzung folgende Bereiche migriert:
@@ -702,9 +710,9 @@ das bisherige Logo und die übrigen Eingaben.
 
 Die Werte-/Secrets-Tabelle ist einschließlich Maskierung, dreier Textspalten,
 Originaltext-Tooltips, Factory-Überschreibungskennzeichnung und zeilenbezogener
-Aktionen Compose. `ProjectValuesRepository` führt den bestehenden GET auf IO aus;
-`ProjectValuesViewModel` besitzt Loading/Ready/Failed/Idle und den abbrechbaren
-Leseauftrag. Composition und State-Collector starten keine Requests oder
+Aktionen Compose. `readProjectValues` führt den bestehenden GET auf IO aus;
+`ProjectValuesLoader` hält den Lesezustand und den abbrechbaren Leseauftrag im
+ViewModel-Scope. Composition und State-Collector starten keine Requests oder
 Wiederholungen. Beim Verlassen einer Seite werden Auftrag und volatile
 Tabellendaten verworfen. Späte Antworten dürfen keine andere Seite oder
 Projektabfrage überschreiben. Bearbeiten, Löschen und Berechtigungsregeln der

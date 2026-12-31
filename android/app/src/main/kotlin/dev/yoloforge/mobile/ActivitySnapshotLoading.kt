@@ -1,16 +1,13 @@
 package dev.yoloforge.mobile
 
 import android.util.Log
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.Api.HttpFailure
 import dev.yoloforge.mobile.FactoryRoute.internet
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.IntentFlow.RunPhase
 import dev.yoloforge.mobile.IntentSessionContext.apply
 import dev.yoloforge.mobile.IntentSessionContext.read
 import dev.yoloforge.mobile.IntentSessionContext.refreshIntegration
-import dev.yoloforge.mobile.ProjectUsage.read
 import dev.yoloforge.mobile.TranscriptAnchors.capture
 import org.json.JSONObject
 
@@ -31,7 +28,7 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
     val read: () -> Unit = read@{
         val view: ApiView
         val viaInternet: Boolean
-        val endpoint: String?
+        val endpoint: String
         try {
             val client = api()
             endpoint = client.base
@@ -136,28 +133,25 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
             updateSnapshotEvents(fresh, previousSnapshot)
             componentLog.observeRunners(fresh)
             showReleaseFailures(endpoint, fresh)
+            // Discard the previous Factory's route before restoring this Factory's project.
+            if (restoration.endpointChanged(endpoint)) {
+                selectProject(null)
+                restoration.clear()
+                archiveCommand = null
+                openTicket = null
+                openRun = null
+                openDirect = null
+                releaseDetail = null
+            }
+            restoration.endpoint = null
             if (projectId != null && find("projects", projectId) == null) selectProject(null)
             if (projectId == null)
                 try {
-                    val choice = vault.get("project-choice:" + api().base)
+                    val choice = vault.get("project-choice:$endpoint")
                     if (choice != null && find("projects", choice.optString("id")) != null)
                         selectProject(choice.optString("id"))
                 } catch (ignored: Exception) {}
             reconcileDelivery(endpoint, verified != null)
-            try {
-                if (restoration.endpoint != null && restoration.endpointChanged(api().base)) {
-                    selectProject(null)
-                    restoration.clear()
-                    archiveCommand = null
-                    openTicket = null
-                    openRun = null
-                    openDirect = null
-                    releaseDetail = null
-                }
-            } catch (e: Exception) {
-                return@ui
-            }
-            restoration.endpoint = null
             if (connectionView != null || settingsPage != null) {
                 loading(false)
                 return@ui

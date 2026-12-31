@@ -8,6 +8,34 @@ import org.junit.function.ThrowingRunnable
 
 class ConversationQuestionsTest {
     @Test
+    fun legacyFormInFullReceiptDoesNotTriggerDetailsRequest() {
+        DelayedFactory().use { factory ->
+            val row =
+                JSONObject(
+                    """
+                    {"id":"legacy","command_id":"run","revision":1,"state":"answered",
+                     "external":{"kind":"form","payload":{"questions":[
+                       {"question":"Choose?","options":[{"label":"Yes","description":"Details"}]}]}},
+                     "answer":[["Yes"]]}
+                    """
+                        .trimIndent()
+                )
+            val rows =
+                ConversationQuestions()
+                    .read(
+                        Api(factory.endpoint(), "test-key"),
+                        listOf(row),
+                        setOf("run"),
+                        null,
+                        false,
+                    )
+
+            assertEquals(listOf(row), rows)
+            assertEquals(0, factory.count(DETAILS))
+        }
+    }
+
+    @Test
     fun cachedFormWithoutHeaderStaysInItsSessionAndRefreshesDelivery() {
         DelayedFactory().use { factory ->
             val client = Api(factory.endpoint(), "test-key")

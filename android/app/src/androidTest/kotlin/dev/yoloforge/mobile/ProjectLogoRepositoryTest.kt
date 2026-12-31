@@ -47,7 +47,7 @@ class ProjectLogoRepositoryTest {
             }
             val result = repository.read(Uri.parse("content://fixture/logo"))
             assertTrue(closed)
-            val png = Base64.decode(result.getString("png_base64"), Base64.NO_WRAP)
+            val png = Base64.decode(result.pngBase64, Base64.NO_WRAP)
             val image = requireNotNull(BitmapFactory.decodeByteArray(png, 0, png.size))
             try {
                 assertEquals(128, image.width)

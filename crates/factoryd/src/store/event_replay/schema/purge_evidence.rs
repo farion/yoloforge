@@ -36,11 +36,5 @@ pub(super) const HISTORY_PURGE_EVIDENCE_COMMANDS: Table = Table {
     path: &["commands"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::COMMAND_ID,
 };

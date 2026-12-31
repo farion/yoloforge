@@ -9,7 +9,6 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.net.toUri
 import dev.yoloforge.mobile.AndroidNavigationState.normalize
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.SettingsContent.app
 import dev.yoloforge.mobile.SettingsContent.notifications
 import dev.yoloforge.mobile.Updates.fetch

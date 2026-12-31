@@ -89,7 +89,13 @@ class IntentPhaseProjectionTest {
                 """
                     .trimIndent()
             )
+        cached.put("review_outcomes", JSONObject().put("review", "old").put("earlier", "kept"))
+        latest.put("review_outcomes", JSONObject().put("review", "new"))
         val context = IntentSessionContext.refreshPhases(cached, latest)
+        assertSame(cached.getJSONObject("intent"), context.getJSONObject("intent"))
+        assertEquals("old", cached.getJSONObject("review_outcomes").getString("review"))
+        assertEquals("new", context.getJSONObject("review_outcomes").getString("review"))
+        assertEquals("kept", context.getJSONObject("review_outcomes").getString("earlier"))
         val snapshot = JSONObject()
         IntentSessionContext.apply(snapshot, context, true)
         val flow = IntentFlow(snapshot)

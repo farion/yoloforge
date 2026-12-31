@@ -230,6 +230,7 @@ impl App {
         ui: &mut egui::Ui,
         index: usize,
         intent: Option<(&Snapshot, &Ticket)>,
+        show_history: &mut bool,
     ) -> bool {
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
@@ -371,7 +372,9 @@ impl App {
                     data.insert_temp(egui::Id::new("test-intent-history-button"), button.rect)
                 });
                 if button.clicked() {
-                    self.view_intent_history(ticket.id);
+                    *show_history = true;
+                    ui.close();
+                    return true;
                 }
             }
             if let Some(target) = task_session_command(s, ticket).filter(|cmd| {

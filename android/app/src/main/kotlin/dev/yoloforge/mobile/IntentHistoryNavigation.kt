@@ -2,32 +2,17 @@ package dev.yoloforge.mobile
 
 internal fun ActivityConversation.chooseIntentSection() {
     val state = unifiedHistory ?: return
-    val ordered =
-        state.commands.values.sortedWith(
-            compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") })
-        )
+    val labels = owner.intentHistorySectionLabels(state.commands.values)
     android.app.AlertDialog.Builder(owner)
         .setTitle(R.string.intent_jump_section)
-        .setItems(
-            (ordered.mapIndexed { n, c ->
-                    val number =
-                        ordered.take(n + 1).count {
-                            owner.intentHistoryPhase(it) == owner.intentHistoryPhase(c)
-                        }
-                    owner.intentHistorySectionLabel(c, number)
-                })
-                .toTypedArray()
-        ) { _, which ->
-            state.jump = ordered[which].optString("id")
-            scrollToLoadedIntentSection()
+        .setItems(labels.values.toTypedArray()) { _, which ->
+            scrollToLoadedIntentSection(labels.keys.elementAt(which))
         }
         .show()
 }
 
-private fun ActivityConversation.scrollToLoadedIntentSection() {
+private fun ActivityConversation.scrollToLoadedIntentSection(target: String) {
     val state = unifiedHistory ?: return
-    val target = state.jump ?: return
-    state.jump = null
     state.restoring = true
     scroll.pauseFollowing()
     TranscriptAnchors.restore(

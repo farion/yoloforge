@@ -8,6 +8,20 @@ import org.junit.Test
 class ConversationNativeOrderTest {
     private val path = "/v1/commands/run/archive/window?conversation=true"
 
+    private fun ArchiveHttpFixture.replyWithNewTurn() {
+        reply(
+            "/v1/commands/run/excerpt",
+            json =
+                """
+                    {"messages":[
+                        {"id":"new-prompt","type":"user","text":"new"},
+                        {"id":"new-answer","type":"assistant","text":"reply"}
+                    ]}
+                """
+                    .trimIndent(),
+        )
+    }
+
     private fun row(id: String, sequence: Long, type: String, time: Long? = null) =
         JSONObject()
             .put("sequence", sequence)
@@ -101,28 +115,7 @@ class ConversationNativeOrderTest {
             old.getJSONObject("status").put("final_scan_complete", true)
             http.reply(oldPath, json = old.toString())
             http.reply(path, json = page(0, 0, emptyMap()))
-            http.reply(
-                "/v1/commands/run/excerpt",
-                json =
-                    JSONObject()
-                        .put(
-                            "messages",
-                            JSONArray()
-                                .put(
-                                    JSONObject()
-                                        .put("id", "new-prompt")
-                                        .put("type", "user")
-                                        .put("text", "new")
-                                )
-                                .put(
-                                    JSONObject()
-                                        .put("id", "new-answer")
-                                        .put("type", "assistant")
-                                        .put("text", "reply")
-                                ),
-                        )
-                        .toString(),
-            )
+            http.replyWithNewTurn()
             val reader = ConversationArchiveReader()
             reader.read(http.client, listOf("old"), false, "")
             val next = reader.read(http.client, listOf("old", "run"), false, "")
@@ -149,28 +142,7 @@ class ConversationNativeOrderTest {
                         idle,
                     ),
             )
-            http.reply(
-                "/v1/commands/run/excerpt",
-                json =
-                    JSONObject()
-                        .put(
-                            "messages",
-                            JSONArray()
-                                .put(
-                                    JSONObject()
-                                        .put("id", "new-prompt")
-                                        .put("type", "user")
-                                        .put("text", "new")
-                                )
-                                .put(
-                                    JSONObject()
-                                        .put("id", "new-answer")
-                                        .put("type", "assistant")
-                                        .put("text", "reply")
-                                ),
-                        )
-                        .toString(),
-            )
+            http.replyWithNewTurn()
             val reader = ConversationArchiveReader()
             val rows = reader.read(http.client, listOf("run"), false, "run").messages
             assertEquals(

@@ -235,7 +235,7 @@ abstract class AppFlowFixture {
             instrument.runOnMainSync({ detached[0] = !view.isAttachedToWindow() })
             if (!detached[0]) Thread.sleep(25)
         } while (!detached[0] && SystemClock.uptimeMillis() < deadline)
-        assertTrue("Previous composer stayed attached after confirmation", detached[0])
+        assertTrue("Previous view stayed attached: ${view.javaClass.simpleName}", detached[0])
     }
 
     protected fun selectIntentMode(label: String) {

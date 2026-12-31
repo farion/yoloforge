@@ -51,7 +51,7 @@ impl App {
         }
     }
 
-    pub(super) fn receive_intent_context(
+    pub(crate) fn receive_intent_context(
         &mut self,
         id: TicketId,
         result: Result<factory_protocol::desktop_reads::IntentContext, String>,

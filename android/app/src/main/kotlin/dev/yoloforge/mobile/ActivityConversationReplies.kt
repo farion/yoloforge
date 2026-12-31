@@ -3,16 +3,12 @@ package dev.yoloforge.mobile
 import android.util.Log
 import android.view.View
 import dev.yoloforge.mobile.ConversationHistory.sources
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.IntentFlow.PhaseStatus
 import dev.yoloforge.mobile.IntentFlow.PhaseTab
 import dev.yoloforge.mobile.IntentFlow.RunPhase
 import dev.yoloforge.mobile.MainActivity.Companion.MANUAL_PROMPT
-import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.OpenCodeQuestion.Reply
-import dev.yoloforge.mobile.PromptDelivery.target
-import dev.yoloforge.mobile.PromptDeliveryNotices.changed
 import dev.yoloforge.mobile.SentDraft.matches
 import java.util.stream.Collectors
 import org.json.JSONArray
@@ -213,7 +209,8 @@ internal fun ActivityConversation.resolvedQuestions(flow: IntentFlow): MutableLi
                     ) {
                         try {
                             header =
-                                JSONObject(header.toString())
+                                header
+                                    .shallowCopy()
                                     .put("observed_unix_ms", row.getLong("observed_unix_ms"))
                         } catch (e: JSONException) {
                             throw IllegalStateException(e)

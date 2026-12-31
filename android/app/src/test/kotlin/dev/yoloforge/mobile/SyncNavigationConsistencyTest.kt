@@ -15,11 +15,11 @@ class SyncNavigationConsistencyTest {
                 .put("copies", JSONObject().put("entries", JSONArray().put(copy)))
         for ((phase, expected) in
             listOf(
-                "waiting" to ProjectSync.Status.CHECKOUT_WAITING,
-                "syncing" to ProjectSync.Status.RUNNING,
-                "local_changes" to ProjectSync.Status.LOCAL_CHANGES,
-                "unavailable" to ProjectSync.Status.RETRYING,
-                "current" to ProjectSync.Status.CURRENT,
+                "waiting" to SyncStatus.CHECKOUT_WAITING,
+                "syncing" to SyncStatus.RUNNING,
+                "local_changes" to SyncStatus.LOCAL_CHANGES,
+                "unavailable" to SyncStatus.RETRYING,
+                "current" to SyncStatus.CURRENT,
             )) {
             copy.put("phase", phase)
             val sync = ProjectSync.fromStatus(response, "p", true)
@@ -28,7 +28,7 @@ class SyncNavigationConsistencyTest {
             if (phase == "waiting") {
                 assertEquals(FactoryStyle.BLUE, sync.summary.color())
                 assertEquals(R.drawable.ic_clock, sync.summary.icon())
-                assertNotEquals(ProjectSync.Status.RUNNING, sync.summary)
+                assertNotEquals(SyncStatus.RUNNING, sync.summary)
             }
         }
         copy.put("phase", "local_changes").put("auto_submit_at_ms", 300_000L)
@@ -37,14 +37,8 @@ class SyncNavigationConsistencyTest {
         assertEquals(FactoryStyle.BLUE, scheduled.summary.color())
         assertEquals(R.drawable.ic_box_arrow_up, scheduled.summary.icon())
         copy.put("phase", "waiting").put("fresh", false)
-        assertEquals(
-            ProjectSync.Status.CURRENT,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
-        assertEquals(
-            ProjectSync.Status.OFFLINE,
-            ProjectSync.fromStatus(response, "p", false).summary,
-        )
+        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(SyncStatus.OFFLINE, ProjectSync.fromStatus(response, "p", false).summary)
     }
 
     @Test
@@ -58,8 +52,8 @@ class SyncNavigationConsistencyTest {
                         .put("local_targets", JSONObject().put("waiting", 1)),
                 )
         val summary = ProjectSync.fromStatus(response, "p", true).summary
-        assertEquals(ProjectSync.Status.CURRENT, summary)
-        for (status in listOf(ProjectSync.Status.QUEUED, ProjectSync.Status.CHECKOUT_WAITING)) {
+        assertEquals(SyncStatus.CURRENT, summary)
+        for (status in listOf(SyncStatus.QUEUED, SyncStatus.CHECKOUT_WAITING)) {
             assertEquals(FactoryStyle.BLUE, status.color())
             assertEquals(R.drawable.ic_clock, status.icon())
         }
@@ -88,16 +82,16 @@ class SyncNavigationConsistencyTest {
                 )
                 .put("copies", JSONObject().put("entries", JSONArray().put(copy)))
         val sync = ProjectSync.fromStatus(response, "p", true)
-        assertEquals(ProjectSync.Status.CHECKOUT_WAITING, sync.summary)
+        assertEquals(SyncStatus.CHECKOUT_WAITING, sync.summary)
         assertEquals(sync.copyStatus(copy, true).color(), sync.summary.color())
         val disconnected = ProjectSync.fromStatus(response, "p", true, JSONArray())
-        assertEquals(ProjectSync.Status.COPY_OFFLINE, disconnected.copyStatus(copy, true))
-        assertEquals(ProjectSync.Status.CURRENT, disconnected.summary)
+        assertEquals(SyncStatus.COPY_OFFLINE, disconnected.copyStatus(copy, true))
+        assertEquals(SyncStatus.CURRENT, disconnected.summary)
         val reconnected = ProjectSync.fromStatus(response, "p", true, JSONArray().put(desktop))
-        assertEquals(ProjectSync.Status.CHECKOUT_WAITING, reconnected.summary)
+        assertEquals(SyncStatus.CHECKOUT_WAITING, reconnected.summary)
         copy.put("phase", "current")
         val current = ProjectSync.fromStatus(response, "p", true)
-        assertEquals(ProjectSync.Status.CURRENT, current.summary)
+        assertEquals(SyncStatus.CURRENT, current.summary)
         assertEquals(current.copyStatus(copy, true).color(), current.summary.color())
     }
 

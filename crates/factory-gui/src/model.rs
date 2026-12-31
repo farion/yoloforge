@@ -273,6 +273,7 @@ pub use sessions::can_prompt_session;
 pub use sessions::can_take_over_session;
 #[cfg(test)]
 pub use sessions::controller_archived;
+pub(crate) use sessions::intent_merge_receipt;
 pub(crate) use sessions::intent_run_role;
 pub(crate) use sessions::intent_run_stage;
 pub(crate) use sessions::intent_run_summary;

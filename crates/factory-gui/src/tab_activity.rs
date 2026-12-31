@@ -330,17 +330,28 @@ pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus>
     ) {
         return Some(session_status(summary.session, app.online));
     }
-    use factory_protocol::interactive::InteractiveState;
-    Some(match &direct.state {
-        InteractiveState::NeedsInput => app.snapshot.as_deref().map_or_else(
-            || crate::directs::activity(crate::tr!("Bereit"), PURPLE, false),
-            |snapshot| crate::directs::input_status(snapshot, direct.command_id, true),
-        ),
-        InteractiveState::Idle if direct.command_id.is_none() => {
+    Some(direct_turn_status(
+        app.snapshot.as_deref()?,
+        direct.command_id,
+        &direct.state,
+        true,
+    ))
+}
+
+pub(crate) fn direct_turn_status(
+    snapshot: &factory_protocol::Snapshot,
+    command: Option<CommandId>,
+    state: &factory_protocol::interactive::InteractiveState,
+    continuation: bool,
+) -> SessionTabStatus {
+    use factory_protocol::interactive::InteractiveState::*;
+    match state {
+        NeedsInput => crate::directs::input_status(snapshot, command, continuation),
+        Idle if command.is_none() => {
             crate::directs::activity(crate::tr!("Neuer Chat"), MUTED, false)
         }
-        _ => interactive_status(&direct.state),
-    })
+        _ => interactive_status(state),
+    }
 }
 
 pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {

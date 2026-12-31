@@ -27,6 +27,40 @@ class ConversationArchiveReaderTest {
             .put("message", JSONObject().put("id", id).put("type", "assistant").put("text", text))
 
     @Test
+    fun liveArchiveDuringInitialLoadJoinsTheDocumentBeforePublication() {
+        ArchiveHttpFixture().use { http ->
+            val model = ConversationViewModel(androidx.lifecycle.SavedStateHandle())
+            val state = model.intentHistory("factory/intent")
+            state.beginDocument()
+            model.archiveChanged(
+                "factory",
+                "run",
+                JSONObject(page(2, 0, false, entry("live", 2, "live"))),
+            )
+            val archive = JSONObject(page(1, 0, false, entry("first", 1, "first")))
+            val document =
+                state.reader.document(
+                    http.client,
+                    listOf("run"),
+                    JSONObject().put("run", archive),
+                    emptyList(),
+                )
+            model.archiveChanged(
+                "factory",
+                "run",
+                JSONObject(page(3, 0, true, entry("last", 3, "last"))),
+            )
+            assertNull(state.page)
+            state.publish(document)
+            assertEquals(
+                listOf("first", "live", "last"),
+                state.page!!.messages.map { it.value.getString("id") },
+            )
+            assertEquals(0, http.count(path))
+        }
+    }
+
+    @Test
     fun completedCachedHistoryDoesNotIssueAnotherStatusOrArchiveRequest() {
         ArchiveHttpFixture().use { http ->
             http.reply(path, json = page(1, 0, true, entry("answer", 1, "full response")))
@@ -149,7 +183,8 @@ class ConversationArchiveReaderTest {
             val started = System.nanoTime()
             val document = reader.document(http.client, sources, archives, emptyList())
             assertTrue(System.nanoTime() - started < 1_000_000_000L)
-            assertEquals(sources.toSet(), reader.loadedSources())
+            assertTrue(sources.all(reader::hasSource))
+            assertFalse(reader.hasSource("unrelated"))
             assertFalse(document.hasOlder)
             assertEquals(
                 sources.map { "$it-answer" },
@@ -159,7 +194,7 @@ class ConversationArchiveReaderTest {
                 "<background-result kind=\"subagent\">Entire result</background-result>",
                 document.messages[2].value.getString("text"),
             )
-            assertEquals(4, reader.openAt(http.client, sources, "target").messages.size)
+            assertEquals(4, requireNotNull(reader.cached()).messages.size)
             assertFalse(reader.older(http.client).hasOlder)
             sources.forEach { assertEquals(0, http.count(path(it))) }
         }

@@ -96,7 +96,7 @@ internal fun IntentFlow.actionBlocker(ticket: JSONObject?, action: IntentAction)
                 readOnly(source) ||
                 child(child(source, "workspace_spec"), "target_git") != null ||
                 ("succeeded" != field(result(source), "phase")) ||
-                field(result(source), "summary").trim { it <= ' ' }.isEmpty()
+                TextPolicy.trim(field(result(source), "summary")).isEmpty()
         )
             return "Kein abgeschlossener Arbeitsstand vorhanden. Starte zuerst die Implementierung."
         if (
@@ -296,18 +296,7 @@ internal fun IntentFlow.problemOpen(problem: JSONObject?): Boolean {
 }
 
 internal fun IntentFlow.questions(command: JSONObject?): MutableList<JSONObject> {
-    val result: MutableList<JSONObject> = ArrayList<JSONObject>()
-    if (command != null)
-        for (q in list("questions")) if (field(command, "id") == field(q, "command_id"))
-            result.add(q)
-    return result
-}
-
-internal fun IntentFlow.needsAnswer(command: JSONObject?): Boolean {
-    return "finalizing" != phase(command) &&
-        (questions(command).stream().anyMatch { q -> OpenCodeQuestion.isOpen(q) } ||
-            "accepted" == field(command, "state") &&
-                "waiting_input" == phase(command) &&
-                (mutableListOf<String>("direct", "release-agent").contains(role(command)) ||
-                    spec(command) != null && spec(command)!!.optBoolean("manual_turn")))
+    if (command == null) return mutableListOf()
+    val id = field(command, "id")
+    return list("questions").filterTo(mutableListOf()) { field(it, "command_id") == id }
 }

@@ -4,8 +4,6 @@ import java.math.BigInteger
 import java.util.Locale
 import org.json.JSONObject
 
-internal data class AcceptanceStats(val added: String, val removed: String, val tokens: String)
-
 /** Both list pills and Overview tooltips read the server's deduplicated totals. */
 internal object TokenTotals {
     fun acceptanceStats(snapshot: JSONObject?, ticket: JSONObject): AcceptanceStats? {

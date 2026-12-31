@@ -38,12 +38,12 @@ internal object ProjectRelease {
 
     fun title(release: JSONObject?): String {
         val tag = IntentFlow.field(release, "tag")
-        if (tag.trim { it <= ' ' }.isNotEmpty()) return tag
+        if (TextPolicy.trim(tag).isNotEmpty()) return tag
         val attributes = IntentFlow.child(release, "attributes")
         if (attributes != null)
             for (key in listOf("RESUME_TAG", "RELEASE_TAG", "TAG")) {
                 val value = attributes.opt(key)
-                if (value is String && value.trim { it <= ' ' }.isNotEmpty()) return value
+                if (value is String && TextPolicy.trim(value).isNotEmpty()) return value
             }
         return if (IntentFlow.field(release, "status") == "running")
             "Tag wird noch automatisch gesetzt …"

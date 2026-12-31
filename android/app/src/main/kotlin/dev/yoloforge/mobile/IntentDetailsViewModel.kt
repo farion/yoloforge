@@ -5,21 +5,12 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-
-internal data class IntentHistoryEntry(
-    val time: Long,
-    val message: String,
-    val level: String,
-    val factoryOrder: String,
-    val command: String,
-)
-
-internal data class IntentHistoryPage(val entries: List<IntentHistoryEntry>, val next: Long?)
 
 internal interface IntentDetailsReader {
     suspend fun history(before: Long): IntentHistoryPage
@@ -39,33 +30,82 @@ internal class IntentDetailsRepository(
 
     companion object {
         fun historyPage(data: JSONObject, before: Long): IntentHistoryPage {
-            val array = data.getJSONArray("entries")
-            val entries =
-                (0 until array.length())
-                    .mapNotNull { array.optJSONObject(it) }
-                    .filter { it.optString("message") != IntentFlow.DISCUSSION_OPEN_NOTE }
-                    .map {
-                        IntentHistoryEntry(
-                            it.optLong("created_unix_ms"),
-                            it.optString("message"),
-                            it.optString("level"),
-                            it.optString("factory_order"),
-                            it.optString("command_id"),
-                        )
-                    }
             val next =
                 data.optLong("next_before").takeIf { it > 0 && (before == 0L || it < before) }
+            val entries =
+                IntentFlow.records(data.getJSONArray("entries"))
+                    .filter { it.optString("message") != IntentFlow.DISCUSSION_OPEN_NOTE }
+                    .map(::historyEntry)
             return IntentHistoryPage(entries, next)
         }
     }
 }
 
+private fun historyEntry(event: JSONObject): IntentHistoryEntry =
+    IntentHistoryEntry(
+        event.optLong("created_unix_ms"),
+        listOf(IntentFlow.field(event, "message"), IntentFlow.field(event, "log"))
+            .filter(String::isNotEmpty)
+            .joinToString("\n")
+            .ifEmpty { event.toString() },
+        IntentFlow.field(event, "level"),
+        IntentFlow.field(event, "factory_order"),
+        IntentFlow.field(event, "command_id"),
+    )
+
+internal data class CompleteIntentDetails(
+    val payload: JSONObject,
+    val settings: JSONObject,
+    val history: IntentHistoryPage,
+    val context: JSONObject? = null,
+) {
+    val model: JSONObject?
+        get() = settings.optJSONObject("models")?.optJSONObject("implementer")
+
+    companion object {
+        fun read(id: String, request: (String) -> JSONObject): CompleteIntentDetails {
+            val read = readCompleteIntentDocument(id, request)
+            val document = requireNotNull(read.document)
+            val entries = read.events.getJSONArray("entries")
+            return CompleteIntentDetails(
+                document.getJSONObject("payload"),
+                document.getJSONObject("settings"),
+                IntentHistoryPage(
+                    List(entries.length()) { index ->
+                        entries.optJSONObject(index)?.let(::historyEntry)
+                            ?: IntentHistoryEntry(0, entries.get(index).toString(), "", "", "")
+                    }
+                ),
+                read.context,
+            )
+        }
+
+        fun cached(
+            ticket: JSONObject,
+            state: IntentHistoryState,
+            published: Boolean,
+        ): CompleteIntentDetails? {
+            if (!published || state.page == null) return null
+            val payload = state.details.payload ?: return null
+            val settings = state.details.settings ?: return null
+            val revision = ticket.optLong("revision")
+            if (
+                payload.optString("id") != ticket.optString("id") ||
+                    payload.optLong("revision") != revision ||
+                    settings.optLong("revision") != revision
+            )
+                return null
+            return CompleteIntentDetails(
+                payload,
+                settings,
+                IntentHistoryPage(state.events.values.reversed().map(::historyEntry)),
+            )
+        }
+    }
+}
+
 internal data class IntentDetailReads(
-    val entries: List<IntentHistoryEntry> = emptyList(),
-    val before: Long? = 0L,
-    val loading: Boolean = false,
-    val loaded: Boolean = false,
-    val historyError: String? = null,
+    val history: IntentDetailHistory = IntentDetailHistory(),
     val model: JSONObject? = null,
     val modelFailed: Boolean = false,
 )
@@ -74,65 +114,61 @@ internal data class IntentDetailReads(
 internal class IntentDetailsViewModel : ViewModel() {
     private val current = MutableStateFlow(IntentDetailReads())
     val state = current.asStateFlow()
-    private var scope = 0L
     private var historyJob: Job? = null
     private var modelJob: Job? = null
     private var repository: IntentDetailsReader? = null
 
-    fun open(repository: IntentDetailsReader, autoHistory: Boolean, model: Boolean) {
+    fun open(
+        repository: IntentDetailsReader,
+        autoHistory: Boolean,
+        model: Boolean,
+        history: Boolean = true,
+    ) {
         close()
         this.repository = repository
-        val opened = scope
+        if (history) current.value = IntentDetailReads(IntentDetailHistory(before = 0L))
         if (autoHistory) loadHistory()
         if (model)
             modelJob =
                 viewModelScope.launch {
                     try {
                         val selection = repository.models()
-                        if (scope == opened) current.value = current.value.copy(model = selection)
+                        ensureActive()
+                        current.value = current.value.copy(model = selection)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        if (scope == opened) current.value = current.value.copy(modelFailed = true)
+                        ensureActive()
+                        current.value = current.value.copy(modelFailed = true)
                     }
                 }
     }
 
     fun loadHistory() {
         val reader = repository ?: return
-        val value = current.value
+        val value = current.value.history
         val before = value.before ?: return
         if (value.loading) return
-        val opened = scope
-        current.value = value.copy(loading = true, historyError = null)
+        current.value = current.value.copy(history = value.copy(loading = true, error = null))
         historyJob =
             viewModelScope.launch {
                 try {
                     val page = reader.history(before)
-                    if (scope == opened)
-                        current.value =
-                            current.value.copy(
-                                entries = current.value.entries + page.entries,
-                                before = page.next,
-                                loading = false,
-                                loaded = true,
-                                historyError = null,
-                            )
+                    ensureActive()
+                    current.value = current.value.copy(history = value.after(page))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    if (scope == opened)
-                        current.value =
-                            current.value.copy(
-                                loading = false,
-                                historyError = "Verlauf konnte nicht geladen werden.",
-                            )
+                    ensureActive()
+                    current.value =
+                        current.value.copy(
+                            history = value.copy(error = "Verlauf konnte nicht geladen werden.")
+                        )
                 }
             }
     }
 
     fun close() {
-        scope++
         historyJob?.cancel()
         modelJob?.cancel()
         repository = null

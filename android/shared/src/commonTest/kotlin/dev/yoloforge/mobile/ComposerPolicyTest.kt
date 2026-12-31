@@ -4,6 +4,18 @@ import kotlin.test.*
 
 class ComposerPolicyTest {
     @Test
+    fun unicodeWhitespaceAloneDoesNotSubmitButAttachmentsAreSufficient() {
+        val whitespace = "\t\n\u00a0\u2003"
+        assertEquals(
+            "Text oder Anhang erforderlich",
+            ComposerPolicy.promptError(whitespace, emptyList<String>(), emptyList<String>()),
+        )
+        assertNull(ComposerPolicy.promptError(whitespace, listOf("image"), emptyList<String>()))
+        assertNull(ComposerPolicy.promptError("", emptyList<String>(), listOf("file")))
+        assertNull(ComposerPolicy.promptError(" Text ", emptyList<String>(), emptyList<String>()))
+    }
+
+    @Test
     fun enterSubmitsOnlyOnInitialKeyDownAndConsumesTheMatchingKeyUpAndRepeats() {
         assertEquals(ComposerPolicy.KeyResult(true, "queue"), key())
         assertEquals(ComposerPolicy.KeyResult(true), key(down = false))

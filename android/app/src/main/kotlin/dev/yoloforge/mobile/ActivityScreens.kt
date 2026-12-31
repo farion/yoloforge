@@ -5,10 +5,7 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import dev.yoloforge.mobile.ActivityHeader.Actions
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.HeaderNavigation.addAction
-import dev.yoloforge.mobile.ModelLabels.label
-import dev.yoloforge.mobile.PromptDelivery.target
 import org.json.JSONObject
 
 internal fun MainActivity.screen(title: String, scrollContent: Boolean = true) {

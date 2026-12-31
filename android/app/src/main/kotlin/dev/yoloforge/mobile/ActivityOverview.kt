@@ -9,12 +9,10 @@ import android.widget.ScrollView
 import androidx.viewpager.widget.PagerAdapter
 import androidx.viewpager.widget.ViewPager
 import androidx.viewpager.widget.ViewPager.SimpleOnPageChangeListener
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.IntentFlow.MilestoneStatus
 import dev.yoloforge.mobile.MainActivity.Companion.OVERVIEW_ICONS
 import dev.yoloforge.mobile.MainActivity.Companion.OVERVIEW_STAGES
 import dev.yoloforge.mobile.MainActivity.OverviewTarget
-import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.TranscriptAnchors.offset
 import org.json.JSONObject
 
@@ -74,7 +72,7 @@ private fun MainActivity.renderOverview(reopenMenu: Boolean, previous: OverviewM
     pager.setId(View.generateViewId())
     pager.setOffscreenPageLimit(count - 1)
     pager.setOverScrollMode(View.OVER_SCROLL_NEVER)
-    pager.setPadding(dp(OverviewLane.PAGE_PEEK), 0, dp(OverviewLane.PAGE_PEEK), 0)
+    pager.setPadding(dp(OverviewLaneLayout.PAGE_PEEK), 0, dp(OverviewLaneLayout.PAGE_PEEK), 0)
     pager.setClipToPadding(false)
     for (i in 0..<count) {
         val lane = OverviewLane(this, OVERVIEW_STAGES[i], OVERVIEW_ICONS[i], i > 0, i < count - 1)
@@ -230,14 +228,11 @@ internal fun MainActivity.intentCard(
         if (runnerWait != null) IntentState.WaitingRunner else IntentFlow.state(ticket)
     val statusColor =
         if (runnerWait != null)
-            if (
-                presentationState.presentationStatus(
-                    ticket.optLong("state_changed_unix_ms"),
-                    System.currentTimeMillis(),
-                ) == "waiting"
+            intentWaitColorAt(
+                presentationState,
+                ticket.optLong("state_changed_unix_ms"),
+                System.currentTimeMillis(),
             )
-                FactoryStyle.BLUE
-            else FactoryStyle.AMBER
         else IntentFlow.intentColor(ticket)
     val overview = section == Section.OVERVIEW
     val run = flow.currentRun(ticket)
@@ -326,14 +321,6 @@ internal fun MainActivity.intentMilestones(
     status: IntentState,
     working: Boolean,
 ): List<WorkMilestone> {
-    val icons =
-        intArrayOf(
-            R.drawable.ic_clock,
-            R.drawable.ic_gear_six,
-            R.drawable.ic_shield_check,
-            R.drawable.ic_plugs_connected,
-            R.drawable.ic_check_circle,
-        )
     val names =
         intArrayOf(
             R.string.milestone_queued,
@@ -342,10 +329,10 @@ internal fun MainActivity.intentMilestones(
             R.string.milestone_integrated,
             R.string.milestone_accepted,
         )
-    return icons.indices.map { index ->
+    return WorkMilestone.Icon.entries.mapIndexed { index, icon ->
         val state = IntentFlow.milestoneStatus(status, working, index)
         WorkMilestone(
-            icons[index],
+            icon,
             getString(R.string.milestone_summary, getString(names[index]), getString(state.label)),
             state.color,
             online && state == MilestoneStatus.WORKING,

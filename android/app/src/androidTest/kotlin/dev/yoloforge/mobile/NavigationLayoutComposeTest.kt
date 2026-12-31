@@ -192,23 +192,23 @@ class NavigationLayoutComposeTest {
                 Box(Modifier.width(320.dp)) {
                     ConnectionHeaderScreen(
                         listOf(
-                            ConnectionHeader.Item(
+                            ConnectionItem(
                                 "factory",
                                 "Factory",
                                 "1.0",
                                 R.drawable.ic_factory,
                                 FactoryStyle.RED,
                                 null,
-                                "Factory offline",
+                                InfoTooltip("Factory", "Factory offline"),
                             ),
-                            ConnectionHeader.Item(
+                            ConnectionItem(
                                 "runner",
                                 "Runner",
                                 "1.0",
                                 R.drawable.ic_desktop,
                                 FactoryStyle.GREEN,
                                 null,
-                                "Runner bereit",
+                                InfoTooltip("Runner", "Runner bereit"),
                             ),
                         ),
                         {},

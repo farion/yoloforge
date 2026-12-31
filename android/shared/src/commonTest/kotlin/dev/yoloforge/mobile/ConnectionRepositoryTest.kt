@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 
 class ConnectionRepositoryTest {
     private val scope = CoroutineScope(Dispatchers.Unconfined)
-    private val repository = ConnectionRepository(scope)
+    private val repository = ConnectionRepository<Any>(scope)
     private val connected =
         ConnectionUiState(
             endpoint = "https://factory.example",
@@ -30,14 +30,55 @@ class ConnectionRepositoryTest {
 
     private inner class Source(
         override val endpoint: String = connected.endpoint,
+        override val session: Any = Any(),
         val answer: suspend () -> ConnectionDetails = { operator },
-    ) : ConnectionDetailsSource {
+    ) : ConnectionDetailsSource<Any> {
         var reads = 0
 
         override suspend fun load(): ConnectionDetails {
             reads++
             return answer()
         }
+    }
+
+    private fun present(observation: ConnectionUiState, source: Source, online: Boolean) =
+        repository.present(observation, source.session, online) { source }
+
+    @Test
+    fun sourceIsCreatedOnlyOnSessionChangeOrAfterLogout() {
+        // Even equal client values denote different authenticated sessions.
+        data class Client(val endpoint: String)
+        val first = Client(connected.endpoint)
+        val second = first.copy()
+        val sources = mutableListOf<Source>()
+        val sourceFor: (Any) -> Source = { client ->
+            Source(session = client) { if (client === first) operator else viewer }
+                .also(sources::add)
+        }
+
+        repository.present(connected, first, online = true, sourceFor)
+        repository.refreshDetails()
+        repository.present(
+            connected.copy(caption = "Verbinde..."),
+            first,
+            online = false,
+            sourceFor,
+        )
+        repository.present(connected, first, online = true, sourceFor)
+        assertEquals(1, sources.size)
+        assertEquals("operator", repository.state.value.role)
+
+        repository.present(connected, second, online = true, sourceFor)
+        assertEquals(2, sources.size)
+        assertEquals(connected, repository.state.value)
+        assertEquals(0, sources.last().reads)
+        repository.refreshDetails()
+        assertEquals("viewer", repository.state.value.role)
+
+        repository.clear()
+        repository.present(connected, second, online = true, sourceFor)
+        assertEquals(3, sources.size)
+        assertEquals(connected, repository.state.value)
     }
 
     @Test
@@ -50,13 +91,13 @@ class ConnectionRepositoryTest {
         val source = Source()
         val observations = mutableListOf<ConnectionUiState>()
         repeat(5) {
-            repository.present(connected, source, online = true)
+            present(connected, source, online = true)
             scope.launch { observations.add(repository.state.first()) }
         }
         assertEquals(List(5) { connected }, observations)
         assertEquals(0, source.reads)
         repository.refreshDetails()
-        repository.present(connected.copy(serverVersion = "2"), source, online = true)
+        present(connected.copy(serverVersion = "2"), source, online = true)
         assertEquals(1, source.reads)
         assertEquals(
             connected.copy(serverVersion = "2", pendingCount = 1, role = "operator"),
@@ -65,26 +106,13 @@ class ConnectionRepositoryTest {
     }
 
     @Test
-    fun changingCredentialsOnSameServerClearsPrivateAccessDetailsBeforeNextRead() {
-        repository.present(connected, Source(), online = true)
-        repository.refreshDetails()
-        assertEquals("operator", repository.state.value.role)
-        val next = Source { viewer }
-        repository.present(connected, next, online = true)
-        assertEquals(connected, repository.state.value)
-        assertEquals(0, next.reads)
-        repository.refreshDetails()
-        assertEquals(connected.copy(role = "viewer", pendingCount = 0), repository.state.value)
-    }
-
-    @Test
     fun concurrentProbesShareOneReadAndLateResultsCannotReplaceNewSession() {
         lateinit var late: Continuation<ConnectionDetails>
         val original = Source { suspendCoroutine { late = it } }
-        repository.present(connected, original, online = true)
+        present(connected, original, online = true)
         repeat(3) { repository.refreshDetails() }
         assertEquals(1, original.reads)
-        repository.present(connected, Source { viewer }, online = true)
+        present(connected, Source { viewer }, online = true)
         assertTrue(late.context.job.isCancelled)
         repository.refreshDetails()
         late.resume(operator)
@@ -94,7 +122,7 @@ class ConnectionRepositoryTest {
     @Test
     fun cancelledOwnerStartsNoRead() {
         val source = Source()
-        repository.present(connected, source, online = true)
+        present(connected, source, online = true)
         scope.cancel()
         repository.refreshDetails()
         assertEquals(0, source.reads)
@@ -105,7 +133,7 @@ class ConnectionRepositoryTest {
     fun logoutDiscardsInFlightReadAndStopsFurtherProbes() {
         lateinit var late: Continuation<ConnectionDetails>
         val source = Source { suspendCoroutine { late = it } }
-        repository.present(connected, source, online = true)
+        present(connected, source, online = true)
         repository.refreshDetails()
         repository.clear()
         assertTrue(late.context.job.isCancelled)
@@ -120,12 +148,12 @@ class ConnectionRepositoryTest {
         lateinit var late: Continuation<ConnectionDetails>
         var initial = true
         val source = Source { if (initial) operator else suspendCoroutine { late = it } }
-        repository.present(connected, source, online = true)
+        present(connected, source, online = true)
         repository.refreshDetails()
         initial = false
         repository.refreshDetails()
         val retry = connected.copy(caption = "Verbinde...")
-        repository.present(retry, source, online = false)
+        present(retry, source, online = false)
         assertTrue(late.context.job.isCancelled)
         repository.refreshDetails()
         assertEquals(2, source.reads)
@@ -133,7 +161,7 @@ class ConnectionRepositoryTest {
             retry.copy(internet = false, role = "operator", pendingCount = 1),
             repository.state.value,
         )
-        repository.present(connected, source, online = true)
+        present(connected, source, online = true)
         late.resume(viewer)
         assertEquals(connected.copy(role = "operator", pendingCount = 1), repository.state.value)
         repository.refreshDetails()
@@ -145,13 +173,13 @@ class ConnectionRepositoryTest {
     @Test
     fun offlineEndpointChangeDropsOldDetailsAndRejectsMismatchedSource() {
         val source = Source()
-        repository.present(connected, source, online = true)
+        present(connected, source, online = true)
         repository.refreshDetails()
         val offline = ConnectionUiState(endpoint = "https://other.example")
-        repository.present(offline, source, online = false)
+        present(offline, source, online = false)
         assertEquals(offline, repository.state.value)
         assertFalse(repository.state.value.active)
-        repository.present(connected.copy(endpoint = offline.endpoint), source, online = true)
+        present(connected.copy(endpoint = offline.endpoint), source, online = true)
         repository.refreshDetails()
         assertEquals(1, source.reads)
         assertNull(repository.state.value.role)
@@ -159,7 +187,7 @@ class ConnectionRepositoryTest {
 
     @Test
     fun missingOptionalAccessAndUnavailableLocalStorageDoNotBlockConnection() {
-        repository.present(connected, Source { ConnectionDetails(null, null) }, online = true)
+        present(connected, Source { ConnectionDetails(null, null) }, online = true)
         repository.refreshDetails()
         assertEquals(connected, repository.state.value)
     }
