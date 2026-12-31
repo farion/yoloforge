@@ -97,6 +97,7 @@ fn validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits
     std::fs::write(repo.join("value"), "uncommitted").unwrap();
     let before = git(&["worktree", "list", "--porcelain"]);
     let checkout = prepare(&repo, &oid, directory.path()).unwrap();
+    assert_eq!(checkout.directory.path().parent(), Some(directory.path()));
     let source = checkout.directory.path().join("source");
     assert!(source.join(".git").is_file());
     let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
@@ -118,23 +119,4 @@ fn validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits
     );
     drop(checkout);
     assert_eq!(git(&["worktree", "list", "--porcelain"]), before);
-}
-
-#[test]
-fn validation_releases_partial_checkout_before_storage_retry() {
-    let fallback = tempfile::tempdir().unwrap();
-    let first = std::cell::OnceCell::new();
-    let directory = validation_directory(fallback.path(), |directory| {
-        let source = directory.path().join("source");
-        if first.set(source.clone()).is_ok() {
-            std::fs::create_dir(source)?;
-            return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
-        }
-        assert!(!first.get().unwrap().parent().unwrap().exists());
-        assert!(source.starts_with(fallback.path()));
-        std::fs::create_dir(source)?;
-        Ok(directory)
-    })
-    .unwrap();
-    assert!(directory.path().join("source").is_dir());
 }

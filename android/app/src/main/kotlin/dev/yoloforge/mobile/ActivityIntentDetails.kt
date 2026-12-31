@@ -304,9 +304,17 @@ internal fun MainActivity.draftDeleteAvailable(flow: IntentFlow, ticket: JSONObj
 }
 
 internal fun MainActivity.deleteDraft(flow: IntentFlow, ticket: JSONObject) {
-    val fullDelete = flow.supports("delete-intent-v2")
     val id = ticket.optString("id")
-    val blocked = if (online) pendingIntentWriteBlocker() else "Keine Verbindung zur Factory."
+    val guarded =
+        flow.supports("delete-inactive-intent-v1") &&
+            IntentFlow.field(ticket, "execution_command").isEmpty()
+    val path = "/v1/tasks/$id/" + if (guarded) "inactive" else "intent"
+    val blocked =
+        when {
+            !online -> "Keine Verbindung zur Factory."
+            guarded && Outbox.canEnqueue(vault.get("pending"), api().base, "DELETE", path) -> null
+            else -> pendingIntentWriteBlocker()
+        }
     if (blocked != null) {
         toast(blocked)
         return
@@ -321,23 +329,20 @@ internal fun MainActivity.deleteDraft(flow: IntentFlow, ticket: JSONObject) {
                 return@compactConfirmation
             }
             val current = find("tickets", id)
-            if (current == null || IntentFlow.state(current) != IntentState.Draft) {
+            if (
+                (!guarded && current == null) ||
+                    (current != null && IntentFlow.state(current) != IntentState.Draft)
+            ) {
                 toast("Diese Aktion ist im aktuellen Intent-Zustand nicht verfügbar.")
                 return@compactConfirmation
             }
             try {
-                saveDraft()
                 val body: JSONObject = newRequest()
-                if (!fullDelete)
+                if (guarded)
                     body
                         .put("expected_revision", ticket.getLong("revision"))
                         .put("execution_command", JSONObject.NULL)
-                write(
-                    "DELETE",
-                    "/v1/tasks/" + id + (if (fullDelete) "/intent" else "/inactive"),
-                    body,
-                    IntentDraftState.editKey(api().base, id),
-                )
+                write("DELETE", path, body, IntentDraftState.editKey(api().base, id))
             } catch (failure: Exception) {
                 toast("Entwurf konnte nicht gelöscht werden.")
             }
@@ -514,9 +519,9 @@ internal fun MainActivity.showIntentStateConfirmation(ticket: JSONObject, done: 
                 intentAction(
                     if (done) "PATCH" else "POST",
                     "/v1/tickets/" + ticket.getString("id") + (if (done) "" else "/cancel"),
-                    JSONObject()
-                        .put("expected_revision", ticket.getLong("revision"))
-                        .apply { if (done) put("status", "done") },
+                    JSONObject().put("expected_revision", ticket.getLong("revision")).apply {
+                        if (done) put("status", "done")
+                    },
                 )
             } catch (e: Exception) {
                 toast("Intent-Status konnte nicht geändert werden.")

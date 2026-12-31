@@ -125,7 +125,11 @@ impl Store {
             )? {
                 return Err(StoreError::WorkConflict);
             }
-            delete_intent_in(tx, &mut ticket)?;
+            if ticket.draft && ticket.status == TicketState::Draft {
+                tombstone_intent(tx, &mut ticket)?;
+            } else {
+                delete_intent_in(tx, &mut ticket)?;
+            }
             Ok(ticket)
         });
         if result.is_ok() {

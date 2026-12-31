@@ -187,6 +187,39 @@ class OutboxRepositoryTest {
     }
 
     @Test
+    fun guardedDraftDeletionWaitsForEarlierDeliveryAndKeepsItsRevision() {
+        val store = MemoryRecords()
+        val path = "/v1/tasks/draft/inactive"
+        val deletion =
+            PendingDelivery(
+                endpoint,
+                "DELETE",
+                path,
+                JSONObject()
+                    .put("request_id", "delete-draft")
+                    .put("expected_revision", 8)
+                    .put("execution_command", JSONObject.NULL)
+                    .toString(),
+            )
+        Outbox(store).prepare(pending("earlier"))
+        Outbox(store).prepare(deletion)
+        assertThrows(IllegalStateException::class.java) { Outbox(store).prepare(deletion) }
+        Outbox(store).send(transport { _, _, _ -> receipt("earlier") })
+        Outbox(store)
+            .send(
+                transport { method, target, body ->
+                    assertEquals("DELETE", method)
+                    assertEquals(path, target)
+                    val request = body as JSONObject
+                    assertEquals("delete-draft", request.getString("request_id"))
+                    assertEquals(8, request.getInt("expected_revision"))
+                    JSONObject().put("id", "draft").put("status", "cancelled")
+                }
+            )
+        assertNull(store.get("pending"))
+    }
+
+    @Test
     fun anotherFactoryAndNonPromptMutationsCannotJoinTheQueue() {
         val store = MemoryRecords()
         Outbox(store).prepare(pending())

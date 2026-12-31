@@ -215,9 +215,10 @@ async fn run(
             .await?;
     }
     let oid = job.commit.clone();
-    let fallback = cache_root.to_owned();
+    let workspace_root = cache_root.to_owned();
     let checkout =
-        crate::lifecycle::spawn_blocking(move || prepare(&repository, &oid, &fallback)).await??;
+        crate::lifecycle::spawn_blocking(move || prepare(&repository, &oid, &workspace_root))
+            .await??;
     let root = checkout.directory.path().join("source");
     let script = root.join(wire::SCRIPT);
     let entry = crate::workspace::git(&root, &["ls-tree", "-z", &job.commit, "--", wire::SCRIPT])?;
@@ -333,28 +334,6 @@ async fn run(
     outcome
 }
 
-fn validation_directory<T>(
-    fallback: &Path,
-    prepare_source: impl Fn(tempfile::TempDir) -> Result<T>,
-) -> Result<T> {
-    let attempt = |parent: &Path| -> Result<T> {
-        let directory = tempfile::Builder::new()
-            .prefix("factory-validation-")
-            .tempdir_in(parent)?;
-        prepare_source(directory)
-    };
-    // The system temp volume can fill while Git writes its pack or worktree.
-    // Drop the partial checkout before retrying on Runner storage, never the script.
-    match attempt(&std::env::temp_dir()) {
-        Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|io|
-            matches!(io.kind(),std::io::ErrorKind::StorageFull|std::io::ErrorKind::QuotaExceeded))=>{
-            attempt(fallback).with_context(||format!(
-                "Validation checkout exhausted temporary storage ({error:#}); retry on Runner storage failed"))
-        }
-        result=>result,
-    }
-}
-
 struct ValidationCheckout {
     directory: tempfile::TempDir,
     repository: std::path::PathBuf,
@@ -374,33 +353,40 @@ impl Drop for ValidationCheckout {
     }
 }
 
-fn prepare(repository: &Path, oid: &str, fallback: &Path) -> Result<ValidationCheckout> {
+fn prepare(repository: &Path, oid: &str, workspace_root: &Path) -> Result<ValidationCheckout> {
     ensure!(valid_git_oid(oid), "Invalid validation commit");
-    validation_directory(fallback, |directory| {
-        let root = directory.path().join("source");
-        crate::workspace::git_bulk(
-            repository,
-            &[
-                "-c",
-                "core.hooksPath=/dev/null",
-                "worktree",
-                "add",
-                "--detach",
-                "--",
-                crate::workspace::git_path(&root)?.as_ref(),
-                oid,
-            ],
-        )?;
-        let checkout = ValidationCheckout {
-            directory,
-            repository: repository.to_owned(),
-        };
-        ensure!(
-            crate::workspace::git(&root, &["rev-parse", "HEAD"])? == oid,
-            "Validation checkout differs from candidate"
-        );
-        Ok(checkout)
-    })
+    // Validation materializes the entire candidate. Use configured runner
+    // storage from the start; system temp may be a small RAM filesystem.
+    let directory = tempfile::Builder::new()
+        .prefix("factory-validation-")
+        .tempdir_in(workspace_root)
+        .with_context(|| {
+            format!(
+                "Cannot create validation directory in {}",
+                workspace_root.display()
+            )
+        })?;
+    let root = directory.path().join("source");
+    crate::workspace::git_bulk(
+        repository,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            "--",
+            crate::workspace::git_path(&root)?.as_ref(),
+            oid,
+        ],
+    )?;
+    let checkout = ValidationCheckout {
+        directory,
+        repository: repository.to_owned(),
+    };
+    ensure!(
+        crate::workspace::git(&root, &["rev-parse", "HEAD"])? == oid,
+        "Validation checkout differs from candidate"
+    );
+    Ok(checkout)
 }
 
 #[cfg(test)]

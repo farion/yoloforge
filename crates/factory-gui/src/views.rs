@@ -49,6 +49,13 @@ pub(crate) enum IntentDeletion {
 }
 
 pub(crate) fn intent_deletion(s: &Snapshot, t: &Ticket) -> Option<IntentDeletion> {
+    if t.draft
+        && t.status == TicketState::Draft
+        && t.execution_command.is_none()
+        && server_supports(s, DELETE_INACTIVE_TASK_CAPABILITY)
+    {
+        return Some(IntentDeletion::Inactive);
+    }
     if server_supports(s, DELETE_TASK_CAPABILITY) {
         return Some(IntentDeletion::Full);
     }
