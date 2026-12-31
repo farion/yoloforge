@@ -369,27 +369,14 @@ impl App {
                     *question = (**newer).clone();
                 }
             }
-            // A poll in flight must not undo an accepted queue or discussion prompt.
+            // A poll in flight must not undo a newer intent context or write receipt.
             let queued: std::collections::HashMap<_, _> = old
                 .tickets
                 .iter()
                 .filter(|t| t.status != TicketState::Draft)
                 .map(|t| (t.id, t))
                 .collect();
-            let reopening: BTreeSet<_> = self
-                .tabs
-                .iter()
-                .filter_map(|tab| {
-                    tab.discussion_after
-                        .or(tab.implementation_after)
-                        .and(tab.intent)
-                })
-                .collect();
-            for ticket in s
-                .tickets
-                .iter_mut()
-                .filter(|t| t.status == TicketState::Draft || reopening.contains(&t.id))
-            {
+            for ticket in &mut s.tickets {
                 if let Some(newer) = queued
                     .get(&ticket.id)
                     .filter(|newer| newer.revision.0 > ticket.revision.0)

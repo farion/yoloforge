@@ -141,7 +141,7 @@ async fn reconcile_case_with_recovery(
         // even if an old completed assistant is still projected.
         let mut managed = args.clone();
         managed.managed_opencode = Some("unused-settings.json".into());
-        let recovery_journal = Journal::open(
+        let mut recovery_journal = Journal::open(
             &dir.path().join("native-recovery.db"),
             "http://localhost:7432",
             runner,
@@ -156,6 +156,37 @@ async fn reconcile_case_with_recovery(
         let session = retained.command.session_id();
         let workspace = execution.workspace.clone();
         recovery_journal.save(&retained).unwrap();
+        mode.store(49, Ordering::SeqCst);
+        for _ in 0..2 {
+            let running = step(&recovery_journal, &mut retained, &args, None)
+                .await
+                .unwrap();
+            assert_eq!(running.phase, AgentPhase::Running);
+            assert!(retained.agent.as_ref().unwrap().recovery.is_none());
+            assert_eq!(retained.command.session_id(), session);
+            assert_eq!(retained.agent.as_ref().unwrap().workspace, workspace);
+            recovery_journal.save(&retained).unwrap();
+            drop(recovery_journal);
+            recovery_journal = Journal::open(
+                &dir.path().join("native-recovery.db"),
+                "http://localhost:7432",
+                runner,
+            )
+            .unwrap();
+            retained = recovery_journal.receive(record.command.clone()).unwrap();
+        }
+        for changed_identity in [50, 51, 52] {
+            mode.store(changed_identity, Ordering::SeqCst);
+            let rejected = step(&recovery_journal, &mut retained, &args, None)
+                .await
+                .unwrap();
+            assert_eq!(rejected.phase, AgentPhase::Unknown);
+        }
+        assert_eq!(
+            posts.load(Ordering::SeqCst),
+            0,
+            "A live model switch must neither interrupt tools nor replay prompts"
+        );
         mode.store(38, Ordering::SeqCst);
         for _ in 0..2 {
             let recovering = step(&recovery_journal, &mut retained, &managed, None)

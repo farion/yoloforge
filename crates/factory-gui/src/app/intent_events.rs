@@ -180,6 +180,18 @@ impl App {
         if self.tabs.iter().any(|tab| tab.intent == Some(id)) {
             match result {
                 Ok(context) => {
+                    if let Some(snapshot) = &mut self.snapshot {
+                        let snapshot = std::sync::Arc::make_mut(snapshot);
+                        if let Some(ticket) =
+                            snapshot.tickets.iter_mut().find(|ticket| ticket.id == id)
+                        {
+                            if ticket.revision.0 <= context.intent.revision.0 {
+                                *ticket = context.intent.list_ticket();
+                            }
+                        } else {
+                            snapshot.tickets.push(context.intent.list_ticket());
+                        }
+                    }
                     self.session_workspaces.extend(context.workspaces);
                     if context.integration_pending {
                         self.intent_integration_pending.insert(id);

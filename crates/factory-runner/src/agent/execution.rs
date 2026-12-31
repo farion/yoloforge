@@ -234,10 +234,13 @@ pub(super) async fn advance(
         &session,
         spec.profile.reasoning_variant.as_deref(),
     );
+    // The pinned model governs initial admission, not session identity after
+    // submission. Live selection changes the native model at a turn boundary
+    // without changing this immutable command or interrupting in-flight tools.
     ensure!(
         session["id"] == session_id
             && session["metadata"]["factory_command"] == command.session_root().to_string()
-            && (model_matches || spec.continuation.is_some() && !execution.prompt_attempted),
+            && (model_matches || execution.prompt_attempted || spec.continuation.is_some()),
         "Session identity changed"
     );
     if !execution.matches_session_directory(&command, &session) {

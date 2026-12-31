@@ -44,6 +44,14 @@ internal object IntentSessionContext {
 
     fun refreshPhases(cached: JSONObject, latest: JSONObject): JSONObject {
         val context = JSONObject(cached.toString())
+        val intent = latest.optJSONObject("intent")
+        if (
+            intent != null &&
+                intent.optString("id") == IntentFlow.field(cached.optJSONObject("intent"), "id") &&
+                intent.optLong("revision") >=
+                    (cached.optJSONObject("intent")?.optLong("revision") ?: 0)
+        )
+            context.put("intent", intent)
         for (key in listOf("commands", "streams", "questions")) {
             context.put(key, merge(cached.optJSONArray(key), latest.optJSONArray(key)))
         }
@@ -64,6 +72,9 @@ internal object IntentSessionContext {
 
     fun apply(fresh: JSONObject, context: JSONObject?, cached: Boolean) {
         if (context == null) return
+        val intent = context.optJSONObject("intent")
+        if (intent != null && fresh.has("tickets"))
+            fresh.put("tickets", merge(JSONArray().put(intent), fresh.optJSONArray("tickets")))
         val commands =
             IntentFlow.records(
                     merge(context.optJSONArray("commands"), fresh.optJSONArray("commands"))

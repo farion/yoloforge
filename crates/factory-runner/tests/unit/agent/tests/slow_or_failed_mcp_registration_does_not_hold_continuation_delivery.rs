@@ -396,7 +396,7 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
         }
         json!({"claimed":matches!(mode,38|39|40|47),"active":mode==39})
     } else if path == "/api/session/active" {
-        if matches!(mode, 6 | 15 | 17 | 24 | 34 | 39 | 42 | 44 | 46) {
+        if matches!(mode, 6 | 15 | 17 | 24 | 34 | 39 | 42 | 44 | 46 | 49) {
             json!({"data":{id.clone():{}}})
         } else {
             json!({"data":{}})
@@ -411,7 +411,13 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
         let mut session = json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.session_root()},"location":{"directory":"/prepared"},
             "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
             "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
-            "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8|36|43) {"interrupted"} else {"succeeded"}}});
+            "model":{"providerID":spec.profile.provider_id,"id":if matches!(mode,28|49) {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8|36|43) {"interrupted"} else {"succeeded"}}});
+        match mode {
+            50 => session["data"]["metadata"]["factory_command"] = json!(CommandId::new()),
+            51 => session["data"]["location"]["directory"] = json!("/different"),
+            52 => session["data"]["id"] = json!("ses_different"),
+            _ => {}
+        }
         if matches!(mode, 30 | 31 | 32 | 33 | 34 | 35) {
             session["data"]["metadata"]["factory_turn_signal"] = json!({
                 "status": if mode == 31 {"idle"} else if mode == 32 {"invalid"} else {"needs_input"},
@@ -470,6 +476,12 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
 #[tokio::test(flavor = "multi_thread")]
 async fn connection_hiccup_preserves_confirmed_execution_and_never_reposts() {
     reconcile(false, None).await;
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn live_model_switch_preserves_running_tools_and_session_identity_across_restart() {
+    for role in [None, Some(factory_protocol::directs::ROLE)] {
+        reconcile(false, role).await;
+    }
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn restart_reconciles_uncertain_session_and_prompt_without_reposting() {

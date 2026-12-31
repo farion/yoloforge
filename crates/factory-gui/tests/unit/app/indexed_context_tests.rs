@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "phase_refresh_status_tests.rs"]
+mod phase_refresh_status_tests;
+
 #[test]
 fn completed_archives_do_not_poll_for_retired_order_repairs() {
     let mut app = crate::tests::fixture();
