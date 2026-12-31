@@ -5,6 +5,8 @@ use super::*;
 use factory_platform::checkout_recovery as recovery;
 use std::{path::Path, process::Stdio};
 
+mod lfs_upload;
+
 pub(super) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug)]
@@ -320,6 +322,7 @@ impl FactoryClient {
         if objects.is_empty() {
             return Ok(());
         }
+        lfs_upload::before_submission(repository, objects).await?;
         self.git_transfer(
             project,
             runner,
