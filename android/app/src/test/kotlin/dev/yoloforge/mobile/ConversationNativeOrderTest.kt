@@ -94,8 +94,32 @@ class ConversationNativeOrderTest {
                 listOf("old", "tool", "new", "reply"),
                 updated.messages.map { it.value.getString("id") },
             )
+            assertTrue(
+                "Cursor-only observations must not change the rendered history",
+                ConversationOrdering.samePresentation(older.messages, updated.messages),
+            )
             assertEquals(1, http.count("$path&after=100"))
         }
+    }
+
+    @Test
+    fun nativeContentAndPositionChangesStillInvalidateThePresentation() {
+        val first =
+            ConversationHistory.Message(
+                "run",
+                JSONObject("""{"id":"answer","content":[{"type":"text","text":"old"}]}"""),
+                7,
+                12,
+            )
+        val original = listOf(first)
+        val changed =
+            first.copy(
+                value = JSONObject("""{"id":"answer","content":[{"type":"text","text":"new"}]}""")
+            )
+        assertFalse(ConversationOrdering.samePresentation(original, listOf(changed)))
+        assertFalse(
+            ConversationOrdering.samePresentation(original, listOf(first.copy(position = 13)))
+        )
     }
 
     @Test

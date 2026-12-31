@@ -276,6 +276,8 @@ pub(crate) struct TranscriptCache {
     context: Option<(CommandId, Option<CommandId>, Option<TicketId>, bool)>,
     rows: Arc<Vec<TranscriptRow>>,
     projection: Option<Arc<Projection>>,
+    append_base: Option<Arc<Projection>>,
+    last_layout_revision: Option<u64>,
 }
 
 // Keep borrowed tool JSON and activity groups tied to their immutable source
@@ -318,7 +320,7 @@ pub struct Activity<'a> {
     merged: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ActivityKind {
     Read,
     Command,

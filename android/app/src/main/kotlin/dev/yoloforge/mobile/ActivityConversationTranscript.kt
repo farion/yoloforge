@@ -408,12 +408,12 @@ internal fun ActivityConversation.renderMessages() {
             }
             if (toolOutput != null) toolOutput!!.refresh(lastMessages)
             if (
-                lastMessages == renderedMessages &&
-                    key == provisionalKey &&
+                key == provisionalKey &&
                     questionState == renderedQuestions &&
                     showEmpty == renderedEmpty &&
                     automationKey == renderedAutomation &&
-                    displayedPrompts == renderedPrompts
+                    displayedPrompts == renderedPrompts &&
+                    ConversationOrdering.samePresentation(renderedMessages, lastMessages)
             )
                 return
             renderedMessages = lastMessages

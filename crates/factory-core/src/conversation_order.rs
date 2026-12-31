@@ -123,9 +123,12 @@ pub fn plan_read(
     };
     let mut bytes = 0;
     let mut oldest = None;
+    let mut emitted = std::collections::HashSet::new();
     for (index, row) in rows.into_iter().enumerate() {
+        let fresh = emitted.insert(row.sequence);
         if !complete
-            && (index >= 32 || !plan.rows.is_empty() && bytes + row.bytes > 8 * 1024 * 1024)
+            && (index >= 32
+                || fresh && !plan.rows.is_empty() && bytes + row.bytes > 8 * 1024 * 1024)
         {
             plan.more = true;
             break;
@@ -134,7 +137,7 @@ pub fn plan_read(
             plan.next_after = row.cursor;
         }
         oldest = Some(row.cursor);
-        if !plan.rows.iter().any(|old| old.sequence == row.sequence) {
+        if fresh {
             bytes += row.bytes;
             plan.rows.push(row);
         }

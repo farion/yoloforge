@@ -101,6 +101,30 @@ fn pagination_keeps_native_positions_content_revisions_and_update_cursors_indepe
     assert_eq!(next.rows[0].position, 0);
     assert!(next.next_before.is_none());
 }
+
+#[test]
+fn a_repeated_large_body_does_not_consume_the_byte_budget_again() {
+    let row = |sequence, cursor, bytes| PageRow {
+        sequence,
+        revision: 1,
+        captured: 0,
+        bytes,
+        position: sequence,
+        cursor,
+    };
+    let page = plan_page(
+        [
+            row(1, 25, 6 * 1024 * 1024),
+            row(1, 26, 6 * 1024 * 1024),
+            row(2, 27, 128),
+        ],
+        Some(24),
+        27,
+    );
+    assert_eq!(page.rows.len(), 2);
+    assert_eq!(page.next_after, 27);
+    assert!(!page.more);
+}
 #[test]
 fn publication_stays_after_its_turn_including_steered_prompts_tools_and_answer() {
     let boundary = publication_boundary(11, [10, 30, 50]).unwrap();

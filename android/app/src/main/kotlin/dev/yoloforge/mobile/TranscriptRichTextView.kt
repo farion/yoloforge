@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile
 
 import android.content.Context
+import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.LocalUriHandler
@@ -33,13 +34,24 @@ internal class TranscriptRichTextView(context: Context) : AbstractComposeView(co
     fun textBlocks(): List<String> = TranscriptRichTextProjection.textBlocks(blocks)
 
     companion object {
+        // Parsed blocks contain only immutable presentation data, not Views or callbacks.
+        private val markdownBlocks =
+            object : LruCache<String, List<RichTranscriptBlock>>(1024 * 1024) {
+                override fun sizeOf(key: String, value: List<RichTranscriptBlock>): Int =
+                    key.length + 256
+            }
+
         fun markdown(
             context: Context,
             body: String,
             fileDialog: ((String) -> Unit)?,
         ): TranscriptRichTextView {
             return TranscriptRichTextView(context).apply {
-                this.blocks = TranscriptRichTextProjection.markdown(body)
+                this.blocks =
+                    markdownBlocks.get(body)
+                        ?: TranscriptRichTextProjection.markdown(body).also {
+                            markdownBlocks.put(body, it)
+                        }
                 this.fileDialog = fileDialog
             }
         }

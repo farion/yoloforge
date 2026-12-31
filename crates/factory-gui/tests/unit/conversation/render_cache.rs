@@ -85,3 +85,54 @@ fn prose_stream_keeps_history_projection_until_structure_changes() {
         .iter()
         .any(|row| matches!(row, DisplayRow::Activity(_))));
 }
+
+#[test]
+fn append_keeps_measured_rows_but_replacing_history_invalidates_them() {
+    let command = CommandId::new();
+    let entry = |sequence, text| {
+        (
+            command,
+            Arc::new(ArchivedMessage {
+                sequence,
+                sample_revision: sequence,
+                captured_unix_ms: 1,
+                message: json!({"id":format!("message-{sequence}"),"type":"user","text":text}),
+            }),
+        )
+    };
+    let mut sources = vec![entry(1, "The first prompt"), entry(2, "The next prompt")];
+    let mut cache = TranscriptCache::default();
+    let project = |cache: &mut TranscriptCache, sources: &[(CommandId, Arc<ArchivedMessage>)]| {
+        let rows = cache.prepare(
+            None,
+            sources.to_vec(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            (command, None, None, false),
+            || {
+                sources
+                    .iter()
+                    .map(|(id, entry)| TranscriptRow::Message(*id, entry.clone()))
+                    .collect()
+            },
+        );
+        cache.project(&rows, false, None)
+    };
+    let initial = project(&mut cache, &sources);
+    sources.push(entry(3, "The new turn"));
+    let appended = project(&mut cache, &sources);
+    assert_eq!(appended.display().len(), initial.display().len() + 1);
+    assert_eq!(appended.revision, initial.revision);
+
+    sources.pop();
+    let shortened = project(&mut cache, &sources);
+    assert_eq!(shortened.display().len(), initial.display().len());
+    assert_ne!(shortened.revision, appended.revision);
+
+    sources[0] = entry(
+        4,
+        "A changed historical message requiring a new measurement",
+    );
+    let revised = project(&mut cache, &sources);
+    assert_ne!(revised.revision, shortened.revision);
+}

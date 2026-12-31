@@ -39,7 +39,9 @@ internal class ConversationArchiveReader(
                 previous?.before ?: 0,
                 archive.optJSONObject("status")?.optBoolean("final_scan_complete")
                     ?: (previous?.complete == true),
-                ConversationHistory.orderedWindow(listOf(previous?.messages.orEmpty(), changes)),
+                if (changes.isEmpty()) previous?.messages.orEmpty()
+                else
+                    ConversationHistory.orderedWindow(listOf(previous?.messages.orEmpty(), changes)),
             )
         }
         emptyWindowExcerpts.remove(id)
@@ -54,7 +56,15 @@ internal class ConversationArchiveReader(
                     maxOf(window.sequence, pushed.sequence),
                     window.before,
                     window.complete || pushed.complete,
-                    ConversationHistory.orderedWindow(listOf(window.messages, pushed.messages)),
+                    when {
+                        window.messages === pushed.messages || pushed.messages.isEmpty() ->
+                            window.messages
+                        window.messages.isEmpty() -> pushed.messages
+                        else ->
+                            ConversationHistory.orderedWindow(
+                                listOf(window.messages, pushed.messages)
+                            )
+                    },
                 )
         }
     }

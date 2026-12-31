@@ -293,9 +293,11 @@ fn header_query(after: Option<u64>, before: Option<u64>, complete: bool) -> (Str
             SELECT a.sequence event_sequence,a.message_id FROM archive_messages a
                 WHERE a.command_id=ANY($1::text[]) AND COALESCE(a.child_session_id,'')=$2 AND a.sequence>$3
             UNION ALL SELECT changed_sequence,message_id FROM current WHERE changed_sequence>$3
+        ), latest_changes AS (
+            SELECT message_id,MAX(event_sequence) event_sequence FROM changes GROUP BY message_id
         ) SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,page.position,page.event_sequence{metadata}
             FROM (SELECT c.sequence,c.position,e.event_sequence
-                FROM changes e JOIN current c ON c.message_id=e.message_id
+                FROM latest_changes e JOIN current c ON c.message_id=e.message_id
                 ORDER BY e.event_sequence {limit}) page
             JOIN archive_messages a ON a.sequence=page.sequence
             ORDER BY page.event_sequence"),after)

@@ -10,12 +10,34 @@ impl TranscriptCache {
         self.projection
             .get_or_insert_with(|| {
                 let _span = crate::render_profile::Span::new("history.project");
-                let revision =
-                    crate::model::hash_of(rows.iter().map(TranscriptRow::key).collect::<Vec<_>>());
                 let display =
                     yoke::Yoke::<Projected<'static>, _>::attach_to_cart(rows.clone(), |rows| {
                         Projected(display_rows_with_execution(rows, versions, snapshot))
                     });
+                let reuse = self.append_base.take().filter(|old| {
+                    let new = &display.get().0;
+                    new.len() >= old.display().len()
+                        && old
+                            .display()
+                            .iter()
+                            .zip(new)
+                            .all(|(a, b)| a.same_measured_row(b))
+                });
+                let revision = if let Some(old) = reuse {
+                    old.revision
+                } else {
+                    // Keep the content-derived key across tab switches, but
+                    // don't reuse an append's older key if its suffix vanished.
+                    let content = crate::model::hash_of(
+                        rows.iter().map(TranscriptRow::key).collect::<Vec<_>>(),
+                    );
+                    if self.last_layout_revision == Some(content) {
+                        !content
+                    } else {
+                        content
+                    }
+                };
+                self.last_layout_revision = Some(revision);
                 Arc::new(Projection { display, revision })
             })
             .clone()
@@ -90,7 +112,11 @@ impl TranscriptCache {
             self.sources = sources;
         } else if !stable || !same_sources {
             let _span = crate::render_profile::Span::new("history.prepare");
-            self.projection = None;
+            // Compare the projected rows, not their source snapshot. Appends
+            // and unrelated snapshot updates can keep the measured prefix.
+            self.append_base = self.projection.take().filter(|old| {
+                self.context == Some(context) && Arc::ptr_eq(old.display.backing_cart(), &self.rows)
+            });
             self.rows = Arc::new(build());
             self.snapshot = snapshot.map(Arc::downgrade);
             self.sources = sources;
@@ -108,6 +134,39 @@ pub(super) fn message_identity(entry: &ArchivedMessage) -> (Option<&str>, u64) {
 }
 
 impl DisplayRow<'_> {
+    fn same_measured_row(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Original(TranscriptRow::Message(a, first)),
+                Self::Original(TranscriptRow::Message(b, second)),
+            ) => a == b && Arc::ptr_eq(first, second),
+            (
+                Self::Original(TranscriptRow::Question(first)),
+                Self::Original(TranscriptRow::Question(second)),
+            ) => first == second,
+            (
+                Self::MessageSlice(a, first, range, last),
+                Self::MessageSlice(b, second, other_range, other_last),
+            ) => a == b && Arc::ptr_eq(first, second) && range == other_range && last == other_last,
+            (Self::Activity(first), Self::Activity(second)) => {
+                first.len() == second.len()
+                    && first.iter().zip(second).all(|(a, b)| {
+                        a.command == b.command
+                            && std::ptr::eq(a.entry, b.entry)
+                            && std::ptr::eq(a.value, b.value)
+                            && a.part == b.part
+                            && a.kind == b.kind
+                            && a.turn_complete == b.turn_complete
+                            && a.background_running == b.background_running
+                            && a.background_result.map(std::ptr::from_ref)
+                                == b.background_result.map(std::ptr::from_ref)
+                            && a.merged == b.merged
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// Original native row containing this projected slice/group. External
     /// document facts can separate groups without resetting turn processing.
     pub(crate) fn source_key(&self) -> egui::Id {
