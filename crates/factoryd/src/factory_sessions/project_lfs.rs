@@ -16,8 +16,11 @@ const HELPER: &str = r#"!f() {
             path=*) path=${line#path=} ;;
         esac
     done
-    test "$protocol" = https && test "$host" = "$YOLO_LFS_HOST" &&
-        test "$path" = "$YOLO_LFS_PATH" || exit 0
+    test "$protocol" = https && test "$host" = "$YOLO_LFS_HOST" || exit 0
+    case "$path" in
+        "$YOLO_LFS_PATH"|"$YOLO_LFS_PATH/info/lfs") ;;
+        *) exit 0 ;;
+    esac
     printf 'username=%s\npassword=%s\n' "$YOLO_LFS_USER" "$YOLO_LFS_TOKEN"
 }; f"#;
 
@@ -80,7 +83,13 @@ pub(super) fn prefetch(
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_ASKPASS")
         .env("YOLO_LFS_HOST", host)
-        .env("YOLO_LFS_PATH", url.path().trim_start_matches('/'))
+        .env(
+            "YOLO_LFS_PATH",
+            url.path()
+                .trim_start_matches('/')
+                .strip_suffix("/info/lfs")
+                .context("Invalid Git LFS URL path")?,
+        )
         .env("YOLO_LFS_USER", username)
         .env("YOLO_LFS_TOKEN", token)
         .stdout(Stdio::null())

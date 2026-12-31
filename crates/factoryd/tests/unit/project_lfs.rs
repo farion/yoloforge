@@ -8,7 +8,7 @@ fn credentials(request: &str, action: &str) -> String {
     let mut child = Command::new("sh")
         .args(["-c", &format!("{} \"$1\"", &HELPER[1..]), "helper", action])
         .env("YOLO_LFS_HOST", "forgejo.example")
-        .env("YOLO_LFS_PATH", "team/game.git/info/lfs")
+        .env("YOLO_LFS_PATH", "team/game.git")
         .env("YOLO_LFS_USER", "factory-reader")
         .env("YOLO_LFS_TOKEN", "test-token")
         .stdin(Stdio::piped())
@@ -31,6 +31,10 @@ fn helper_only_returns_credentials_for_the_exact_https_endpoint() {
     let request = "protocol=https\nhost=forgejo.example\npath=team/game.git/info/lfs\n\n";
     assert_eq!(
         credentials(request, "get"),
+        "username=factory-reader\npassword=test-token\n"
+    );
+    assert_eq!(
+        credentials(&request.replace("/info/lfs", ""), "get"),
         "username=factory-reader\npassword=test-token\n"
     );
     for wrong in [
