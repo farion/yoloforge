@@ -1,5 +1,27 @@
 ---
 # Included by the rs9tm YoloForge role after a successful deployment.
+- name: Remove installed incoming packages immediately
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ [yoloforge_incoming_server, yoloforge_incoming_runner,
+        yoloforge_incoming_server ~ '.sha256', yoloforge_incoming_runner ~ '.sha256'] }}
+  when:
+    - yoloforge_incoming_server is defined
+    - yoloforge_incoming_runner is defined
+
+- name: Remove installed incoming staging directory
+  file:
+    path: "{{ yoloforge_incoming_server | dirname }}"
+    state: absent
+  when:
+    - yoloforge_incoming_server is defined
+    - yoloforge_incoming_runner is defined
+    - (yoloforge_incoming_server | dirname) == (yoloforge_incoming_runner | dirname)
+    - (yoloforge_incoming_server | dirname | dirname) == yoloforge_incoming_dir
+    - (yoloforge_incoming_server | dirname | basename) is match('^local-build-')
+
 - name: Install bounded deployment-cache cleanup
   vars:
     cleanup_controller_source: >-
