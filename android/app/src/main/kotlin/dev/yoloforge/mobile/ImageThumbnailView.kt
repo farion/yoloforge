@@ -6,11 +6,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -21,9 +19,6 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +46,7 @@ internal class ImageThumbnailView(
     private val open: () -> Unit,
     private val source: Callable<PreviewBitmapSource>,
 ) : AbstractComposeView(context) {
-    internal var fitContent: Boolean = false
+    internal var sharedRequest: ThumbnailRequest? = null
 
     constructor(
         context: Context,
@@ -62,11 +57,12 @@ internal class ImageThumbnailView(
 
     constructor(context: Context) : this(context, "Bild", Callable { ByteArray(0) }, {})
 
-    private val request = ThumbnailLoadOnce()
-    internal var bitmap by mutableStateOf<Bitmap?>(null)
-        private set
+    private val localRequest = ThumbnailRequest()
+    private val request
+        get() = sharedRequest ?: localRequest
 
-    private var loading by mutableStateOf(true)
+    internal val bitmap: Bitmap?
+        get() = request.bitmap
 
     init {
         setViewCompositionStrategy(
@@ -77,7 +73,8 @@ internal class ImageThumbnailView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         val scope = findViewTreeLifecycleOwner()?.lifecycleScope ?: return
-        if (!request.claim()) return
+        val request = request
+        if (!request.loadOnce.claim()) return
         val target = FactoryStyle.dp(context, 80)
         scope.launch {
             var decoded: Bitmap? = null
@@ -90,7 +87,7 @@ internal class ImageThumbnailView(
                         (input as? PreviewBitmapSource.Stored)?.file?.delete()
                     }
                 }
-                bitmap = decoded
+                request.bitmap = decoded
                 decoded = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -98,14 +95,14 @@ internal class ImageThumbnailView(
                 // The named preview action remains available after a decode/read failure.
             } finally {
                 decoded?.recycle()
-                loading = false
+                request.loading = false
             }
         }
     }
 
     @Composable
     override fun Content() {
-        YoloTheme { ImageThumbnailScreen(name, bitmap, fitContent, loading, open) }
+        YoloTheme { ImageThumbnailScreen(name, bitmap, request.loading, open) }
     }
 }
 
@@ -114,15 +111,9 @@ internal class ImageThumbnailView(
 internal fun ImageThumbnailScreen(
     name: String,
     bitmap: Bitmap?,
-    fitContent: Boolean = false,
     loading: Boolean = false,
     open: () -> Unit,
 ) {
-    val surface =
-        if (fitContent) {
-            Modifier.sizeIn(maxWidth = 80.dp, maxHeight = 80.dp)
-                .aspectRatio(bitmap?.let { it.width.toFloat() / it.height } ?: 1f)
-        } else Modifier.fillMaxSize()
     TooltipBox(
         positionProvider =
             TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
@@ -130,12 +121,12 @@ internal fun ImageThumbnailScreen(
         state = rememberTooltipState(),
     ) {
         Box(
-            surface
+            Modifier.fillMaxSize()
                 .clip(RoundedCornerShape(4.dp))
                 .background(Color(FactoryStyle.CELL))
                 .semantics { contentDescription = "Bild vergrößern: $name" }
                 .clickable(role = Role.Button, onClick = open)
-                .padding(if (fitContent) 0.dp else 4.dp)
+                .padding(4.dp)
         ) {
             if (bitmap == null) {
                 Image(

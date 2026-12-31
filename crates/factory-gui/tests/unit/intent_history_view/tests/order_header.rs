@@ -65,3 +65,45 @@ fn order_header_keeps_its_gap_and_prompt_has_only_one_leading_blank_line() {
         }
     }
 }
+
+#[test]
+fn order_thumbnail_is_not_requested_again_on_a_status_revision() {
+    let (mut app, _, _) = setup();
+    let mut ticket = app.tabs[0].intent_history.payload.value.clone().unwrap();
+    ticket.images.push(PromptImage {
+        name: "screenshot.png".into(),
+        mime: "image/png".into(),
+        data: "AA==".into(),
+    });
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, ticket: &Ticket| {
+        ctx.run(
+            crate::tests::frame_input(egui::vec2(1000.0, 900.0), vec![]),
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    Row::Order(ticket.clone()).show(ui, app, 0);
+                });
+            },
+        )
+    };
+    let _ = draw(&mut app, &ticket);
+    let (key, _) = app.previews.iter().next().unwrap();
+    let key = key.clone();
+    let texture = ctx.load_texture(
+        "order-test-thumbnail",
+        egui::ColorImage::filled([80, 60], egui::Color32::BLUE),
+        Default::default(),
+    );
+    app.previews.insert(key, Some(Ok(texture)));
+    ticket.revision.0 += 1;
+    ticket.status = TicketState::Done;
+    let frame = draw(&mut app, &ticket);
+    assert_eq!(app.previews.len(), 1);
+    assert!(!crate::tests::frame_text(&frame).contains(&crate::tr!("Bild lädt …").to_owned()));
+
+    ticket.revision.0 += 1;
+    ticket.images[0].data = "AQ==".into();
+    let frame = draw(&mut app, &ticket);
+    assert_eq!(app.previews.len(), 2);
+    assert!(crate::tests::frame_text(&frame).contains(&crate::tr!("Bild lädt …").to_owned()));
+}

@@ -1,7 +1,12 @@
 package dev.yoloforge.mobile
 
 import android.graphics.Bitmap
+import android.view.View
+import android.widget.LinearLayout
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -9,7 +14,12 @@ import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,25 +55,62 @@ class TranscriptImageGeometryTest {
     }
 
     @Test
-    fun transcriptBoundsFitWideTallAndSquareImagesAndRemainClickable() {
+    fun transcriptBoundsStayFixedFromPlaceholderThroughWideTallAndSquareImages() {
         val bitmap = mutableStateOf<Bitmap?>(null)
         var previews = 0
         compose.setContent {
-            YoloTheme {
-                ImageThumbnailScreen("Screenshot", bitmap.value, fitContent = true) { previews++ }
+            Box(Modifier.size(80.dp)) {
+                YoloTheme { ImageThumbnailScreen("Screenshot", bitmap.value) { previews++ } }
             }
         }
         val image = compose.onNodeWithContentDescription("Bild vergrößern: Screenshot")
+        val placeholderBounds = image.getUnclippedBoundsInRoot()
         for ((width, height) in listOf(2000 to 150, 150 to 2000, 80 to 80)) {
             compose.runOnIdle {
                 bitmap.value = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             }
-            val bounds = image.getUnclippedBoundsInRoot()
-            val scale = 80f / maxOf(width, height)
-            assertEquals(width * scale, (bounds.right - bounds.left).value, 1f)
-            assertEquals(height * scale, (bounds.bottom - bounds.top).value, 1f)
+            assertEquals(placeholderBounds, image.getUnclippedBoundsInRoot())
             image.performClick()
         }
         compose.runOnIdle { assertEquals(3, previews) }
+    }
+
+    @Test
+    fun aRebuiltRowCanUseTheDecodedAttachmentBeforeItsFirstLayout() {
+        val cache = TranscriptThumbnailCache()
+        val first = cache.request("attachment", 80)
+        val decoded = Bitmap.createBitmap(100, 50, Bitmap.Config.ARGB_8888)
+        first.bitmap = decoded
+        val rebuilt = cache.request("attachment", 80)
+        assertSame(decoded, rebuilt.bitmap)
+        assertNotSame(first, cache.request("changed attachment", 80))
+        assertNotSame(first, cache.request("attachment", 160))
+    }
+
+    @Test
+    fun temporaryLayoutClampingDoesNotMakeTheReaderFollowNewMessages() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val viewport = ConversationViewport(context)
+        val scroll = viewport.scroll
+        val transcript = LinearLayout(context)
+        val row = View(context)
+        scroll.addView(transcript)
+        transcript.addView(row, LinearLayout.LayoutParams(200, 600))
+        fun layout() {
+            val bounds = View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY)
+            scroll.measure(bounds, bounds)
+            scroll.layout(0, 0, 200, 200)
+        }
+        layout()
+        scroll.restoreReadingPosition(-100)
+        assertEquals(300, scroll.scrollY)
+        row.layoutParams = LinearLayout.LayoutParams(200, 200)
+        layout()
+        assertEquals(0, scroll.scrollY)
+        assertFalse(scroll.following)
+        row.layoutParams = LinearLayout.LayoutParams(200, 800)
+        layout()
+        assertEquals(0, scroll.scrollY)
+        assertFalse(scroll.following)
     }
 }

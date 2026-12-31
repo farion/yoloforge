@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile
 
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.TransferableContent
@@ -10,12 +11,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 
 internal object AndroidComposerPlatform : ComposerPlatform<Uri> {
+    private val thumbnails =
+        object : LruCache<Pair<String, Int>, ImageBitmap>(16 * 1024 * 1024) {
+            override fun sizeOf(key: Pair<String, Int>, value: ImageBitmap): Int =
+                2 * key.first.length + 4 * value.width * value.height
+        }
+
+    override fun cachedThumbnail(encoded: String, size: Int): ImageBitmap? =
+        thumbnails.get(encoded to size)
+
+    override fun retainThumbnail(encoded: String, size: Int, bitmap: ImageBitmap) {
+        thumbnails.put(encoded to size, bitmap)
+    }
+
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     override fun Modifier.imagePaste(editable: Boolean, paste: (Uri) -> Unit): Modifier {

@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
     internal val syncStatus = ProjectSyncCache()
 
     internal var archiveImageDialog: Dialog? = null
+    internal val transcriptThumbnails = TranscriptThumbnailCache()
 
     internal var projectId: String? = null
 

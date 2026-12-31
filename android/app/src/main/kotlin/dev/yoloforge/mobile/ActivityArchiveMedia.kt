@@ -19,15 +19,23 @@ internal fun MainActivity.previewArchiveImage(descriptor: JSONObject) {
 internal fun MainActivity.archiveThumbnail(target: LinearLayout, descriptor: JSONObject) {
     val image =
         ImageThumbnailView(
-            this,
-            descriptor.optString("name", "Bild"),
-            { previewArchiveImage(descriptor) },
-            Callable {
-                if (descriptor.optString("status") == "stored_blob")
-                    PreviewBitmapSource.Stored(ArchiveBlobs.download(api(), descriptor, cacheDir))
-                else PreviewBitmapSource.Inline(ArchiveContent.bytes(descriptor))
-            },
-        )
+                this,
+                descriptor.optString("name", "Bild"),
+                { previewArchiveImage(descriptor) },
+                Callable {
+                    if (descriptor.optString("status") == "stored_blob")
+                        PreviewBitmapSource.Stored(
+                            ArchiveBlobs.download(api(), descriptor, cacheDir)
+                        )
+                    else PreviewBitmapSource.Inline(ArchiveContent.bytes(descriptor))
+                },
+            )
+            .apply {
+                val digest = descriptor.optString("sha256")
+                if (digest.isNotEmpty()) {
+                    sharedRequest = transcriptThumbnails.request(digest, dp(80))
+                }
+            }
     target.addView(image, LinearLayout.LayoutParams(dp(80), dp(80)))
 }
 

@@ -13,5 +13,11 @@ internal object ImageAttachments {
         bytes: Callable<ByteArray>,
         open: () -> Unit,
     ): ImageThumbnailView =
-        ImageThumbnailView(context, descriptor.optString("name", "Bild"), bytes, open)
+        ImageThumbnailView(context, descriptor.optString("name", "Bild"), bytes, open).apply {
+            val digest = descriptor.optString("sha256")
+            if (digest.isNotEmpty() && context is MainActivity) {
+                sharedRequest =
+                    context.transcriptThumbnails.request(digest, FactoryStyle.dp(context, 80))
+            }
+        }
 }

@@ -45,7 +45,12 @@ internal object TranscriptAnchors {
                     afterLayout()
                 } else {
                     val child = find(messages, anchor.key)
-                    if (child != null) scroll.scrollBy(0, relativeY(child, scroll) - anchor.y)
+                    if (child != null) {
+                        val delta = relativeY(child, scroll) - anchor.y
+                        if (scroll is ConversationViewport.TranscriptScroll) {
+                            scroll.restoreReadingPosition(delta)
+                        } else scroll.scrollBy(0, delta)
+                    }
                     complete(child != null)
                 }
             }

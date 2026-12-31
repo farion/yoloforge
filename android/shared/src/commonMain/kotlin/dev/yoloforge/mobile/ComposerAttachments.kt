@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,17 +73,21 @@ private fun ComposerThumbnail(
     open: () -> Unit,
 ) {
     val size = with(LocalDensity.current) { 80.dp.roundToPx() }
+    val cached = remember(platform, image.data, size) { platform.cachedThumbnail(image.data, size) }
     val loaded by
-        produceState<Pair<Boolean, ImageBitmap?>>(false to null, image.data, size) {
+        produceState<Pair<Boolean, ImageBitmap?>>(false to null, platform, image.data, size) {
             value =
                 true to
-                    withContext(Dispatchers.Default) {
-                        composerThumbnailBytes(image.data)?.let {
-                            platform.decodeThumbnail(it, size)
-                        }
-                    }
+                    (cached
+                        ?: withContext(Dispatchers.Default) {
+                            composerThumbnailBytes(image.data)?.let {
+                                platform.decodeThumbnail(it, size)?.also { bitmap ->
+                                    platform.retainThumbnail(image.data, size, bitmap)
+                                }
+                            }
+                        })
         }
-    val bitmap = loaded.second
+    val bitmap = cached ?: loaded.second
     val modifier =
         Modifier.size(80.dp)
             .background(Color(FactoryColors.CELL))
@@ -93,7 +98,7 @@ private fun ComposerThumbnail(
     Box(modifier) {
         if (bitmap == null) Icon(platform.paperclip(), description, Modifier.fillMaxSize())
         else Image(bitmap, description, Modifier.fillMaxSize())
-        if (!loaded.first || transferring)
+        if ((bitmap == null && !loaded.first) || transferring)
             LinearProgressIndicator(
                 Modifier.fillMaxWidth().align(Alignment.BottomCenter).semantics {
                     contentDescription = loadingDescription

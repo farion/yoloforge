@@ -21,6 +21,10 @@ interface ComposerPlatform<U> {
 
     fun decodeThumbnail(bytes: ByteArray, size: Int): ImageBitmap?
 
+    fun cachedThumbnail(encoded: String, size: Int): ImageBitmap? = null
+
+    fun retainThumbnail(encoded: String, size: Int, bitmap: ImageBitmap) {}
+
     @Composable fun paperclip(): Painter
 
     @Composable fun trash(): Painter

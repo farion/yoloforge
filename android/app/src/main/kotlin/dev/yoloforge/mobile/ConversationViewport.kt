@@ -79,7 +79,7 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
     fun showLoading(show: Boolean) {
         loading.visibility = if (show) View.VISIBLE else View.GONE
         scroll.visibility = if (show) View.INVISIBLE else View.VISIBLE
-        scroll.updatePosition()
+        scroll.updateLatestLink()
         if (show) showPromptHint(false)
     }
 
@@ -102,12 +102,21 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
         }
 
         fun jumpToEnd() {
-            scrollTo(0, endOffset())
             following = true
+            scrollTo(0, endOffset())
+            updateLatestLink()
         }
 
         fun pauseFollowing() {
             following = false
+            updateLatestLink()
+        }
+
+        fun restoreReadingPosition(delta: Int) {
+            scrollBy(0, delta)
+            // A shorter layout can clamp the reader to the end without the
+            // reader asking to follow future messages.
+            pauseFollowing()
         }
 
         fun endOffset(): Int {
@@ -120,7 +129,7 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
             super.onLayout(changed, left, top, right, bottom)
             if (following) scrollTo(0, endOffset())
             layingOut = false
-            updatePosition()
+            updateLatestLink()
         }
 
         override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
@@ -128,8 +137,12 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
             if (!layingOut) updatePosition()
         }
 
-        fun updatePosition() {
+        private fun updatePosition() {
             following = scrollY >= endOffset()
+            updateLatestLink()
+        }
+
+        fun updateLatestLink() {
             latest.visibility = if (following || loading.isVisible) View.INVISIBLE else View.VISIBLE
         }
     }

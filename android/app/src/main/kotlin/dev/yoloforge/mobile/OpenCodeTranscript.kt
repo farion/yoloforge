@@ -1,7 +1,6 @@
 package dev.yoloforge.mobile
 
 import android.view.View
-import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.core.view.isNotEmpty
 import dev.yoloforge.mobile.FactoryStyle.AMBER
@@ -211,15 +210,9 @@ internal class OpenCodeTranscript(
                         { ArchiveContent.bytes(file) },
                         { openPreview(file) },
                     )
-                image.fitContent = true
                 val strip = LinearLayout(context)
-                strip.addView(
-                    image,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ),
-                )
+                val size = FactoryStyle.dp(context, 80)
+                strip.addView(image, LinearLayout.LayoutParams(size, size))
                 addBlock(strip, LOG_INSET_DP)
             }
         } catch (_: Exception) {

@@ -170,7 +170,7 @@ impl Row {
                         &t.images,
                         &t.files,
                     )
-                    .with_image_namespace(("intent-order", t.id, t.revision.0))
+                    .with_image_namespace(("intent-order", t.id, order_image_revision(ui, t)))
                     .show(ui, app, crate::app::BLUE);
                 }
                 Self::Settings(t) => crate::intent_details_view::settings(ui, app, index, t),
@@ -232,6 +232,26 @@ impl Row {
             ui.add_space(height);
         });
     }
+}
+
+fn order_image_revision(ui: &egui::Ui, ticket: &Ticket) -> u64 {
+    let id = egui::Id::new(("intent-order-image-revision", ticket.id));
+    if let Some((revision, images)) = ui.data(|data| data.get_temp::<(u64, u64)>(id)) {
+        if revision == ticket.revision.0 {
+            return images;
+        }
+    }
+    // Ticket revisions also change on status updates. Only changed attachment
+    // bytes should replace the textures and their measured dimensions.
+    let images = egui::util::hash(
+        ticket
+            .images
+            .iter()
+            .map(|image| &image.data)
+            .collect::<Vec<_>>(),
+    );
+    ui.data_mut(|data| data.insert_temp(id, (ticket.revision.0, images)));
+    images
 }
 fn input_receipt(ui: &mut egui::Ui, status: &str) {
     let height = conversation::line_height(ui);
