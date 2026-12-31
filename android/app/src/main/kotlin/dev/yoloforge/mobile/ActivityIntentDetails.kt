@@ -517,10 +517,11 @@ internal fun MainActivity.showIntentStateConfirmation(ticket: JSONObject, done: 
         {
             try {
                 intentAction(
-                    if (done) "PATCH" else "POST",
-                    "/v1/tickets/" + ticket.getString("id") + (if (done) "" else "/cancel"),
+                    "POST",
+                    if (done) "/v1/tasks/${ticket.getString("id")}/action"
+                    else "/v1/tickets/${ticket.getString("id")}/cancel",
                     JSONObject().put("expected_revision", ticket.getLong("revision")).apply {
-                        if (done) put("status", "done")
+                        if (done) put("action", "accept")
                     },
                 )
             } catch (e: Exception) {

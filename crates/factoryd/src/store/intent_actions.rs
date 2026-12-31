@@ -120,6 +120,17 @@ impl Store {
         // Acceptance records a user's decision, not a new job. It also
         // works when the project is paused and never touches Git or queues.
         if body.action == IntentAction::Accept {
+            if ticket.status == TicketState::MergerExhausted {
+                tasks::require_no_publication_recovery(tx, ticket.project_id)?;
+                require_idle(tx, &ticket)?;
+                let command = ticket.execution_command.ok_or(StoreError::WorkConflict)?;
+                let command = super::command_storage::load(tx, command)?;
+                require_failed_merger(
+                    command.state,
+                    command.agent_spec.as_ref().map(|spec| spec.role.as_str()),
+                )?;
+                ticket.routing_note = "Nutzer hat die bereits erfolgte Umsetzung bestätigt.".into();
+            }
             if let Some(command) = ticket.execution_command {
                 let source = super::command_storage::load(tx, command)?;
                 if is_implementer(&source) && !implementation_complete(&source) {
@@ -370,6 +381,19 @@ fn log_action(
     )?;
     Ok(())
 }
+
+fn require_failed_merger(state: CommandState, role: Option<&str>) -> Result<()> {
+    if state == CommandState::Failed && role == Some(MERGER_ROLE) {
+        return Ok(());
+    }
+    Err(StoreError::WorkState(
+        "Die manuelle Bestätigung erfordert den fehlgeschlagenen Integrator-Lauf dieses Intents.",
+    ))
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/manual_intent_acceptance.rs"]
+mod manual_intent_acceptance;
 
 fn require_idle(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM deferred_manual_turns q JOIN manual_sessions m ON m.root_id=q.root_id

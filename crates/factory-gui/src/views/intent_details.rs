@@ -203,9 +203,10 @@ impl App {
                             let accept_path = format!("{path}/accept-solution");
                             let reset_path = format!("{path}/return-to-draft");
                              let state_path = format!("/v1/tickets/{}/cancel", ticket.id);
-                            let busy = resetting || self.settings.pending.iter().any(|r| r.server == self.server
-                                && (r.path == delete_path || r.path == retry_path || r.path == accept_path
-                                    || r.path == reset_path || r.path == state_path));
+                             let action_path = format!("{path}/action");
+                             let busy = resetting || self.settings.pending.iter().any(|r| r.server == self.server
+                                 && (r.path == delete_path || r.path == retry_path || r.path == accept_path
+                                     || r.path == reset_path || r.path == state_path || r.path == action_path));
                             if let Some(command) = task_command(s, ticket)
                                 .filter(|c| is_merger(c) && c.state == CommandState::Failed)
                             {
@@ -213,7 +214,8 @@ impl App {
                                     && matches!(c.state, CommandState::Pending | CommandState::Accepted));
                                  let confirm = design::button(ui, egui::Button::new(crate::tr!("Als umgesetzt bestätigen")),
                                      design::offline(self.online).or(design::pending(busy))
-                                        .or((!ticket.status.permits("approve")).then_some(
+                                        .or(design::incompatible(!server_supports(s, MANUAL_INTENT_ACCEPTANCE_CAPABILITY)))
+                                        .or((ticket.status != TicketState::MergerExhausted).then_some(
                                             crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")))
                                          .or(stream_busy.then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))));
                                 #[cfg(test)]
@@ -289,16 +291,12 @@ impl App {
         self.dialog = Some(Dialog::form(
             crate::tr!("Als umgesetzt bestätigen"),
             crate::tr!("Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf."),
-            "PATCH",
-            format!("/v1/tickets/{}", ticket.id),
-            json!(UpdateTicket {
+            "POST",
+            format!("/v1/tasks/{}/action", ticket.id),
+            json!(RunIntentAction {
                 request_id: RequestId::new(),
                 expected_revision: ticket.revision,
-                title: None,
-                description: None,
-                acceptance_criteria: None,
-                priority: None,
-                status: Some(status)
+                action: IntentAction::Accept,
             }),
         ));
     }

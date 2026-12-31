@@ -223,7 +223,7 @@ pub(crate) fn intent_action_blocker(
             "Für den Intent läuft noch ein Auftrag oder er ist bereits eingeplant."
         ));
     }
-    if action != IntentAction::Requeue
+    if !matches!(action, IntentAction::Requeue | IntentAction::Accept)
         && snapshot
             .projects
             .iter()

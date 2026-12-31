@@ -412,6 +412,11 @@ fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected(
 fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
     let mut app = fixture();
     let snapshot = app.fixture_snapshot_mut();
+    snapshot.server_capabilities.extend([
+        MANUAL_INTENT_ACCEPTANCE_CAPABILITY.into(),
+        INTENT_ACTION_CAPABILITY.into(),
+        INTENT_STATE_CAPABILITY.into(),
+    ]);
     let command = &mut snapshot.commands[0];
     command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     command.state = CommandState::Failed;
@@ -477,14 +482,15 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
         draw(&mut app, vec![]);
     }
     let confirm: egui::Rect = ctx
-        .data(|d| d.get_temp(egui::Id::new("test-intent-complete-confirm")))
+        .data(|d| d.get_temp(egui::Id::new("test-session-intent-action-confirm")))
         .unwrap();
     draw(&mut app, click_events(confirm.center()));
     let [pending] = app.settings.pending.as_slice() else {
         panic!("Expected exactly one pending confirmation")
     };
-    assert_eq!(pending.path, format!("/v1/tickets/{ticket}"));
-    assert_eq!(pending.body["status"], "done");
+    assert_eq!(pending.method, "POST");
+    assert_eq!(pending.path, format!("/v1/tasks/{ticket}/action"));
+    assert_eq!(pending.body["action"], "accept");
     assert_eq!(pending.body["expected_revision"], json!(revision));
 }
 

@@ -136,15 +136,6 @@ impl FormDialog {
                 "test-intent-cancel-confirm",
             ));
         }
-        if self.method == "PATCH" && self.path.starts_with("/v1/tickets/") {
-            if self.body["status"] == "done" {
-                return Some((
-                    crate::tr!("Als umgesetzt bestätigen"),
-                    BLUE,
-                    "test-intent-complete-confirm",
-                ));
-            }
-        }
         if !self.path.starts_with("/v1/tasks/") {
             return None;
         }
