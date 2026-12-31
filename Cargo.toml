@@ -21,7 +21,7 @@ strip = "debuginfo"
 sdl3-sys = { path = "vendor/sdl3-sys" }
 
 [workspace.package]
-version = "0.2.174"
+version = "0.2.175"
 edition = "2021"
 publish = false
 
