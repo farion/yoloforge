@@ -72,11 +72,15 @@ for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "Auf diesem Runner fehlt $tool. Installieren oder einen anderen Runner auswählen."
 done
 umask 077
-scratch=$(mktemp -d)
+[[ -n ${FACTORY_PROJECT_CACHE:-} ]] || die 'Runner-Projektcache für temporäre Release-Dateien fehlt.'
+scratch=$(mktemp -d -- "$FACTORY_PROJECT_CACHE/release-tmp.XXXXXXXX") ||
+    die 'Temporäres Release-Verzeichnis im Runner-Projektcache konnte nicht angelegt werden.'
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+# Keep the release and its child tools off the shared, quota-limited system temp.
+export TMPDIR="$scratch" TMP="$scratch" TEMP="$scratch"
 # Android signing is a dependency of the selected Android target only.
 if [[ $play == true && ( -n $android_keystore || -n $android_password || -n $android_alias ) ]]; then
     FACTORY_INPUT_ANDROID_KEYSTORE_BASE64="$android_keystore" \
@@ -128,7 +132,7 @@ fi
 
 if [[ -z $tag ]]; then
     if [[ $push_github == true ]]; then
-        TMPDIR="$scratch" FACTORY_INPUT_GITHUB_USERNAME="$github_username" FACTORY_INPUT_GITHUB_TOKEN="$github_token" \
+        FACTORY_INPUT_GITHUB_USERNAME="$github_username" FACTORY_INPUT_GITHUB_TOKEN="$github_token" \
             python3 scripts/push-github-release.py --prepare
     fi
     bash "$deploy" --prepare
@@ -149,7 +153,7 @@ python3 scripts/release-check.py "${gate[@]}" --require --commit "$commit"
 printf 'Release %s: Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=%s wiederholen.\n' "$tag" "$tag"
 
 if [[ $push_github == true ]]; then
-    TMPDIR="$scratch" FACTORY_INPUT_GITHUB_USERNAME="$github_username" FACTORY_INPUT_GITHUB_TOKEN="$github_token" \
+    FACTORY_INPUT_GITHUB_USERNAME="$github_username" FACTORY_INPUT_GITHUB_TOKEN="$github_token" \
         python3 scripts/push-github-release.py --commit "$commit" --tag "$tag" --tag-object "$tag_object"
 fi
 unset github_username github_token

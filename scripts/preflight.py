@@ -696,7 +696,7 @@ def check_commit(
             )
         )
         env["CARGO_TARGET_DIR"] = metadata["target_directory"]
-    scratch = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
+    scratch = env.get("TMPDIR") or ("/tmp/opencode" if Path("/tmp/opencode").is_dir() else None)
     with tempfile.TemporaryDirectory(prefix="yoloforge-preflight-", dir=scratch) as raw:
         directory = Path(io_path(raw))
         archive = directory / "source.tar"

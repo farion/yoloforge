@@ -681,7 +681,11 @@ where
         "Checkout changed before script launch; start a new release"
     );
     let mut command = release_command(&path, file.path())?;
-    let mut failure_receipt = tempfile::NamedTempFile::new()?;
+    let temp_root = cache
+        .or_else(|| file.path().parent())
+        .context("Release script has no parent")?;
+    let mut failure_receipt = tempfile::NamedTempFile::new_in(temp_root)
+        .context("Could not create failure receipt in release storage")?;
     failure_receipt.write_all(b"infrastructure\n")?;
     ensure!(
         job.script_inputs.len() == job.definition.manifest.inputs.len()

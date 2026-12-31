@@ -68,6 +68,11 @@ recreate or delete existing sessions.
 
 ## Releases
 
+YoloForge stages temporary release files and credentials in a private,
+per-run directory under `FACTORY_PROJECT_CACHE`, not in the host's shared
+temporary filesystem. Release tooling uses that directory as its temporary
+root, and the release script removes it on exit.
+
 YoloForge also offers **Push release commit and tag to GitHub** (`PUSH_GITHUB`,
 off by default), usable alone or alongside deployment targets. It atomically
 pushes the selected release commit to `main` and its exact `vX.Y.Z` tag to
