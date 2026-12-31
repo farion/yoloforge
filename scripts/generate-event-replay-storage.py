@@ -316,6 +316,7 @@ roots = [
     "ChatAdminMutationEvent",
     "ChatAdminMutationReceipt",
     "InterruptSession",
+    "TaskModels",
 ]
 
 

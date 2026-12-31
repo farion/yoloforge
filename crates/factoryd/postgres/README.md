@@ -1,7 +1,7 @@
-# PostgreSQL schema 193 bridge
+# PostgreSQL schema 207 bridge
 
 `src/store/bootstrap.rs` validates an existing version before DDL, state
-recovery or vault creation. Only versions **166 through 193, inclusive**, are
+recovery or vault creation. Only versions **166 through 207, inclusive**, are
 accepted. A missing version marker is a fresh installation only when the target
 schema has no existing objects; otherwise initialization names an existing
 object and refuses to modify the schema.
@@ -60,6 +60,11 @@ trigger observes the completed metadata UPDATE, not the placeholder header INSER
 Unsupported versions are rejected before this transaction performs any write.
 Failures roll back schema changes, relation changes and the version fence
 together.
+
+Version 207 installs the generated closed `TaskModels` response relations for
+queued Intent model changes. Existing requests and events are retained. The
+same typed response can be stored and replayed without applying a model change
+twice; fresh installations use the same generated field contract.
 
 ## Next cleanup release
 

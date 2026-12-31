@@ -50,13 +50,14 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         prior = [line for line in lines if line not in additions + log_columns]
         # Model details/reasoning add twelve relations and shift domain ranges.
         # Release deferral adds one optional command reference to Direct.
+        # TaskModels receipts add a closed model record and its reasoning map.
         # Pin the complete current contract, including all older columns, rather
         # than slicing at obsolete pre-addition table indexes.
         self.assertEqual(
-            "b3f3728231252cc6ea8904ff5612ed62756b228b343d56344c2749ad54af39d5",
+            "0ff761685786d1710488c26471835eaf6b00f7a9b829c519585d54c06c7c8fb4",
             hashlib.sha256(("\n".join(prior) + "\n").encode()).hexdigest(),
         )
-        self.assertEqual(235, sum(line.startswith("Table {") for line in lines))
+        self.assertEqual(237, sum(line.startswith("Table {") for line in lines))
 
     def test_checked_in_layout_is_exactly_the_generator_layout_and_under_limit(self):
         outputs = {
