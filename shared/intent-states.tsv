@@ -47,10 +47,10 @@ rework_queued	ReworkQueued	ReworkQueued	Orchestrator	Wartet auf Implementer	Wait
 done	Done	Done	Completed	Abgeschlossen	Completed	reopen,implementation_prompt
 cancelled	Cancelled	Cancelled	Hidden	Abgebrochen	Cancelled	reopen
 draft	Draft	Backlog	Hidden	Entwurf	Draft	edit,enqueue
-dispatch_preparing	DispatchPreparing	Backlog	Orchestrator	Orchestrator wird vorbereitet	Preparing Orchestrator	cancel
-dispatching	Dispatching	Backlog	Orchestrator	Analysiere Intent	Analyzing intent	cancel
+dispatch_preparing	DispatchPreparing	Backlog	Orchestrator	Orchestrator wird vorbereitet	Preparing Orchestrator	edit,cancel
+dispatching	Dispatching	Backlog	Orchestrator	Analysiere Intent	Analyzing intent	edit,cancel
 dispatch_waiting	DispatchWaiting	Backlog	Orchestrator	Wartet auf Kapazität	Waiting for capacity	edit,cancel
-dispatch_retry	DispatchRetry	Backlog	Orchestrator	Wiederholung geplant	Retry scheduled	retry,cancel
+dispatch_retry	DispatchRetry	Backlog	Orchestrator	Wiederholung geplant	Retry scheduled	edit,retry,cancel
 dispatch_blocked	DispatchBlocked	Backlog	Orchestrator	Interner Fehler	Internal error	edit,retry,cancel
 waiting_runner	WaitingRunner	Backlog	Orchestrator	Wartet auf Runner	Waiting for Runner	edit,cancel
 waiting_source	WaitingSource	Backlog	Orchestrator	Wartet auf Synchronisierung	Waiting for synchronization	edit,cancel

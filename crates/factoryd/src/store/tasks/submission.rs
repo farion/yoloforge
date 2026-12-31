@@ -327,8 +327,8 @@ fn submit_with_reasoning(
             return Err(StoreError::RevisionConflict(t.revision));
         }
         if !editable(tx, &t)? {
-            return Err(StoreError::Invalid(
-                "Aufgabe bereits verarbeitet; neuen Prompt als Folgeaufgabe speichern",
+            return Err(StoreError::WorkState(
+                "Der Intent ist nicht mehr zur Bearbeitung verfügbar. Änderungen an einer laufenden Umsetzung als Folgeanweisung senden.",
             ));
         }
         let held: Option<String> = tx
@@ -343,6 +343,7 @@ fn submit_with_reasoning(
                 "Bearbeitung gehört zu einem anderen Entwurf",
             ));
         }
+        super::super::routing::invalidate_for_edit(tx, id)?;
         t
     } else {
         if b.expected_revision != Revision(0) {
@@ -388,14 +389,6 @@ fn submit_with_reasoning(
             if !registered && t.requested_runner != Some(runner) {
                 return Err(StoreError::Invalid("Gewählter Runner ist nicht mehr registriert. Einen anderen Runner oder Auto Runner wählen."));
             }
-        }
-        if t.requested_runner != selection.runner_id {
-            // Re-evaluate only unassigned work; never migrate a native
-            // session or reuse a decision made for the old Runner.
-            tx.execute(
-                "DELETE FROM task_routing WHERE ticket_id=$1",
-                [t.id.to_string()],
-            )?;
         }
         t.requested_runner = selection.runner_id;
     }

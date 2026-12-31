@@ -395,32 +395,35 @@ pub(super) fn recoverable_publication(
     Ok(Some((command, owner)))
 }
 pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
-    if t.execution_command.is_some()
-        || !matches!(
-            t.status.lifecycle(),
-            TicketState::Backlog | TicketState::Ready
-        )
-    {
+    if !editable_before_assignment(t.status, t.execution_command, t.requested_session) {
         return Ok(false);
     }
     Ok(!db.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM active_projects WHERE id=$2)
-        OR EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)
-        OR EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=$1)
-         OR (NOT $3 AND EXISTS(SELECT 1 FROM task_routing WHERE ticket_id=$1
-             AND input NOT LIKE 'title-only:%')
-         OR NOT $3 AND EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.routing'))",
-        params![
-            t.id.to_string(),
-            t.project_id.to_string(),
-            t.status.allows_runner_reassignment(
-                t.execution_command.is_some(),
-                t.requested_session.is_some()
-            )
-        ],
+         OR EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)
+         OR EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=$1)",
+        params![t.id.to_string(), t.project_id.to_string()],
         |r| r.get::<_, bool>(0),
     )?)
 }
+
+fn editable_before_assignment(
+    status: TicketState,
+    execution: Option<CommandId>,
+    requested_session: Option<CommandId>,
+) -> bool {
+    execution.is_none()
+        && requested_session.is_none()
+        && matches!(
+            status.lifecycle(),
+            TicketState::Backlog | TicketState::Ready
+        )
+        && status.permits("edit")
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/tasks/editable_routing.rs"]
+mod editable_routing;
 
 // Chat approvals use the same submission path, atomically with the answer.
 
