@@ -58,7 +58,54 @@ fn transcript_full_width_rows_fit_inside_padded_viewport() {
         assert!(content.x <= pane.width(), "{content:?} exceeds {pane:?}");
         assert_eq!(offset.x, 0.0);
         assert_eq!(row.left(), pane.left() + SURFACE_INSET.leftf());
-        assert_eq!(row.right() + SURFACE_INSET.rightf(), pane.right());
+        let unused = pane.right() - row.right() - SURFACE_INSET.rightf();
+        assert!((0.0..1.0).contains(&unused), "unused width: {unused}");
+    }
+}
+
+#[test]
+fn transcript_wrapped_blocks_do_not_create_horizontal_overflow() {
+    let ctx = egui::Context::default();
+    let mut cache = CommonMarkCache::default();
+    let source = format!(
+        "## Antwort\n\nEin längerer Absatz mit **Formatierung** und `Code` zum Umbrechen. {}\n\n```rust\nlet path = \"{}\";\n```",
+        "Weitere Wörter für mehrere Zeilen. ".repeat(20),
+        "/workspace/project".repeat(30),
+    );
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        ctx.set_pixels_per_point(scale);
+        for width in [360.0, 480.3, 632.625, 820.75] {
+            for frame in 0..12 {
+                let _ = ctx.run(
+                    crate::tests::frame_input(egui::vec2(width, 420.0), vec![]),
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let scroll = transcript_scroll_area()
+                                .id_salt("wrapped-overflow-regression")
+                                .show_viewport(ui, |ui, viewport| {
+                                    let visible = viewport
+                                        .translate(ui.max_rect().min.to_vec2())
+                                        .intersect(ui.clip_rect());
+                                    transcript_surface(ui, visible, None, |ui| {
+                                        factory_order_block(ui, |ui| {
+                                            read_text(ui, &source, true);
+                                        });
+                                        transcript_text(ui, |ui| {
+                                            render_markdown(ui, &mut cache, &source, false);
+                                        });
+                                    });
+                                });
+                            assert!(
+                                scroll.content_size.x <= scroll.inner_rect.width(),
+                                "scale={scale} width={width} frame={frame}: content={:?}, viewport={:?}",
+                                scroll.content_size, scroll.inner_rect,
+                            );
+                            assert_eq!(scroll.state.offset.x, 0.0);
+                        });
+                    },
+                );
+            }
+        }
     }
 }
 

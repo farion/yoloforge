@@ -18,14 +18,13 @@ pub(crate) fn transcript_surface(
     retained: Option<egui::Rangef>,
     contents: impl FnOnce(&mut egui::Ui),
 ) {
-    use egui::emath::GuiRounding as _;
-
     // Keep egui's extra scroll clip margin from leaking text into the header.
     ui.shrink_clip_rect(viewport);
-    // ScrollArea pixel-rounds its child rect but compares the measured content
-    // against the unrounded viewport. Give the frame that same width before it
-    // subtracts its insets. Intrinsically wide rows can still grow the min rect.
-    ui.set_max_width(viewport.width().floor_ui());
+    // egui's galley cache rounds wrap widths to whole points, not the finer UI
+    // grid. Round down on that same grid before subtracting the integer insets:
+    // otherwise wrapped text can grow past a fractional viewport and repeatedly
+    // toggle its horizontal scrollbar. Intrinsically wide rows can still grow.
+    ui.set_max_width(viewport.width().floor());
     egui::Frame::new()
         .inner_margin(SURFACE_INSET)
         .show(ui, |ui| {
