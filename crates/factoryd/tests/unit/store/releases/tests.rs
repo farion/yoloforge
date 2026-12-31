@@ -241,7 +241,9 @@ fn releases_allow_project_work_and_never_redispatch() {
         .unwrap()
         .events
         .into_iter()
-        .find(|event| event.kind == "release.finished" && event.aggregate_id == retry.id.to_string())
+        .find(|event| {
+            event.kind == "release.finished" && event.aggregate_id == retry.id.to_string()
+        })
         .unwrap();
     assert_eq!(failure.project, project.id);
     assert_eq!(failure.sequence, delivered.sequence);
