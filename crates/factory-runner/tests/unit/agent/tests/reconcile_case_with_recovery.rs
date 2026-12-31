@@ -347,6 +347,7 @@ async fn reconcile_case_with_recovery(
             assert_eq!(record.agent.as_ref().unwrap().workspace, workspace);
             assert!(record.agent.as_ref().unwrap().recovery.is_none());
         }
+        assert_recovered_prompt_completes(&journal, &mut record, &args, &mode, &posts).await;
         server.abort();
         return;
     }
