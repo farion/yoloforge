@@ -590,7 +590,6 @@ pub(crate) use outcomes::activity_prefix;
 #[cfg(test)]
 use outcomes::activity_trail_age;
 pub use outcomes::current_turn_ended;
-pub(crate) use outcomes::current_turn_outcome;
 use outcomes::empty_user;
 use outcomes::error_message;
 pub(crate) use outcomes::execution_outcome;

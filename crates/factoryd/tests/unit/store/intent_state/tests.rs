@@ -327,6 +327,59 @@ fn stateless_integration_failure_is_red_and_clears_after_factory_integration() {
 }
 
 #[test]
+fn stateless_candidate_reports_the_check_then_repair_until_main_receipt() {
+    use factory_protocol::project_sync::{Integration, IntegrationStatus};
+    use TicketState::*;
+    let mut row: Integration = serde_json::from_value(serde_json::json!({
+        "sequence":14,"source":"intent","oid":"a".repeat(40),"status":"proposed"
+    }))
+    .unwrap();
+    for (check, started, merger, expected) in [
+        ("queued", false, None, IntegrationCheckQueued),
+        ("running", false, None, IntegrationCheckPreparing),
+        ("running", true, None, IntegrationCheckRunning),
+        ("failed", true, Some("pending"), IntegrationRepairQueued),
+        ("interrupted", true, None, IntegrationRepairQueued),
+        (
+            "script_error",
+            true,
+            Some("accepted"),
+            IntegrationRepairRunning,
+        ),
+        ("succeeded", true, None, IntegrationQueued),
+    ] {
+        let state = candidate_state(&row, Some(check), started, merger);
+        assert_eq!(state, expected);
+        assert_eq!(
+            state.visible_overview_column(),
+            Some(factory_core::IntentOverviewColumn::Validation)
+        );
+        assert!(!state.permits("accept"));
+    }
+    let note = candidate_note(
+        IntegrationRepairQueued,
+        Some("failed"),
+        "abcdef0123456890",
+        Some("Linux"),
+        Some(17),
+    );
+    for fact in ["abcdef012345", "Linux", "17", "Reparatur"] {
+        assert!(note.contains(fact));
+    }
+    row.blocker = Some("model_missing".into());
+    assert_eq!(
+        candidate_state(&row, Some("failed"), true, Some("accepted")),
+        IntegrationModelProblem
+    );
+    row.status = IntegrationStatus::Integrated;
+    row.result = Some("c".repeat(40));
+    assert_eq!(
+        candidate_state(&row, Some("failed"), true, Some("accepted")),
+        TargetMainConfirmed
+    );
+}
+
+#[test]
 fn stateless_integration_recovery_replaces_current_error_but_never_claims_early_success() {
     use factory_protocol::project_sync::{Integration, IntegrationStatus};
     for blocker in [
@@ -557,20 +610,29 @@ fn stateless_review_status_requires_a_running_reviewer_not_just_a_validation_req
     assert_eq!(failure, TicketState::ValidationReviewFailed);
     assert_eq!(failure.pill_status(), "error");
     assert_eq!(failure.lifecycle(), TicketState::Validating);
-    for next in [
-        TicketState::ValidationQueued,
-        TicketState::ValidationStarting,
-    ] {
-        assert!(retain_review_failure(failure, next));
-        assert!(!retain_review_failure(TicketState::Validating, next));
-    }
-    for next in [
-        TicketState::Validating,
-        TicketState::ValidationFinalizing,
-        TicketState::ValidationNeedsReply,
-    ] {
-        assert!(!retain_review_failure(failure, next));
-    }
+    let mut retry = command.clone();
+    retry.id = CommandId::new();
+    retry.state = CommandState::Pending;
+    retry.agent_progress = None;
+    assert_eq!(
+        review_state(Some(&retry), no_questions),
+        TicketState::ValidationQueued
+    );
+    retry.state = CommandState::Accepted;
+    assert_eq!(
+        review_state(Some(&retry), no_questions),
+        TicketState::ValidationStarting
+    );
+    assert_eq!(
+        review_state(
+            Some(&retry),
+            ReplyStatus {
+                needs_reply: true,
+                ..Default::default()
+            }
+        ),
+        TicketState::ValidationNeedsReply
+    );
     let mut result = command.agent_progress.clone().unwrap();
     result.phase = AgentPhase::Failed;
     result.summary = "Git rev-parse failed (exit 128): required Git revision missing".into();

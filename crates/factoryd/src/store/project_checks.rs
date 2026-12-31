@@ -595,7 +595,7 @@ impl Store {
             );
         }
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = if state == "running" {
+        let db = if state == "running" && !input.script_started {
             connection.observation_transaction()?
         } else {
             connection.transaction()?
@@ -655,10 +655,17 @@ impl Store {
             return Ok(false);
         };
         if input.preparing || input.script_started {
-            db.execute("UPDATE project_validation_runs SET start_protocol=true,
+            let changed = db.execute("UPDATE project_validation_runs SET start_protocol=true,
                 script_started_ms=CASE WHEN $1 THEN COALESCE(script_started_ms,$2) ELSE script_started_ms END
-                WHERE id=$3",
+                WHERE id=$3 AND script_started_ms IS NULL",
                 params![input.script_started,crate::unix_ms(),id.to_string()])?;
+            if changed > 0 && input.script_started {
+                super::intent_state::integration_transition(
+                    &db,
+                    project.parse().map_err(|_| StoreError::Internal)?,
+                    integration,
+                )?;
+            }
         }
         if !append_output(&mut log, &input)? {
             db.execute(

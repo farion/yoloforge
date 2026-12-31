@@ -433,8 +433,10 @@ use log_export::log_export_dialog;
 use log_export::log_source_name;
 use status::analysis_gear_angle;
 use status::indexed_navigation_badges;
+pub(crate) use status::intent_display_color;
 #[cfg(test)]
 pub(crate) use status::intent_pill_color;
+pub(crate) use status::intent_presentation;
 use status::intent_status_badge;
 pub(crate) use status::intent_wait_color;
 pub(crate) use status::pill_status_color;

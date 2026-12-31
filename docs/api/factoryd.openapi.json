@@ -38648,7 +38648,12 @@
           "execution_control_failure",
           "validation_control_failure",
           "validation_file_missing",
-          "validation_review_failed"
+          "validation_review_failed",
+          "integration_check_queued",
+          "integration_check_preparing",
+          "integration_check_running",
+          "integration_repair_queued",
+          "integration_repair_running"
         ],
         "x-intent-state-contract": [
           {
@@ -40015,6 +40020,61 @@
             },
             "actions": [
               "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_check_queued",
+            "overview": "Validation",
+            "labels": {
+              "de": "Wartet auf Validierung",
+              "en": "Waiting for validation"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_check_preparing",
+            "overview": "Validation",
+            "labels": {
+              "de": "Validierung wird vorbereitet",
+              "en": "Preparing validation"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_check_running",
+            "overview": "Validation",
+            "labels": {
+              "de": "Validierung läuft",
+              "en": "Validation running"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_repair_queued",
+            "overview": "Validation",
+            "labels": {
+              "de": "Wartet auf Reparatur",
+              "en": "Waiting for repair"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_repair_running",
+            "overview": "Validation",
+            "labels": {
+              "de": "Reparatur läuft",
+              "en": "Repair running"
+            },
+            "actions": [
               "cancel"
             ]
           }

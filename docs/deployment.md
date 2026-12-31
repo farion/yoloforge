@@ -361,7 +361,7 @@ Desktop noch Android aus einem Textpräfix oder einem Fragezeichen einen
 fachlichen Zustand rekonstruieren.
 
 Die Umstellung erfordert Server, Runner, Desktop-GUI und Android mit
-`typed-intent-state-v5` für den Status `validation_review_failed`. Alte und neue Zustandsermittlung dürfen nicht
+`typed-intent-state-v6` für Validierung und Reparatur nach dem Review. Alte und neue Zustandsermittlung dürfen nicht
 unbemerkt gemischt werden; fehlende Unterstützung erfordert ein explizites
 Update. Unbekannte Zustandskennungen werden nicht als „Eingereiht“ oder
 als anderer Ersatzstatus interpretiert. Ein Statuswechsel erlaubt weiterhin

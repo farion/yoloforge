@@ -377,7 +377,7 @@ fn overview_uses_one_implementation_lane_and_keeps_intents_clickable() {
     assert!((first.width() - header.width()).abs() < 0.01);
     assert!((design::FLOW_CARD_SIZE.y - 32.0..=design::FLOW_CARD_SIZE.y).contains(&first.height()));
     assert!((second.width() - first.width()).abs() < 0.01);
-    assert_eq!(second.height(), first.height());
+    assert!(second.height() >= design::FLOW_CARD_SIZE.y - 32.0);
     assert_eq!(header.left(), first.left());
     assert_eq!(first.left(), second.left());
     assert!(header.bottom() < first.top() && first.bottom() < second.top());

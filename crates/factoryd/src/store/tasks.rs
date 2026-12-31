@@ -251,24 +251,26 @@ pub(super) fn set_publication_state(
             [command.to_string()],
             |r| r.get(0),
         )?;
-        let integration = super::project_integrations::intent_entry(
+        let integration = super::project_integrations::intent_progress(
             tx,
             source.parse().map_err(|_| StoreError::Internal)?,
         )?;
         if integration
             .as_ref()
-            .is_some_and(factory_protocol::project_sync::Integration::factory_integrated)
+            .is_some_and(|(row, _)| row.factory_integrated())
         {
             state = TicketState::TargetMainConfirmed;
             note = INTEGRATION_CONFIRMED_NOTE.into();
         } else {
-            needs_attention = integration.as_ref().is_none_or(|row| row.blocker.is_some());
-            state = TicketState::TargetMainPending;
+            needs_attention = integration
+                .as_ref()
+                .is_none_or(|(row, _)| row.blocker.is_some());
+            state = integration
+                .as_ref()
+                .map_or(TicketState::TargetMainPending, |(_, state)| *state);
             note = integration
-                .and_then(|row| row.delivery_reason)
-                .unwrap_or_else(|| {
-                    "Der gespeicherte Arbeitsstand wird in den Factory-Stand integriert.".into()
-                });
+                .and_then(|(row, _)| row.delivery_reason)
+                .unwrap_or_else(|| state.explanation(true).into());
         }
     }
     for mut ticket in super::relational::related_tickets(

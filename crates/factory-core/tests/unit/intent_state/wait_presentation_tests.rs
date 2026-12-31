@@ -26,6 +26,8 @@ fn every_wait_uses_the_requested_boundary_without_changing_work_semantics() {
                 DispatchRetry,
                 RecoveryQueued,
                 IntegrationQueued,
+                IntegrationCheckQueued,
+                IntegrationRepairQueued,
                 ExecutionCompactionQueued,
                 ValidationCompactionQueued,
             ],

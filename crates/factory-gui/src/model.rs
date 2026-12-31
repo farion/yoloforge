@@ -213,6 +213,7 @@ pub use intents::command_status;
 pub(crate) use intents::current_intent_run;
 pub(crate) use intents::discussion_turn_needs_decision;
 pub use intents::execution_was_published;
+#[cfg(test)]
 pub(crate) use intents::implementation_startup_label;
 pub(crate) use intents::intent_analyzing;
 pub(crate) use intents::intent_analyzing_state;
@@ -222,7 +223,6 @@ pub(crate) use intents::intent_runner_wait_description;
 pub(crate) use intents::intent_runs;
 pub(crate) use intents::intent_status_description;
 pub(crate) use intents::intent_status_label;
-#[cfg(test)]
 pub(crate) use intents::intent_waiting_runner;
 pub(crate) use intents::live_intent_command;
 pub(crate) use intents::publication_session_source;

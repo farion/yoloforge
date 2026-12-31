@@ -228,17 +228,7 @@ internal fun ActivityConversation.renderMessages() {
                 waveVisible = true
                 working = online && (sending || !submittedAnswers.isEmpty() || status.working)
             } else {
-                val startup =
-                    if (
-                        online &&
-                            ticket != null &&
-                            IntentFlow.field(ticket, "execution_command") ==
-                                IntentFlow.field(run, "id")
-                    )
-                        flow.implementationStartupLabel(ticket)
-                    else null
-                activityLabel =
-                    if (startup != null) startup else flow.conversationStatus(run, ticket)
+                activityLabel = flow.conversationStatus(run, ticket)
                 activityColor = flow.conversationColor(run, ticket)
                 statusVisible = composerVisible
                 working =
@@ -255,7 +245,7 @@ internal fun ActivityConversation.renderMessages() {
                                 follow && "pending" == IntentFlow.field(deferred, "state"),
                         )
                 waveVisible = working || composerVisible
-                if (ticket != null && IntentFlow.state(ticket).pillStatus == "technical")
+                if (ticket != null && flow.presentation(ticket).state.pillStatus != "working")
                     working = false
             }
             if (interruptEscape.armed(IntentFlow.field(run, "id"), SystemClock.uptimeMillis())) {
@@ -290,7 +280,7 @@ internal fun ActivityConversation.renderMessages() {
                     waveVisible,
                     working,
                     if (ticket != null && activityColor != FactoryStyle.PURPLE)
-                        IntentFlow.state(ticket)
+                        flow.presentation(ticket).state
                     else null,
                     ticket?.optLong("state_changed_unix_ms") ?: 0L,
                     checkoutSync = ChatCheckoutBadge.from(direct),

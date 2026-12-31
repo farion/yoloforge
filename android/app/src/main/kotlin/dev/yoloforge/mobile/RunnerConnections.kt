@@ -61,7 +61,7 @@ internal class RunnerConnections : RunnerPresence {
 }
 
 internal fun IntentFlow.presentationRunnerId(ticket: JSONObject?, execution: JSONObject?): String {
-    if (ticket == null) return ""
+    if (ticket == null || IntentFlow.state(ticket).isCandidatePhase) return ""
     val run =
         projectLiveIntentCommand(ticket)
             ?: currentRun(ticket)

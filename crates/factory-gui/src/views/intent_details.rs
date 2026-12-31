@@ -49,6 +49,7 @@ impl App {
             if design::button(ui, egui::Button::new(crate::tr!("Exportieren …")),
                 (!complete).then_some(crate::tr!("Die vollständigen Intent-Daten müssen zuerst geladen werden."))).clicked() { self.backend.save_json("aufgabe.json", json!(t)); }
         });
+        ui.colored_label(MUTED, crate::model::intent_status_description(&s, t));
         egui::ScrollArea::vertical()
             .id_salt(("task-detail", id))
             .show(ui, |ui| {
@@ -93,14 +94,6 @@ impl App {
                     });
                 }
                 ui.separator();
-                if let Some(note) = visible_routing_note(t) {
-                    design::routing_note_spacing(ui);
-                    ui.colored_label(
-                        crate::runner_status::Offline::intent(&s, t)
-                            .color(intent_wait_color(t.status, t.state_changed_unix_ms)),
-                        note,
-                    );
-                }
                 if t.status == TicketState::IntegrationQueued
                     && ui.link(crate::tr!("Zu Sync")).clicked()
                 {

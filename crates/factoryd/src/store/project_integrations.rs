@@ -120,24 +120,34 @@ pub(super) fn intent_entry(
     db: &Connection,
     source: CommandId,
 ) -> Result<Option<wire::Integration>> {
+    Ok(intent_progress(db, source)?.map(|(row, _)| row))
+}
+
+pub(super) fn intent_progress(
+    db: &Connection,
+    source: CommandId,
+) -> Result<Option<(wire::Integration, TicketState)>> {
     let fields = FIELDS
         .split(',')
         .map(|field| format!("i.{field}"))
         .collect::<Vec<_>>()
         .join(",");
-    let mut item=db.query_row(&format!("SELECT {fields},(i.processing_token IS NOT NULL AND i.processing_until_ms>$2
+    let item=db.query_row(&format!("SELECT {fields},(i.processing_token IS NOT NULL AND i.processing_until_ms>$2
             OR EXISTS(SELECT 1 FROM commands c
             WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')
                AND NOT EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NOT NULL))),
             ({PERSONAL_RETRYABLE}),i.processing_failed,
             CASE WHEN i.status<>'integrated'
                  THEN COALESCE(me.blocker,CASE WHEN mc.state='failed' THEN 'agent_failed' END) END,
-             v.state,v.exit_code,CASE WHEN me.blocker='git_failed' THEN result.agent_summary_utf8 END
+             v.state,v.script_started_ms,CASE WHEN me.blocker='git_failed' THEN result.agent_summary_utf8 END,
+             mc.state,v.commit_oid,v.runner_name,v.exit_code
         FROM project_integrations i
         LEFT JOIN factory_merger_executions me ON me.command_id=COALESCE(i.merger_command,i.merger_prepare)
         LEFT JOIN commands mc ON mc.id=i.merger_command
         LEFT JOIN command_results result ON result.command_id=mc.id
-        LEFT JOIN LATERAL (SELECT v.state,v.exit_code FROM project_integration_check_runs v
+        LEFT JOIN LATERAL (SELECT v.state,run.script_started_ms,run.commit_oid,r.name AS runner_name,v.exit_code FROM project_integration_check_runs v
+            JOIN project_validation_runs run ON run.id=v.id
+            LEFT JOIN runner_identities r ON r.id=run.runner_id
             LEFT JOIN commands repair ON repair.id=v.repair_command
             WHERE v.owner_integration=i.sequence AND i.status='proposed'
                 AND NOT (v.repair_applied AND COALESCE(repair.state='succeeded',false))
@@ -156,20 +166,23 @@ pub(super) fn intent_entry(
                 }
                 item.blocker=Some(code);
             }
-            // The immutable check remains failed in its journal. An assigned,
-            // unblocked repair command owns the current operation instead;
-            // a new execution blocker must still be reported immediately.
-            if candidate_failure_blocks(row.get::<_,Option<String>>(12)?.as_deref(),item.working,item.blocker.as_deref()) {
-                item.blocker=Some("validation_failed".into());
-                item.delivery_reason=Some(format!("Validierung des Integrationskandidaten fehlgeschlagen (Exit {}). \
-                    Details im Validierungsprotokoll; der Kandidat bleibt gespeichert.",
-                    row.get::<_,Option<i32>>(13)?.map_or_else(||"Signal".into(),|code|code.to_string())));
+            let check = row.get::<_,Option<String>>(12)?;
+            let state = super::intent_state::candidate_state(&item,check.as_deref(),
+                row.get::<_,Option<u64>>(13)?.is_some(),row.get::<_,Option<String>>(15)?.as_deref());
+            if item.blocker.is_none() {
+                if let Some(oid) = row.get::<_,Option<String>>(16)? {
+                    let runner = row.get::<_,Option<String>>(17)?;
+                    let exit = row.get::<_,Option<i32>>(18)?;
+                    item.delivery_reason = Some(super::intent_state::candidate_note(
+                        state,check.as_deref(),&oid,runner.as_deref(),exit));
+                }
             }
-            Ok(item)
+            Ok((item,state))
         }).optional()?;
-    if let Some(item) = item.as_mut().filter(|item| {
-        item.blocker.as_deref() == Some("git_failed") && item.delivery_reason.is_none()
-    }) {
+    let Some((mut item, mut state)) = item else {
+        return Ok(None);
+    };
+    if item.blocker.as_deref() == Some("git_failed") && item.delivery_reason.is_none() {
         let (project, retry): (String, u64) = db.query_row(
             "SELECT project_id,retry_after_ms FROM project_integrations WHERE sequence=$1",
             [item.sequence],
@@ -183,10 +196,11 @@ pub(super) fn intent_entry(
         )?;
         if item.delivery_reason.is_none() {
             item.blocker = Some("internal_failure".into());
+            state = super::intent_state::integration_state(&item);
             item.delivery_reason=Some("Die Factory konnte die Projektintegration nicht verarbeiten und wiederholt denselben Verarbeitungsschritt automatisch.".into());
         }
     }
-    Ok(item)
+    Ok(Some((item, state)))
 }
 
 fn candidate_failure_blocks(

@@ -123,21 +123,20 @@ private fun MainActivity.renderIntentDetails(
     bindIntentTitle(screenHeading, ticket, true)
     openTicket = ticket.optString("id")
     intentDetailActions(header, flow, ticket, command, run)
-    val status = flow.status(ticket).orEmpty()
+    val presentation = flow.presentation(ticket)
+    val status = presentation.label
+    val explanation = flow.statusDescription(ticket)
     val runner = infrastructureObservations.connections.intent(flow, ticket)
     collectionContent(labels = listOf(status)) {
-        ActionHelp(flow.statusDescription(ticket).orEmpty(), null) {
+        ActionHelp(explanation, null) {
             ComposeStatusPill(
                 status,
-                intentWaitColor(
-                    IntentFlow.state(ticket),
-                    ticket.optLong("state_changed_unix_ms"),
-                    IntentFlow.intentColor(ticket),
-                ),
+                intentWaitColor(presentation.state, presentation.since, presentation.color),
                 offline = runner.offline(),
             )
         }
     }
+    collectionContent(labels = listOf(explanation)) { IntentLiteralScreen(explanation) }
     if (
         IntentFlow.state(ticket)
             .allowsRunnerReassignment(
@@ -186,9 +185,7 @@ private fun MainActivity.renderIntentDetails(
     collectionContent(labels = listOf("Runner: $runnerLabel")) {
         IntentMetadataScreen(runner.assignment(runnerLabel))
     }
-    val routingNote = IntentFlow.visibleRoutingNote(ticket)
-    if (!routingNote.isEmpty())
-        collectionContent(labels = listOf(routingNote)) { IntentLiteralScreen(routingNote) }
+
     for (question in flow.intentClarifications(ticket)) inlineQuestion(question, page)
     val recovery =
         IntentRecovery.resolve(flow, ticket, online, { problem -> flow.problemOpen(problem) })

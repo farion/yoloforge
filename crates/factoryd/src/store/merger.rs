@@ -166,8 +166,8 @@ fn reviewed_delivery(tx: &Transaction<'_>, project: Option<ProjectId>) -> Result
             continue;
         }
         use factory_protocol::project_sync::IntegrationStatus;
-        let integration = super::project_integrations::intent_entry(tx, source.id)?;
-        if let Some(row) = &integration {
+        let integration = super::project_integrations::intent_progress(tx, source.id)?;
+        if let Some((row, state)) = integration {
             if row.status == IntegrationStatus::Integrated {
                 if row.factory_integrated() {
                     super::tasks::set_publication_state(
@@ -193,7 +193,6 @@ fn reviewed_delivery(tx: &Transaction<'_>, project: Option<ProjectId>) -> Result
                 }
                 continue;
             }
-            let state = super::intent_state::integration_state(row);
             let reason = row
                 .delivery_reason
                 .clone()

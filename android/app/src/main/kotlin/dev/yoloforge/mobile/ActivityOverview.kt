@@ -223,17 +223,8 @@ internal fun MainActivity.intentCard(
     ticket: JSONObject,
     preview: Boolean,
 ): View {
-    val runnerWait = flow.runnerWaitDescription(ticket)
-    val presentationState =
-        if (runnerWait != null) IntentState.WaitingRunner else IntentFlow.state(ticket)
-    val statusColor =
-        if (runnerWait != null)
-            intentWaitColorAt(
-                presentationState,
-                ticket.optLong("state_changed_unix_ms"),
-                System.currentTimeMillis(),
-            )
-        else IntentFlow.intentColor(ticket)
+    val presentation = flow.presentation(ticket)
+    val explanation = flow.statusDescription(ticket)
     val overview = section == Section.OVERVIEW
     val run = flow.currentRun(ticket)
     val command = flow.command(ticket)
@@ -249,35 +240,31 @@ internal fun MainActivity.intentCard(
     val activityRun = flow.overviewActivityRun(ticket)
     val gitCommands = flow.overviewGitCommands(ticket)
     val inlinePreview = preview && (activityRun != null || gitCommands.isNotEmpty())
-    val metadata = actor + (if (model.isEmpty()) "" else " · " + model)
+    val metadata =
+        if (presentation.state.isCandidatePhase) "Factory"
+        else actor + (if (model.isEmpty()) "" else " · " + model)
     val card = WorkCardView(this)
     val state =
         WorkCard(
             title = IntentText.title(ticket),
             reference = ticketReference(ticket),
-            status = flow.status(ticket).orEmpty(),
-            color = statusColor,
-            intentState = presentationState,
-            stateSince = ticket.optLong("state_changed_unix_ms"),
-            description =
-                TokenTotals.intentTooltip(
-                    snapshot,
-                    ticket,
-                    flow.statusDescription(ticket).orEmpty(),
-                ),
+            status = presentation.label,
+            color = presentation.color,
+            intentState = presentation.state,
+            stateSince = presentation.since,
+            explanation = explanation,
+            description = TokenTotals.intentTooltip(snapshot, ticket, explanation),
             tokens =
                 if (overview || IntentFlow.permits(ticket, "accept")) ""
                 else TokenTotals.intent(snapshot, ticket),
             acceptanceStats = TokenTotals.acceptanceStats(snapshot, ticket),
             preview =
                 if (overview) "" else IntentFlow.listPreview(IntentText.preview(ticket)).orEmpty(),
-            metadata = if (runnerWait == null && (!overview || inlinePreview)) metadata else "",
+            metadata = if (!overview || inlinePreview) metadata else "",
             footer =
-                runnerWait
-                    ?: if (overview) {
-                        if (inlinePreview) "" else metadata
-                    } else intentListFooter(ticket),
-            wrapFooter = runnerWait != null,
+                if (overview) {
+                    if (inlinePreview) "" else metadata
+                } else intentListFooter(ticket),
             runner = infrastructureObservations.connections.intent(flow, ticket),
             compact = overview,
             error =

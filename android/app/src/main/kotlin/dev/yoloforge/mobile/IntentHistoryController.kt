@@ -56,7 +56,7 @@ internal fun ActivityConversation.updateUnifiedHistory(
     if (intent == null) return
     with(owner) {
         bindIntentTitle(screenHeading, intent, true)
-        val phase = IntentFlow.state(intent)
+        val presentation = flow.presentation(intent)
         val model =
             SessionModels.details(
                 flow.snapshot,
@@ -80,10 +80,9 @@ internal fun ActivityConversation.updateUnifiedHistory(
             if (sending || IntentFlow.phase(execution) == "finalizing") null
             else ConversationHistory.currentTurnOutcome(native, IntentFlow.field(execution, "id"))
         val ended = outcome != null
-        val failed = outcome == "failed" || outcome == "error"
-        val paused = outcome == "interrupted"
         val active =
             online &&
+                presentation.state.pillStatus == "working" &&
                 !ended &&
                 OpenCodeWorkingDots.isWorking(
                     flow,
@@ -93,33 +92,18 @@ internal fun ActivityConversation.updateUnifiedHistory(
                     submittedAnswers.keys,
                     sending,
                 )
-        val label =
-            if (sending) getString(R.string.prompt_transferring)
-            else if (ended)
-                getString(
-                    if (failed) R.string.phase_failed
-                    else if (paused) R.string.phase_paused else R.string.phase_finished
-                )
-            else flow.conversationStatus(execution, intent)
-        val color =
-            if (sending) FactoryStyle.BLUE
-            else if (ended)
-                if (failed) FactoryStyle.RED
-                else if (paused) FactoryStyle.AMBER else FactoryStyle.GREEN
-            else flow.conversationColor(execution, intent)
-        val placement = infrastructureObservations.connections.intent(flow, intent, execution)
-        if (sending) titleStatus?.show(label, color, R.drawable.ic_gear_six, placement)
-        else titleStatus?.showIntent(flow.conversationStatus(execution, intent), intent, placement)
+        val placement = infrastructureObservations.connections.intent(flow, intent)
+        titleStatus?.showIntent(presentation, placement)
         activityRow.show(
             ConversationActivityState(
-                label,
-                color,
-                details,
+                presentation.label,
+                presentation.color,
+                if (sending) getString(R.string.prompt_transferring) + " · " + details else details,
                 true,
                 true,
                 active,
-                if (execution == null) phase else null,
-                intent.optLong("state_changed_unix_ms"),
+                presentation.state,
+                presentation.since,
                 runner = placement,
             )
         )

@@ -9,7 +9,6 @@ import dev.yoloforge.mobile.IntentFlow.Companion.field
 import dev.yoloforge.mobile.IntentFlow.Companion.lifecycle
 import dev.yoloforge.mobile.IntentFlow.Companion.live
 import dev.yoloforge.mobile.IntentFlow.Companion.mergerStage
-import dev.yoloforge.mobile.IntentFlow.Companion.orchestratorRole
 import dev.yoloforge.mobile.IntentFlow.Companion.permits
 import dev.yoloforge.mobile.IntentFlow.Companion.phase
 import dev.yoloforge.mobile.IntentFlow.Companion.publicationBlocked
@@ -137,35 +136,6 @@ internal fun IntentFlow.runChoices(ticket: JSONObject?): MutableList<RunChoice> 
     return choices
 }
 
-internal fun IntentFlow.headerActivity(
-    ticket: JSONObject,
-    online: Boolean,
-    turnEnded: (JSONObject) -> Boolean,
-): PhaseStatus {
-    var run = currentRun(ticket)
-    if (!online) return PhaseStatus.IDLE
-    val workflowActive = state(ticket).pillStatus == "working"
-    if (run == null) return if (workflowActive) PhaseStatus.WORKING else PhaseStatus.IDLE
-    // A finished routing run is not the current agent once execution is assigned.
-    if (orchestratorRole(role(run)) && !live(run)) {
-        val assigned = find("commands", field(ticket, "execution_command"))
-        if (agent(assigned)) run = assigned
-    }
-    val phase: RunPhase = RunPhase.of(run)
-    val activity =
-        phaseTabs(ticket)
-            .firstOrNull { it.phase == phase }
-            ?.let { tab -> phaseStatus(ticket, tab, tab.shown(run)?.run, online, turnEnded) }
-            ?: PhaseStatus.IDLE
-    // Completing one phase cannot complete the owning Intent workflow.
-    return if (
-        workflowActive &&
-            activity in listOf(PhaseStatus.FINISHED, PhaseStatus.APPROVED, PhaseStatus.IDLE)
-    )
-        PhaseStatus.WORKING
-    else activity
-}
-
 internal fun IntentFlow.phaseStatus(
     ticket: JSONObject?,
     tab: PhaseTab,
@@ -178,7 +148,9 @@ internal fun IntentFlow.phaseStatus(
         when (intentState?.column) {
             "Orchestrator" -> tab.phase == RunPhase.ORCHESTRATOR
             "Implementer" -> tab.phase == RunPhase.IMPLEMENTER
-            "Validation" -> tab.phase == RunPhase.REVIEW || tab.phase == RunPhase.MERGER
+            "Validation" ->
+                if (intentState.completedMilestones == 3) tab.phase == RunPhase.MERGER
+                else tab.phase == RunPhase.REVIEW
             else -> false
         }
     if (currentPhase && intentState?.pillStatus == "technical")
@@ -211,7 +183,12 @@ internal fun IntentFlow.phaseStatus(
                     IntentState.WaitingAcceptance -> PhaseStatus.ACCEPTANCE
                     IntentState.Accepted,
                     IntentState.Done -> PhaseStatus.FINISHED
+                    IntentState.IntegrationCheckQueued,
+                    IntentState.IntegrationRepairQueued,
                     IntentState.IntegrationQueued -> PhaseStatus.WAITING_INTEGRATION
+                    IntentState.IntegrationCheckPreparing,
+                    IntentState.IntegrationCheckRunning,
+                    IntentState.IntegrationRepairRunning,
                     IntentState.IntegrationRetry,
                     IntentState.IntegrationAgentMerge,
                     IntentState.IntegrationCheckoutBlocked,

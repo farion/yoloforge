@@ -24,6 +24,7 @@ pub(super) fn completed_card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a
         working: false,
         success: true,
         runner_wait: None,
+        explanation: intent_status_description(s, ticket),
     }
 }
 
@@ -60,6 +61,7 @@ pub(super) fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         active: command_active || (analyzing && runner_wait.is_none()),
         working: (running || analyzing) && runner_wait.is_none(),
         success: false,
+        explanation: intent_status_description(s, ticket),
         runner_wait,
     }
 }
@@ -105,7 +107,7 @@ impl Card<'_> {
     }
 
     pub(super) fn merge_activity(&self) -> Option<&'static str> {
-        if self.runner_wait.is_some() {
+        if self.runner_wait.is_some() || self.ticket.status.is_candidate_phase() {
             return None;
         }
         let command = self.command?;
@@ -147,23 +149,12 @@ impl Card<'_> {
         })
     }
 
-    pub(super) fn color(&self, _s: &Snapshot) -> Color32 {
-        crate::views::intent_wait_color(
-            if self.runner_wait.is_some() {
-                TicketState::WaitingRunner
-            } else {
-                self.ticket.status
-            },
-            self.ticket.state_changed_unix_ms,
-        )
+    pub(super) fn color(&self, s: &Snapshot) -> Color32 {
+        crate::views::intent_display_color(s, self.ticket)
     }
 
-    pub(super) fn status(&self, s: &Snapshot) -> &'static str {
-        task_display_status(s, self.ticket)
-    }
-
-    pub(super) fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
-        self.status(s).into()
+    pub(super) fn status(&self, s: &Snapshot) -> Cow<'static, str> {
+        intent_status_label(s, self.ticket)
     }
 }
 
