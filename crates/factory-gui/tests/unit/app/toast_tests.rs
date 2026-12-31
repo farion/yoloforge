@@ -21,7 +21,10 @@ fn release_failure_toasts_are_project_scoped_and_not_replayed() {
     ];
     app.receive_snapshot(snapshot.clone());
     assert_eq!(app.notices.len(), 1);
-    assert_eq!(app.notices[0].3.as_ref().map(|(_, name)| name), Some(&snapshot.projects[0].name));
+    assert_eq!(
+        app.notices[0].3.as_ref().map(|(_, name)| name),
+        Some(&snapshot.projects[0].name)
+    );
     app.receive_snapshot(snapshot.clone());
     assert_eq!(app.notices.len(), 1);
 
