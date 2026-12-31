@@ -129,7 +129,14 @@ impl Toast {
         logo: Option<(Option<ProjectLogo>, String)>,
         project: Option<ProjectId>,
     ) -> Self {
-        Self(message, Instant::now(), kind, logo, RequestId::new(), project)
+        Self(
+            message,
+            Instant::now(),
+            kind,
+            logo,
+            RequestId::new(),
+            project,
+        )
     }
 }
 
