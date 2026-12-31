@@ -128,12 +128,11 @@ pub(super) fn stop_deleted_intent(tx: &Transaction<'_>, ticket: &Ticket) -> Resu
         tx,
         "SELECT c.id FROM commands c JOIN stream_tickets st ON st.stream_id=c.stream_id
             WHERE st.ticket_id=$1 AND c.state IN ('pending','accepted')
-              AND (c.id=$2 OR $2 IS NULL)
               AND NOT EXISTS(SELECT 1 FROM stream_tickets linked JOIN tickets t ON t.id=linked.ticket_id
                    WHERE linked.stream_id=c.stream_id AND t.id<>$1
                      AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
                      AND (t.execution_command=c.id OR t.execution_command IS NULL))",
-        params![ticket.id.to_string(), ticket.execution_command.map(|id| id.to_string())],
+        [ticket.id.to_string()],
     )?;
     for command in commands {
         let owner = super::work::stream(tx, command.stream_id)?;

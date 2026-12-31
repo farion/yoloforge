@@ -185,7 +185,7 @@ impl App {
             self.requeue_task(t);
         }
         if t.status.permits("cancel") && server_supports(s, CANCEL_INTENT_CAPABILITY) {
-            let state_path = format!("/v1/tickets/{}", t.id);
+            let state_path = format!("/v1/tickets/{}/cancel", t.id);
             let pending = s.draft_resets.iter().any(|r| r.ticket_id == t.id)
                 || self
                     .settings

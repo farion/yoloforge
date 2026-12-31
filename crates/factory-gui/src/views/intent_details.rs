@@ -202,7 +202,7 @@ impl App {
                             let retry_path = format!("{path}/retry");
                             let accept_path = format!("{path}/accept-solution");
                             let reset_path = format!("{path}/return-to-draft");
-                            let state_path = format!("/v1/tickets/{}", ticket.id);
+                             let state_path = format!("/v1/tickets/{}/cancel", ticket.id);
                             let busy = resetting || self.settings.pending.iter().any(|r| r.server == self.server
                                 && (r.path == delete_path || r.path == retry_path || r.path == accept_path
                                     || r.path == reset_path || r.path == state_path));
@@ -273,14 +273,22 @@ impl App {
     }
 
     pub(super) fn confirm_intent_state(&mut self, ticket: &Ticket, status: TicketState) {
-        let (title, help) = if status == TicketState::Cancelled {
-            (crate::tr!("Intent abbrechen"), crate::tr!("Der Intent wird abgebrochen und bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert."))
-        } else {
-            (crate::tr!("Als umgesetzt bestätigen"), crate::tr!("Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf."))
-        };
+        if status == TicketState::Cancelled {
+            self.dialog = Some(Dialog::form(
+                crate::tr!("Intent abbrechen"),
+                crate::tr!("Der Intent wird abgebrochen und bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert."),
+                "POST",
+                format!("/v1/tickets/{}/cancel", ticket.id),
+                json!(factory_protocol::chat_admin::RevisionRequest {
+                    request_id: RequestId::new(),
+                    expected_revision: ticket.revision,
+                }),
+            ));
+            return;
+        }
         self.dialog = Some(Dialog::form(
-            title,
-            help,
+            crate::tr!("Als umgesetzt bestätigen"),
+            crate::tr!("Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf."),
             "PATCH",
             format!("/v1/tickets/{}", ticket.id),
             json!(UpdateTicket {

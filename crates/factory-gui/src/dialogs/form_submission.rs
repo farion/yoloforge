@@ -126,14 +126,17 @@ impl FormDialog {
         if self.method == "DELETE" && self.path.starts_with("/v1/directs/") {
             return Some((crate::tr!("Löschen"), RED, "test-direct-delete-confirm"));
         }
+        if self.method == "POST"
+            && self.path.starts_with("/v1/tickets/")
+            && self.path.ends_with("/cancel")
+        {
+            return Some((
+                crate::tr!("Intent abbrechen"),
+                RED,
+                "test-intent-cancel-confirm",
+            ));
+        }
         if self.method == "PATCH" && self.path.starts_with("/v1/tickets/") {
-            if self.body["status"] == "cancelled" {
-                return Some((
-                    crate::tr!("Intent abbrechen"),
-                    RED,
-                    "test-intent-cancel-confirm",
-                ));
-            }
             if self.body["status"] == "done" {
                 return Some((
                     crate::tr!("Als umgesetzt bestätigen"),

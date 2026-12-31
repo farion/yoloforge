@@ -512,11 +512,11 @@ internal fun MainActivity.showIntentStateConfirmation(ticket: JSONObject, done: 
         {
             try {
                 intentAction(
-                    "PATCH",
-                    "/v1/tickets/" + ticket.getString("id"),
+                    if (done) "PATCH" else "POST",
+                    "/v1/tickets/" + ticket.getString("id") + (if (done) "" else "/cancel"),
                     JSONObject()
                         .put("expected_revision", ticket.getLong("revision"))
-                        .put("status", if (done) "done" else "cancelled"),
+                        .apply { if (done) put("status", "done") },
                 )
             } catch (e: Exception) {
                 toast("Intent-Status konnte nicht geändert werden.")
