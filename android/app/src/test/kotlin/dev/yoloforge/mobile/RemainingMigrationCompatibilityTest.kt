@@ -24,8 +24,8 @@ class RemainingMigrationCompatibilityTest {
 
     @Test
     fun nonBreakingSpacesKeepJavaBlanknessInDiagnosticAndResourceLabels() {
-        assertEquals("\u00a0", IntentFlow.directStartupLabel("\u00a0"))
-        assertNull(IntentFlow.directStartupLabel(" \t\n"))
+        assertEquals("\u00a0", directStartupLabel("\u00a0"))
+        assertNull(directStartupLabel(" \t\n"))
         assertEquals(
             "\u00a0 · Ping unbekannt",
             Infrastructure.address(JSONObject().put("ip", "\u00a0"), false),

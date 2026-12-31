@@ -188,9 +188,7 @@ internal fun MainActivity.renderProjectSync() {
     val allBlocker =
         common
             ?: if (
-                sync.rows.any {
-                    it.connected && it.status != ProjectSync.Status.CURRENT && !it.supported
-                }
+                sync.rows.any { it.connected && it.status != SyncStatus.CURRENT && !it.supported }
             )
                 "Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
             else if (targets.isEmpty() && !sync.conflict) "Keine weiteren Syncprobleme behebbar."
@@ -219,9 +217,9 @@ internal fun MainActivity.renderProjectSync() {
                 messages =
                     buildList {
                         when (status) {
-                            ProjectSync.Status.LOCAL_BEHIND ->
+                            SyncStatus.LOCAL_BEHIND ->
                                 add("Die GUI hat den neuen Factory-Stand noch nicht bestätigt.")
-                            ProjectSync.Status.CHECKOUT_WAITING ->
+                            SyncStatus.CHECKOUT_WAITING ->
                                 add(
                                     when {
                                         sync.head.isEmpty() ->
@@ -231,23 +229,23 @@ internal fun MainActivity.renderProjectSync() {
                                         else -> "Warte auf Git-Rückmeldung der GUI."
                                     }
                                 )
-                            ProjectSync.Status.LOCAL_CHANGES ->
+                            SyncStatus.LOCAL_CHANGES ->
                                 if (!copy.has("auto_submit_at_ms"))
                                     add(
                                         "Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein."
                                     )
-                            ProjectSync.Status.CURRENT -> Unit
-                            ProjectSync.Status.UNAVAILABLE ->
+                            SyncStatus.CURRENT -> Unit
+                            SyncStatus.UNAVAILABLE ->
                                 add(IntentFlow.field(copy, "error").ifEmpty { status.label })
                             else -> add(status.label)
                         }
                         if (
                             status in
                                 listOf(
-                                    ProjectSync.Status.RUNNING,
-                                    ProjectSync.Status.CHECKOUT_WAITING,
-                                    ProjectSync.Status.UNAVAILABLE,
-                                    ProjectSync.Status.LOCAL_BEHIND,
+                                    SyncStatus.RUNNING,
+                                    SyncStatus.CHECKOUT_WAITING,
+                                    SyncStatus.UNAVAILABLE,
+                                    SyncStatus.LOCAL_BEHIND,
                                 )
                         )
                             gitReportTime(copy)?.let { add(it) }
@@ -265,7 +263,7 @@ internal fun MainActivity.renderProjectSync() {
                 val messages = mutableListOf<String>()
                 val error = IntentFlow.field(IntentFlow.child(sync.state, "blocked"), row.id)
                 if (row.connected && error.isNotEmpty()) messages.add(error)
-                else if (row.connected && row.status == ProjectSync.Status.RETRYING)
+                else if (row.connected && row.status == SyncStatus.RETRYING)
                     messages.add("Der Sync wird automatisch wiederholt. Details stehen im Log.")
                 val repairBlocker =
                     common
@@ -290,15 +288,13 @@ internal fun MainActivity.renderProjectSync() {
                                         .put("name", row.name)
                                         .put("connection", "unreachable")
                             openInfrastructureNode(
-                                Infrastructure.runner(runner, online, System.currentTimeMillis()),
+                                Infrastructure.runner(runner, online),
                                 { projectSync() },
                             )
                         },
                         action =
                             if (
-                                online &&
-                                    repairBlocker == null &&
-                                    row.status == ProjectSync.Status.RETRYING
+                                online && repairBlocker == null && row.status == SyncStatus.RETRYING
                             )
                                 SyncAction("Factory-Stand übernehmen") {
                                     confirmSyncRepair(project, sync, listOf(row), false)

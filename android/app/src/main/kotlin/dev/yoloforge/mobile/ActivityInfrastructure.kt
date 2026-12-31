@@ -1,7 +1,6 @@
 package dev.yoloforge.mobile
 
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 
 internal fun MainActivity.infrastructure() {
     section = Section.INFRASTRUCTURE
@@ -38,21 +37,17 @@ internal fun MainActivity.renderInfrastructure() {
 }
 
 internal fun MainActivity.renderRunnerWork() {
-    if (runnerWorkView == null) return
-    val node =
-        infrastructureObservations.runnerNode(runnerDetailsId!!, online, System.currentTimeMillis())
-    if (runnerDetailsStatus != null && node != null) {
-        runnerDetailsStatus!!.show(listOf(node.status)) {
-            IntentLiteralScreen(node.status, node.color)
+    val view = runnerWorkView ?: return
+    val (availability, work) =
+        infrastructureObservations.runnerDetails(runnerDetailsId ?: return, online)
+    if (availability != null) {
+        runnerDetailsStatus?.show(listOf(availability.status)) {
+            IntentLiteralScreen(availability.status, availability.color)
         }
     }
-    val work =
-        infrastructureObservations.runnerWork(runnerDetailsId!!, online, System.currentTimeMillis())
     if (work == displayedRunnerWork) return
     displayedRunnerWork = work
-    runnerWorkView!!.removeAllViews()
-    val lines = work.lines.map { RunnerWorkLine.from(it, work.deliveryFailures, work.readFailures) }
-    collectionContent(runnerWorkView!!, work.lines) { RunnerWorkScreen(lines) }
+    view.show(work.lines) { RunnerWorkScreen(work.entries) }
 }
 
 internal fun MainActivity.openInfrastructureNode(
@@ -83,9 +78,7 @@ internal fun MainActivity.openInfrastructureNode(
     if (node.kind == Infrastructure.Kind.RUNNER) {
         runnerDetailsId = node.runnerId
         sectionLabel(page, "Laufende Tätigkeiten")
-        runnerWorkView = LinearLayout(this)
-        runnerWorkView!!.setOrientation(LinearLayout.VERTICAL)
-        page.addView(runnerWorkView, LinearLayout.LayoutParams(-1, -2))
+        runnerWorkView = collectionContent {}
         try {
             val client = api()
             infrastructureObservations.open(client.base, snapshot)

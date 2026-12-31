@@ -1,49 +1,67 @@
 package dev.yoloforge.mobile
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.UUID
 import org.json.JSONObject
 
 internal fun MainActivity.projectValues(project: JSONObject) {
     screen("Werte und Secrets", { projectEditor(project) }, project)
-    val path: String = projectPath(project) + "/values"
+    val path = projectPath(project) + "/values"
     collectionContent {
         val state by projectValuesModel.state.collectAsStateWithLifecycle()
         ProjectValuesScreen(
             state,
-            { data, kind -> valueEditor(project, data, null, kind) },
-            { data, entry, kind -> valueEditor(project, data, entry, kind) },
+            stringResource(R.string.values_load_failed),
+            { projectValuePainter(it) },
+            { catalog, kind -> valueEditor(project, catalog, null, kind) },
+            { catalog, entry -> valueEditor(project, catalog, entry, entry.kind) },
             { key -> valueDelete(project, path, key) },
             { projectValues(project) },
         )
     }
-    val repository =
+    val client =
         try {
-            val client = api()
-            ProjectValuesRepository { client.request("GET", path, null) }
+            Result.success(api())
         } catch (failure: Exception) {
-            ProjectValuesRepository { throw failure }
+            Result.failure(failure)
         }
-    projectValuesModel.load(repository::load, valueScope(project))
+    projectValuesModel.load(
+        { readProjectValues { client.getOrThrow().request("GET", path, null) } },
+        valueScope(project),
+    )
 }
+
+@Composable
+internal fun projectValuePainter(icon: ProjectValueIcon) =
+    painterResource(
+        when (icon) {
+            ProjectValueIcon.ADD -> R.drawable.ic_plus
+            ProjectValueIcon.EDIT -> R.drawable.ic_pencil_simple
+            ProjectValueIcon.DELETE -> R.drawable.ic_trash
+        }
+    )
 
 internal fun MainActivity.valueEditor(
     project: JSONObject,
-    data: JSONObject,
-    entry: JSONObject?,
-    kind: String,
+    catalog: ProjectValueGrants,
+    entry: ProjectValueEntry?,
+    kind: ProjectValueKind,
 ) {
     val opened = generation
     ProjectValueEditorDialog(
             this,
-            data,
+            catalog,
             entry,
             kind,
             projectPath(project) + "/values",
-            ProjectValueMutationDialog.Client { this.api() },
+            ::api,
             valueDialogHost(project, opened),
-            valueMutation(project, "edit/$kind/" + entry?.optString("key").orEmpty()),
+            valueMutation(project, "edit/${kind.wireName}/${entry?.key.orEmpty()}"),
         )
         .show()
 }
@@ -54,29 +72,26 @@ internal fun MainActivity.valueDelete(project: JSONObject, path: String, key: St
             this,
             key,
             path,
-            ProjectValueMutationDialog.Client { this.api() },
+            ::api,
             valueDialogHost(project, opened),
             valueMutation(project, "delete/$key"),
         )
         .show()
 }
 
-internal fun MainActivity.valueDialogHost(
+private fun MainActivity.valueDialogHost(
     project: JSONObject,
     opened: Int,
 ): ProjectValueMutationDialog.Host {
     val scope = valueScope(project)
+    val mutations = projectValueMutations
     return object : ProjectValueMutationDialog.Host {
         override fun saved() {
-            androidx.lifecycle
-                .ViewModelProvider(this@valueDialogHost)[ProjectValueMutationsViewModel::class.java]
-                .reloaded(scope)
+            mutations.reloaded(scope)
         }
 
         override fun refreshed() {
-            androidx.lifecycle
-                .ViewModelProvider(this@valueDialogHost)[ProjectValueMutationsViewModel::class.java]
-                .reloaded(scope)
+            saved()
             if (generation == opened) projectValues(project)
         }
 
@@ -89,15 +104,16 @@ internal fun MainActivity.valueDialogHost(
 private fun MainActivity.valueScope(project: JSONObject): String =
     activeApiBase + ":" + projectPath(project)
 
+private val MainActivity.projectValueMutations: ProjectValueMutationsViewModel
+    get() = ViewModelProvider(this)[ProjectValueMutationsViewModel::class.java]
+
 private fun MainActivity.valueMutation(
     project: JSONObject,
     operation: String,
 ): ProjectValueMutation {
     val scope = valueScope(project)
     val reads = projectValuesModel
-    return androidx.lifecycle
-        .ViewModelProvider(this)[ProjectValueMutationsViewModel::class.java]
-        .operation("$scope\n$operation") { reads.mutationCompleted(scope) }
+    return projectValueMutations.operation("$scope\n$operation") { reads.mutationCompleted(scope) }
 }
 
 internal fun MainActivity.toggleProjectPause(project: JSONObject) {

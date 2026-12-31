@@ -215,13 +215,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_WORKSPACE_SPEC_SETUP_H_9CC707132541: Tab
     path: &["workspace_spec", "setup", "harness", "instructions"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_REPO_SKILLS: Table = Table {
     name: "history_runner_command_agent_spec_repo_skills",
@@ -229,13 +223,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_REPO_SKILLS: Table = Table {
     path: &["agent_spec", "repo_skills"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_FACTORY_SKILLS: Table = Table {
     name: "history_runner_command_agent_spec_factory_skills",
@@ -243,29 +231,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_FACTORY_SKILLS: Table = Table
     path: &["agent_spec", "factory_skills"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["version"],
-            name: "version",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::FACTORY_SKILL_REF,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_LOCAL_MCPS: Table = Table {
     name: "history_runner_command_agent_spec_local_mcps",
@@ -273,57 +239,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_LOCAL_MCPS: Table = Table {
     path: &["agent_spec", "local_mcps"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["command"],
-            name: "command",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["runners"],
-            name: "runners",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["all_runners"],
-            name: "all_runners",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["excluded_runners"],
-            name: "excluded_runners",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::LOCAL_MCP,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_LOCAL_MCPS_COMMAND: Table = Table {
     name: "history_runner_command_agent_spec_local_mcps_command",
@@ -331,13 +247,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_LOCAL_MCPS_COMMAND: Table = T
     path: &["command"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_LOCAL_MCPS_RUNNERS: Table = Table {
     name: "history_runner_command_agent_spec_local_mcps_runners",
@@ -345,13 +255,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_LOCAL_MCPS_RUNNERS: Table = T
     path: &["runners"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::RUNNER_ID,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_LOCAL_MCPS__28ECD2021975: Table = Table {
     name: "history_runner_command_agent_spec_local_mcps__28ecd2021975",
@@ -359,13 +263,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_LOCAL_MCPS__28ECD2021975: Tab
     path: &["excluded_runners"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::RUNNER_ID,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_REMOTE_MCPS: Table = Table {
     name: "history_runner_command_agent_spec_remote_mcps",
@@ -373,36 +271,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_REMOTE_MCPS: Table = Table {
     path: &["agent_spec", "remote_mcps"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["revision"],
-            name: "revision",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::REMOTE_MCP_REF,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_FILES: Table = Table {
     name: "history_runner_command_agent_spec_files",
@@ -410,36 +279,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_FILES: Table = Table {
     path: &["agent_spec", "files"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_FILE,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_IMAGES: Table = Table {
     name: "history_runner_command_agent_spec_images",
@@ -447,36 +287,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC_IMAGES: Table = Table {
     path: &["agent_spec", "images"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["data"],
-            name: "data",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROMPT_IMAGE,
 };
 pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC___YOLOFORGE_82FF0574D246: Table = Table {
     name: "history_runner_command_agent_spec___yoloforge_82ff0574d246",
@@ -484,50 +295,7 @@ pub(super) const HISTORY_RUNNER_COMMAND_AGENT_SPEC___YOLOFORGE_82FF0574D246: Tab
     path: &["agent_spec", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["mime"],
-            name: "mime",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["status"],
-            name: "status",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["sha256"],
-            name: "sha256",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["bytes"],
-            name: "bytes",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::DELETED_INPUT_EVIDENCE,
 };
 #[path = "runner_command/agent_spec.rs"]
 mod agent_spec;

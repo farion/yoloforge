@@ -57,11 +57,5 @@ pub(super) const HISTORY_SCHEDULER_POLICY_RUNNER_IDS: Table = Table {
     path: &["runner_ids"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::RUNNER_ID,
 };

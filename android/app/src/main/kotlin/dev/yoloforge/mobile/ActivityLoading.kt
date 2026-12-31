@@ -2,10 +2,6 @@ package dev.yoloforge.mobile
 
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
-import dev.yoloforge.mobile.IntentSessionContext.read
-import dev.yoloforge.mobile.ProjectUsage.read
 import org.json.JSONArray
 import org.json.JSONObject
 

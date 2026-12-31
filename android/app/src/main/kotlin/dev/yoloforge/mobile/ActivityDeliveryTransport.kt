@@ -3,16 +3,13 @@ package dev.yoloforge.mobile
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.Api.HttpFailure
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.MainActivity.Companion.DISCUSSION_PROMPT
 import dev.yoloforge.mobile.MainActivity.Companion.IMPLEMENTATION_PROMPT
 import dev.yoloforge.mobile.MainActivity.Companion.MANUAL_PROMPT
 import dev.yoloforge.mobile.MainActivity.Companion.QUEUED_PROMPT
 import dev.yoloforge.mobile.SentDraft.matches
-import dev.yoloforge.mobile.Updates.latest
 import org.json.JSONObject
 
 internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {

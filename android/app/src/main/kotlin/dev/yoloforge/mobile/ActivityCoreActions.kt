@@ -1,7 +1,6 @@
 package dev.yoloforge.mobile
 
 import android.content.Intent
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.TranscriptAnchors.capture
 import org.json.JSONObject
 

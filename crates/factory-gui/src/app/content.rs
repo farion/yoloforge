@@ -1,14 +1,7 @@
 use super::*;
 
 impl App {
-    pub(crate) fn view_intent_history(&mut self, id: TicketId) {
-        let Some(ticket) = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| self.ticket_for_view(s, id))
-        else {
-            return;
-        };
+    pub(crate) fn view_legacy_intent_history(&mut self, ticket: &Ticket) {
         let Dialog::Task(task) =
             Dialog::task_read_only(self.server.clone(), ticket.project_id, ticket, false)
         else {

@@ -3,9 +3,6 @@ package dev.yoloforge.mobile
 import android.content.DialogInterface
 import android.util.Log
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
-import dev.yoloforge.mobile.PromptDelivery.actions
-import dev.yoloforge.mobile.PromptDelivery.target
 import java.util.Objects
 import org.json.JSONObject
 
@@ -167,7 +164,7 @@ internal fun MainActivity.renderReleases(data: JSONObject?, failed: Boolean) {
     }
     for (release in history) {
         val status = ProjectRelease.status(release)
-        val color = IntentFlow.pillColor(status)
+        val color = pillColor(status)
         val title = ProjectRelease.title(release)
         val metadata =
             listOfNotNull(

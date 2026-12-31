@@ -6,50 +6,7 @@ pub(super) const HISTORY_MODEL_ACCESS: Table = Table {
     path: &[],
     depth: 0,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["models"],
-            name: "models",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["transports"],
-            name: "transports",
-            kind: Kind::Map,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["details"],
-            name: "details",
-            kind: Kind::Map,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::MODEL_ACCESS,
 };
 pub(super) const HISTORY_MODEL_ACCESS_MODELS: Table = Table {
     name: "history_model_access_models",
@@ -57,13 +14,7 @@ pub(super) const HISTORY_MODEL_ACCESS_MODELS: Table = Table {
     path: &["models"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_MODEL_ACCESS_TRANSPORTS: Table = Table {
     name: "history_model_access_transports",
@@ -71,13 +22,7 @@ pub(super) const HISTORY_MODEL_ACCESS_TRANSPORTS: Table = Table {
     path: &["transports"],
     depth: 1,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::MODEL_TRANSPORT,
 };
 pub(super) const HISTORY_MODEL_ACCESS_DETAILS: Table = Table {
     name: "history_model_access_details",
@@ -85,29 +30,7 @@ pub(super) const HISTORY_MODEL_ACCESS_DETAILS: Table = Table {
     path: &["details"],
     depth: 1,
     named: true,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["name"],
-            name: "name",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["variants"],
-            name: "variants",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::MODEL_DETAILS,
 };
 pub(super) const HISTORY_MODEL_ACCESS_DETAILS_VARIANTS: Table = Table {
     name: "history_model_access_details_variants",
@@ -115,11 +38,5 @@ pub(super) const HISTORY_MODEL_ACCESS_DETAILS_VARIANTS: Table = Table {
     path: &["variants"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };

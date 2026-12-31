@@ -85,6 +85,25 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
             stdout=subprocess.DEVNULL,
         )
 
+    def test_only_identical_ordered_mappings_share_a_wire_type(self):
+        lines = self.generated["rust"]
+        types = [table["wire_type"] for table in self.generated["tables"]]
+        files = schema_files(lines, types)
+        bindings = "schema/project.rs"
+        self.assertIn("columns: shared::PROJECT_LOCATION", files[bindings])
+        self.assertIn("columns: shared::PROJECT_LOCATION", files["schema/project_setup_result.rs"])
+        self.assertIn("columns: shared::PROMPT_FILE", files["schema/ticket.rs"])
+        self.assertIn("columns: shared::PROMPT_IMAGE", files["schema/ticket.rs"])
+        # A table-specific scope must survive even if the Rust field types still match.
+        changed = lines.copy()
+        start = next(
+            i for i, line in enumerate(lines) if 'name:"history_project_runner_bindings"' in line
+        )
+        changed[start + 1] = changed[start + 1].replace("scope:false", "scope:true")
+        scoped = schema_files(changed, types)
+        self.assertNotIn("columns: shared::PROJECT_LOCATION", scoped[bindings])
+        self.assertIn(changed[start + 1], scoped[bindings])
+
     def test_domain_ranges_must_cover_all_tables_without_gaps_or_overlap(self):
         lines = self.generated["rust"]
         index = next(i for i, line in enumerate(lines) if line.startswith('Schema {name:"Ticket"'))
@@ -96,7 +115,9 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
                 invalid = lines.copy()
                 invalid[index] = changed
                 with self.assertRaises(AssertionError):
-                    schema_files(invalid)
+                    schema_files(
+                        invalid, [table["wire_type"] for table in self.generated["tables"]]
+                    )
 
     def test_additive_migration_recognizes_existing_optional_table_additions(self):
         columns = existing_columns(ROOT / "crates/factoryd/postgres", 187)

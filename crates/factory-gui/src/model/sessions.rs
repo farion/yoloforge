@@ -198,6 +198,16 @@ pub(crate) fn intent_stage_attempt(
         .map(|index| index + 1)
 }
 
+pub(crate) fn intent_merge_receipt(command: &RunnerCommand) -> Option<&CommandOutput> {
+    let result = command.result.as_ref()?;
+    (matches!(intent_run_role(command), "Integrator" | "Git Merge")
+        && command.state == CommandState::Succeeded
+        && !command_publication_blocked(command)
+        && matches!(result, CommandOutput::Agent { agent }
+            if agent.phase == AgentPhase::Succeeded && publication_was_confirmed(&agent.summary)))
+    .then_some(result)
+}
+
 pub(crate) fn intent_run_summary(
     command: &RunnerCommand,
     entry: Option<&TaskHistoryEntry>,
@@ -221,6 +231,12 @@ pub(crate) fn intent_run_summary(
     }
     if command_publication_blocked(command) || command_publication_unconfirmed(command) {
         return status();
+    }
+    if intent_merge_receipt(command).is_some() {
+        return (
+            crate::tr!("Merge erfolgreich durchgeführt.").into(),
+            Some(Success),
+        );
     }
     let role = intent_run_role(command);
     let result = match &command.result {
@@ -260,12 +276,6 @@ pub(crate) fn intent_run_summary(
         };
     }
     if let Some(result) = result {
-        if matches!(role, "Integrator" | "Git Merge") && publication_was_confirmed(result) {
-            return (
-                crate::tr!("Merge erfolgreich durchgeführt.").into(),
-                Some(Success),
-            );
-        }
         if role == "Implementer" {
             let detail = result
                 .split_once("\nAgentenergebnis:\n")

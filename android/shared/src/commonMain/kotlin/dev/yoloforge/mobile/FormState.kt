@@ -45,9 +45,19 @@ class FormFieldUi(
     maxItems: Int = Int.MAX_VALUE,
 ) {
     init {
-        require(type in setOf("string", "integer", "number", "boolean", "multiselect")) {
-            "Feldtyp $type bitte in OpenCode beantworten"
-        }
+        require(supportsType(type)) { "Feldtyp $type bitte in OpenCode beantworten" }
+    }
+
+    companion object {
+        fun supportsType(type: String): Boolean =
+            when (type) {
+                "string",
+                "integer",
+                "number",
+                "boolean",
+                "multiselect" -> true
+                else -> false
+            }
     }
 
     val multiple = type == "multiselect"

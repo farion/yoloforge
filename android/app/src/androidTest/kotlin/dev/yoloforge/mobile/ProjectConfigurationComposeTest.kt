@@ -1,6 +1,8 @@
 package dev.yoloforge.mobile
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,13 +19,19 @@ class ProjectConfigurationComposeTest {
 
     @Test
     fun settingsKeepLastInputWhenValidationFailsAndDoNotSubmitOnRecomposition() {
-        val state = ProjectEditorState(JSONObject("""{"repository":"repo","base_branch":"main"}"""))
+        val state =
+            ProjectEditorState(
+                JSONObject("""{"repository":"repo","base_branch":"main","revision":4}""")
+                    .configurationSnapshot()
+            )
         val saved = ArrayList<JSONObject>()
         compose.setContent {
             YoloTheme {
                 Column {
                     ProjectEditorScreen(state) {}
-                    CollectionAction("Speichern") { state.body("request", 4)?.let(saved::add) }
+                    CollectionAction("Speichern") {
+                        state.submit("request")?.toJson()?.let(saved::add)
+                    }
                 }
             }
         }
@@ -44,10 +52,18 @@ class ProjectConfigurationComposeTest {
     @Test
     fun localImportStaysExplicitlyUnavailableAndCreateRequiresARealClick() {
         var creates = 0
-        compose.setContent { YoloTheme { ProjectAddScreen { creates++ } } }
-        compose.onNodeWithText("Lokalen Ordner importieren").assertIsNotEnabled()
+        compose.setContent { YoloTheme { AndroidProjectAddScreen { creates++ } } }
+        val create = compose.onNodeWithText("Neues Projekt").assertIsDisplayed().assertIsEnabled()
+        val local =
+            compose
+                .onNodeWithText("Lokalen Ordner importieren")
+                .assertIsDisplayed()
+                .assertIsNotEnabled()
+        val first = create.fetchSemanticsNode().boundsInRoot
+        val second = local.fetchSemanticsNode().boundsInRoot
+        assertTrue("Project tiles overlap: $first / $second", first.right <= second.left)
         compose.runOnIdle { assertEquals(0, creates) }
-        compose.onNodeWithText("Neues Projekt").performClick()
+        create.performClick()
         compose.runOnIdle { assertEquals(1, creates) }
     }
 }

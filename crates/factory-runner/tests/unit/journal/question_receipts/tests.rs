@@ -186,7 +186,7 @@ fn snapshot_roundtrip_preserves_order_nul_u64_and_empty_versus_missing() {
 }
 
 #[test]
-fn reply_roundtrip_preserves_question_answer_and_receipt_boundaries() {
+fn reply_roundtrip_preserves_answer_boundaries_and_detects_damaged_rows() {
     let (journal, runner, _dir) = prepared();
     let mut record = record(&journal, runner);
     let session = record.command.session_id();
@@ -221,6 +221,51 @@ fn reply_roundtrip_preserves_question_answer_and_receipt_boundaries() {
         serde_json::to_value(&replies[&other]).unwrap(),
         serde_json::to_value(&second).unwrap()
     );
+    assert_malformed_answer_relations_rejected(&journal, &record);
+}
+
+fn assert_malformed_answer_relations_rejected(journal: &Journal, record: &Record) {
+    for (source, values) in [
+        ("Native", "question_native_answers"),
+        ("Reply", "question_reply_answer_values"),
+    ] {
+        let origin = source.to_ascii_lowercase();
+        let selections = format!("question_{origin}_answer_selections");
+        for (mutation, expected) in [
+            (
+                format!("UPDATE {selections} SET selection_position=9 WHERE selection_position=0"),
+                format!("{source} answer selection positions have a gap"),
+            ),
+            (
+                format!("UPDATE {selections} SET field_key='text'"),
+                "Scalar question value carries selection rows".into(),
+            ),
+            (
+                format!("UPDATE {selections} SET field_key='missing'"),
+                format!("{source} answer selections reference a missing field"),
+            ),
+            (
+                format!("INSERT INTO {values} SELECT * FROM {values} WHERE field_key='text'"),
+                format!("Duplicate {origin} answer field"),
+            ),
+        ] {
+            // Shadow the relations without constraints to exercise the reader's
+            // diagnostics for damage the current schema prevents.
+            let tx = journal.db.unchecked_transaction().unwrap();
+            tx.execute_batch(&format!(
+                "CREATE TEMP TABLE {values} AS SELECT * FROM main.{values};
+                 CREATE TEMP TABLE {selections} AS SELECT * FROM main.{selections};
+                 {mutation}"
+            ))
+            .unwrap();
+            let error = restore(journal, record).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("{expected}; restore the original journal")
+            );
+            tx.rollback().unwrap();
+        }
+    }
 }
 
 #[test]

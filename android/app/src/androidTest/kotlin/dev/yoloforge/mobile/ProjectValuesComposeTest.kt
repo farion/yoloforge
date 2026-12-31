@@ -10,8 +10,6 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -22,33 +20,32 @@ class ProjectValuesComposeTest {
     @Test
     fun tableKeepsSecretsMaskedShadowMetadataAndExplicitRowActions() {
         val data =
-            JSONObject()
-                .put(
-                    "entries",
-                    JSONArray()
-                        .put(
-                            JSONObject()
-                                .put("kind", "value")
-                                .put("key", "PLAIN")
-                                .put("value", "line one\nline two")
-                                .put("description", "Originaltext")
-                                .put("shadows_factory", true)
-                        )
-                        .put(
-                            JSONObject()
-                                .put("kind", "secret")
-                                .put("key", "SECRET")
-                                .put("value", "MUST_NOT_RENDER")
-                                .put("description", "Secret-Beschreibung")
-                        ),
+            ProjectValuesData(
+                listOf(
+                    ProjectValueEntry(
+                        ProjectValueKind.VALUE,
+                        "PLAIN",
+                        "Originaltext",
+                        "line one\nline two",
+                        shadowsFactory = true,
+                    ),
+                    ProjectValueEntry(
+                        ProjectValueKind.SECRET,
+                        "SECRET",
+                        "Secret-Beschreibung",
+                        "MUST_NOT_RENDER",
+                    ),
                 )
+            )
         val actions = ArrayList<String>()
         compose.setContent {
             YoloTheme {
                 ProjectValuesScreen(
                     ProjectValuesState.Ready(data),
-                    { _, kind -> actions.add("add:$kind") },
-                    { _, entry, _ -> actions.add("edit:${entry.optString("key")}") },
+                    "Werte und Secrets konnten nicht geladen werden.",
+                    { projectValuePainter(it) },
+                    { _, kind -> actions.add("add:${kind.wireName}") },
+                    { _, entry -> actions.add("edit:${entry.key}") },
                     { actions.add("delete:$it") },
                     { fail("Unexpected reload") },
                 )
@@ -91,8 +88,10 @@ class ProjectValuesComposeTest {
             YoloTheme {
                 ProjectValuesScreen(
                     ProjectValuesState.Failed,
+                    "Werte und Secrets konnten nicht geladen werden.",
+                    { projectValuePainter(it) },
                     { _, _ -> fail() },
-                    { _, _, _ -> fail() },
+                    { _, _ -> fail() },
                     { fail() },
                     { reloads++ },
                 )

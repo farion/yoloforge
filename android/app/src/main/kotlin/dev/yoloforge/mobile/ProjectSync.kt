@@ -1,13 +1,6 @@
 package dev.yoloforge.mobile
 
-import dev.yoloforge.mobile.FactoryStyle.AMBER
-import dev.yoloforge.mobile.FactoryStyle.BLUE
-import dev.yoloforge.mobile.FactoryStyle.GREEN
-import dev.yoloforge.mobile.FactoryStyle.MUTED
-import dev.yoloforge.mobile.FactoryStyle.PURPLE
-import dev.yoloforge.mobile.FactoryStyle.RED
 import dev.yoloforge.mobile.FactoryStyle.label
-import dev.yoloforge.mobile.FactoryStyle.statusIcon
 import dev.yoloforge.mobile.IntentFlow.Companion.child
 import dev.yoloforge.mobile.IntentFlow.Companion.field
 import java.util.Collections
@@ -27,71 +20,17 @@ private constructor(
     val copies: JSONObject?,
     val copiesReadFailed: Boolean,
     runnerCheckouts: List<JSONObject>,
-    private val connectedDesktops: JSONArray? = null,
+    connectedDesktops: JSONArray? = null,
 ) {
-    enum class Status(val label: String) {
-        NEEDS_INPUT("Nutzeraktion für Sync erforderlich"),
-        RETRYING("Synchronisation blockiert"),
-        RUNNING("Sync läuft"),
-        CURRENT("Synchron"),
-        OFFLINE("Offline · Warte auf Verbindung"),
-        COPY_OFFLINE("Warte auf Sync · GUI offline"),
-        QUEUED("Warte auf Runner-Start"),
-        UNKNOWN("Kein Sync-Status vorhanden"),
-        LOCAL_CHANGES("Lokale Änderungen vorhanden"),
-        AUTO_SUBMIT("Lokale Änderungen vorhanden"),
-        LOCAL_BEHIND("Lokale Kopie nicht synchron"),
-        CHECK_FAILED("Integrationsprüfung fehlgeschlagen"),
-        INTEGRATION_WAITING("Warte auf Integration"),
-        CONNECTION_WAITING("Warte auf Verbindung"),
-        UNAVAILABLE("Lokale Kopie nicht verfügbar"),
-        CHECKOUT_WAITING("Warte auf Git-Rückmeldung"),
-        CHECKOUT_CHANGES("Lokale Änderungen vorhanden"),
-        CHECKOUT_OFFLINE("Synchronisation wartet auf Runner-Verbindung");
-
-        fun runnerLabel() = if (this == OFFLINE || this == CHECKOUT_OFFLINE) "Offline" else label
-
-        fun color(): Int =
-            when (this) {
-                CURRENT -> GREEN
-                AUTO_SUBMIT,
-                RUNNING,
-                QUEUED,
-                LOCAL_BEHIND,
-                INTEGRATION_WAITING,
-                CHECKOUT_WAITING,
-                CONNECTION_WAITING -> BLUE
-                RETRYING,
-                UNAVAILABLE,
-                CHECK_FAILED -> RED
-                LOCAL_CHANGES,
-                CHECKOUT_CHANGES -> AMBER
-                NEEDS_INPUT -> PURPLE
-                UNKNOWN,
-                COPY_OFFLINE,
-                OFFLINE,
-                CHECKOUT_OFFLINE -> MUTED
-            }
-
-        fun icon() =
-            when (this) {
-                LOCAL_CHANGES,
-                CHECKOUT_CHANGES,
-                AUTO_SUBMIT -> R.drawable.ic_box_arrow_up
-                CHECKOUT_WAITING,
-                CHECKOUT_OFFLINE,
-                QUEUED,
-                INTEGRATION_WAITING,
-                LOCAL_BEHIND,
-                CONNECTION_WAITING -> R.drawable.ic_clock
-                else -> statusIcon(color())
-            }
-    }
+    private val connectedIds =
+        connectedDesktops?.let { ids ->
+            (0 until ids.length()).mapTo(mutableSetOf()) { ids.optString(it) }
+        }
 
     data class Row(
         val id: String,
         val name: String,
-        val status: Status,
+        val status: SyncStatus,
         val applied: String,
         val supported: Boolean,
         val pending: Boolean,
@@ -102,7 +41,7 @@ private constructor(
     val head = field(state, "head")
     val conflict = (state?.optJSONArray("conflict")?.length() ?: 0) > 0
     val rows: List<Row>
-    val summary: Status
+    val summary: SyncStatus
     val orderedCopies =
         IntentFlow(copies)
             .list("entries")
@@ -152,13 +91,13 @@ private constructor(
             val failed = conflict || blocked?.has(id) == true
             val status =
                 when {
-                    !connected -> Status.OFFLINE
-                    syncing -> Status.RUNNING
-                    failed -> Status.RETRYING
-                    pending -> Status.QUEUED
+                    !connected -> SyncStatus.OFFLINE
+                    syncing -> SyncStatus.RUNNING
+                    failed -> SyncStatus.RETRYING
+                    pending -> SyncStatus.QUEUED
                     flag(evidence, "confirmed") && head.isNotEmpty() && head == applied ->
-                        Status.CURRENT
-                    else -> Status.UNKNOWN
+                        SyncStatus.CURRENT
+                    else -> SyncStatus.UNKNOWN
                 }
             known[id] =
                 Row(
@@ -172,8 +111,10 @@ private constructor(
                     runner,
                 )
         }
+        // Observations come first, so the first observed path is the fallback when cache is absent.
         for (map in listOfNotNull(observed, blocked, repairs)) for (key in map.keys()) {
             val id = key.substringBefore('/')
+            if (id in known) continue
             try {
                 UUID.fromString(id)
             } catch (_: IllegalArgumentException) {
@@ -181,26 +122,19 @@ private constructor(
             }
             val last =
                 observed?.optString("$id/cache").orEmpty().ifEmpty {
-                    observed
-                        ?.keys()
-                        ?.asSequence()
-                        ?.firstOrNull { it.startsWith("$id/") }
-                        ?.let { observed.optString(it) }
-                        .orEmpty()
+                    if (map === observed && '/' in key) map.optString(key) else ""
                 }
-            known.putIfAbsent(
-                id,
+            known[id] =
                 Row(
                     id,
                     "Runner $id",
-                    Status.OFFLINE,
+                    SyncStatus.OFFLINE,
                     last,
                     false,
                     repairs?.has(id) == true,
                     false,
                     null,
-                ),
-            )
+                )
         }
         for (checkout in runnerCheckouts) {
             val id = field(checkout, "runner")
@@ -209,14 +143,15 @@ private constructor(
                     ?: Row(
                         id,
                         checkout.optString("name", "Runner"),
-                        Status.OFFLINE,
+                        SyncStatus.OFFLINE,
                         "",
                         false,
                         false,
                         false,
                         null,
                     )
-            known[id] = row.copy(status = checkoutStatus(row.status, checkout, row.connected))
+            known[id] =
+                row.copy(status = checkout.checkoutReport().status(row.status, row.connected))
         }
         rows =
             Collections.unmodifiableList(
@@ -225,47 +160,31 @@ private constructor(
         summary = summarize(online)
     }
 
-    private fun summarize(online: Boolean): Status {
-        if (!online) return Status.OFFLINE
-        // Candidate validation and its repairs belong to the Integrator, not
-        // synchronization of the confirmed reference and registered checkouts.
-        val copyStatuses = orderedCopies.map { copyStatus(it, online) }
-        return when {
-            rows.any { it.status == Status.RUNNING } || Status.RUNNING in copyStatuses ->
-                Status.RUNNING
-            conflict ||
-                rows.any { it.status in listOf(Status.RETRYING, Status.UNAVAILABLE) } ||
-                Status.UNAVAILABLE in copyStatuses -> Status.RETRYING
-            rows.any { it.status == Status.CONNECTION_WAITING } -> Status.CONNECTION_WAITING
-            rows.any { it.connected && it.status == Status.QUEUED } -> Status.QUEUED
-            // A concrete pending upload is more informative than a passive checkout wait.
-            Status.LOCAL_CHANGES in copyStatuses ||
-                rows.any { it.status == Status.CHECKOUT_CHANGES } -> Status.LOCAL_CHANGES
-            Status.AUTO_SUBMIT in copyStatuses || rows.any { it.status == Status.AUTO_SUBMIT } ->
-                Status.AUTO_SUBMIT
-            Status.CHECKOUT_WAITING in copyStatuses ||
-                rows.any { it.status == Status.CHECKOUT_WAITING } -> Status.CHECKOUT_WAITING
-            rows.any { it.connected && it.status == Status.UNKNOWN } -> Status.UNKNOWN
-            Status.LOCAL_BEHIND in copyStatuses -> Status.LOCAL_BEHIND
-            head.isNotEmpty() && rows.filter { it.connected }.all { it.status == Status.CURRENT } ->
-                Status.CURRENT
-            else -> Status.UNKNOWN
+    private fun summarize(online: Boolean): SyncStatus {
+        if (!online) return SyncStatus.OFFLINE
+        val targets = buildSet {
+            for (row in rows) if (row.connected) add(row.status)
+            for (copy in orderedCopies) {
+                val status = copyStatus(copy, online)
+                if (status != SyncStatus.COPY_OFFLINE) add(status)
+            }
         }
+        return syncSummary(head.isNotEmpty(), conflict, targets)
     }
 
-    private fun checkStatus(): Status? {
+    private fun checkStatus(): SyncStatus? {
         val check = child(child(state, "integration"), "check")
         val phase = field(check, "state")
         val repair = field(check, "repair_state")
         return when {
-            phase == "running" -> Status.RUNNING
+            phase == "running" -> SyncStatus.RUNNING
             phase in listOf("failed", "script_error") ->
                 when (repair) {
-                    "accepted" -> Status.RUNNING
-                    "pending" -> Status.INTEGRATION_WAITING
-                    else -> Status.CHECK_FAILED
+                    "accepted" -> SyncStatus.RUNNING
+                    "pending" -> SyncStatus.INTEGRATION_WAITING
+                    else -> SyncStatus.CHECK_FAILED
                 }
-            phase == "queued" -> Status.INTEGRATION_WAITING
+            phase == "queued" -> SyncStatus.INTEGRATION_WAITING
             else -> null
         }
     }
@@ -281,30 +200,29 @@ private constructor(
 
     fun factoryStatus(online: Boolean) =
         when {
-            !online -> Status.OFFLINE
-            conflict -> Status.RETRYING
-            head.isEmpty() -> Status.UNKNOWN
-            else -> Status.CURRENT
+            !online -> SyncStatus.OFFLINE
+            conflict -> SyncStatus.RETRYING
+            head.isEmpty() -> SyncStatus.UNKNOWN
+            else -> SyncStatus.CURRENT
         }
 
-    fun copyStatus(copy: JSONObject, online: Boolean): Status {
+    fun copyStatus(copy: JSONObject, online: Boolean): SyncStatus {
         val connected =
-            connectedDesktops?.let { desktops ->
-                (0 until desktops.length()).any { desktops.optString(it) == field(copy, "desktop") }
-            }
+            connectedIds?.contains(field(copy, "desktop"))
                 ?: if (copy.has("connected")) copy.optBoolean("connected")
                 else copy.optBoolean("fresh")
-        if (!online || !connected) return Status.COPY_OFFLINE
+        if (!online || !connected) return SyncStatus.COPY_OFFLINE
         return when (field(copy, "phase")) {
-            "syncing" -> Status.RUNNING
-            "unavailable" -> Status.UNAVAILABLE
+            "syncing" -> SyncStatus.RUNNING
+            "unavailable" -> SyncStatus.UNAVAILABLE
             "local_changes" ->
-                if (copy.isNull("auto_submit_at_ms")) Status.LOCAL_CHANGES else Status.AUTO_SUBMIT
-            "waiting" -> Status.CHECKOUT_WAITING
+                if (copy.isNull("auto_submit_at_ms")) SyncStatus.LOCAL_CHANGES
+                else SyncStatus.AUTO_SUBMIT
+            "waiting" -> SyncStatus.CHECKOUT_WAITING
             else ->
                 if (field(copy, "commit").isNotEmpty() && head == field(copy, "commit"))
-                    Status.CURRENT
-                else Status.LOCAL_BEHIND
+                    SyncStatus.CURRENT
+                else SyncStatus.LOCAL_BEHIND
         }
     }
 
@@ -334,11 +252,13 @@ private constructor(
     }
 
     fun repairInProgress() =
-        rows.any { it.pending && it.status in listOf(Status.RUNNING, Status.QUEUED) }
+        rows.any { it.pending && it.status in listOf(SyncStatus.RUNNING, SyncStatus.QUEUED) }
 
     fun targets(): MutableList<Row> =
         rows
-            .filter { it.connected && it.status != Status.CURRENT && !it.pending && it.supported }
+            .filter {
+                it.connected && it.status != SyncStatus.CURRENT && !it.pending && it.supported
+            }
             .toMutableList()
 
     fun revision() = state?.optLong("revision", -1) ?: -1L
@@ -351,35 +271,6 @@ private constructor(
 
         fun runnerCheckoutPath(project: String, runner: String) =
             "/v1/projects/${UUID.fromString(project)}/runner-checkouts/${UUID.fromString(runner)}/integrate"
-
-        fun runnerCheckoutStatus(checkout: JSONObject): Status =
-            when {
-                field(checkout, "phase") == "waiting" && field(checkout, "error").isNotEmpty() ->
-                    Status.CONNECTION_WAITING
-                field(checkout, "error").isNotEmpty() -> Status.UNAVAILABLE
-                field(checkout, "phase") == "local_changes" ->
-                    if (checkout.isNull("auto_submit_at_ms")) Status.CHECKOUT_CHANGES
-                    else Status.AUTO_SUBMIT
-                field(checkout, "phase") == "current" -> Status.CURRENT
-                field(checkout, "phase") == "syncing" -> Status.RUNNING
-                field(checkout, "phase") == "unavailable" -> Status.UNAVAILABLE
-                else -> Status.CHECKOUT_WAITING
-            }
-
-        fun checkoutStatus(base: Status?, checkout: JSONObject, connected: Boolean): Status =
-            when {
-                !connected -> Status.CHECKOUT_OFFLINE
-                base != Status.RETRYING &&
-                    field(checkout, "phase") == "waiting" &&
-                    field(checkout, "error").isNotEmpty() -> Status.CONNECTION_WAITING
-                field(checkout, "error").isNotEmpty() || base == Status.RETRYING -> Status.RETRYING
-                base == Status.RUNNING || field(checkout, "phase") == "syncing" -> Status.RUNNING
-                base == Status.QUEUED || field(checkout, "request").isNotEmpty() -> Status.QUEUED
-                else ->
-                    runnerCheckoutStatus(checkout).let {
-                        if (it == Status.CURRENT) base ?: it else it
-                    }
-            }
 
         fun targetRemovalPath(project: String, desktop: String) =
             "/v1/projects/${UUID.fromString(project)}/local-targets/${UUID.fromString(desktop)}"

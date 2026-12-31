@@ -8,17 +8,13 @@ internal fun gitReportTime(report: JSONObject) =
         .takeIf { it > 0 }
         ?.let { "Letzte Git-Meldung: ${IntentHistoryProjection.time(it)}" }
 
-internal fun syncConfirmations(
-    head: String,
-    copies: List<SyncTile>,
-    runners: Collection<SyncTile>,
-): String? {
-    val targets = copies + runners
-    val confirmed = targets.count { it.status == ProjectSync.Status.CURRENT && it.commit == head }
-    return if (head.isNotEmpty() && confirmed < targets.size)
-        "Factory-Stand bestätigt: $confirmed von ${targets.size} Zielen"
-    else null
-}
+internal fun JSONObject.checkoutReport() =
+    CheckoutReport(
+        IntentFlow.field(this, "phase"),
+        IntentFlow.field(this, "error"),
+        IntentFlow.field(this, "request").isNotEmpty(),
+        if (isNull("auto_submit_at_ms")) null else optLong("auto_submit_at_ms"),
+    )
 
 /** Join the checkout receipt to its Runner tile, retaining both sets of actions. */
 internal fun runnerCheckoutTile(
@@ -29,18 +25,17 @@ internal fun runnerCheckoutTile(
     integrate: SyncAction?,
     hasHead: Boolean = true,
 ): SyncTile {
-    val error = IntentFlow.field(checkout, "error")
-    val pending = IntentFlow.field(checkout, "request").isNotEmpty()
-    val status = ProjectSync.checkoutStatus(base?.status, checkout, connected)
+    val report = checkout.checkoutReport()
+    val error = report.error
+    val status = report.status(base?.status, connected)
     val waitReason =
         when {
             error.isNotEmpty() -> null
-            pending && IntentFlow.field(checkout, "phase") != "syncing" ->
+            report.pending && report.phase != "syncing" ->
                 if (connected) "Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."
                 else "Übernahme eingereiht; startet nach Wiederverbindung des Runners."
-            IntentFlow.field(checkout, "phase") == "waiting" && !hasHead ->
-                "Wartet auf den ersten Factory-Referenzstand."
-            IntentFlow.field(checkout, "phase") == "waiting" ->
+            report.phase == "waiting" && !hasHead -> "Wartet auf den ersten Factory-Referenzstand."
+            report.phase == "waiting" ->
                 if (IntentFlow.field(checkout, "commit").isNotEmpty())
                     "Warte auf Bestätigung des Commits durch die Factory."
                 else "Warte auf Git-Rückmeldung des Runners."
@@ -63,9 +58,9 @@ internal fun runnerCheckoutTile(
                         if (
                             status in
                                 listOf(
-                                    ProjectSync.Status.RUNNING,
-                                    ProjectSync.Status.CHECKOUT_WAITING,
-                                    ProjectSync.Status.QUEUED,
+                                    SyncStatus.RUNNING,
+                                    SyncStatus.CHECKOUT_WAITING,
+                                    SyncStatus.QUEUED,
                                 )
                         )
                             gitReportTime(checkout)
@@ -78,14 +73,9 @@ internal fun runnerCheckoutTile(
         secondaryAction =
             if (connected && runnerCheckoutTakeoverAvailable(checkout)) integrate else null,
         autoSubmitAtMs =
-            if (
-                !connected ||
-                    pending ||
-                    IntentFlow.field(checkout, "phase") != "local_changes" ||
-                    checkout.isNull("auto_submit_at_ms")
-            )
-                null
-            else checkout.optLong("auto_submit_at_ms"),
+            report.autoSubmitAtMs?.takeIf {
+                connected && !report.pending && report.phase == "local_changes"
+            },
     )
 }
 

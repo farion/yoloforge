@@ -9,6 +9,16 @@ import kotlin.test.assertTrue
 
 class SharedIntentHistoryPolicyTest {
     @Test
+    fun disconnectedLiveWindowsRequireACompleteDocumentInsteadOfPagingOlder() {
+        assertFalse(IntentHistoryPolicy.hasGap(0, 0))
+        assertFalse(IntentHistoryPolicy.hasGap(10, 34))
+        assertFalse(IntentHistoryPolicy.hasGap(34, 34))
+        assertTrue(IntentHistoryPolicy.hasGap(100, 34))
+        assertTrue(IntentHistoryPolicy.hasGap(10, 0))
+        assertFalse(IntentHistoryPolicy.hasGap(100, 124))
+    }
+
+    @Test
     fun discussionClosureLocksSendingWhileQuestionsAndApprovalsRequireAnswers() {
         assertEquals(Mode.DISCUSSION, IntentHistoryPolicy.mode(IntentState.DiscussionRunning))
         assertEquals(Mode.ANSWER, IntentHistoryPolicy.mode(IntentState.DiscussionNeedsReply))

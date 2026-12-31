@@ -6,9 +6,6 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 class ApiTransportTest {
     @Test
@@ -136,10 +133,52 @@ class ApiTransportTest {
             }
         }
     }
+
+    @Test
+    fun serverErrorDetailsAreScopedToTheirRoutesAndByteBudget() {
+        ArchiveHttpFixture().use { http ->
+            val detail = """{"message":"Factory detail"}"""
+            fun failure(method: String, path: String, status: Int, json: String = detail): String? {
+                http.reply(path, status, json)
+                val error =
+                    assertThrows(Api.HttpFailure::class.java) {
+                        http.client.request(method, path, null)
+                    }
+                assertEquals(status, error.status)
+                assertEquals(method, http.requests(path).last().method)
+                return error.message
+            }
+            assertEquals(
+                "Factory HTTP 409: Factory detail",
+                failure("GET", "/v1/projects/id/usage", 409),
+            )
+            for (path in
+                listOf(
+                    "/v1/commands/id/queued-prompt",
+                    "/v1/commands/id/manual-prompt",
+                    "/v1/projects/id/releases",
+                    "/v1/projects/id/project-engineer",
+                    "/v1/projects/id/release-agent",
+                )) {
+                assertEquals("Factory detail", failure("POST", path, 409))
+                assertEquals("Factory HTTP 500", failure("POST", path, 500))
+            }
+            val prompt = "/v1/directs/id/prompt"
+            assertEquals("Factory detail", failure("POST", prompt, 500))
+            assertEquals("Factory HTTP 500", failure("GET", prompt, 500))
+            assertEquals("Factory HTTP 500", failure("POST", prompt, 500, "<html>"))
+            assertEquals(
+                "Factory HTTP 500",
+                failure("POST", prompt, 500, """{"message":"${"x".repeat(4096)}"}"""),
+            )
+            assertEquals(
+                "Factory HTTP 401: Anmeldung widerrufen/ungueltig",
+                failure("GET", "/v1/status", 401),
+            )
+        }
+    }
 }
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
 class ApiTransportCacheTest {
     @Test
     fun completeDocumentRevalidationReparsesOriginalJsonOnlyForItsOwner() {
@@ -154,6 +193,27 @@ class ApiTransportCacheTest {
                 assertThrows(Api.HttpFailure::class.java) {
                         Api(http.base, "other").request("GET", path, null)
                     }
+                    .status,
+            )
+            assertEquals(
+                listOf(null, "\"one\"", null),
+                http.requests(path).map { it.headers.getFirst("If-None-Match") },
+            )
+        }
+    }
+
+    @Test
+    fun completeDocumentReplacementWithoutTagDropsOldValidator() {
+        ArchiveHttpFixture().use { http ->
+            val path = "/v1/desktop/intents/i/context?complete=true"
+            http.reply(path, json = """{"id":"first"}""", headers = mapOf("ETag" to "\"one\""))
+            http.reply(path, json = """{"id":"second"}""")
+            http.reply(path, 304, "")
+            assertEquals("first", http.client.request("GET", path, null).getString("id"))
+            assertEquals("second", http.client.request("GET", path, null).getString("id"))
+            assertEquals(
+                304,
+                assertThrows(Api.HttpFailure::class.java) { http.client.request("GET", path, null) }
                     .status,
             )
             assertEquals(

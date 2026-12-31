@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::{params_from_iter, ToSql};
 
 /// Replace this command's typed question details inside the caller's
 /// transaction. Any unsupported attribute aborts the save, so the command and
@@ -134,7 +135,12 @@ pub(in super::super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()
             ],
         )?;
         if let Some(answer) = answer {
-            save_reply_answer(tx, &command, &request.to_string(), &answer)?;
+            save_answer(
+                tx,
+                params![command, request.to_string()],
+                &answer,
+                REPLY_ANSWER,
+            )?;
         }
     }
 
@@ -278,7 +284,7 @@ pub(super) fn save_payload(
         save_legacy_questions(tx, payload_id, questions).with_context(what)?;
     }
     if let Some(NativeFormState::Answered { answer }) = state {
-        save_native_answer(tx, payload_id, answer).with_context(what)?;
+        save_answer(tx, params![payload_id], answer, NATIVE_ANSWER).with_context(what)?;
     }
     if let Some(resources) = &payload.resources {
         for (resource_position, resource) in resources.iter().enumerate() {
@@ -427,18 +433,14 @@ pub(super) fn save_fields(
                 )?;
             }
         }
-        for (selection_position, selection) in default_selections.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO question_form_default_selections(payload_id,field_position,
-                    selection_position,selection) VALUES(?1,?2,?3,?4)",
-                params![
-                    payload_id,
-                    field_position,
-                    selection_position as i64,
-                    selection
-                ],
-            )?;
-        }
+        save_selections(
+            tx,
+            params![payload_id],
+            &field_position,
+            &default_selections,
+            "INSERT INTO question_form_default_selections(payload_id,field_position,
+                selection_position,selection) VALUES(?1,?2,?3,?4)",
+        )?;
     }
     Ok(())
 }
@@ -482,78 +484,58 @@ pub(super) fn save_legacy_questions(
     Ok(())
 }
 
-pub(super) fn save_native_answer(
+const NATIVE_ANSWER: (&str, &str) = (
+    "INSERT INTO question_native_answers(payload_id,field_key,answer_value_kind,
+        answer_value_text,answer_value_boolean,answer_value_signed,
+        answer_value_unsigned,answer_value_real,answer_value_negative_zero) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+    "INSERT INTO question_native_answer_selections(payload_id,field_key,
+        selection_position,selection) VALUES(?1,?2,?3,?4)",
+);
+const REPLY_ANSWER: (&str, &str) = (
+    "INSERT INTO question_reply_answer_values(command_id,request_id,field_key,
+        answer_value_kind,answer_value_text,answer_value_boolean,answer_value_signed,
+        answer_value_unsigned,answer_value_real,answer_value_negative_zero) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+    "INSERT INTO question_reply_answer_selections(command_id,request_id,field_key,
+        selection_position,selection) VALUES(?1,?2,?3,?4,?5)",
+);
+
+fn save_answer(
     tx: &Transaction<'_>,
-    payload_id: i64,
+    owner: &[&dyn ToSql],
     answer: &NativeFormAnswer,
+    (insert_value, insert_selection): (&str, &str),
 ) -> Result<()> {
     for (field_key, value) in answer {
         let (scalar, selections) = native_value(value)?;
+        let value_params = params![
+            field_key,
+            scalar.kind,
+            scalar.text,
+            scalar.boolean,
+            scalar.signed,
+            scalar.unsigned,
+            scalar.real,
+            scalar.negative_zero
+        ];
         tx.execute(
-            "INSERT INTO question_native_answers(payload_id,field_key,answer_value_kind,
-                answer_value_text,answer_value_boolean,answer_value_signed,
-                answer_value_unsigned,answer_value_real,answer_value_negative_zero) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![
-                payload_id,
-                field_key,
-                scalar.kind,
-                scalar.text,
-                scalar.boolean,
-                scalar.signed,
-                scalar.unsigned,
-                scalar.real,
-                scalar.negative_zero
-            ],
+            insert_value,
+            params_from_iter(owner.iter().chain(value_params)),
         )?;
-        for (selection_position, selection) in selections.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO question_native_answer_selections(payload_id,field_key,
-                    selection_position,selection) VALUES(?1,?2,?3,?4)",
-                params![payload_id, field_key, selection_position as i64, selection],
-            )?;
-        }
+        save_selections(tx, owner, field_key, &selections, insert_selection)?;
     }
     Ok(())
 }
 
-pub(super) fn save_reply_answer(
+fn save_selections(
     tx: &Transaction<'_>,
-    command: &str,
-    request: &str,
-    answer: &NativeFormAnswer,
+    owner: &[&dyn ToSql],
+    field: &dyn ToSql,
+    selections: &[String],
+    sql: &str,
 ) -> Result<()> {
-    for (field_key, value) in answer {
-        let (scalar, selections) = native_value(value)?;
-        tx.execute(
-            "INSERT INTO question_reply_answer_values(command_id,request_id,field_key,
-                answer_value_kind,answer_value_text,answer_value_boolean,answer_value_signed,
-                answer_value_unsigned,answer_value_real,answer_value_negative_zero) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![
-                command,
-                request,
-                field_key,
-                scalar.kind,
-                scalar.text,
-                scalar.boolean,
-                scalar.signed,
-                scalar.unsigned,
-                scalar.real,
-                scalar.negative_zero
-            ],
-        )?;
-        for (selection_position, selection) in selections.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO question_reply_answer_selections(command_id,request_id,field_key,
-                    selection_position,selection) VALUES(?1,?2,?3,?4,?5)",
-                params![
-                    command,
-                    request,
-                    field_key,
-                    selection_position as i64,
-                    selection
-                ],
-            )?;
-        }
+    for (position, selection) in selections.iter().enumerate() {
+        let selection_params = params![field, position as i64, selection];
+        tx.execute(sql, params_from_iter(owner.iter().chain(selection_params)))?;
     }
     Ok(())
 }

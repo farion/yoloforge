@@ -57,6 +57,9 @@ class ConversationReadScopeTest {
             }
             assertTrue(started.await(2, TimeUnit.SECONDS))
             reads.submit { queued.set(true) }
+            val navigation = CountDownLatch(1)
+            reads.navigation { navigation.countDown() }
+            assertTrue(navigation.await(2, TimeUnit.SECONDS))
             reads.close()
             assertTrue(stopped.await(2, TimeUnit.SECONDS))
             assertFalse(queued.get())

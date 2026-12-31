@@ -127,7 +127,7 @@ internal fun MainActivity.renderSyncIndicator() {
             indicator = status.icon(),
             indicatorColor = status.color(),
             hint = status.label,
-            working = status == ProjectSync.Status.RUNNING,
+            working = status == SyncStatus.RUNNING,
         )
 }
 

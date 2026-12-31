@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
@@ -28,30 +29,33 @@ fun ActionHelp(
 ) {
     val state = rememberTooltipState()
     val scope = rememberCoroutineScope()
-    TooltipBox(
-        positionProvider =
-            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = { PlainTooltip { Text(blocked ?: label) } },
-        state = state,
-        modifier =
-            if (blocked == null) modifier
-            else
-                modifier.pointerInput(blocked) {
-                    // Disabled clickables still consume touch events in Main. Observe
-                    // short taps in Initial without stealing events from scrolling or
-                    // TooltipBox's existing long-press and hover handlers.
-                    awaitEachGesture {
-                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                        if (
-                            up != null &&
-                                up.uptimeMillis - down.uptimeMillis <
-                                    viewConfiguration.longPressTimeoutMillis
-                        ) {
-                            scope.launch { state.show() }
+    // TooltipBox applies its modifier to an inner anchor. Row weights belong on the direct child.
+    Box(modifier, propagateMinConstraints = true) {
+        TooltipBox(
+            positionProvider =
+                TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+            tooltip = { PlainTooltip { Text(blocked ?: label) } },
+            state = state,
+            modifier =
+                if (blocked == null) Modifier
+                else
+                    Modifier.pointerInput(blocked) {
+                        // Disabled clickables still consume touch events in Main. Observe
+                        // short taps in Initial without stealing events from scrolling or
+                        // TooltipBox's existing long-press and hover handlers.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                            val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                            if (
+                                up != null &&
+                                    up.uptimeMillis - down.uptimeMillis <
+                                        viewConfiguration.longPressTimeoutMillis
+                            ) {
+                                scope.launch { state.show() }
+                            }
                         }
-                    }
-                },
-        content = content,
-    )
+                    },
+            content = content,
+        )
+    }
 }

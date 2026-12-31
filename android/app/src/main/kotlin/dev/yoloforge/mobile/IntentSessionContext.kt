@@ -43,7 +43,7 @@ internal object IntentSessionContext {
     }
 
     fun refreshPhases(cached: JSONObject, latest: JSONObject): JSONObject {
-        val context = JSONObject(cached.toString())
+        val context = cached.shallowCopy()
         val intent = latest.optJSONObject("intent")
         if (
             intent != null &&
@@ -63,11 +63,11 @@ internal object IntentSessionContext {
 
     private fun mergeReviewOutcomes(context: JSONObject, page: JSONObject, overwrite: Boolean) {
         val source = page.optJSONObject("review_outcomes") ?: return
-        val outcomes =
-            context.optJSONObject("review_outcomes")
-                ?: JSONObject().also { context.put("review_outcomes", it) }
+        val existing = context.optJSONObject("review_outcomes")
+        val outcomes = (if (overwrite) existing?.shallowCopy() else existing) ?: JSONObject()
         for (id in source.keys()) if (overwrite || !outcomes.has(id))
             outcomes.put(id, source.getString(id))
+        context.put("review_outcomes", outcomes)
     }
 
     fun apply(fresh: JSONObject, context: JSONObject?, cached: Boolean) {
@@ -96,7 +96,7 @@ internal object IntentSessionContext {
         fresh.put("_intent_context", context)
     }
 
-    private fun merge(
+    fun merge(
         history: JSONArray?,
         current: JSONArray?,
         currentMetadata: Boolean = false,

@@ -23,7 +23,6 @@ import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.AndroidWindowPolicy.install
 import dev.yoloforge.mobile.Api.HttpFailure
 import dev.yoloforge.mobile.Infrastructure.Observations
-import dev.yoloforge.mobile.Infrastructure.RunnerWork
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.MainActivity.Companion.OVERVIEW_STAGES
 import dev.yoloforge.mobile.MainActivity.OverviewTarget
@@ -137,8 +136,8 @@ class MainActivity : ComponentActivity() {
 
     internal var flyoutClosing = false
 
-    internal lateinit var projectConfiguration: ProjectConfigurationViewModel
-    internal lateinit var projectValuesModel: ProjectValuesViewModel
+    internal lateinit var projectConfiguration: ProjectConfiguration
+    internal lateinit var projectValuesModel: ProjectValuesLoader
     internal lateinit var intentDetailsModel: IntentDetailsViewModel
 
     internal var screenTitle: String? = null
@@ -282,7 +281,7 @@ class MainActivity : ComponentActivity() {
 
     internal var runnerDetailsId: String? = null
 
-    internal var runnerWorkView: LinearLayout? = null
+    internal var runnerWorkView: CollectionContent? = null
 
     internal var runnerDetailsStatus: CollectionContent? = null
 
@@ -329,11 +328,12 @@ class MainActivity : ComponentActivity() {
                     val base = activeApiBase ?: return
                     conversationModel.archiveChanged(base, id, archive)
                     liveConversation?.let { live ->
-                        val reader = live.unifiedHistory?.reader ?: live.history
-                        val page = if (id in reader.loadedSources()) reader.cached() else null
-                        if (page != null) {
-                            if (live.unifiedHistory != null) live.unifiedHistory!!.page = page
-                            live.applyHistory(page)
+                        val intent = live.unifiedHistory
+                        if (intent != null) {
+                            if (live.historyReady && intent.reader.hasSource(id))
+                                live.renderMessages()
+                        } else if (live.history.hasSource(id)) {
+                            live.history.cached()?.let(live::applyHistory)
                         }
                     }
                 }
@@ -483,8 +483,8 @@ class MainActivity : ComponentActivity() {
         conversationModel =
             ViewModelProvider(this).get<ConversationViewModel>(ConversationViewModel::class.java)
         projectConfiguration =
-            ViewModelProvider(this).get(ProjectConfigurationViewModel::class.java)
-        projectValuesModel = ViewModelProvider(this).get(ProjectValuesViewModel::class.java)
+            ViewModelProvider(this).get(ProjectConfigurationViewModel::class.java).configuration
+        projectValuesModel = ViewModelProvider(this).get(ProjectValuesViewModel::class.java).loader
         intentDetailsModel = ViewModelProvider(this).get(IntentDetailsViewModel::class.java)
         notificationPermission =
             registerForActivityResult(

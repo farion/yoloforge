@@ -15,13 +15,12 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * Application ContentResolver boundary. Decode/crop/PNG work never runs in composition or on Main.
  */
 internal class ProjectLogoRepository(private val open: (Uri) -> InputStream?) {
-    suspend fun read(uri: Uri): JSONObject =
+    suspend fun read(uri: Uri): ProjectLogoPayload =
         withContext(Dispatchers.IO) {
             val bytes =
                 open(uri).use { input -> bounded(requireNotNull(input) { "No image stream" }) }
@@ -57,8 +56,7 @@ internal class ProjectLogoRepository(private val open: (Uri) -> InputStream?) {
                     val png = ByteArrayOutputStream()
                     if (!normalized.compress(Bitmap.CompressFormat.PNG, 100, png))
                         throw IOException("PNG encoding failed")
-                    JSONObject()
-                        .put("png_base64", Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP))
+                    ProjectLogoPayload(Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP))
                 } finally {
                     normalized.recycle()
                 }

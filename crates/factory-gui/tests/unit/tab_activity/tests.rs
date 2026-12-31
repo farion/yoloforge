@@ -61,7 +61,7 @@ fn prompt_waits_and_work_have_short_labels_and_matching_colors() {
                     .session_states
                     .insert(snapshot.commands[0].id, state.clone());
             }
-            let status = crate::directs::status(&snapshot, &direct, true, false, false);
+            let status = crate::directs::status(&snapshot, &direct);
             assert_eq!(
                 (status.label.as_deref(), status.color, status.working),
                 (Some(label), color, working)

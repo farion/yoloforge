@@ -4,13 +4,10 @@ import android.util.Log
 import android.view.Gravity
 import android.widget.LinearLayout
 import dev.yoloforge.mobile.Api.HttpFailure
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.MainActivity.Companion.previewableImage
 import dev.yoloforge.mobile.MainActivity.SentSessionPrompt
-import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.PromptDelivery.actions
 import dev.yoloforge.mobile.PromptDelivery.canChange
-import dev.yoloforge.mobile.PromptDelivery.target
 import org.json.JSONArray
 import org.json.JSONObject
 

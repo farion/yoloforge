@@ -274,29 +274,7 @@ pub(super) const HISTORY_PROJECT_RUNNER_BINDINGS: Table = Table {
     path: &["runner_bindings"],
     depth: 1,
     named: true,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["repository_path"],
-            name: "repository_path",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["service_registration"],
-            name: "service_registration",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROJECT_LOCATION,
 };
 pub(super) const HISTORY_PROJECT_MIRRORS: Table = Table {
     name: "history_project_mirrors",
@@ -304,22 +282,7 @@ pub(super) const HISTORY_PROJECT_MIRRORS: Table = Table {
     path: &["mirrors"],
     depth: 1,
     named: true,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["path"],
-            name: "path",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PROJECT_MIRROR,
 };
 pub(super) const HISTORY_PROJECT_SETUP_HARNESS_INSTRUCTIONS: Table = Table {
     name: "history_project_setup_harness_instructions",
@@ -327,11 +290,5 @@ pub(super) const HISTORY_PROJECT_SETUP_HARNESS_INSTRUCTIONS: Table = Table {
     path: &["setup", "harness", "instructions"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };

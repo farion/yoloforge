@@ -39,8 +39,13 @@ fn manual_session_create_explains_missing_server_support() {
 
 #[test]
 fn queue_wait_outranks_native_idle_and_exposes_retry_details() {
-    let app = crate::tests::fixture();
-    let s = app.snapshot.as_deref().unwrap();
+    let mut app = crate::tests::fixture();
+    let s = app.fixture_snapshot_mut();
+    s.commands[0].state = CommandState::Succeeded;
+    s.session_states.insert(
+        s.commands[0].id,
+        factory_protocol::interactive::InteractiveState::Idle,
+    );
     let command = &s.commands[0];
     let mut direct = Direct {
         release_agent: true,
@@ -78,22 +83,20 @@ fn queue_wait_outranks_native_idle_and_exposes_retry_details() {
         ),
     ] {
         direct.queue_wait = Some(wait);
-        for ended in [false, true] {
-            let result = status(s, &direct, true, false, ended);
-            assert_eq!(result.label.as_deref(), Some(label.as_str()));
-            assert_eq!(result.color, color);
-            assert_eq!(result.working, color == BLUE);
-        }
+        let result = status(s, &direct);
+        assert_eq!(result.label.as_deref(), Some(label.as_str()));
+        assert_eq!(result.color, color);
+        assert_eq!(result.working, color == BLUE);
     }
     direct.state = DirectState::Archived;
     assert_eq!(
-        status(s, &direct, true, false, true).label.as_deref(),
+        status(s, &direct).label.as_deref(),
         Some(crate::tr!("Archiviert"))
     );
 }
 
 #[test]
-fn shared_server_state_outranks_native_idle_for_every_interactive_role() {
+fn shared_server_state_is_rendered_for_every_interactive_role() {
     use factory_protocol::interactive::InteractiveState as I;
     let mut app = crate::tests::fixture();
     let s = app.fixture_snapshot_mut();
@@ -120,10 +123,7 @@ fn shared_server_state_outranks_native_idle_for_every_interactive_role() {
             for fixture in &fixtures {
                 let state: I = serde_json::from_value(fixture["state"].clone()).unwrap();
                 s.session_states.insert(id, state.clone());
-                let active = status(s, &direct, true, false, false);
-                let native_idle = status(s, &direct, true, false, true);
-                assert_eq!(active.label, native_idle.label);
-                assert_eq!(active.working, native_idle.working);
+                let active = status(s, &direct);
                 assert_ne!(active.label.as_deref(), Some(crate::tr!("Leerlauf")));
                 assert_eq!(
                     state == I::NeedsInput,

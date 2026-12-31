@@ -277,8 +277,11 @@ class NavigationLoadingRegressionTest {
             assertSame(header, activity.screenHeader)
             assertSame(filters, requireNotNull(activity.chatListShell).filters)
             assertFalse(shell.rows.getChildAt(0) is ContentSkeleton)
+            activity.selectProject("project")
+            assertTrue(activity.sessionArchive)
             activity.selectProject("another-project")
             assertNull(activity.chatListShell)
+            assertFalse(activity.sessionArchive)
         }
     }
 
@@ -354,10 +357,20 @@ class NavigationLoadingRegressionTest {
             assertSame(header, activity.screenHeader)
             assertEquals("next", activity.viewQuery.getString("before_id"))
             assertTrue(shell.rows.getChildAt(0) is ContentSkeleton)
+            activity.selectProject("project")
+            assertEquals("Suchtext", activity.intentQuery)
+            assertEquals("next", activity.viewQuery.getString("before_id"))
+            activity.intentBucket = 2
             activity.selectProject("another-project")
             assertNull(activity.intentListShell)
+            assertEquals("", activity.intentQuery)
+            assertEquals(0, activity.intentBucket)
+            assertFalse(activity.viewQuery.has("before_id"))
             activity.project()
             activity.cancelNavigationLoad()
+            assertEquals("", activity.viewQuery.getString("q"))
+            assertEquals("active", activity.viewQuery.getString("bucket"))
+            assertFalse(activity.viewQuery.has("before_key"))
             assertNotSame(shell, activity.intentListShell)
             activity.screen("Log")
             assertNull(activity.intentListShell)

@@ -7,6 +7,36 @@ import org.junit.Test
 
 class RunnerWorkTest {
     @Test
+    fun fallbackExcludesSupersededClosedStoppedAndReassignedWork() {
+        val snapshot =
+            JSONObject(
+                """{"runners":[{"id":"r","connection":"online","last_seen_unix_ms":100000}],
+                "commands":[
+                    {"id":"current","runner_id":"r","kind":"run_agent","state":"accepted","stream_id":"open","ownership_epoch":2},
+                    {"id":"old","runner_id":"r","kind":"run_agent","state":"accepted","created_unix_ms":1},
+                    {"id":"finished","kind":"run_agent","state":"succeeded","created_unix_ms":2,"agent_spec":{"continuation":{"root_command_id":"old"}}},
+                    {"id":"closed","runner_id":"r","kind":"run_agent","state":"pending"},
+                    {"id":"stopped","runner_id":"r","kind":"run_agent","state":"accepted"},
+                    {"id":"held","runner_id":"r","kind":"checkpoint","state":"pending","stream_id":"held"},
+                    {"id":"stale","runner_id":"r","kind":"run_agent","state":"accepted","stream_id":"open","ownership_epoch":1},
+                    {"id":"moved","runner_id":"r","kind":"run_agent","state":"accepted","stream_id":"other","ownership_epoch":2}
+                ],
+                "streams":[{"id":"open","runner_id":"r","ownership_epoch":2},{"id":"other","runner_id":"new","ownership_epoch":2}],
+                "session_closures":[{"root_command_id":"closed"}],
+                "runtime_terminations":[{"command_id":"stopped"}],
+                "controls":[{"stream_id":"open","state":"released"},{"stream_id":"held","state":"paused"}]
+            }"""
+            )
+        fun activity() =
+            Infrastructure.nodes(snapshot, emptyList(), "", "Online", 0, true, false, 100100)
+        assertEquals("1 aktiv", activity().last().activity)
+        snapshot.put("runner_activity", JSONObject("""{"r":{"waiting":2,"queued":3}}"""))
+        val reported = activity()
+        assertEquals("2 warten auf Antwort · 3 eingereiht", reported.first().activity)
+        assertEquals(reported.first().activity, reported.last().activity)
+    }
+
+    @Test
     fun onlyCurrentQuestionsThatStillNeedAnAnswerCount() {
         val snapshot =
             JSONObject(
@@ -90,9 +120,12 @@ class RunnerWorkTest {
 
         val runner = snapshot.getJSONArray("runners").getJSONObject(0)
         runner.put("project_sync_status", JSONObject("{\"other\":{\"syncing\":true}}"))
-        assertTrue(Infrastructure.runner(runner, true, 100100).working)
-        assertTrue(Infrastructure.runner(runner, true, 100100).facts.contains("Sync läuft"))
-        assertFalse(Infrastructure.runner(runner, false, 100100).working)
+        assertTrue(Infrastructure.runner(runner, true).working)
+        assertEquals(
+            listOf("Sync läuft"),
+            Infrastructure.runnerDetails(snapshot, "laptop", true).work.lines,
+        )
+        assertFalse(Infrastructure.runner(runner, false).working)
     }
 
     @Test
@@ -109,19 +142,19 @@ class RunnerWorkTest {
             )
         val snapshot =
             JSONObject().put("runners", JSONArray().put(runner)).put("runner_work", JSONObject())
-        val node = Infrastructure.runner(runner, true, 100100)
+        val node = Infrastructure.runner(runner, true)
         assertEquals("Online", node.status)
         assertEquals(FactoryStyle.GREEN.toLong(), node.color.toLong())
         assertTrue(node.facts.any { it.contains("Snapshot upload: HTTP 500: bundle rejected") })
         assertEquals(
             mutableListOf<String>("Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected"),
-            Infrastructure.runnerWork(snapshot, "laptop", true, 100100).lines,
+            Infrastructure.runnerDetails(snapshot, "laptop", true).work.lines,
         )
         runner.put("issues", JSONArray())
-        assertEquals("Online", Infrastructure.runner(runner, true, 100100).status)
+        assertEquals("Online", Infrastructure.runner(runner, true).status)
         assertEquals(
             mutableListOf<String>("Keine laufenden Tätigkeiten."),
-            Infrastructure.runnerWork(snapshot, "laptop", true, 100100).lines,
+            Infrastructure.runnerDetails(snapshot, "laptop", true).work.lines,
         )
     }
 
@@ -138,10 +171,10 @@ class RunnerWorkTest {
                 """
                     .trimIndent()
             )
-        val work = Infrastructure.runnerWork(snapshot, "laptop", true, 100100)
+        val work = Infrastructure.runnerDetails(snapshot, "laptop", true).work
         assertEquals(
             mutableListOf<String>(
-                Infrastructure.OPENCODE_READ_NOTICE,
+                RunnerWork.OPENCODE_READ_NOTICE,
                 "Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected",
             ),
             work.lines,
@@ -151,7 +184,7 @@ class RunnerWorkTest {
                 "Command 123: OpenCode read transport unavailable",
                 "Command polling and maintenance: Reading session: OpenCode read transport unavailable",
             ),
-            work.readFailures,
+            work.entries.first().details!!.lines(),
         )
     }
 
@@ -171,26 +204,24 @@ class RunnerWorkTest {
             JSONObject().put("runners", JSONArray().put(runner)).put("runner_work", JSONObject())
         val observations = Infrastructure.Observations()
         observations.open("factory", snapshot)
-        val node = Infrastructure.runner(runner, true, 100100)
+        val node = Infrastructure.runner(runner, true)
         assertEquals("Online", node.status)
         assertEquals(FactoryStyle.GREEN.toLong(), node.color.toLong())
         assertEquals(FactoryStyle.GREEN.toLong(), node.linkColor.toLong())
-        val work = observations.runnerWork("laptop", true, 100100)
+        val work = observations.runnerDetails("laptop", true).work
         assertEquals(
             mutableListOf<String>(
-                Infrastructure.RESULT_DELIVERY_PENDING +
-                    "\n" +
-                    Infrastructure.RESULT_DELIVERY_NOTICE
+                RunnerWork.RESULT_DELIVERY_PENDING + "\n" + RunnerWork.RESULT_DELIVERY_NOTICE
             ),
             work.lines,
         )
         assertEquals(
             mutableListOf<String>("Result delivery 123: Factory nicht erreichbar"),
-            work.deliveryFailures,
+            work.entries.first().details!!.lines(),
         )
         assertEquals(
             FactoryStyle.GREEN.toLong(),
-            requireNotNull(observations.runnerNode("laptop", true, 100100)).color.toLong(),
+            requireNotNull(observations.runnerDetails("laptop", true).availability).color.toLong(),
         )
         runner
             .getJSONArray("issues")
@@ -202,29 +233,29 @@ class RunnerWorkTest {
             )
         assertEquals(
             FactoryStyle.GREEN.toLong(),
-            Infrastructure.runner(runner, true, 100100).color.toLong(),
+            Infrastructure.runner(runner, true).color.toLong(),
         )
         runner.getJSONArray("issues").remove(0)
         assertEquals(
             FactoryStyle.GREEN.toLong(),
-            Infrastructure.runner(runner, true, 100100).color.toLong(),
+            Infrastructure.runner(runner, true).color.toLong(),
         )
         runner.put("issues", JSONArray())
         observations.update("factory", snapshot, null)
-        assertEquals("Online", Infrastructure.runner(runner, true, 100100).status)
+        assertEquals("Online", Infrastructure.runner(runner, true).status)
         assertEquals(
             FactoryStyle.GREEN.toLong(),
-            Infrastructure.runner(runner, true, 100100).color.toLong(),
+            Infrastructure.runner(runner, true).color.toLong(),
         )
         assertEquals(
             "Online",
-            requireNotNull(observations.runnerNode("laptop", true, 100100)).status,
+            requireNotNull(observations.runnerDetails("laptop", true).availability).status,
         )
         assertEquals(
             mutableListOf<String>("Keine laufenden Tätigkeiten."),
-            observations.runnerWork("laptop", true, 100100).lines,
+            observations.runnerDetails("laptop", true).work.lines,
         )
-        assertTrue(observations.runnerWork("laptop", true, 100100).deliveryFailures.isEmpty())
+        assertNull(observations.runnerDetails("laptop", true).work.entries.single().details)
     }
 
     @Test
@@ -243,15 +274,13 @@ class RunnerWorkTest {
             JSONObject().put("runners", JSONArray().put(runner)).put("runner_work", JSONObject())
         assertEquals(
             FactoryStyle.GREEN.toLong(),
-            Infrastructure.runner(runner, true, 100100).color.toLong(),
+            Infrastructure.runner(runner, true).color.toLong(),
         )
-        val work = Infrastructure.runnerWork(snapshot, "windows", true, 100100)
-        assertEquals(2, work.deliveryFailures.size.toLong())
+        val work = Infrastructure.runnerDetails(snapshot, "windows", true).work
+        assertEquals(2, work.entries.first().details!!.lines().size.toLong())
         assertEquals(
             mutableListOf<String>(
-                Infrastructure.RESULT_DELIVERY_PENDING +
-                    "\n" +
-                    Infrastructure.RESULT_DELIVERY_NOTICE
+                RunnerWork.RESULT_DELIVERY_PENDING + "\n" + RunnerWork.RESULT_DELIVERY_NOTICE
             ),
             work.lines,
         )
@@ -259,7 +288,7 @@ class RunnerWorkTest {
         runner.getJSONArray("issues").remove(0)
         assertEquals(
             FactoryStyle.GREEN.toLong(),
-            Infrastructure.runner(runner, true, 100100).color.toLong(),
+            Infrastructure.runner(runner, true).color.toLong(),
         )
         for (operation in
             mutableListOf<String>(
@@ -281,10 +310,11 @@ class RunnerWorkTest {
             assertEquals(
                 operation,
                 FactoryStyle.GREEN.toLong(),
-                Infrastructure.runner(runner, true, 100100).color.toLong(),
+                Infrastructure.runner(runner, true).color.toLong(),
             )
             assertFalse(
-                Infrastructure.runnerWork(snapshot, "windows", true, 100100)
+                Infrastructure.runnerDetails(snapshot, "windows", true)
+                    .work
                     .lines
                     .get(0)
                     .startsWith("Fehlerhaft")
@@ -300,7 +330,7 @@ class RunnerWorkTest {
             )
         assertEquals(
             FactoryStyle.GREEN.toLong(),
-            Infrastructure.runner(runner, true, 100100).color.toLong(),
+            Infrastructure.runner(runner, true).color.toLong(),
         )
     }
 
@@ -329,31 +359,31 @@ class RunnerWorkTest {
                 runner.put("issues", JSONArray().put(issue))
                 assertEquals(
                     FactoryStyle.GREEN.toLong(),
-                    Infrastructure.runner(runner, true, 100100).color.toLong(),
+                    Infrastructure.runner(runner, true).color.toLong(),
                 )
                 assertEquals(
                     FactoryStyle.GREEN.toLong(),
-                    Infrastructure.runner(runner, true, 100100).linkColor.toLong(),
+                    Infrastructure.runner(runner, true).linkColor.toLong(),
                 )
                 runner.put("issues", JSONArray())
                 assertEquals(
                     FactoryStyle.GREEN.toLong(),
-                    Infrastructure.runner(runner, true, 100100).color.toLong(),
+                    Infrastructure.runner(runner, true).color.toLong(),
                 )
             }
             issue.put("retrying", false)
             runner.put("issues", JSONArray().put(issue))
             assertEquals(
                 FactoryStyle.GREEN.toLong(),
-                Infrastructure.runner(runner, true, 100100).color.toLong(),
+                Infrastructure.runner(runner, true).color.toLong(),
             )
-            assertFalse(Infrastructure.isResultDeliveryIssue(issue))
             val snapshot =
                 JSONObject()
                     .put("runners", JSONArray().put(runner))
                     .put("runner_work", JSONObject())
             assertTrue(
-                Infrastructure.runnerWork(snapshot, "laptop", true, 100100)
+                Infrastructure.runnerDetails(snapshot, "laptop", true)
+                    .work
                     .lines
                     .get(0)
                     .startsWith("Fehlerhaft")
@@ -386,15 +416,15 @@ class RunnerWorkTest {
                 "Sync läuft",
                 "Reviewer · Other project · OTHER-42 · Read me",
             ),
-            observations.runnerWork("hetzner", true, 100100).lines,
+            observations.runnerDetails("hetzner", true).work.lines,
         )
         assertEquals(
             mutableListOf<String>("Keine laufenden Tätigkeiten."),
-            observations.runnerWork("laptop", true, 100100).lines,
+            observations.runnerDetails("laptop", true).work.lines,
         )
         assertEquals(
             mutableListOf<String>("Keine Verbindung zur Factory."),
-            observations.runnerWork("hetzner", false, 100100).lines,
+            observations.runnerDetails("hetzner", false).work.lines,
         )
         presence.put("runner_work", JSONObject())
         presence.getJSONArray("runners").getJSONObject(0).remove("release_running")
@@ -406,7 +436,7 @@ class RunnerWorkTest {
         )
         assertEquals(
             mutableListOf<String>("Keine laufenden Tätigkeiten."),
-            observations.runnerWork("hetzner", true, 100100).lines,
+            observations.runnerDetails("hetzner", true).work.lines,
         )
         presence.remove("runner_work")
         presence.put("runner_activity", JSONObject("{\"hetzner\":{\"running\":1}}"))
@@ -417,7 +447,7 @@ class RunnerWorkTest {
         )
         assertEquals(
             mutableListOf<String>("Keine laufenden Tätigkeiten."),
-            observations.runnerWork("hetzner", true, 100100).lines,
+            observations.runnerDetails("hetzner", true).work.lines,
         )
     }
 }

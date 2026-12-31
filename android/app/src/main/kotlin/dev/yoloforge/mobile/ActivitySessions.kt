@@ -8,8 +8,6 @@ import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.IntentFlow.RunPhase
 import dev.yoloforge.mobile.MainActivity.Companion.MANUAL_PROMPT
 import dev.yoloforge.mobile.MainActivity.SessionControls
-import dev.yoloforge.mobile.PromptDelivery.actions
-import dev.yoloforge.mobile.Updates.latest
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -116,7 +114,7 @@ internal fun MainActivity.session(
     live.update(flow, latest, ticket, null)
     if (ticket != null && latest != null) {
         live.request(false, true)
-        live.snapshotNext = true
+        if (live.unifiedHistory == null) live.snapshotNext = true
     } else live.requestSnapshot()
 }
 

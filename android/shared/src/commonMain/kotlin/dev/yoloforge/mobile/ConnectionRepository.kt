@@ -10,16 +10,24 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Present and refresh on the same UI dispatcher as the owning scope. */
-class ConnectionRepository(private val scope: CoroutineScope) {
+class ConnectionRepository<Session : Any>(private val scope: CoroutineScope) {
     private val mutableState = MutableStateFlow(ConnectionUiState())
     val state = mutableState.asStateFlow()
-    private var source: ConnectionDetailsSource? = null
+    private var source: ConnectionDetailsSource<Session>? = null
     private var online = false
     private var refresh: Job? = null
 
     /** A retry can still show an active connection indicator while the server is offline. */
-    fun present(observation: ConnectionUiState, next: ConnectionDetailsSource?, online: Boolean) {
-        val selected = next?.takeIf { it.endpoint == observation.endpoint }
+    fun present(
+        observation: ConnectionUiState,
+        session: Session?,
+        online: Boolean,
+        sourceFor: (Session) -> ConnectionDetailsSource<Session>?,
+    ) {
+        val selected =
+            session
+                ?.let { source?.takeIf { it.session === session } ?: sourceFor(it) }
+                ?.takeIf { it.endpoint == observation.endpoint }
         val sameSession = selected != null && selected === source
         if (!sameSession || !online) {
             refresh?.cancel()
@@ -52,5 +60,5 @@ class ConnectionRepository(private val scope: CoroutineScope) {
         job.start()
     }
 
-    fun clear() = present(ConnectionUiState(), null, online = false)
+    fun clear() = present(ConnectionUiState(), null, online = false) { null }
 }

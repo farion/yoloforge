@@ -12,6 +12,52 @@ import org.junit.Test
 
 class IntentDirectActivityTest {
     @Test
+    fun waitingSessionPrioritizesOnlyReceiptsOfItsOwnCommand() {
+        val run =
+            JSONObject(
+                """{"id":"run","state":"accepted","agent_progress":{"phase":"waiting_input"}}"""
+            )
+        val rows = JSONArray("""[{"command_id":"other","state":"pending"}]""")
+        val flow = IntentFlow(JSONObject().put("questions", rows))
+        fun status() = flow.sessionStatus(run, discussion = true)
+        assertEquals("In Bearbeitung", status())
+        rows.put(JSONObject("""{"command_id":"run","state":"answered"}"""))
+        assertEquals("Wird fortgesetzt", status())
+        rows.put(JSONObject("""{"command_id":"run","state":"unknown"}"""))
+        assertEquals("OpenCode prüft die Antwortzustellung", status())
+        rows.put(JSONObject("""{"command_id":"run","state":"answer_queued"}"""))
+        assertEquals("Antwort gespeichert – wartet auf OpenCode", status())
+        rows.put(JSONObject("""{"command_id":"run","state":"pending"}"""))
+        assertEquals("Braucht Antwort", status())
+        run.getJSONObject("agent_progress").put("phase", "finalizing")
+        assertEquals("Wird abgeschlossen", status())
+    }
+
+    @Test
+    fun decisionAndCurrentTurnUseTheServerCommandBeforeTheRunRowArrives() {
+        val direct = JSONObject("""{"current_command_id":"live","decision_pending":true}""")
+        val state = JSONObject("""{"kind":"needs_input"}""")
+        val snapshot =
+            JSONObject(
+                    """{"questions":[{"command_id":"live","state":"pending","external":{"kind":"permission"}}]}"""
+                )
+                .put("session_states", JSONObject().put("live", state))
+        val flow = IntentFlow(snapshot)
+        fun status() = flow.directActivity(direct, null, true, false).label
+        assertEquals("Freigabe erforderlich", status())
+        direct
+            .put("decision_pending", false)
+            .put("queue_wait", JSONObject().put("kind", "current_turn"))
+        assertEquals("Freigabe erforderlich", status())
+        state.put("kind", "recovering")
+        assertEquals("Session wird wiederhergestellt", status())
+        state.put("kind", "idle")
+        assertEquals("Antwort wird vorbereitet …", status())
+        direct.put("preparation_failed", true).getJSONObject("queue_wait").put("kind", "admission")
+        assertEquals("Fehlgeschlagen", status())
+    }
+
+    @Test
     fun nativePromptQueueAcceptsFollowupsBeforeRunnerStarts() {
         val capability = "session-prompt-queue-v1"
         val runner =
@@ -61,7 +107,7 @@ class IntentDirectActivityTest {
     }
 
     @Test
-    fun sharedServerStateOutranksNativeIdleForEveryInteractiveRole() {
+    fun sharedServerStateDrivesEveryInteractiveRole() {
         val direct = JSONObject().put("state", "open").put("current_command_id", "turn")
         val run = JSONObject().put("id", "turn").put("state", "accepted").put("kind", "run_agent")
         val states = JSONObject()
@@ -73,14 +119,7 @@ class IntentDirectActivityTest {
                 val fixture = requireNotNull(fixtures).getJSONObject(i)
                 val state = fixture.getJSONObject("state")
                 states.put("turn", state)
-                val active = flow.directActivity(direct, run, true, false, false)
-                val nativeIdle = flow.directActivity(direct, run, true, false, true)
-                assertEquals(active, nativeIdle)
-                assertEquals(
-                    "A delayed native outcome cannot replace the server's current turn",
-                    active,
-                    flow.directActivity(direct, run, true, false, true, "failed"),
-                )
+                val active = flow.directActivity(direct, run, true, false)
                 assertNotEquals("Leerlauf", active.label)
                 assertEquals(
                     "needs_input" == state.getString("kind"),
@@ -149,7 +188,7 @@ class IntentDirectActivityTest {
                 for (indexed in mutableListOf<Boolean>(false, true)) {
                     states.remove("turn")
                     if (indexed) states.put("turn", JSONObject().put("kind", transition[2]))
-                    val activity = flow.directActivity(direct, run, true, false, false)
+                    val activity = flow.directActivity(direct, run, true, false)
                     assertEquals(requireNotNull(transition)[3], activity.label)
                     assertEquals(working, activity.working)
                     assertEquals(
@@ -227,13 +266,13 @@ class IntentDirectActivityTest {
         val run = JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"pending\"}")
         run.put("agent_spec", JSONObject().put("role", "direct"))
         assertEquals(
-            IntentFlow.DirectActivity("Wird gesendet …", true),
-            flow.directActivity(direct, run, true, true, false),
+            DirectActivity("Wird gesendet …", true),
+            flow.directActivity(direct, run, true, true),
         )
         direct.remove("root_command_id")
         assertEquals(
-            IntentFlow.DirectActivity("Antwort wird vorbereitet …", true),
-            flow.directActivity(direct, run, true, false, false),
+            DirectActivity("Antwort wird vorbereitet …", true),
+            flow.directActivity(direct, run, true, false),
         )
         run.put("kind", "prepare_workspace")
             .put("state", "accepted")
@@ -242,24 +281,24 @@ class IntentDirectActivityTest {
                 JSONObject().put("phase", "starting").put("summary", "direct-start:worktree:"),
             )
         assertEquals(
-            IntentFlow.DirectActivity("Lege Worktree an", true),
-            flow.directActivity(direct, run, true, false, false),
+            DirectActivity("Lege Worktree an", true),
+            flow.directActivity(direct, run, true, false),
         )
         run.put("kind", "run_agent").put("state", "pending")
         direct.put("root_command_id", "run")
         assertEquals(
-            IntentFlow.DirectActivity("Antwort wird vorbereitet …", true),
-            flow.directActivity(direct, run, true, false, false),
+            DirectActivity("Antwort wird vorbereitet …", true),
+            flow.directActivity(direct, run, true, false),
         )
         assertFalse(IntentFlow.directPromptReceived(run))
         assertEquals(
-            IntentFlow.DirectActivity("Antwort wird vorbereitet …", true),
-            flow.directActivity(direct, null, true, false, false),
+            DirectActivity("Antwort wird vorbereitet …", true),
+            flow.directActivity(direct, null, true, false),
         )
         run.put("state", "accepted").remove("agent_progress")
         assertEquals(
-            IntentFlow.DirectActivity("Antwort wird vorbereitet …", true),
-            flow.directActivity(direct, run, true, false, false),
+            DirectActivity("Antwort wird vorbereitet …", true),
+            flow.directActivity(direct, run, true, false),
         )
         for (summary in
             mutableListOf<String>(
@@ -268,8 +307,8 @@ class IntentDirectActivityTest {
             )) {
             run.put("agent_progress", JSONObject().put("phase", "starting").put("summary", summary))
             assertEquals(
-                IntentFlow.DirectActivity(summary, true),
-                flow.directActivity(direct, run, true, false, false),
+                DirectActivity(summary, true),
+                flow.directActivity(direct, run, true, false),
             )
         }
         run.put("state", "pending").put("agent_progress", JSONObject().put("phase", "starting"))
@@ -281,16 +320,16 @@ class IntentDirectActivityTest {
                 "Wartet auf die Freigabe des Git-/Worktree-Zugriffs",
             )) {
             run.getJSONObject("agent_progress").put("summary", "direct-start:runner_wait:" + detail)
-            val waiting = flow.directActivity(direct, run, true, false, false)
-            assertEquals(IntentFlow.DirectActivity(detail, false), waiting)
+            val waiting = flow.directActivity(direct, run, true, false)
+            assertEquals(DirectActivity(detail, false), waiting)
             assertEquals(FactoryStyle.AMBER.toLong(), waiting.color().toLong())
         }
         run.put("state", "accepted")
             .getJSONObject("agent_progress")
             .put("summary", "direct-start:mcp_wait:GitHub")
         assertEquals(
-            IntentFlow.DirectActivity("Warte auf MCP: GitHub", true),
-            flow.directActivity(direct, run, true, false, false),
+            DirectActivity("Warte auf MCP: GitHub", true),
+            flow.directActivity(direct, run, true, false),
         )
         run.put("state", "accepted").put("agent_progress", JSONObject().put("phase", "running"))
         val idle =
@@ -313,42 +352,25 @@ class IntentDirectActivityTest {
                 "run",
             )
         )
-        val active = flow.directActivity(direct, run, true, false, false)
-        assertEquals(IntentFlow.DirectActivity("Antwort entsteht …", true), active)
+        val active = flow.directActivity(direct, run, true, false)
+        assertEquals(DirectActivity("Antwort entsteht …", true), active)
         assertEquals(FactoryStyle.BLUE.toLong(), active.color().toLong())
         assertTrue(IntentFlow.directPromptReceived(run))
-        assertEquals(
-            "Loading an archived completion cannot finish a running command",
-            active,
-            flow.directActivity(
-                direct,
-                run,
-                true,
-                false,
-                ConversationHistory.currentTurnEnded(
-                    mutableListOf<ConversationHistory.Message>(idle),
-                    "run",
-                ),
-            ),
-        )
         run.getJSONObject("agent_progress").put("phase", "unknown")
-        val waiting = flow.directActivity(direct, run, true, false, true)
-        assertEquals(IntentFlow.DirectActivity("Wartet auf Runner-Rückmeldung", false), waiting)
+        val waiting = flow.directActivity(direct, run, true, false)
+        assertEquals(DirectActivity("Wartet auf Runner-Rückmeldung", false), waiting)
         assertEquals(FactoryStyle.AMBER.toLong(), waiting.color().toLong())
         flow.snapshot.put("runner_names", JSONObject().put("assigned", "Windows"))
         run.put("runner_id", "assigned")
         assertEquals(
             "Wartet auf Runner-Rückmeldung: Windows",
-            flow.directActivity(direct, run, true, false, true).label,
+            flow.directActivity(direct, run, true, false).label,
         )
         run.getJSONObject("agent_progress").put("phase", "succeeded")
-        assertEquals(
-            IntentFlow.DirectActivity("Fertig", false),
-            flow.directActivity(direct, run, true, false, false),
-        )
+        assertEquals(DirectActivity("Fertig", false), flow.directActivity(direct, run, true, false))
         run.getJSONObject("agent_progress").put("phase", "waiting_input")
-        val input = flow.directActivity(direct, run, true, false, true)
-        assertEquals(IntentFlow.DirectActivity("Deine Antwort erforderlich", false), input)
+        val input = flow.directActivity(direct, run, true, false)
+        assertEquals(DirectActivity("Deine Antwort erforderlich", false), input)
         flow =
             IntentFlow(
                 JSONObject()
@@ -363,22 +385,22 @@ class IntentDirectActivityTest {
                             ),
                     )
             )
-        assertEquals(input, flow.directActivity(direct, run, true, false, true))
+        assertEquals(input, flow.directActivity(direct, run, true, false))
         assertEquals(FactoryStyle.PURPLE.toLong(), input.color().toLong())
         direct.put("release_agent", true)
         run.getJSONObject("agent_progress").put("phase", "starting")
-        assertTrue(flow.directActivity(direct, run, true, false, false).working)
+        assertTrue(flow.directActivity(direct, run, true, false).working)
         assertFalse(IntentFlow.directPromptReceived(run))
         run.getJSONObject("agent_progress").put("phase", "waiting_input")
-        assertEquals(input, flow.directActivity(direct, run, true, false, false))
+        assertEquals(input, flow.directActivity(direct, run, true, false))
         run.put("state", "succeeded")
-        val completed = flow.directActivity(direct, run, true, false, false)
-        assertEquals(IntentFlow.DirectActivity("Fertig", false), completed)
+        val completed = flow.directActivity(direct, run, true, false)
+        assertEquals(DirectActivity("Fertig", false), completed)
         assertEquals(FactoryStyle.GREEN.toLong(), completed.color().toLong())
         run.put("state", "failed")
         assertEquals(
             FactoryStyle.RED.toLong(),
-            flow.directActivity(direct, run, true, false, false).color().toLong(),
+            flow.directActivity(direct, run, true, false).color().toLong(),
         )
     }
 
@@ -469,10 +491,10 @@ class IntentDirectActivityTest {
                 .put("decision_pending", true)
         val run = JSONObject().put("id", "turn").put("state", "succeeded")
         val flow = IntentFlow(JSONObject())
-        assertEquals("Bereit", flow.directActivity(direct, run, true, false, true).label)
+        assertEquals("Bereit", flow.directActivity(direct, run, true, false).label)
         direct.put("decision_pending", false)
-        assertEquals("Fertig", flow.directActivity(direct, run, true, false, true).label)
-        val empty = flow.directActivity(JSONObject().put("state", "open"), null, true, false, false)
+        assertEquals("Fertig", flow.directActivity(direct, run, true, false).label)
+        val empty = flow.directActivity(JSONObject().put("state", "open"), null, true, false)
         assertEquals("Neuer Chat", empty.label)
         assertEquals(FactoryStyle.MUTED, empty.color())
     }
@@ -493,16 +515,14 @@ class IntentDirectActivityTest {
         val flow = IntentFlow(snapshot)
         for (pending in booleanArrayOf(false, true, false, true, false)) {
             direct.put("decision_pending", pending)
-            for (ended in booleanArrayOf(false, true)) {
-                val row = flow.directActivity(direct, run, true, false, ended)
-                assertEquals(if (pending) "Bereit" else "Fertig", row.label)
-                assertEquals(if (pending) PURPLE else GREEN, row.color())
-                assertEquals(
-                    if (pending) R.drawable.ic_chat_circle_text else R.drawable.ic_check_circle,
-                    FactoryStyle.labeledStatusIcon(row.label, row.color()),
-                )
-                assertFalse(row.working)
-            }
+            val row = flow.directActivity(direct, run, true, false)
+            assertEquals(if (pending) "Bereit" else "Fertig", row.label)
+            assertEquals(if (pending) PURPLE else GREEN, row.color())
+            assertEquals(
+                if (pending) R.drawable.ic_chat_circle_text else R.drawable.ic_check_circle,
+                FactoryStyle.labeledStatusIcon(row.label, row.color()),
+            )
+            assertFalse(row.working)
             assertEquals(
                 if (pending) IntentFlow.DirectsAttention.NEEDS_INPUT
                 else IntentFlow.DirectsAttention.IDLE,
@@ -636,15 +656,12 @@ class IntentDirectActivityTest {
             )
         val run = JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}")
         assertTrue(IntentFlow.directOpen(direct))
-        assertEquals(
-            IntentFlow.DirectActivity("Fertig", false),
-            flow.directActivity(direct, run, true, false, false),
-        )
+        assertEquals(DirectActivity("Fertig", false), flow.directActivity(direct, run, true, false))
         direct.put("state", "archived")
         assertFalse(IntentFlow.directOpen(direct))
         assertEquals(
-            IntentFlow.DirectActivity("Archiviert", false),
-            flow.directActivity(direct, run, true, false, false),
+            DirectActivity("Archiviert", false),
+            flow.directActivity(direct, run, true, false),
         )
     }
 

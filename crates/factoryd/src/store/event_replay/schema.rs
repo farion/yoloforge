@@ -366,6 +366,8 @@ mod scheduler_policy;
 mod session_closure;
 #[path = "schema/session_reopened_evidence.rs"]
 mod session_reopened_evidence;
+#[path = "schema/shared.rs"]
+mod shared;
 #[path = "schema/steer_session_prompt.rs"]
 mod steer_session_prompt;
 #[path = "schema/stream_control.rs"]

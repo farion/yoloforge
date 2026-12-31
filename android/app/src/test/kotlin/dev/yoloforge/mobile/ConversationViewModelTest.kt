@@ -56,30 +56,9 @@ class ConversationViewModelTest {
     }
 
     @Test
-    fun retainedViewModelRestoresEachRouteAndIgnoresLateUpdatesToAnotherRoute() {
-        val saved = SavedStateHandle()
-        val model = ConversationViewModel(saved)
-        model.activate("first")
-        val first = ChatViewportState("message/first/0", -5, false)
-        model.remember("first", first)
-        model.activate("second")
-        val second = ChatViewportState("message/second/0", -10, false)
-        model.remember("second", second)
-        model.remember("first", first.copy(offset = -20))
-        assertEquals("second", model.state.value.route)
-        assertEquals(second, model.state.value.viewport)
-        assertEquals(second, ChatViewportCodec.restore(saved.get("chatViewport"), "second"))
-        assertEquals(first.copy(offset = -20), model.activate("first"))
-    }
-
-    @Test
-    fun originalMutableObjectsCannotChangeAlreadyPublishedState() {
+    fun nativeReplyChangesDoNotMutateThePublishedProjection() {
         val model = ConversationViewModel(SavedStateHandle())
         model.activate("chat")
-        val expanded = linkedSetOf("one")
-        model.remember("chat", ChatViewportState(expanded = expanded))
-        expanded.add("not-published")
-        assertEquals(setOf("one"), model.state.value.viewport.expanded)
         val reply = reply()
         model.presentReply(reply, false, true, false)
         val before = requireNotNull(model.state.value.reply)
@@ -93,12 +72,13 @@ class ConversationViewModelTest {
     }
 
     @Test
-    fun collectionAndRecompositionInputsDoNotTriggerReadsOrMutations() = runTest {
-        val model = ConversationViewModel(SavedStateHandle())
+    fun collectingTheStateDoesNotWriteToSavedStateHandle() = runTest {
+        val saved = SavedStateHandle()
+        val model = ConversationViewModel(saved)
         model.activate("chat")
         val before = model.state.value
         repeat(5) { assertSame(before, model.state.first()) }
-        assertSame(before, model.state.value)
+        assertTrue(saved.keys().isEmpty())
     }
 
     @Test
@@ -116,7 +96,28 @@ class ConversationViewModelTest {
     }
 
     @Test
-    fun replyTabRestoresOnlyForTheSameRouteAndQuestionRevisionWithoutSavingItsText() {
+    fun processRestoresEarlierSavedStateWithMissingViewportFieldsAndClampsReplyReviewIndex() {
+        val saved =
+            SavedStateHandle(
+                mapOf(
+                    "chatViewport" to
+                        """{"route":"chat","following":false,"scrollY":400,"expanded":["tool"]}""",
+                    "chatReplyTab" to """{"route":"chat","version":"question:1","index":5}""",
+                )
+            )
+        val model = ConversationViewModel(saved)
+        assertEquals(
+            ChatViewportState(following = false, scrollY = 400, expanded = setOf("tool")),
+            model.activate("chat"),
+        )
+        assertNull(model.state.value.reply)
+        assertEquals(2, model.restoredReplyIndex("question:1", 2))
+        model.activate("other")
+        assertNull(model.restoredReplyIndex("question:1", 2))
+    }
+
+    @Test
+    fun onlyReplyReviewCoordinatesReachSavedState() {
         val saved = SavedStateHandle()
         val model = ConversationViewModel(saved)
         model.activate("chat")
@@ -127,16 +128,20 @@ class ConversationViewModelTest {
                 OpenCodeQuestion(first.question.row, first.question.payload, fields),
                 null,
             )
-        multi.index = 1
-        multi.choices[1].text = "private answer"
+        multi.choices[0].own = true
+        multi.choices[0].text = "private answer"
+        multi.index = multi.choices.size
         model.presentReply(multi, false, false, false)
-        val encoded = requireNotNull(saved.get<String>("chatReplyTab"))
-        assertFalse(encoded.contains("private answer"))
-        val restarted = ConversationViewModel(SavedStateHandle(mapOf("chatReplyTab" to encoded)))
+        assertTrue(model.state.value.reply!!.review!!.any { it.contains("private answer") })
+        val encoded = JSONObject(requireNotNull(saved.get<String>("chatReplyTab")))
+        assertEquals(setOf("route", "version", "index"), encoded.keys().asSequence().toSet())
+        assertEquals("chat", encoded.getString("route"))
+        assertEquals("question:1", encoded.getString("version"))
+        assertEquals(2, encoded.getInt("index"))
+        val restarted =
+            ConversationViewModel(SavedStateHandle(mapOf("chatReplyTab" to encoded.toString())))
         restarted.activate("chat")
-        assertEquals(1, restarted.restoredReplyIndex("question:1", 2))
-        assertNull(restarted.restoredReplyIndex("question:2", 2))
-        restarted.activate("other")
-        assertNull(restarted.restoredReplyIndex("question:1", 2))
+        assertNull(restarted.state.value.reply)
+        assertEquals(2, restarted.restoredReplyIndex("question:1", 2))
     }
 }

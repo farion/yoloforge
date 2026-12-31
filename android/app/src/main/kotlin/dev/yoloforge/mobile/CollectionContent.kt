@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -149,11 +148,4 @@ internal fun CollectionMessage(text: String) {
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
         color = Color(FactoryStyle.MUTED),
     )
-}
-
-@Composable
-internal fun CollectionAction(label: String, action: () -> Unit) {
-    Button(onClick = action, shape = FactoryControlShape, modifier = Modifier.fillMaxWidth()) {
-        Text(label)
-    }
 }

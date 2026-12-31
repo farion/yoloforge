@@ -1,4 +1,84 @@
 #[test]
+fn history_menu_jumps_to_the_exact_routing_run_in_the_loaded_document() {
+    let (mut app, _, root) = setup();
+    let mut first = app.tabs[0].intent_history.commands[&root].clone();
+    first.created_unix_ms = 100;
+    first.agent_spec.as_mut().unwrap().role = "orchestrator".into();
+    let mut second = first.clone();
+    second.id = CommandId::new();
+    second.created_unix_ms = 200;
+    let target = second.id;
+    let tab = &mut app.tabs[0];
+    tab.phase_commands.clear();
+    tab.intent_history.commands = BTreeMap::from([(root, first), (target, second)]);
+    tab.initialized.insert(target);
+    tab.archives.insert(
+        target,
+        (1..=90)
+            .map(|n| message(&format!("routing-{n}"), n, &format!("Routing answer {n}")))
+            .collect(),
+    );
+    tab.follow = true;
+    let ctx = app.backend.context().clone();
+    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+    let click = |app: &mut App, id| draw(app, crate::tests::click_events(rect(id).center()));
+    for _ in 0..3 {
+        draw(&mut app, vec![]);
+    }
+    let before = app.next_request;
+    click(&mut app, egui::Id::new("test-session-more"));
+    draw(&mut app, vec![]);
+    click(&mut app, egui::Id::new("test-intent-history-button"));
+    draw(&mut app, vec![]);
+    assert!(app.dialog.is_none(), "History must not open a second view");
+    click(
+        &mut app,
+        egui::Id::new(("test-intent-section-choice", target)),
+    );
+    for _ in 0..3 {
+        draw(&mut app, vec![]);
+    }
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.active_tab, 1);
+    assert_eq!(app.tabs[0].root, root);
+    assert_eq!(
+        app.tabs[0].intent_history.anchor.map(|(key, _)| key),
+        Some(egui::Id::new(("intent-section", target)))
+    );
+    assert_eq!(app.next_request, before);
+    assert!(app.tabs[0].loading.is_empty());
+}
+
+#[test]
+fn unified_history_shows_only_confirmed_merge_success_and_keeps_its_detail() {
+    let (mut app, _, root) = setup();
+    let command = app.tabs[0].intent_history.commands.get_mut(&root).unwrap();
+    command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    command.state = CommandState::Succeeded;
+    let mut agent = command.agent_progress.clone().unwrap();
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = "Model claimed success".into();
+    command.result = Some(CommandOutput::Agent {
+        agent: agent.clone(),
+    });
+    let success = crate::tr!("Merge erfolgreich durchgeführt.");
+    assert!(!draw(&mut app, vec![]).iter().any(|text| text == success));
+    agent.summary = format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublication detail");
+    app.tabs[0]
+        .intent_history
+        .commands
+        .get_mut(&root)
+        .unwrap()
+        .result = Some(CommandOutput::Agent { agent });
+    let text = draw(&mut app, vec![]);
+    assert!(text.iter().any(|text| text == success), "{text:?}");
+    assert!(
+        text.iter().any(|text| text.contains("Publication detail")),
+        "{text:?}"
+    );
+}
+
+#[test]
 fn factory_actions_are_plain_icon_rows_not_prompt_blocks() {
     let (mut app, _, _) = setup();
     let event = TaskHistoryEntry {
@@ -575,6 +655,7 @@ fn section_menu_scrolls_within_the_complete_document_without_archive_requests() 
     let mut gap = target.clone();
     gap.id = CommandId::new();
     gap.created_unix_ms += 50;
+    target.state = CommandState::Pending;
     app.tabs[0]
         .intent_history
         .commands
@@ -583,13 +664,7 @@ fn section_menu_scrolls_within_the_complete_document_without_archive_requests() 
         .intent_history
         .commands
         .insert(gap.id, gap.clone());
-    for command in [target.id, gap.id] {
-        app.tabs[0].initialized.insert(command);
-    }
-    app.tabs[0].archives.insert(
-        target.id,
-        vec![message("target-answer", 1, "Target answer")],
-    );
+    app.tabs[0].initialized.insert(gap.id);
     app.tabs[0]
         .archives
         .insert(gap.id, vec![message("gap-answer", 2, "Gap answer")]);

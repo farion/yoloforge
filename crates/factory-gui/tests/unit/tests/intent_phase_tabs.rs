@@ -1,5 +1,5 @@
 #[test]
-fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
+fn legacy_intent_tab_has_a_separate_history_dialog_and_is_reused() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
         let snapshot = app.fixture_without_questions();
@@ -105,15 +105,16 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
         let Some(Dialog::IntentHistory { task }) = &app.dialog else {
             panic!("Expected a separate history dialog");
         };
+        let dialog = task.id;
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
         let event = crate::backend::Event::TaskHistory(
-            task.id,
+            dialog,
             None,
             Ok(TaskHistoryPage {
-                next_before: None,
+                next_before: Some(2),
                 entries: vec![TaskHistoryEntry {
-                    sequence: 1,
-                    created_unix_ms: 0,
+                    sequence: 2,
+                    created_unix_ms: 1,
                     message: "Intent wurde eingeplant".into(),
                     level: TaskHistoryLevel::Info,
                     command_id: None,
@@ -140,6 +141,44 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
         assert!(!text
             .iter()
             .any(|text| text.contains("Vollständiger Prompt") || text == "Prompten"));
+        let older = crate::tr!("Ältere Einträge laden");
+        let load = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == older => {
+                Some(text.pos + text.galley.size() * 0.5)
+            }
+            _ => None,
+        });
+        let _ = draw(
+            &mut app,
+            click_events(load.expect("legacy pagination button")),
+        );
+        let output = draw(&mut app, vec![]);
+        assert!(texts(&output)
+            .iter()
+            .any(|text| text == crate::tr!("Verlauf wird geladen …")));
+        app.backend
+            .emit_for_test(crate::backend::Event::TaskHistory(
+                dialog,
+                Some(2),
+                Ok(TaskHistoryPage {
+                    next_before: None,
+                    entries: vec![TaskHistoryEntry {
+                        sequence: 1,
+                        created_unix_ms: 0,
+                        message: "Earlier factory event".into(),
+                        level: TaskHistoryLevel::Info,
+                        command_id: None,
+                        factory_order: None,
+                        log: None,
+                        command_state: None,
+                    }],
+                }),
+            ));
+        app.receive();
+        let text = texts(&draw(&mut app, vec![]));
+        assert!(text.iter().any(|text| text == "Intent wurde eingeplant"));
+        assert!(text.iter().any(|text| text == "Earlier factory event"));
+        assert!(!text.iter().any(|text| text == older));
         let _ = draw(
             &mut app,
             click_events(rect("test-dialog-close-rect").center()),

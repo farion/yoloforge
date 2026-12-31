@@ -6,6 +6,34 @@ import org.junit.Test
 
 class IntentHistoryPolicyTest {
     @Test
+    fun liveEventGapReplacesBothTailsFromOneCompleteDocument() {
+        ArchiveHttpFixture().use { http ->
+            val context = "/v1/desktop/intents/demo/context"
+            val complete = "$context?complete=true"
+            http.reply("/v1/tasks/demo/inputs", json = """{"entries":[]}""")
+            http.reply("/v1/tasks/demo/history", json = """{"next_before":100,"entries":[]}""")
+            http.reply(
+                complete,
+                json =
+                    """
+                        {"context":{"intent":{"id":"demo"}},"payload":{"id":"demo"},
+                         "inputs":{"entries":[{"sequence":3}]},"history":{"entries":[{"sequence":42}]}}
+                    """
+                        .trimIndent(),
+            )
+            val read = http.client.intentHistoryRead("demo", false, 2, 34)
+            assertEquals(3, read.inputs.getJSONArray("entries").getJSONObject(0).getInt("sequence"))
+            assertEquals(
+                42,
+                read.events.getJSONArray("entries").getJSONObject(0).getInt("sequence"),
+            )
+            assertEquals(1, http.count(complete))
+            assertEquals(0, http.count(context))
+            assertEquals(0, http.count("/v1/tasks/demo/history?before=100"))
+        }
+    }
+
+    @Test
     fun supplementsKeepImageDataForTheNormalThumbnailRenderer() {
         val input =
             JSONObject(
@@ -64,22 +92,6 @@ class IntentHistoryPolicyTest {
             IntentHistoryPolicy.InputState.PROCESSED,
             IntentHistoryPolicy.inputState(input),
         )
-    }
-
-    @Test
-    fun tailRefreshAndRepeatedPagesPreserveTheRemainingCursorFrontiers() {
-        val cursors = IntentHistoryCursors()
-        cursors.observe(0, 10, 10L..34L)
-        cursors.observe(0, 10, 10L..34L)
-        assertEquals(10L, cursors.next())
-        cursors.observe(10, 5, 5L..9L)
-        cursors.observe(0, 100, 100L..124L)
-        assertEquals(100L, cursors.next())
-        cursors.observe(100, 30, 30L..99L)
-        assertEquals(5L, cursors.next())
-        cursors.observe(5, 0, 1L..4L)
-        cursors.observe(0, 100, 100L..124L)
-        assertEquals(0L, cursors.next())
     }
 
     @Test

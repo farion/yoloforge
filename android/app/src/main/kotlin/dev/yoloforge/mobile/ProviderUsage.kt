@@ -139,7 +139,7 @@ internal object ProviderUsage {
         val accessName = name.lowercase(Locale.ROOT)
         if (
             accessName.contains(normalized) ||
-                normalized.substringBefore(" (") == accessName.trim { it <= ' ' }
+                normalized.substringBefore(" (") == TextPolicy.trim(accessName)
         )
             return name
         return "$name  $provider"

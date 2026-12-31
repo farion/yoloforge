@@ -64,7 +64,7 @@ class RunnerCardTest {
                 .put("project_sync", JSONObject().put("p", JSONObject().put("head", "head")))
                 .put("runner_activity", JSONObject().put("r", JSONObject().put("running", 1)))
         for (now in listOf(100000L, 160000L, 500000L)) {
-            val node = Infrastructure.runner(runner, true, now)
+            val node = Infrastructure.runner(runner, true)
             assertEquals("Online", node.status)
             assertEquals(FactoryStyle.GREEN, node.color)
             val card = requireNotNull(node.card)
@@ -104,17 +104,36 @@ class RunnerCardTest {
                         now,
                     )[1]
             assertEquals(FactoryStyle.GREEN, header.color)
-            assertEquals(ProjectSync.Status.CURRENT, header.sync)
+            assertEquals(SyncStatus.CURRENT, header.sync)
             assertEquals("Online", requireNotNull(header.info.component).status)
         }
-        val before = Infrastructure.runner(runner, true, 100100)
+        val before = Infrastructure.runner(runner, true)
         runner.put("issues", JSONArray())
-        val after = Infrastructure.runner(runner, true, 100100)
+        val after = Infrastructure.runner(runner, true)
         assertEquals(before.color, after.color)
         assertEquals(before.card!!.sync, after.card!!.sync)
         assertTrue(after.card.problems.isEmpty())
         assertEquals("Probleme: keine", after.card.problemSummary)
         assertFalse("Diagnostic recovery must redraw its own section", before.sameDisplay(after))
+    }
+
+    @Test
+    fun missingRunnerSummaryDoesNotTurnPerProjectActivityIntoAnAggregateSyncStatus() {
+        val runner = runner()
+        runner.remove("project_sync")
+        runner.getJSONObject("project_sync_status").getJSONObject("p").put("syncing", true)
+        val node = Infrastructure.runner(runner, true)
+        assertTrue("Per-project activity is still reported as work", node.working)
+        assertEquals("Sync-Status unbekannt", node.card!!.sync)
+        assertEquals(FactoryStyle.MUTED, node.card.syncColor)
+    }
+
+    @Test
+    fun missingOpenCodeVersionDoesNotAddAPlaceholderToTheRunnerVersion() {
+        val runner = runner().put("opencode", JSONObject().put("status", "unavailable"))
+        val card = requireNotNull(Infrastructure.runner(runner, true).card)
+        assertEquals("v0.2.158", card.versions)
+        assertEquals(listOf("OpenCode: nicht erreichbar"), card.problems.map { it.message })
     }
 
     @Test
@@ -125,7 +144,7 @@ class RunnerCardTest {
         runner.getJSONObject("resources").put("workspace_error", "No space left on device")
         for (connection in listOf("online", "unreachable", "suspect")) {
             runner.put("connection", connection)
-            val node = Infrastructure.runner(runner, true, 100100)
+            val node = Infrastructure.runner(runner, true)
             assertEquals(if (connection == "online") "Online" else "Offline", node.status)
             assertEquals(
                 if (connection == "online") FactoryStyle.GREEN else FactoryStyle.MUTED,

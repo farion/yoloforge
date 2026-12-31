@@ -170,13 +170,18 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             binary = root / "factory-runner"
-            shutil.copyfile("/bin/sleep", binary)
+            shutil.copyfile("/bin/sh", binary)
             binary.chmod(0o755)
             os.link(binary, root / "hardlink")
-            # Multi-call coreutils selects the applet from argv[0], independently of /proc/PID/exe.
-            process = subprocess.Popen(["sleep", "60"], executable=binary)
-            try:
-                # Popen returns after exec, so unlink only the original pathname.
+            # Wait for the copied executable to finish startup before unlinking it.
+            # A renamed multi-call sleep may resolve its applet via /proc/self/exe.
+            with subprocess.Popen(
+                ["sh", "-c", "echo ready; read -r line"],
+                executable=binary,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            ) as process:
+                self.assertEqual(process.stdout.readline(), b"ready\n")
                 binary.unlink()
                 executable = Path("/proc") / str(process.pid) / "exe"
                 self.assertEqual(executable.stat().st_nlink, 1)
@@ -197,9 +202,6 @@ class RunnerTests(unittest.TestCase):
                     fd, target, *_ = release.runner()
                     os.close(fd)
                     self.assertEqual(target, binary)
-            finally:
-                process.terminate()
-                process.wait()
 
     def test_proc_deleted_executable_distinguishes_literal_filename(self):
         with tempfile.TemporaryDirectory() as raw:

@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -59,7 +60,7 @@ internal class NavigationRowView(context: Context) : AbstractComposeView(context
 
 internal class NavigationActionView(context: Context) : AbstractComposeView(context) {
     var label by mutableStateOf("")
-    var icon by mutableStateOf(R.drawable.ic_minus)
+    var icon by mutableIntStateOf(R.drawable.ic_minus)
     var blocked by mutableStateOf<String?>(null)
     var loadingReason by mutableStateOf<String?>(null)
     var action: () -> Unit = {}

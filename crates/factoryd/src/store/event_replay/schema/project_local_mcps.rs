@@ -43,13 +43,7 @@ pub(super) const HISTORY_PROJECT_LOCAL_MCPS_REQUIRED: Table = Table {
     path: &["required"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_PROJECT_LOCAL_MCPS_OPTIONAL: Table = Table {
     name: "history_project_local_mcps_optional",
@@ -57,11 +51,5 @@ pub(super) const HISTORY_PROJECT_LOCAL_MCPS_OPTIONAL: Table = Table {
     path: &["optional"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };

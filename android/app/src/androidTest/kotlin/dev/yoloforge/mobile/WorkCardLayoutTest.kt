@@ -1,14 +1,20 @@
 package dev.yoloforge.mobile
 
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -67,7 +73,7 @@ class WorkCardLayoutTest {
                                         milestones =
                                             List(5) {
                                                 WorkMilestone(
-                                                    R.drawable.ic_check_circle,
+                                                    WorkMilestone.Icon.ACCEPTED,
                                                     "Meilenstein $it",
                                                     FactoryStyle.GREEN,
                                                     false,
@@ -83,10 +89,32 @@ class WorkCardLayoutTest {
                                     preview(
                                         listOf(
                                             OpenCodeTranscript.PreviewLine(
-                                                "Aktueller Session-Text",
+                                                SpannableString("Aktueller Session-Text").apply {
+                                                    setSpan(
+                                                        ForegroundColorSpan(FactoryStyle.GREEN),
+                                                        0,
+                                                        9,
+                                                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                                                    )
+                                                },
                                                 FactoryStyle.TEXT,
                                                 false,
-                                            )
+                                            ),
+                                            OpenCodeTranscript.PreviewLine(
+                                                "Zweite Zeile",
+                                                FactoryStyle.TEXT,
+                                                false,
+                                            ),
+                                            OpenCodeTranscript.PreviewLine(
+                                                "Dritte Zeile",
+                                                FactoryStyle.TEXT,
+                                                false,
+                                            ),
+                                            OpenCodeTranscript.PreviewLine(
+                                                "Vierte Zeile",
+                                                FactoryStyle.TEXT,
+                                                false,
+                                            ),
                                         )
                                     )
                             },
@@ -104,6 +132,20 @@ class WorkCardLayoutTest {
                     }
                 },
             )
+        }
+        if (preview) {
+            val line =
+                compose
+                    .onNodeWithText("Aktueller Session-Text", useUnmergedTree = true)
+                    .fetchSemanticsNode()
+                    .config[SemanticsProperties.Text]
+                    .single()
+            assertEquals(
+                listOf(Triple(0, 9, Color(FactoryStyle.GREEN))),
+                line.spanStyles.map { Triple(it.start, it.end, it.item.color) },
+            )
+            compose.onNodeWithText("Dritte Zeile", useUnmergedTree = true).assertExists()
+            compose.onNodeWithText("Vierte Zeile", useUnmergedTree = true).assertDoesNotExist()
         }
         val card = compose.onNodeWithContentDescription("Abnahme-Kachel").assertIsDisplayed()
         // Each WorkCardView owns a Compose root; compare different cards in window coordinates.

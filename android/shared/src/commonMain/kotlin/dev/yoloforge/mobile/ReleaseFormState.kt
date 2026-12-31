@@ -31,7 +31,7 @@ data class ReleaseField(
     fun validate(raw: Any?): Any? {
         if (
             raw == null ||
-                (raw is String && raw.trim { it <= ' ' }.isEmpty() && kind != ReleaseKind.CHOICE)
+                (raw is String && TextPolicy.trim(raw).isEmpty() && kind != ReleaseKind.CHOICE)
         ) {
             require(!required) { "Pflichtfeld" }
             return null
@@ -42,7 +42,7 @@ data class ReleaseField(
                 if (raw is String && raw.encodeToByteArray().size <= 4096 && '\u0000' !in raw)
                     return raw
             ReleaseKind.NUMBER -> {
-                val text = raw.toString().trim { it <= ' ' }
+                val text = TextPolicy.trim(raw.toString())
                 val number =
                     when {
                         integer.matches(text) -> text.toLongOrNull()

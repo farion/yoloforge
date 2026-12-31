@@ -6,6 +6,7 @@
 use super::*;
 use base64::Engine;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 /// Collect only explicitly released binary inputs, after checking every
 /// relational input owner. This is not a historical/global blob sweep.
@@ -107,149 +108,141 @@ pub(super) fn load_ticket(db: &Connection, ticket: TicketId) -> Result<Ticket> {
         .ok_or(StoreError::NotFound)
 }
 
-/// Full records for a caller-selected execution/detail set, never for a normal
-/// REST list. All relationships are fetched set-wise, not one query per ticket.
+/// Full records for a caller-selected execution/detail set, never for a normal REST list.
 pub(super) fn tickets_for_ids(db: &Connection, ids: &[TicketId]) -> Result<Vec<Ticket>> {
-    let requested = ids.to_vec();
-    let ids = ids
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    if ids.is_empty() {
+    read_tickets(db, ids, TicketRead::Full)
+}
+
+/// Ordered attachment metadata without reading binary input_blobs content.
+pub(super) fn tickets_without_blobs(db: &Connection, ids: &[TicketId]) -> Result<Vec<Ticket>> {
+    read_tickets(db, ids, TicketRead::Metadata)
+}
+
+#[derive(Clone, Copy)]
+enum TicketRead {
+    Full,
+    Metadata,
+}
+
+impl TicketRead {
+    fn order(self, workflow: bool) -> &'static str {
+        match self {
+            Self::Full if workflow => "t.id FOR NO KEY UPDATE OF t",
+            Self::Full => "t.id",
+            Self::Metadata => "t.rowid,t.id",
+        }
+    }
+
+    fn attachments(self) -> &'static str {
+        match self {
+            Self::Full => {
+                "SELECT a.ticket_id,a.kind,a.name,a.mime,b.content
+                FROM ticket_attachments a JOIN input_blobs b ON b.digest=a.blob_digest
+                WHERE a.ticket_id=ANY($1::text[]) ORDER BY a.ticket_id,a.kind,a.position"
+            }
+            Self::Metadata => {
+                "SELECT a.ticket_id,a.kind,a.name,a.mime
+                FROM ticket_attachments a WHERE a.ticket_id=ANY($1::text[])
+                ORDER BY a.ticket_id,a.kind,a.position"
+            }
+        }
+    }
+}
+
+fn read_tickets(db: &Connection, requested: &[TicketId], mode: TicketRead) -> Result<Vec<Ticket>> {
+    if requested.is_empty() {
         return Ok(Vec::new());
     }
-    let values = params![ids.iter().map(ToString::to_string).collect::<Vec<_>>()];
-    let columns = TICKET_COLUMNS
-        .split(',')
-        .map(|c| format!("t.{}", c.trim()))
-        .collect::<Vec<_>>()
-        .join(",");
-    let fence = if db.workflow {
-        " FOR NO KEY UPDATE OF t"
-    } else {
-        ""
-    };
+    let batch = TicketBatch::new(requested);
+    let values = params![batch
+        .last
+        .keys()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()];
+    let order = mode.order(db.workflow);
     let mut statement = db.prepare(&format!(
-        "SELECT {columns} FROM tickets t
-        WHERE t.id=ANY($1::text[]) ORDER BY t.id{fence}"
+        "SELECT {TICKET_COLUMNS} FROM tickets t WHERE t.id=ANY($1::text[]) ORDER BY {order}"
     ))?;
     let mut tickets = statement
-        .query_map(values.clone(), ticket_row)?
-        .collect::<pg::Result<Vec<_>>>()?;
-    let positions = tickets
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (t.id.to_string(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .query_map(values.clone(), |row| {
+            let ticket = ticket_row(row)?;
+            Ok((ticket.id, ticket))
+        })?
+        .collect::<pg::Result<BTreeMap<_, _>>>()?;
     let mut statement = db.prepare(
         "SELECT ticket_id,dependency_id FROM ticket_dependencies
         WHERE ticket_id=ANY($1::text[]) ORDER BY ticket_id,position",
     )?;
     for row in statement.query_map(values.clone(), |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        Ok((parsed::<TicketId>(r, 0)?, parsed::<TicketId>(r, 1)?))
     })? {
         let (ticket, dependency) = row?;
-        tickets[*positions.get(&ticket).ok_or(StoreError::Internal)?]
+        tickets
+            .get_mut(&ticket)
+            .ok_or(StoreError::Internal)?
             .depends_on
-            .push(id(dependency)?);
+            .push(dependency);
     }
-    let mut statement = db.prepare(
-        "SELECT a.ticket_id,a.kind,a.name,a.mime,b.content
-        FROM ticket_attachments a JOIN input_blobs b ON b.digest=a.blob_digest
-        WHERE a.ticket_id=ANY($1::text[]) ORDER BY a.ticket_id,a.kind,a.position",
-    )?;
-    for row in statement.query_map(values, |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, Vec<u8>>(4)?,
-        ))
-    })? {
-        let (ticket, kind, name, mime, bytes) = row?;
-        let value = &mut tickets[*positions.get(&ticket).ok_or(StoreError::Internal)?];
-        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut statement = db.prepare(mode.attachments())?;
+    let mut rows = statement.query_stream(values)?;
+    while let Some(row) = rows.next()? {
+        let ticket: TicketId = parsed(&row, 0)?;
+        let value = tickets.get_mut(&ticket).ok_or(StoreError::Internal)?;
+        let kind: String = row.get(1)?;
+        let name = row.get(2)?;
+        let mime = row.get(3)?;
+        let data = match mode {
+            TicketRead::Full => {
+                base64::engine::general_purpose::STANDARD.encode(row.get::<_, Vec<u8>>(4)?)
+            }
+            TicketRead::Metadata => String::new(),
+        };
         match kind.as_str() {
             "image" => value.images.push(PromptImage { name, mime, data }),
             "file" => value.files.push(PromptFile { name, mime, data }),
             _ => return Err(StoreError::Internal),
         }
     }
-    ordered_tickets(tickets, &requested)
+    batch.ordered(tickets)
 }
 
-/// Ticket records with ordered attachment metadata (`name`, `mime`, `data=""`)
-/// without detoasting or decoding binary `input_blobs` content.
-pub(super) fn tickets_without_blobs(db: &Connection, ids: &[TicketId]) -> Result<Vec<Ticket>> {
-    let requested = ids.to_vec();
-    let ids = ids
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    if ids.is_empty() {
-        return Ok(Vec::new());
+/// The same index deduplicates SQL parameters and identifies the last owner of each payload.
+struct TicketBatch<'a> {
+    requested: &'a [TicketId],
+    last: BTreeMap<TicketId, usize>,
+}
+
+impl<'a> TicketBatch<'a> {
+    fn new(requested: &'a [TicketId]) -> Self {
+        let last = requested
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (id, i))
+            .collect();
+        Self { requested, last }
     }
-    let values = params![ids.iter().map(ToString::to_string).collect::<Vec<_>>()];
-    let columns = TICKET_COLUMNS
-        .split(',')
-        .map(|c| format!("t.{}", c.trim()))
-        .collect::<Vec<_>>()
-        .join(",");
-    let mut statement = db.prepare(&format!(
-        "SELECT {columns} FROM tickets t
-        WHERE t.id=ANY($1::text[]) ORDER BY t.rowid,t.id"
-    ))?;
-    let mut tickets = statement
-        .query_map(values.clone(), ticket_row)?
-        .collect::<pg::Result<Vec<_>>>()?;
-    let positions = tickets
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (t.id.to_string(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let mut statement = db.prepare(
-        "SELECT ticket_id,dependency_id FROM ticket_dependencies
-        WHERE ticket_id=ANY($1::text[]) ORDER BY ticket_id,position",
-    )?;
-    for row in statement.query_map(values.clone(), |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })? {
-        let (ticket, dependency) = row?;
-        tickets[*positions.get(&ticket).ok_or(StoreError::Internal)?]
-            .depends_on
-            .push(id(dependency)?);
+
+    fn ordered(&self, mut tickets: BTreeMap<TicketId, Ticket>) -> Result<Vec<Ticket>> {
+        self.requested
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                if self.last[id] == i {
+                    tickets.remove(id)
+                } else {
+                    tickets.get(id).cloned()
+                }
+                .ok_or(StoreError::NotFound)
+            })
+            .collect()
     }
-    let mut statement = db.prepare(
-        "SELECT a.ticket_id,a.kind,a.name,a.mime
-        FROM ticket_attachments a WHERE a.ticket_id=ANY($1::text[])
-        ORDER BY a.ticket_id,a.kind,a.position",
-    )?;
-    for row in statement.query_map(values, |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-        ))
-    })? {
-        let (ticket, kind, name, mime) = row?;
-        let value = &mut tickets[*positions.get(&ticket).ok_or(StoreError::Internal)?];
-        match kind.as_str() {
-            "image" => value.images.push(PromptImage {
-                name,
-                mime,
-                data: String::new(),
-            }),
-            "file" => value.files.push(PromptFile {
-                name,
-                mime,
-                data: String::new(),
-            }),
-            _ => return Err(StoreError::Internal),
-        }
-    }
-    ordered_tickets(tickets, &requested)
+}
+
+fn select_ticket_ids(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<TicketId>> {
+    Ok(db
+        .prepare(sql)?
+        .query_map(values, |row| parsed(row, 0))?
+        .collect::<pg::Result<_>>()?)
 }
 
 pub(super) fn select_tickets_without_blobs(
@@ -257,38 +250,16 @@ pub(super) fn select_tickets_without_blobs(
     sql: &str,
     values: impl pg::Params,
 ) -> Result<Vec<Ticket>> {
-    let mut statement = db.prepare(sql)?;
-    let ids = statement
-        .query_map(values, |row| row.get::<_, String>(0))?
-        .map(|raw| id(raw?))
-        .collect::<Result<Vec<TicketId>>>()?;
-    tickets_without_blobs(db, &ids)
+    tickets_without_blobs(db, &select_ticket_ids(db, sql, values)?)
 }
 
-fn ordered_tickets(tickets: Vec<Ticket>, requested: &[TicketId]) -> Result<Vec<Ticket>> {
-    let tickets = tickets
-        .into_iter()
-        .map(|ticket| (ticket.id, ticket))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    requested
-        .iter()
-        .map(|id| tickets.get(id).cloned().ok_or(StoreError::NotFound))
-        .collect()
-}
-
-/// The ID query owns filtering, ordering and any required page limit. Preserve
-/// its order (including duplicate associations), while batching record reads.
+/// The ID query owns filtering, ordering and any required page limit.
 pub(super) fn select_tickets(
     db: &Connection,
     sql: &str,
     values: impl pg::Params,
 ) -> Result<Vec<Ticket>> {
-    let mut statement = db.prepare(sql)?;
-    let ids = statement
-        .query_map(values, |row| row.get::<_, String>(0))?
-        .map(|raw| id(raw?))
-        .collect::<Result<Vec<TicketId>>>()?;
-    tickets_for_ids(db, &ids)
+    tickets_for_ids(db, &select_ticket_ids(db, sql, values)?)
 }
 
 /// Restrict an already-owned, ordered execution set with a static SQL

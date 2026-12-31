@@ -84,8 +84,7 @@ internal fun IntentFlow.statusDescription(ticket: JSONObject?): String? {
             if (!summary.startsWith("direct-start:")) detail = summary
         }
     }
-    return (if (TextPolicy.blank(detail)) status.explanation(true) else detail)
-        .trim { it <= ' ' }
+    return TextPolicy.trim(if (TextPolicy.blank(detail)) status.explanation(true) else detail)
         .replace("\\s+".toRegex(), " ")
 }
 

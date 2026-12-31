@@ -31,11 +31,35 @@ class IntentDetailContentComposeTest {
     }
 
     @Test
+    fun completeHistoryOffersRunActionsButNotOlderPages() {
+        val entries =
+            listOf(
+                IntentHistoryEntry(123, "Neuester Eintrag", "", "", ""),
+                IntentHistoryEntry(12, "Ältester Eintrag", "", "", "run"),
+            )
+        compose.setContent {
+            YoloTheme {
+                IntentHistoryScreen(
+                    IntentDetailHistory().after(IntentHistoryPage(entries)),
+                    entries.map {
+                        IntentHistoryRow(it, null, if (it.command.isEmpty()) null else ({}))
+                    },
+                    { error("Complete history has no additional read") },
+                )
+            }
+        }
+        entries.forEach { compose.onNodeWithText(it.message).assertExists() }
+        compose.onNodeWithText("OpenCode anzeigen").assertExists()
+        compose.onNodeWithContentDescription("Ältere Einträge laden").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Verlauf laden").assertDoesNotExist()
+    }
+
+    @Test
     fun historyKeepsLiteralMessagesFactoryOriginAndIndependentExplicitActions() {
         val entry =
             IntentHistoryEntry(123, "**Literaltext**\nzweite Zeile", "warning", "prompt", "run")
         var state by
-            mutableStateOf(IntentDetailReads(entries = listOf(entry), before = 10, loaded = true))
+            mutableStateOf(IntentDetailHistory().after(IntentHistoryPage(listOf(entry), 10)))
         var opens = 0
         var loads = 0
         compose.setContent {

@@ -26,6 +26,8 @@ def check(root=ROOT):
             [
                 str(root / "android" / wrapper),
                 "--no-daemon",
+                "--project-cache-dir",
+                str(Path(temporary) / "gradle"),
                 "help",
                 "--warning-mode",
                 "fail",

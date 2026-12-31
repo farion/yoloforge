@@ -3,104 +3,29 @@ use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
 use serde_json::json;
 use std::sync::{Arc, Barrier};
+#[path = "support/agent.rs"]
+mod agent_fixture;
+#[path = "support/project.rs"]
+mod project_fixture;
+#[path = "support/stream.rs"]
+mod stream_fixture;
 #[path = "cases/termination.rs"]
 mod termination_cases;
 
 fn setup(store: &Store) -> (RunnerId, RunnerCommand) {
-    let p = store
-        .create_project(CreateProject {
-            logo: None,
-            key: None,
-            request_id: RequestId::new(),
-            name: "questions".into(),
-            repository: "/repo".into(),
-            base_branch: "main".into(),
-        })
-        .unwrap();
-    store
-        .update_profile(
-            p.id,
-            UpdateProfile {
-                request_id: RequestId::new(),
-                expected_revision: Revision(1),
-                profile: ExecutionProfile {
-                    provider_id: "openai".into(),
-                    model_id: "test".into(),
-                    ..Default::default()
-                },
-            },
-        )
-        .unwrap();
+    let project = project_fixture::create_project(store, "questions", "/repo");
+    agent_fixture::configure_openai(store, &project, "test");
     let runner = RunnerId::new();
     let stream = store
-        .create_stream(CreateStream {
-            request_id: RequestId::new(),
-            project_id: p.id,
-            goal: "ask".into(),
-            runner_id: runner,
-            ticket_ids: vec![],
-        })
-        .unwrap();
-    let prep = store
-        .enqueue(
-            stream.id,
-            EnqueueCommand {
-                request_id: RequestId::new(),
-                expected_revision: Revision(1),
-                kind: CommandKind::PrepareWorkspace,
-                prompt: None,
-            },
-        )
-        .unwrap();
-    store
-        .acknowledge(
+        .create_stream(stream_fixture::stream_request(
+            project.id,
             runner,
-            prep.id,
-            AckCommand {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-            },
-        )
+            "ask",
+            vec![],
+        ))
         .unwrap();
-    store
-        .complete(
-            runner,
-            prep.id,
-            CommandResult {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-                result: CommandOutput::Workspace {
-                    workspace: Workspace {
-                        path: "/workspace".into(),
-                        branch: stream.branch,
-                        base_commit: "a".repeat(40),
-                    },
-                },
-            },
-        )
-        .unwrap();
-    let cmd = store
-        .enqueue(
-            stream.id,
-            EnqueueCommand {
-                request_id: RequestId::new(),
-                expected_revision: store.snapshot().unwrap().streams[0].revision,
-                kind: CommandKind::RunAgent,
-                prompt: Some("Ask me".into()),
-            },
-        )
-        .unwrap();
-    store
-        .acknowledge(
-            runner,
-            cmd.id,
-            AckCommand {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-            },
-        )
-        .unwrap();
-    (runner, cmd)
+    let command = agent_fixture::start_agent(store, &stream, "/workspace", "Ask me");
+    (runner, command)
 }
 fn external(command: CommandId) -> ExternalQuestion {
     ExternalQuestion {

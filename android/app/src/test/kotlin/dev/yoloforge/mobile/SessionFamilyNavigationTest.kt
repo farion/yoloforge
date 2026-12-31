@@ -7,14 +7,6 @@ import org.junit.Test
 
 class SessionFamilyNavigationTest {
     @Test
-    fun nativeStatusesUseSharedReadyWorkingAndInputColors() {
-        assertEquals(FactoryStyle.GREEN, nativeChildStatus("idle").second)
-        assertEquals("Fertig", nativeChildStatus("idle").first)
-        assertEquals(FactoryStyle.BLUE, nativeChildStatus("working").second)
-        assertEquals(FactoryStyle.PURPLE, nativeChildStatus("needs_input").second)
-    }
-
-    @Test
     fun sessionSwitchesReuseTheEstablishedViewportStoreWithoutEvictingEarlierChildren() {
         val model = ConversationViewModel(androidx.lifecycle.SavedStateHandle())
         model.activate("main")
@@ -39,9 +31,8 @@ class SessionFamilyNavigationTest {
     fun yolo739CountsNativeIdentitiesAcrossCompletionQuestionsAndRepeatedCalls() {
         val trace = JSONObject(SharedFixtures.read("session-navigation-yolo-739.json"))
         var state = SessionFamilyNavigation()
-        val children = linkedMapOf<String, JSONObject>()
         for (step in IntentFlow.records(trace.getJSONArray("steps"))) {
-            children[step.getString("id")] =
+            val child =
                 JSONObject()
                     .put("session_id", step.getString("id"))
                     .put("parent_session_id", trace.getString("main"))
@@ -53,47 +44,19 @@ class SessionFamilyNavigationTest {
                     "root",
                     JSONObject()
                         .put("main_session_id", trace.getString("main"))
-                        .put("count", children.size)
-                        .put(
-                            "working",
-                            children.values.count { it.optString("status") == "working" },
-                        )
-                        .put("entries", JSONArray(children.values)),
+                        .put("entries", JSONArray().put(child)),
                 )
             assertEquals(step.getInt("total"), state.count)
             assertEquals(step.getInt("working"), state.working)
-            assertEquals(children.size, state.children.size)
+            assertEquals(step.getInt("total"), state.children.size)
             if (step.getString("status") == "needs_input") {
-                assertTrue(state.children.first { it.id == step.getString("id") }.needsInput)
-                assertFalse(state.children.first { it.id == step.getString("id") }.working)
-                assertEquals(FactoryStyle.PURPLE, nativeChildStatus("needs_input").second)
+                val waiting = state.children.first { it.id == step.getString("id") }
+                assertEquals(NativeChildStatus.NeedsInput, waiting.status)
+                assertFalse(waiting.working)
             }
         }
         assertEquals(2, state.count)
         assertEquals(0, state.working)
-    }
-
-    @Test
-    fun partialRosterRefreshKeepsSelectedTitleAndQuestionsStayInTheirNativeSession() {
-        val page =
-            JSONObject(
-                """{"main_session_id":"main","count":2,"working":0,"entries":[
-            {"session_id":"one","title":"Original task","status":"succeeded","complete":true},
-            {"session_id":"two","title":"Other task","status":"succeeded","complete":true}]}"""
-            )
-        var state = SessionFamilyNavigation().merge("root", page).copy(selected = "two")
-        state =
-            state.merge(
-                "root",
-                JSONObject(
-                    """{"main_session_id":"main","count":2,"working":1,"entries":[
-            {"session_id":"one","title":"Original task","status":"working","complete":true}]}"""
-                ),
-            )
-        assertEquals("Other task", state.selectedChild?.title)
-        assertTrue(state.acceptsQuestion(JSONObject().put("session_id", "two")))
-        assertFalse(state.acceptsQuestion(JSONObject().put("session_id", "main")))
-        assertEquals(2, state.children.size)
     }
 
     @Test

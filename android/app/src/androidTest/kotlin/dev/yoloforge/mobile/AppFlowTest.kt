@@ -2,9 +2,7 @@ package dev.yoloforge.mobile
 
 import android.content.Intent
 import android.graphics.Rect
-import android.os.SystemClock
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -16,8 +14,10 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AppFlowTest : AppFlowFixture() {
-    @Test
-    fun projectOverlayAndManagementAgainstRustServer() {
+    private fun withServer(
+        signIn: Boolean = true,
+        flow: (endpoint: String, key: String, vault: Vault) -> Unit,
+    ) {
         val arguments = InstrumentationRegistry.getArguments()
         val endpoint = arguments.getString("factoryEndpoint")
         val key = arguments.getString("factoryKey")
@@ -32,10 +32,22 @@ class AppFlowTest : AppFlowFixture() {
             )
         try {
             fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
-            fill("Zugangsschlüssel", requireNotNull(key))
-            click("Anmelden")
-            click("Navigation öffnen")
-            val shortcut = waitView("+ Intent", false)
+            if (signIn) {
+                fill("Zugangsschlüssel", requireNotNull(key))
+                click("Anmelden")
+                click("Navigation öffnen")
+            }
+            flow(endpoint, requireNotNull(key), vault)
+        } finally {
+            context.stopService(Intent(context, EventService::class.java))
+            instrument.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test
+    fun projectOverlayAndManagementAgainstRustServer() {
+        withServer { endpoint, key, _ ->
+            waitView("+ Intent", false)
             compose.openProjectChooser()
             compose.waitForProjectOption("Android acceptance")
             instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -45,38 +57,18 @@ class AppFlowTest : AppFlowFixture() {
             val pause = waitView("Factory-Menü", false)
             click("Factory-Menü")
             click("Projekt pausieren")
-            waitForProjectPause(requireNotNull(endpoint), key, true)
-            val deadline = System.nanoTime() + 5000000000L
-            while (pause.isAttachedToWindow() && System.nanoTime() < deadline) Thread.sleep(50)
-            assertFalse(pause.isAttachedToWindow())
+            waitForProjectPause(endpoint, key, true)
+            waitForDetach(pause)
             click("Navigation öffnen")
             click("Factory-Menü")
             click("Projekt fortsetzen")
-            waitForProjectPause(requireNotNull(endpoint), key, false)
-        } finally {
-            instrument.runOnMainSync({ activity.finish() })
+            waitForProjectPause(endpoint, key, false)
         }
     }
 
     @Test
     fun draftAndReleaseScreensAgainstRustServer() {
-        val args = InstrumentationRegistry.getArguments()
-        val endpoint = args.getString("factoryEndpoint")
-        val key = args.getString("factoryKey")
-        Assume.assumeNotNull(endpoint, key)
-        val context = instrument.getTargetContext()
-        val vault = Vault(context)
-        vault.put("credentials", null)
-        vault.put("pending", null)
-        activity =
-            instrument.startActivitySync(
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        try {
-            fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
-            fill("Zugangsschlüssel", requireNotNull(key))
-            click("Anmelden")
-            click("Navigation öffnen")
+        withServer { _, _, _ ->
             selectProject("Projekt auswählen", "Android acceptance")
             click("Navigation öffnen")
             click("Releases")
@@ -100,34 +92,19 @@ class AppFlowTest : AppFlowFixture() {
             assertEquals("Unsent Android edit", compose.intentText())
             openAndDismissCompactIntentDeleteDialog()
             assertEquals("Unsent Android edit", compose.intentText())
-        } finally {
-            instrument.runOnMainSync({ activity.finish() })
         }
     }
 
     @Test
     fun draftLockAndConfirmedReleaseAgainstRustServer() {
         val args = InstrumentationRegistry.getArguments()
-        val endpoint = args.getString("factoryEndpoint")
-        val key = args.getString("factoryKey")
         val id = args.getString("draftFixtureId")
-        val expires = requireNotNull(args.getString("draftExpiresMs"))
-        Assume.assumeNotNull(endpoint, key, id, expires)
-        val context = instrument.getTargetContext()
-        val vault = Vault(context)
-        vault.put("credentials", null)
-        vault.put("pending", null)
-        activity =
-            instrument.startActivitySync(
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        try {
-            fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
-            fill("Zugangsschlüssel", requireNotNull(key))
-            click("Anmelden")
-            click("Navigation öffnen")
+        val expiry = args.getString("draftExpiresMs")
+        Assume.assumeNotNull(id, expiry)
+        val expires = requireNotNull(expiry).toLong()
+        withServer { endpoint, key, vault ->
             selectProject("Projekt auswählen", "Android acceptance")
-            val api = Api(requireNotNull(endpoint), key)
+            val api = Api(endpoint, key)
             val project =
                 api.view(JSONObject().put("view", "metadata"))
                     .snapshot
@@ -144,7 +121,7 @@ class AppFlowTest : AppFlowFixture() {
             val deadline = System.nanoTime() + 10000000000L
             while (vault.get("pending") != null && System.nanoTime() < deadline) Thread.sleep(50)
             assertNull("Definitive lock rejection must clear outbox", vault.get("pending"))
-            assertTrue(System.currentTimeMillis() < expires.toLong())
+            assertTrue(System.currentTimeMillis() < expires)
             assertEquals(initial, api.request("GET", taskPath, null).getLong("revision"))
             assertFalse(compose.intentInputExists())
 
@@ -194,7 +171,7 @@ class AppFlowTest : AppFlowFixture() {
                     .performAction(AccessibilityNodeInfo.ACTION_CLICK)
             )
 
-            Thread.sleep(kotlin.math.max(0, expires.toLong() - System.currentTimeMillis() + 200))
+            Thread.sleep(kotlin.math.max(0, expires - System.currentTimeMillis() + 200))
             click("Navigation öffnen")
             click("Intents")
             click("Entwurf")
@@ -204,33 +181,18 @@ class AppFlowTest : AppFlowFixture() {
             selectIntentMode("Entwurf")
             click("Entwurf")
             waitView("Android after lock expiry", false)
-        } finally {
-            instrument.runOnMainSync({ activity.finish() })
         }
     }
 
     @Test
     fun validKeySignsInAndInvalidKeyIsNotSaved() {
-        val arguments = InstrumentationRegistry.getArguments()
-        val endpoint = arguments.getString("factoryEndpoint")
-        val key = arguments.getString("factoryKey")
-        Assume.assumeNotNull(endpoint, key)
-        val context = instrument.getTargetContext()
-        val vault = Vault(context)
-        vault.put("credentials", null)
-        vault.put("pending", null)
-        activity =
-            instrument.startActivitySync(
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        try {
-            fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
+        withServer(signIn = false) { _, key, vault ->
             fill("Zugangsschlüssel", "invalid-test-key")
             compose.clickText("Anmelden")
             compose.waitForText("Zugang abgelehnt. Prüfe den Zugangsschlüssel.")
             compose.waitForActionEnabled("Anmelden", true)
             assertNull("An invalid key must not be stored", vault.get("credentials"))
-            fill("Zugangsschlüssel", requireNotNull(key))
+            fill("Zugangsschlüssel", key)
             click("Anmelden")
             waitView("Navigation öffnen", false)
             click("Navigation öffnen")
@@ -240,30 +202,12 @@ class AppFlowTest : AppFlowFixture() {
                 "The verified key must be stored in the vault",
                 key == requireNotNull(vault.get("credentials")).getString("token"),
             )
-        } finally {
-            instrument.runOnMainSync({ activity.finish() })
         }
     }
 
     @Test
     fun accessKeyQuestionAndPromptAgainstRustServer() {
-        val arguments = InstrumentationRegistry.getArguments()
-        val endpoint = arguments.getString("factoryEndpoint")
-        val key = arguments.getString("factoryKey")
-        Assume.assumeNotNull(endpoint, key)
-        val context = instrument.getTargetContext()
-        val vault = Vault(context)
-        vault.put("credentials", null)
-        vault.put("pending", null)
-        activity =
-            instrument.startActivitySync(
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        try {
-            fill("Factory-Adresse (HTTPS)", requireNotNull(endpoint))
-            fill("Zugangsschlüssel", requireNotNull(key))
-            click("Anmelden")
-            click("Navigation öffnen")
+        withServer { _, _, vault ->
             assertLabel("Overview")
             selectProject("Projekt auswählen", "Android acceptance")
             assertLabel("Overview")
@@ -345,31 +289,12 @@ class AppFlowTest : AppFlowFixture() {
             val archive = dialogNode("Archiv und Anhänge")
             val bounds = Rect()
             archive.getBoundsInScreen(bounds)
-            val now = SystemClock.uptimeMillis()
-            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                val event =
-                    MotionEvent.obtain(
-                        now,
-                        now,
-                        action,
-                        bounds.centerX().toFloat(),
-                        bounds.centerY().toFloat(),
-                        0,
-                    )
-                try {
-                    assertTrue(instrument.getUiAutomation().injectInputEvent(event, true))
-                } finally {
-                    event.recycle()
-                }
-            }
+            tap(intArrayOf(bounds.centerX(), bounds.centerY()))
             waitView("Anhang speichern: proof.bin", false)
             click("Naechste Seite")
             waitView("Zum Anfang", false)
             click("Zum Anfang")
             waitView("Anhang speichern: proof.bin", false)
-        } finally {
-            context.stopService(Intent(context, EventService::class.java))
-            instrument.runOnMainSync({ activity.finish() })
         }
     }
 }

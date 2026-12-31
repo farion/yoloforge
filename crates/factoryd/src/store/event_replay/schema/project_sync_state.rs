@@ -267,13 +267,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE_CONFLICT: Table = Table {
     path: &["conflict"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_OBSERVED: Table = Table {
     name: "history_project_sync_state_observed",
@@ -281,13 +275,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE_OBSERVED: Table = Table {
     path: &["observed"],
     depth: 1,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_REPLACE: Table = Table {
     name: "history_project_sync_state_replace",
@@ -295,13 +283,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE_REPLACE: Table = Table {
     path: &["replace"],
     depth: 1,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_BLOCKED: Table = Table {
     name: "history_project_sync_state_blocked",
@@ -309,13 +291,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE_BLOCKED: Table = Table {
     path: &["blocked"],
     depth: 1,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_REPAIRS: Table = Table {
     name: "history_project_sync_state_repairs",

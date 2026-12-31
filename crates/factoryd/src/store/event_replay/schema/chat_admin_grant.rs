@@ -36,27 +36,5 @@ pub(super) const HISTORY_CHAT_ADMIN_GRANT_PERMISSIONS: Table = Table {
     path: &["permissions"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["capability"],
-            name: "capability",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["resource"],
-            name: "resource",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::PERMISSION,
 };

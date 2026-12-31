@@ -90,7 +90,7 @@ class ReleaseCardLayoutTest {
                                 milestones =
                                     listOf(
                                         WorkMilestone(
-                                            R.drawable.ic_check_circle,
+                                            WorkMilestone.Icon.ACCEPTED,
                                             "Schritt",
                                             FactoryStyle.GREEN,
                                             false,

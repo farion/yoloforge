@@ -172,6 +172,10 @@ class IntentHistoryProjectionTest {
         val marker = rows.first().native!!.value.getJSONObject("_factory_turn_marker")
         assertEquals("succeeded", TranscriptFooterProjection.turnOutcome(marker))
         assertFalse(reply.value.has("_factory_turn_marker"))
+        assertSame(
+            reply.value.getJSONObject("model"),
+            rows.first().native!!.value.getJSONObject("model"),
+        )
         assertEquals("Nacharbeit erforderlich", rows.first().native!!.value.getString("text"))
         assertEquals(
             listOf(completed),
@@ -540,7 +544,8 @@ class IntentHistoryProjectionTest {
     @Test
     fun delayedContextCannotRestoreAProblemThatWasAlreadyResolved() {
         val current = JSONObject().put("id", "intent").put("revision", 10)
-        val snapshot = JSONObject().put("intent_problems", JSONArray())
+        val projects = JSONArray().put(JSONObject().put("id", "other"))
+        val snapshot = JSONObject().put("intent_problems", JSONArray()).put("projects", projects)
         val context =
             JSONObject()
                 .put("intent", JSONObject().put("id", "intent").put("revision", 9))
@@ -549,6 +554,11 @@ class IntentHistoryProjectionTest {
                     JSONObject().put("ticket_id", "intent").put("reason", "obsolete failure"),
                 )
         val merged = IntentHistoryProjection.applyContext(snapshot, context, current)
+        assertSame(
+            "Unrelated snapshot tables must not be reserialized",
+            projects,
+            merged.getJSONArray("projects"),
+        )
         assertEquals(10L, current.getLong("revision"))
         assertFalse(merged.has("tickets"))
         assertEquals(0, merged.getJSONArray("intent_problems").length())

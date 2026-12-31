@@ -421,42 +421,8 @@ impl App {
     /// status in the tab and at the composer. The archive marker tracks prompt
     /// delivery, not whether the session is executing a turn.
     pub(super) fn direct_tab_status(&self, index: usize) -> design::SessionTabStatus {
-        let status = self.direct_tab_activity(index);
+        let status = self.direct_activity(Some(index), None);
         crate::tab_activity::offline(self, index, &status).tab(status)
-    }
-
-    fn direct_tab_activity(&self, index: usize) -> design::SessionTabStatus {
-        use crate::directs::activity;
-        use factory_protocol::desktop_reads::TabSessionStatus::*;
-        let tab = &self.tabs[index];
-        if !self.online {
-            return activity(crate::tr!("Keine Verbindung zur Factory."), AMBER, false);
-        }
-        if self.tab_prompt_pending(index) {
-            return activity(crate::tr!("Wird gesendet …"), BLUE, true);
-        }
-        if let Some(status) = crate::tab_activity::direct_status(self, index) {
-            return status;
-        }
-        let Some((s, direct)) = self
-            .snapshot
-            .as_deref()
-            .and_then(|s| Some((s, s.directs.iter().find(|d| Some(d.id) == tab.direct_id)?)))
-        else {
-            return match crate::tab_activity::session(self, index) {
-                Some(Queued) => activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true),
-                Some(Working) => activity(crate::tr!("Antwort entsteht …"), BLUE, true),
-                Some(Idle | Done) => activity(crate::tr!("Bereit"), crate::app::PURPLE, false),
-                Some(NeedsAnswer) => activity(
-                    crate::tr!("Deine Antwort erforderlich"),
-                    crate::app::PURPLE,
-                    false,
-                ),
-                Some(other) => crate::tab_activity::session_status(other, self.online),
-                None => activity(crate::tr!("Session wird geladen …"), MUTED, false),
-            };
-        };
-        self.direct_current_activity(s, direct, Some(index))
     }
 
     pub(crate) fn direct_current_activity(
@@ -465,29 +431,46 @@ impl App {
         direct: &factory_protocol::directs::Direct,
         index: Option<usize>,
     ) -> design::SessionTabStatus {
-        self.direct_current_activity_status(s, direct, index)
+        self.direct_activity(index, Some((s, direct)))
     }
 
-    pub(super) fn direct_current_activity_status(
+    fn direct_activity(
         &self,
-        s: &Snapshot,
-        direct: &factory_protocol::directs::Direct,
         index: Option<usize>,
+        facts: Option<(&Snapshot, &factory_protocol::directs::Direct)>,
     ) -> design::SessionTabStatus {
-        let sending = index.is_some_and(|index| self.tab_prompt_pending(index));
-        if self.online && !sending {
-            if let Some(status) =
-                index.and_then(|index| crate::tab_activity::direct_status(self, index))
-            {
-                return status;
-            }
+        use crate::directs::activity;
+        use crate::tab_activity::{self, interactive_status};
+        use factory_protocol::{
+            desktop_reads::TabSessionStatus::*, interactive::InteractiveState as I,
+        };
+        if !self.online {
+            return activity(crate::tr!("Keine Verbindung zur Factory."), AMBER, false);
         }
+        if index.is_some_and(|index| self.tab_prompt_pending(index)) {
+            return activity(crate::tr!("Wird gesendet …"), BLUE, true);
+        }
+        if let Some(status) = index.and_then(|index| tab_activity::direct_status(self, index)) {
+            return status;
+        }
+        let Some((s, direct)) = facts.or_else(|| {
+            let s = self.snapshot.as_deref()?;
+            let id = self.tabs[index?].direct_id?;
+            Some((s, s.directs.iter().find(|d| d.id == id)?))
+        }) else {
+            return match index.and_then(|index| tab_activity::session(self, index)) {
+                Some(Queued) => interactive_status(&I::Preparing),
+                Some(Working) => interactive_status(&I::Working),
+                Some(Idle | Done) => activity(crate::tr!("Bereit"), crate::app::PURPLE, false),
+                Some(NeedsAnswer) => interactive_status(&I::NeedsInput),
+                Some(other) => tab_activity::session_status(other, true),
+                None => activity(crate::tr!("Session wird geladen …"), MUTED, false),
+            };
+        };
         // Legacy server fallback uses command/queue facts, never whichever
         // transcript happens to be loaded in the active view.
-        let current = crate::directs::status(s, direct, self.online, sending, false);
-        if self.online
-            && !sending
-            && current.color == GREEN
+        let current = crate::directs::status(s, direct);
+        if current.color == GREEN
             && self
                 .queued_session_prompts
                 .iter()
@@ -496,7 +479,7 @@ impl App {
                         && (execution.is_none() || *execution != direct.current_command_id)
                 })
         {
-            return crate::directs::activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true);
+            return interactive_status(&I::Preparing);
         }
         current
     }

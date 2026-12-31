@@ -3,9 +3,7 @@ package dev.yoloforge.mobile
 import android.os.SystemClock
 import android.util.Log
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
-import dev.yoloforge.mobile.PromptDelivery.target
 import dev.yoloforge.mobile.SentDraft.matches
 import org.json.JSONArray
 import org.json.JSONObject

@@ -1,10 +1,7 @@
 package dev.yoloforge.mobile
 
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
-import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.ProjectAutomation.TimelineEntry
-import dev.yoloforge.mobile.PromptDelivery.target
 
 internal class ActivityAutomationRows(
     internal val owner: MainActivity,

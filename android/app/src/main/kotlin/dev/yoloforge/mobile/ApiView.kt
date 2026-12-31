@@ -3,9 +3,12 @@ package dev.yoloforge.mobile
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun JSONObject.shallowCopy(): JSONObject =
+    JSONObject(this, keys().asSequence().toList().toTypedArray())
+
 /** One loaded API view: list metadata is not a full intent or part of snapshot context. */
 internal class ApiView(val response: JSONObject, query: JSONObject) {
-    val query = JSONObject(query, query.keys().asSequence().toList().toTypedArray())
+    val query = query.shallowCopy()
     val snapshot: JSONObject
         get() = response.getJSONObject("snapshot")
 

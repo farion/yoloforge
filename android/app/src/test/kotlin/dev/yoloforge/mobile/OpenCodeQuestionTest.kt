@@ -7,6 +7,142 @@ import org.junit.Test
 
 class OpenCodeQuestionTest {
     @Test
+    fun unsupportedQuestionReceiptRemainsInHistoryWithEveryOriginalValue() {
+        val row =
+            JSONObject(
+                """
+                {"id":"future","command_id":"run","state":"rejected","observed_unix_ms":2,
+                 "answer":{"q0":{"choice":["*",null,7]}},"orchestration_note":"Original *note*",
+                 "external":{"kind":"form","external_id":"frm_future","payload":{
+                   "title":"Questions","metadata":{"kind":"question","future":[true,{"a":"<tag>"}]},
+                   "fields":[{"key":"q0","type":"matrix","shape":[2,3]}]}}}
+                """
+                    .trimIndent()
+            )
+        val message =
+            ConversationHistory.Message(
+                "run",
+                JSONObject("""{"id":"next","time":{"created":3}}"""),
+                1,
+                1,
+            )
+        val history =
+            IntentHistoryProjection.merge(
+                listOf(message),
+                emptyList(),
+                listOf(row).map(OpenCodeQuestion::forHistory),
+            )
+
+        assertEquals(2, history.size)
+        val question = requireNotNull(history.first().question)
+        assertEquals("future", question.id())
+        assertEquals(row.toString(2), question.plaintext())
+        assertNull(OpenCodeQuestion.from(row))
+        assertFalse(OpenCodeQuestion.allowsInlineAnswer(row))
+    }
+
+    @Test
+    fun completeLegacyQuestionsAreNotMetadataAndStayReadOnlyAtTheirNativeCall() {
+        val row =
+            JSONObject(
+                """
+                {"id":"legacy","command_id":"run","state":"pending",
+                 "external":{"kind":"form","payload":{"questions":[
+                   {"header":"Scope","question":"Which scope?","options":[
+                     {"label":"All","description":"**Every** record."}],"custom":false}],
+                   "future":"keep this too"}}}
+                """
+                    .trimIndent()
+            )
+        val tool =
+            JSONObject(
+                """{"tool":"question","state":{"input":{"questions":[{"question":"Which scope?"}]}}}"""
+            )
+        val source =
+            ConversationHistory.Message(
+                "run",
+                JSONObject().put("parts", JSONArray().put(tool)),
+                1,
+                1,
+            )
+        val later = ConversationHistory.Message("run", JSONObject().put("id", "later"), 2, 2)
+
+        assertFalse(ConversationQuestions.metadata(row))
+        assertNull(OpenCodeQuestion.from(row))
+        assertFalse(OpenCodeQuestion.allowsInlineAnswer(row))
+        val question = OpenCodeQuestion.forHistory(row)
+        assertEquals(row.toString(2), question.plaintext())
+        assertEquals(
+            OpenCodeQuestion.Placement(0, false),
+            question.placement(listOf(source, later)),
+        )
+        assertFalse(question.matchesPart(tool))
+
+        val payload = row.getJSONObject("external").getJSONObject("payload")
+        payload.put("questions", JSONArray("""[{"header":"Scope","question":"Which scope?"}]"""))
+        assertFalse(ConversationQuestions.metadata(row))
+        payload.put("_factory_metadata_only", true)
+        assertTrue(ConversationQuestions.metadata(row))
+    }
+
+    @Test
+    fun invalidFieldEntriesDoNotTurnIntoAnAnswerableSubset() {
+        val row =
+            JSONObject(
+                """
+                {"state":"pending","external":{"kind":"form","payload":{
+                  "title":"Questions","fields":[{"key":"q0","type":"string"},false]}}}
+                """
+                    .trimIndent()
+            )
+
+        assertNull(OpenCodeQuestion.from(row))
+        assertFalse(OpenCodeQuestion.allowsInlineAnswer(row))
+        assertEquals(row.toString(2), OpenCodeQuestion.forHistory(row).plaintext())
+    }
+
+    @Test
+    fun unsupportedConstraintsAndMalformedOptionsDoNotBecomeEditableStrings() {
+        for (extra in listOf(""""pattern":"[A-Z]+"""", """"options":[{"value":"OK"},false]""")) {
+            val row =
+                JSONObject(
+                    """
+                    {"state":"pending","external":{"kind":"form","payload":{"title":"Questions",
+                      "fields":[{"key":"q0","type":"string",$extra}]}}}
+                    """
+                        .trimIndent()
+                )
+
+            assertNull(OpenCodeQuestion.from(row))
+            assertFalse(OpenCodeQuestion.allowsInlineAnswer(row))
+            assertEquals(row.toString(2), OpenCodeQuestion.forHistory(row).plaintext())
+        }
+    }
+
+    @Test
+    fun nativeComposerAndSupportedInlineActionsRemainAvailable() {
+        val native = requireNotNull(question())
+        assertNull(OpenCodeQuestion.forHistory(native.row).plaintext())
+        assertFalse(OpenCodeQuestion.allowsInlineAnswer(native.row))
+        assertTrue(
+            OpenCodeQuestion.allowsInlineAnswer(
+                JSONObject("""{"external":{"kind":"permission","payload":{"action":"read"}}}""")
+            )
+        )
+        assertTrue(
+            OpenCodeQuestion.allowsInlineAnswer(
+                JSONObject(
+                    """
+                    {"external":{"kind":"form","payload":{"metadata":{"kind":"mcp-elicitation"},
+                      "fields":[{"key":"count","type":"integer"}]}}}
+                    """
+                        .trimIndent()
+                )
+            )
+        )
+    }
+
+    @Test
     fun mcpConsentDisplaysTheNativeMessageWithoutInventingOtherDescriptions() {
         val payload =
             JSONObject(

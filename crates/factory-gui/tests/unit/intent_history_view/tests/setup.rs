@@ -386,7 +386,10 @@ fn footer_uses_the_current_execution_model_runner_and_native_completion() {
         );
         s.commands.push(next.clone());
         s.tickets[0].execution_command = Some(next.id);
-        app.tabs[0].phase_commands.insert(next.id, next.clone());
+        app.tabs[0]
+            .intent_history
+            .commands
+            .insert(next.id, next.clone());
         app.tabs[0].initialized.insert(next.id);
         app.tabs[0].archives.insert(next.id, vec![]);
         for _ in 0..3 {

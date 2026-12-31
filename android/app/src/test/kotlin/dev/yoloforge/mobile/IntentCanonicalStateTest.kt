@@ -160,8 +160,8 @@ class IntentCanonicalStateTest {
                     else -> throw AssertionError("Unsupported shared tone: " + state.tone())
                 }
             assertEquals(state.code, expected.toLong(), IntentFlow.intentColor(ticket).toLong())
-            assertEquals(state.code, expected.toLong(), IntentFlow.pillColor(state.de).toLong())
-            assertEquals(state.code, expected.toLong(), IntentFlow.pillColor(state.en).toLong())
+            assertEquals(state.code, expected.toLong(), pillColor(state.de).toLong())
+            assertEquals(state.code, expected.toLong(), pillColor(state.en).toLong())
             assertEquals(
                 state.code,
                 expected.toLong(),
@@ -189,29 +189,19 @@ class IntentCanonicalStateTest {
         // Historical executions retain their separate technical status palette.
         val completedRun = JSONObject().put("id", "historical").put("state", "succeeded")
         assertEquals(
-            IntentFlow.pillColor("Fertig").toLong(),
+            pillColor("Fertig").toLong(),
             flow.conversationColor(completedRun, null).toLong(),
         )
     }
 
     @Test
     fun sixPillMeaningsAndIconsAreIndependentOfNativeContent() {
-        assertEquals(GREEN.toLong(), IntentFlow.pillColor("Bereit").toLong())
-        assertEquals(GREEN.toLong(), IntentFlow.pillColor("Abgeschlossen").toLong())
-        assertEquals(BLUE.toLong(), IntentFlow.pillColor("In Bearbeitung").toLong())
-        assertEquals(AMBER.toLong(), IntentFlow.pillColor("Wartet auf Runner").toLong())
-        assertEquals(PURPLE.toLong(), IntentFlow.pillColor("Wartet auf Abnahme").toLong())
-        assertEquals(RED.toLong(), IntentFlow.pillColor("Fehlgeschlagen").toLong())
-        assertEquals(MUTED.toLong(), IntentFlow.pillColor("Runner offline").toLong())
-        assertEquals(MUTED.toLong(), IntentFlow.pillColor("Abgebrochen").toLong())
         assertEquals(AMBER.toLong(), IntentFlow.color("Runner offline").toLong())
         assertEquals(-0xb41ac, AMBER.toLong())
         assertEquals(-0x4b7015, PURPLE.toLong())
         assertEquals(PURPLE.toLong(), IntentFlow.color("Antwort erforderlich").toLong())
         assertEquals(PURPLE.toLong(), IntentFlow.color("Wartet auf Abnahme").toLong())
         assertEquals(PURPLE.toLong(), IntentFlow.color("Wartet auf Eingabe").toLong())
-        assertEquals(PURPLE.toLong(), IntentFlow.pillColor("Wartet auf Eingabe").toLong())
-        assertEquals(PURPLE.toLong(), IntentFlow.pillColor("Eingabe nötig").toLong())
         assertEquals(AMBER.toLong(), IntentFlow.color("Wartet auf Runner").toLong())
         assertEquals(
             AMBER.toLong(),

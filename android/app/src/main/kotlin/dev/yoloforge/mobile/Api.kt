@@ -61,16 +61,15 @@ internal class Api(
         return if (result === JSONObject.NULL) null else result as JSONObject
     }
 
-    fun healthStatus(): Int {
-        val status = transport.healthStatus("/v1/health")
-        return if (status == 404 || status == 405) transport.healthStatus("/v1/desktop/clients")
-        else status
-    }
+    fun healthStatus(): Int = transport.healthStatus()
 
     fun array(path: String): JSONArray = requestJson("GET", path, null) as JSONArray
 
     fun modelSettings(): FactoryModelSettings? =
         requestDecoded("GET", "/v1/model-settings", null, FactoryModelSettings::decode)
+
+    fun statistics(path: String): StatisticsData =
+        requestDecoded("GET", path, null, StatisticsData::decode)
 
     fun requestJson(method: String, path: String, body: Any?): Any =
         requestDecoded(method, path, body) { JSONTokener(it).nextValue() }
@@ -103,13 +102,7 @@ internal class Api(
     open class HttpFailure : Exception {
         val status: Int
 
-        constructor(
-            status: Int
-        ) : super(
-            "Factory HTTP $status" + if (status == 401) ": Anmeldung widerrufen/ungueltig" else ""
-        ) {
-            this.status = status
-        }
+        constructor(status: Int) : this(status, FactoryHttp.statusMessage(status))
 
         constructor(status: Int, detail: String) : super(detail) {
             this.status = status
@@ -117,8 +110,8 @@ internal class Api(
     }
 
     companion object {
-        const val PROTOCOL_VERSION = 2
-        const val VIEW_PATH = "/v1/desktop/view"
+        const val PROTOCOL_VERSION = FactoryHttp.PROTOCOL_VERSION
+        const val VIEW_PATH = FactoryHttp.VIEW_PATH
         val CLIENT_ID: String = UUID.randomUUID().toString()
 
         fun normalize(value: String): String {
@@ -140,8 +133,7 @@ internal class Api(
         }
 
         fun retrySignIn(failure: Exception): Boolean {
-            if (failure is HttpFailure)
-                return failure.status in listOf(408, 429) || failure.status in 500..599
+            if (failure is HttpFailure) return FactoryHttp.retrySignInStatus(failure.status)
             return failure is java.io.IOException &&
                 generateSequence<Throwable>(failure) { it.cause }
                     .none {

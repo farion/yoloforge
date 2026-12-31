@@ -1,39 +1,21 @@
 use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
+#[path = "support/project.rs"]
+mod project_fixture;
+#[path = "support/stream.rs"]
+mod stream_fixture;
+#[path = "support/ticket.rs"]
+mod ticket_fixture;
+use stream_fixture::{prepare_workspace, stream_request};
+use ticket_fixture::create_ticket;
 
 fn project(store: &Store) -> Project {
-    store
-        .create_project(CreateProject {
-            logo: None,
-            key: None,
-            request_id: RequestId::new(),
-            name: "work".into(),
-            repository: "/tmp/repo".into(),
-            base_branch: "main".into(),
-        })
-        .unwrap()
+    project_fixture::create_project(store, "work", "/tmp/repo")
 }
-fn create_ticket(store: &Store, project: ProjectId) -> Ticket {
-    store
-        .create_ticket(CreateTicket {
-            request_id: RequestId::new(),
-            project_id: project,
-            title: "task".into(),
-            description: "".into(),
-            acceptance_criteria: "".into(),
-            priority: 1,
-        })
-        .unwrap()
-}
+
 fn stream_body(project: ProjectId, runner: RunnerId, ticket: TicketId) -> CreateStream {
-    CreateStream {
-        request_id: RequestId::new(),
-        project_id: project,
-        goal: "Implement task".into(),
-        runner_id: runner,
-        ticket_ids: vec![ticket],
-    }
+    stream_request(project, runner, "Implement task", vec![ticket])
 }
 
 #[test]
@@ -301,44 +283,7 @@ fn agent_profile_is_snapshotted_unknown_keeps_stream_reserved_and_success_requir
         store.enqueue(stream.id, request()),
         Err(StoreError::Invalid(_))
     ));
-    let prep = store
-        .enqueue(
-            stream.id,
-            EnqueueCommand {
-                request_id: RequestId::new(),
-                expected_revision: Revision(1),
-                kind: CommandKind::PrepareWorkspace,
-                prompt: None,
-            },
-        )
-        .unwrap();
-    store
-        .acknowledge(
-            runner,
-            prep.id,
-            AckCommand {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-            },
-        )
-        .unwrap();
-    store
-        .complete(
-            runner,
-            prep.id,
-            CommandResult {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-                result: CommandOutput::Workspace {
-                    workspace: Workspace {
-                        path: "/prepared".into(),
-                        branch: stream.branch.clone(),
-                        base_commit: "a".repeat(40),
-                    },
-                },
-            },
-        )
-        .unwrap();
+    prepare_workspace(&store, &stream, "/prepared");
     let mut input = request();
     input.expected_revision = store.snapshot().unwrap().streams[0].revision;
     let cmd = store.enqueue(stream.id, input).unwrap();

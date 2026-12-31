@@ -193,7 +193,8 @@ internal object IntentHistoryProjection {
                 if (nativeOutcome != null) return@filter nativeOutcome != "succeeded"
                 // Same native footer mechanism, on a presentation copy only.
                 val copy =
-                    JSONObject(value.toString())
+                    value
+                        .shallowCopy()
                         .put(
                             "_factory_turn_marker",
                             JSONObject()
@@ -307,7 +308,8 @@ internal object IntentHistoryProjection {
         context: JSONObject,
         currentIntent: JSONObject?,
     ): JSONObject {
-        val fresh = JSONObject(snapshot?.toString() ?: "{}")
+        // Context application replaces top-level tables. Share untouched rows with the snapshot.
+        val fresh = snapshot?.shallowCopy() ?: JSONObject()
         val intent = context.getJSONObject("intent")
         val id = intent.getString("id")
         if (
@@ -386,7 +388,7 @@ internal object IntentHistoryProjection {
                         !old.isNull("result") &&
                         command.isNull("result")
                 ) {
-                    JSONObject(command.toString()).put("result", old.get("result"))
+                    command.shallowCopy().put("result", old.get("result"))
                 } else command
         }
         return result

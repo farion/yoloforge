@@ -121,155 +121,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS: Table = Table {
     path: &["external", "payload", "fields"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["key"],
-            name: "key",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["type"],
-            name: "type",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["title"],
-            name: "title",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["description"],
-            name: "description",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["required"],
-            name: "required",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["hidden"],
-            name: "hidden",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["when"],
-            name: "when",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["format"],
-            name: "format",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["minLength"],
-            name: "minLength",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["maxLength"],
-            name: "maxLength",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["pattern"],
-            name: "pattern",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["placeholder"],
-            name: "placeholder",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["default"],
-            name: "default",
-            kind: Kind::Answer,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["options"],
-            name: "options",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["custom"],
-            name: "custom",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["minimum"],
-            name: "minimum",
-            kind: Kind::Number,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["maximum"],
-            name: "maximum",
-            kind: Kind::Number,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["minItems"],
-            name: "minItems",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["maxItems"],
-            name: "maxItems",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["url"],
-            name: "url",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_QUESTION_FIELD,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS_WHEN: Table = Table {
     name: "history_question_external_payload_fields_when",
@@ -277,36 +129,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS_WHEN: Table = Table {
     path: &["when"],
     depth: 2,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["key"],
-            name: "key",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["op"],
-            name: "op",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["value"],
-            name: "value",
-            kind: Kind::Answer,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_CONDITION,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS_WHEN_E58271AB666F: Table = Table {
     name: "history_question_external_payload_fields_when_e58271ab666f",
@@ -314,13 +137,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS_WHEN_E58271AB666F: Tab
     path: &["value"],
     depth: 3,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS_DEFAULT_SELECTIONS: Table = Table {
     name: "history_question_external_payload_fields_default_selections",
@@ -328,13 +145,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS_DEFAULT_SELECTIONS: Ta
     path: &["default"],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS_OPTIONS: Table = Table {
     name: "history_question_external_payload_fields_options",
@@ -342,36 +153,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_FIELDS_OPTIONS: Table = Table
     path: &["options"],
     depth: 2,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["value"],
-            name: "value",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["label"],
-            name: "label",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["description"],
-            name: "description",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_OPTION,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_QUESTIONS: Table = Table {
     name: "history_question_external_payload_questions",
@@ -379,50 +161,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_QUESTIONS: Table = Table {
     path: &["external", "payload", "questions"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["header"],
-            name: "header",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["question"],
-            name: "question",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["multiple"],
-            name: "multiple",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["custom"],
-            name: "custom",
-            kind: Kind::Boolean,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["options"],
-            name: "options",
-            kind: Kind::Array,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_LEGACY_QUESTION,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_QUESTIONS_OPTIONS: Table = Table {
     name: "history_question_external_payload_questions_options",
@@ -430,29 +169,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_QUESTIONS_OPTIONS: Table = Ta
     path: &["options"],
     depth: 2,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["label"],
-            name: "label",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["description"],
-            name: "description",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::HISTORY_LEGACY_OPTION,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_STATE_ANSWER: Table = Table {
     name: "history_question_external_payload_state_answer",
@@ -460,13 +177,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_STATE_ANSWER: Table = Table {
     path: &["external", "payload", "state", "answer"],
     depth: 1,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Answer,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::HISTORY_ANSWER_VALUE,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_STATE_ANSWER_SELECTIONS: Table = Table {
     name: "history_question_external_payload_state_answer_selections",
@@ -474,13 +185,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_STATE_ANSWER_SELECTIONS: Tabl
     path: &[],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_RESOURCES: Table = Table {
     name: "history_question_external_payload_resources",
@@ -488,13 +193,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_RESOURCES: Table = Table {
     path: &["external", "payload", "resources"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_SAVE: Table = Table {
     name: "history_question_external_payload_save",
@@ -502,13 +201,7 @@ pub(super) const HISTORY_QUESTION_EXTERNAL_PAYLOAD_SAVE: Table = Table {
     path: &["external", "payload", "save"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_QUESTION_ANSWER: Table = Table {
     name: "history_question_answer",
@@ -516,13 +209,7 @@ pub(super) const HISTORY_QUESTION_ANSWER: Table = Table {
     path: &["answer"],
     depth: 1,
     named: true,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Answer,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::HISTORY_ANSWER_VALUE,
 };
 pub(super) const HISTORY_QUESTION_ANSWER_SELECTIONS: Table = Table {
     name: "history_question_answer_selections",
@@ -530,13 +217,7 @@ pub(super) const HISTORY_QUESTION_ANSWER_SELECTIONS: Table = Table {
     path: &[],
     depth: 2,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 #[path = "question/external.rs"]
 mod external;

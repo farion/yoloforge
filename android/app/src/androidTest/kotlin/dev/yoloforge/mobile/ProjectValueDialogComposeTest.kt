@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -38,16 +37,14 @@ class ProjectValueDialogComposeTest {
                 override fun error(message: String) = fail(message)
             }
         lateinit var dialog: ProjectValueEditorDialog
+        val kind = ProjectValueKind.SECRET
         compose.runOnIdle {
             dialog =
                 ProjectValueEditorDialog(
                     context,
-                    JSONObject(),
-                    JSONObject()
-                        .put("key", "TOKEN")
-                        .put("description", "existing")
-                        .put("value", "never display"),
-                    "secret",
+                    ProjectValueGrants(),
+                    ProjectValueEntry(kind, "TOKEN", "existing", "never display"),
+                    kind,
                     "/values",
                     {
                         fail("Must not request")
@@ -94,9 +91,9 @@ class ProjectValueDialogComposeTest {
             dialog =
                 ProjectValueEditorDialog(
                     context,
-                    JSONObject(),
+                    ProjectValueGrants(),
                     null,
-                    "value",
+                    ProjectValueKind.VALUE,
                     "/values",
                     {
                         clients++

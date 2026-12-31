@@ -1,31 +1,19 @@
 use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
+#[path = "support/project.rs"]
+mod project_fixture;
+#[path = "support/stream.rs"]
+mod stream_fixture;
+#[path = "support/ticket.rs"]
+mod ticket_fixture;
+use stream_fixture::{prepare_workspace, stream_request};
+use ticket_fixture::create_ticket;
 
 fn project(store: &Store) -> Project {
-    store
-        .create_project(CreateProject {
-            logo: None,
-            key: None,
-            request_id: RequestId::new(),
-            name: "knowledge".into(),
-            repository: "/repo".into(),
-            base_branch: "main".into(),
-        })
-        .unwrap()
+    project_fixture::create_project(store, "knowledge", "/repo")
 }
-fn ticket(store: &Store, p: ProjectId) -> Ticket {
-    store
-        .create_ticket(CreateTicket {
-            request_id: RequestId::new(),
-            project_id: p,
-            title: "task".into(),
-            description: String::new(),
-            acceptance_criteria: String::new(),
-            priority: 1,
-        })
-        .unwrap()
-}
+
 fn note(project: ProjectId, ticket: Option<TicketId>, title: &str) -> CreateKnowledge {
     CreateKnowledge {
         branch: None,
@@ -120,8 +108,8 @@ fn scoped_budgeted_context_retirement_and_deduplication_survive_restart() {
     let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let other = project(&store);
-    let t = ticket(&store, p.id);
-    let foreign = ticket(&store, other.id);
+    let t = create_ticket(&store, p.id);
+    let foreign = create_ticket(&store, other.id);
     let body = note(p.id, None, "global");
     let n = store.create_knowledge(body.clone()).unwrap();
     assert_eq!(store.create_knowledge(body.clone()).unwrap(), n);
@@ -196,7 +184,7 @@ fn queued_agent_prompt_does_not_inject_unrequested_knowledge_after_supersession_
     let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let runner = RunnerId::new();
-    let t = ticket(&store, p.id);
+    let t = create_ticket(&store, p.id);
     store
         .update_profile(
             p.id,
@@ -212,52 +200,9 @@ fn queued_agent_prompt_does_not_inject_unrequested_knowledge_after_supersession_
         )
         .unwrap();
     let stream = store
-        .create_stream(CreateStream {
-            request_id: RequestId::new(),
-            project_id: p.id,
-            runner_id: runner,
-            goal: "task".into(),
-            ticket_ids: vec![t.id],
-        })
+        .create_stream(stream_request(p.id, runner, "task", vec![t.id]))
         .unwrap();
-    let prep = store
-        .enqueue(
-            stream.id,
-            EnqueueCommand {
-                request_id: RequestId::new(),
-                expected_revision: stream.revision,
-                kind: CommandKind::PrepareWorkspace,
-                prompt: None,
-            },
-        )
-        .unwrap();
-    store
-        .acknowledge(
-            runner,
-            prep.id,
-            AckCommand {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-            },
-        )
-        .unwrap();
-    store
-        .complete(
-            runner,
-            prep.id,
-            CommandResult {
-                request_id: RequestId::new(),
-                ownership_epoch: 1,
-                result: CommandOutput::Workspace {
-                    workspace: Workspace {
-                        path: "/prepared".into(),
-                        branch: stream.branch.clone(),
-                        base_commit: "a".repeat(40),
-                    },
-                },
-            },
-        )
-        .unwrap();
+    let prep = prepare_workspace(&store, &stream, "/prepared");
     let mut body = note(p.id, Some(t.id), "selected decision");
     body.source_command = Some(prep.id);
     body.branch = Some(stream.branch.clone());

@@ -3,15 +3,10 @@ package dev.yoloforge.mobile
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.ConversationHistory.sources
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.IntentFlow.RunPhase
-import dev.yoloforge.mobile.IntentSessionContext.read
-import dev.yoloforge.mobile.ProjectUsage.read
 import dev.yoloforge.mobile.TranscriptAnchors.capture
-import dev.yoloforge.mobile.Updates.latest
 import java.util.stream.Collectors
 import org.json.JSONObject
 
@@ -446,7 +441,7 @@ internal fun ActivityConversation.showSubagents(command: String, list: JSONObjec
     if (list == null) return
     navigation = navigation.merge(command, list)
     presentNavigation()
-    readNavigationRemainder()
+    readNavigationPage()
     if (navigation.selected != null) {
         updateSubsessionComposer()
         readSelectedSubsession()

@@ -43,13 +43,7 @@ pub(super) const HISTORY_PROJECT_SKILLS_REPO_SKILLS: Table = Table {
     path: &["repo_skills"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };
 pub(super) const HISTORY_PROJECT_SKILLS_FACTORY_SKILLS: Table = Table {
     name: "history_project_skills_factory_skills",
@@ -57,27 +51,5 @@ pub(super) const HISTORY_PROJECT_SKILLS_FACTORY_SKILLS: Table = Table {
     path: &["factory_skills"],
     depth: 1,
     named: false,
-    columns: &[
-        Column {
-            path: &[],
-            name: "record_root",
-            kind: Kind::Object,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["id"],
-            name: "id",
-            kind: Kind::Text,
-            source: None,
-            scope: false,
-        },
-        Column {
-            path: &["version"],
-            name: "version",
-            kind: Kind::Unsigned,
-            source: None,
-            scope: false,
-        },
-    ],
+    columns: shared::FACTORY_SKILL_REF,
 };

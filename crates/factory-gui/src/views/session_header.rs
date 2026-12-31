@@ -220,6 +220,7 @@ impl App {
             });
         let is_intent = tab.intent.is_some();
         let mut statistics_button = None;
+        let mut history_jump = None;
         let menu_action = (more_action.0, more_action.1, None);
         let stats_action = (
             egui_phosphor::regular::CHART_BAR,
@@ -344,7 +345,7 @@ impl App {
                     accept,
                     offline,
                 );
-                crate::intent_history_view::navigation(self, ui, index, &jump);
+                history_jump = Some(jump);
                 statistics_button = Some(statistics);
                 Some((more, accept, false, false))
             } else if is_intent {
@@ -395,10 +396,16 @@ impl App {
             }
             #[cfg(test)]
             ui.data_mut(|data| data.insert_temp(egui::Id::new("test-session-more"), more.rect));
+            let mut show_history = false;
             let menu = egui::Popup::menu(&more).show(|ui| {
                 ui.set_min_width(220.0);
-                self.session_more_menu(ui, index, intent)
+                self.session_more_menu(ui, index, intent, &mut show_history)
             });
+            if let Some(jump) = history_jump {
+                crate::intent_history_view::navigation(self, index, &jump, show_history);
+            } else if let Some((_, ticket)) = intent.filter(|_| show_history) {
+                self.view_legacy_intent_history(ticket);
+            }
             if menu.is_some_and(|menu| menu.inner) {
                 return;
             }

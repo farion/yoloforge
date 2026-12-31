@@ -98,10 +98,8 @@ internal class ConversationQuestions {
         fun metadata(row: JSONObject): Boolean {
             val external = IntentFlow.child(row, "external")
             val payload = IntentFlow.child(external, "payload") ?: return false
-            return payload.optBoolean("_factory_metadata_only") ||
-                !payload.has("fields") &&
-                    IntentFlow.field(external, "kind") == "form" &&
-                    payload.has("questions")
+            // Legacy full receipts can also use "questions" instead of "fields".
+            return payload.opt("_factory_metadata_only") == true
         }
     }
 }

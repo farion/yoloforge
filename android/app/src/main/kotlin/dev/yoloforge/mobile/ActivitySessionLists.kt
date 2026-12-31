@@ -2,11 +2,7 @@ package dev.yoloforge.mobile
 
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.ImageAttachments.thumbnail
-import dev.yoloforge.mobile.ModelLabels.label
-import dev.yoloforge.mobile.PromptDelivery.target
-import dev.yoloforge.mobile.PromptDeliveryNotices.changed
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.stream.Collectors
@@ -174,7 +170,7 @@ internal fun MainActivity.sessionList() {
     for (direct in ChatListOrdering.ordered(directs)) {
         if (sessionArchive != ("archived" == direct.optString("state"))) continue
         val run = find("commands", IntentFlow.field(direct, "current_command_id"))
-        val status = flow.directActivity(direct, run, online, false, false)
+        val status = flow.directActivity(direct, run, online, false)
         val spec = IntentFlow.spec(run)
         val prompt =
             if (spec != null && spec.has("user_prompt")) IntentFlow.field(spec, "user_prompt")

@@ -4,13 +4,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
-internal data class ValueMutationState(
-    val busy: Boolean = false,
-    val interrupted: Boolean = false,
-    val error: String? = null,
-    val succeeded: Boolean = false,
-)
-
 /**
  * Volatile operation state: neither secrets nor requests enter Vault, saved state or a retry queue.
  */

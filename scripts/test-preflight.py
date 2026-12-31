@@ -286,7 +286,11 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
             self.assertIn("help", command)
             self.assertIn("fail", command)
             self.assertNotIn(":app:assembleRelease", command)
-            self.assertFalse(Path(env["YOLOFORGE_ANDROID_KEYSTORE"]).exists())
+            fixture = Path(env["YOLOFORGE_ANDROID_KEYSTORE"])
+            self.assertFalse(fixture.exists())
+            cache = Path(command[command.index("--project-cache-dir") + 1])
+            self.assertEqual(cache.parent, fixture.parent)
+            self.assertNotIn(cwd, cache.parents)
             for name in ("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
                 self.assertEqual(env["YOLOFORGE_ANDROID_" + name], "fixture")
             return type("Result", (), {"returncode": 0})()

@@ -1,4 +1,142 @@
 #[test]
+fn chat_snapshot_fallback_keeps_the_current_turn_visible_during_finalization_and_queueing() {
+    use factory_core::AgentPhase;
+    use factory_protocol::directs::DirectQueueWait;
+
+    let mut app = crate::tests::fixture();
+    let snapshot = app.fixture_without_questions();
+    snapshot.session_states.clear();
+    let command = &mut snapshot.commands[0];
+    command.state = CommandState::Accepted;
+    command.result = None;
+    command.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
+    let direct = crate::tests::fixture_chat(snapshot.projects[0].id, Some(command.id));
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+
+    for (phase, queue, label, color, working) in [
+        (
+            AgentPhase::Succeeded,
+            None,
+            crate::tr!("Antwort entsteht …"),
+            BLUE,
+            true,
+        ),
+        (
+            AgentPhase::WaitingInput,
+            Some(DirectQueueWait::CurrentTurn),
+            crate::tr!("Deine Antwort erforderlich"),
+            PURPLE,
+            false,
+        ),
+        (
+            AgentPhase::Succeeded,
+            Some(DirectQueueWait::Publication),
+            crate::tr!("Wartet auf Git-Übernahme"),
+            AMBER,
+            false,
+        ),
+    ] {
+        let snapshot = app.fixture_snapshot_mut();
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = phase;
+        snapshot.directs[0].queue_wait = queue;
+        let snapshot = app.snapshot.as_deref().unwrap();
+        let row = app.direct_current_activity(snapshot, &snapshot.directs[0], None);
+        assert_eq!(
+            (row.label.as_deref(), row.color, row.working),
+            (Some(label), color, working)
+        );
+        let (_, tab_color, tab_working, tab_label) = icon(&app, 0);
+        assert_eq!(
+            (tab_label.as_deref(), tab_color, tab_working),
+            (Some(label), color, working)
+        );
+    }
+}
+
+#[test]
+fn chat_snapshot_fallback_keeps_error_details_and_factory_offline_precedence() {
+    use factory_core::CommandOutput;
+
+    let mut app = crate::tests::fixture();
+    let snapshot = app.fixture_without_questions();
+    let command = &mut snapshot.commands[0];
+    command.state = CommandState::Failed;
+    let detail = "Workspace konnte nicht erstellt werden";
+    command.result = Some(CommandOutput::WorkspaceError {
+        workspace_error: detail.into(),
+    });
+    let direct = crate::tests::fixture_chat(snapshot.projects[0].id, Some(command.id));
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+
+    for (online, label, color) in [
+        (true, detail, RED),
+        (false, crate::tr!("Keine Verbindung zur Factory."), AMBER),
+    ] {
+        app.online = online;
+        let (_, tab_color, working, tab_label) = icon(&app, 0);
+        assert_eq!(
+            (tab_label.as_deref(), tab_color, working),
+            (Some(label), color, false)
+        );
+    }
+}
+
+#[test]
+fn chat_snapshot_fallback_distinguishes_queued_delivery_from_a_delivered_prompt() {
+    let mut app = crate::tests::fixture();
+    let snapshot = app.fixture_without_questions();
+    let command = &mut snapshot.commands[0];
+    command.state = CommandState::Succeeded;
+    command.result = None;
+    let id = command.id;
+    let direct = crate::tests::fixture_chat(snapshot.projects[0].id, Some(id));
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+
+    let request = factory_core::RequestId::new();
+    for (command_id, actual, label, color, working) in [
+        (
+            id,
+            "queue",
+            crate::tr!("Antwort wird vorbereitet …"),
+            BLUE,
+            true,
+        ),
+        (id, "delivered", crate::tr!("Fertig"), GREEN, false),
+        (id, "cancelled", crate::tr!("Fertig"), GREEN, false),
+        (
+            CommandId::new(),
+            "queue",
+            crate::tr!("Fertig"),
+            GREEN,
+            false,
+        ),
+    ] {
+        app.fixture_snapshot_mut().prompt_deliveries =
+            vec![factory_protocol::PromptDeliveryState {
+                sequence: 1,
+                prompt: "Hallo".into(),
+                attachments: vec![],
+                command_id,
+                prompt_request_id: request,
+                operation_id: request,
+                requested: factory_protocol::PromptDelivery::Queue,
+                actual: actual.into(),
+                pending: false,
+                interrupt_dispatched: false,
+                error: None,
+            }];
+        let (_, tab_color, tab_working, tab_label) = icon(&app, 0);
+        assert_eq!(
+            (tab_label.as_deref(), tab_color, tab_working),
+            (Some(label), color, working)
+        );
+    }
+}
+
+#[test]
 fn direct_decision_updates_menu_list_and_tab_without_opening_or_reloading() {
     use factory_protocol::directs::Direct;
     let mut app = crate::tests::fixture();
@@ -299,12 +437,29 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
         ),
     );
     app.fixture_snapshot_mut().commands[0].state = CommandState::Pending;
-    let sending =
-        crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, true, false);
+    app.settings.pending.push(crate::persistence::PendingWrite {
+        id: 1,
+        server: app.server.clone(),
+        method: "POST".into(),
+        path: format!("/v1/directs/{}/prompt", direct.id),
+        label: "Chat".into(),
+        body: serde_json::Value::Null,
+        import_existing: false,
+        local_copy_path: None,
+    });
+    assert_eq!(
+        {
+            let (_, color, working, label) = icon(&app, 0);
+            (label, color, working)
+        },
+        (Some(crate::tr!("Wird gesendet …").into()), BLUE, true)
+    );
+    let sending = app.direct_current_activity(app.snapshot.as_deref().unwrap(), &direct, Some(0));
     assert_eq!(
         (sending.label.as_deref(), sending.color, sending.working),
         (Some(crate::tr!("Wird gesendet …")), BLUE, true)
     );
+    app.settings.pending.clear();
     app.fixture_snapshot_mut().directs[0].root_command_id = None;
     check(&mut app, crate::tr!("Antwort wird vorbereitet …"), true);
     app.fixture_snapshot_mut().directs[0].root_command_id = Some(root);
@@ -321,8 +476,7 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
             "runner_wait",
             "Wartet auf die Freigabe des Git-/Worktree-Zugriffs",
         ));
-        let status =
-            crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
+        let status = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct);
         assert_eq!(
             status.label.as_deref(),
             Some("Wartet auf die Freigabe des Git-/Worktree-Zugriffs")
@@ -338,9 +492,7 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
         let mut missing = app.snapshot.as_ref().unwrap().as_ref().clone();
         missing.commands.clear();
         assert_eq!(
-            crate::directs::status(&missing, &direct, true, false, false)
-                .label
-                .as_deref(),
+            crate::directs::status(&missing, &direct).label.as_deref(),
             Some(crate::tr!("Antwort wird vorbereitet …"))
         );
     }
@@ -431,7 +583,7 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
     check(&mut app, crate::tr!("Antwort entsteht …"), true);
     app.queued_session_prompts.remove(&(root, 2));
     app.tab_activity.statuses.clear();
-    let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
+    let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct);
     assert_eq!(
         (list.label.as_deref(), list.color, list.working),
         (Some(crate::tr!("Antwort entsteht …")), BLUE, true)
@@ -515,7 +667,7 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
     );
     assert_eq!(app.submitted_session_prompts(0)[&2].1, BLUE);
     check(&mut app, crate::tr!("Fertig"), false);
-    let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
+    let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct);
     assert_eq!(
         (list.label.as_deref(), list.color, list.working),
         (Some(crate::tr!("Fertig")), GREEN, false)

@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -22,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -70,32 +74,67 @@ fun FormScreen(form: FormState) {
 }
 
 @Composable
-private fun FormCheck(
+internal fun FormCheck(
     checked: Boolean,
     modifier: Modifier = Modifier,
     label: String? = null,
+    enabled: Boolean = true,
+    minHeight: Dp = 48.dp,
+    labelPadding: Dp = 0.dp,
     change: (Boolean) -> Unit,
 ) {
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .toggleable(checked, role = Role.Checkbox, onValueChange = change),
+            .heightIn(min = minHeight)
+            .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked, onCheckedChange = null)
-        if (label != null) Text(label)
+        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+        if (label != null) Text(label, Modifier.padding(start = labelPadding))
     }
 }
 
 @Composable
 private fun FormText(field: FormFieldUi, placeholder: String) {
-    OutlinedTextField(
+    FormTextInput(
         field.text,
-        onValueChange = { field.text = it },
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = field.key },
-        placeholder = { Text(placeholder) },
+        { field.text = it },
+        field.key,
+        placeholder = placeholder,
         singleLine = field.numeric,
+    )
+}
+
+@Composable
+internal fun FormTextInput(
+    value: String,
+    change: (String) -> Unit,
+    description: String,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    placeholder: String? = null,
+    enabled: Boolean = true,
+    error: String? = null,
+    singleLine: Boolean = false,
+    minLines: Int = 1,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+) {
+    OutlinedTextField(
+        value,
+        onValueChange = change,
+        modifier =
+            Modifier.fillMaxWidth().then(modifier).semantics { contentDescription = description },
+        enabled = enabled,
+        label = label?.let { { Text(it) } },
+        placeholder = placeholder?.let { { Text(it) } },
+        supportingText = error?.let { { Text(it) } },
+        isError = error != null,
+        singleLine = singleLine,
+        minLines = minLines,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
     )
 }
 

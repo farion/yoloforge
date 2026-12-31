@@ -7,25 +7,15 @@ import java.time.format.DateTimeFormatter
 import java.util.ArrayDeque
 import java.util.Collections
 import java.util.Locale
-import java.util.RandomAccess
-import java.util.TreeMap
 import java.util.TreeSet
 import java.util.UUID
 import org.json.JSONObject
 
 /** Factory history for the current sign-in and persistent local app diagnostics. */
 internal class ComponentLog {
-    data class Source(val key: String, val label: String) {
-        override fun toString() = label
-    }
+    typealias Entry = ComponentLogEntry
 
-    data class Entry(
-        val time: Long,
-        val source: String,
-        val message: String,
-        val sequence: Long,
-        val category: String,
-    )
+    typealias Source = ComponentLogSource
 
     data class Export(
         val rows: List<Entry>,
@@ -35,26 +25,24 @@ internal class ComponentLog {
         fun fileName() = if (anonymized) "yoloforge-log-anonymized.txt" else "yoloforge-log.txt"
 
         fun writeTo(out: Writer) {
-            val zone = ZoneId.systemDefault()
+            val line: (Entry) -> String =
+                if (anonymized) ComponentLogProjection::anonymousLine
+                else {
+                    val formatTime = timeFormatter(ZoneId.systemDefault())
+                    fun(row: Entry) =
+                        ComponentLogProjection.rawLine(row, names[row.source], formatTime)
+                }
             for (row in rows) {
-                if (anonymized) {
-                    val component =
-                        when (row.source) {
-                            GUI -> GUI
-                            FACTORY -> FACTORY
-                            else -> "Runner"
-                        }
-                    out.write("[$component]  ${row.category}")
-                } else out.write(rawLine(row, names[row.source], zone))
+                out.write(line(row))
                 out.write('\n'.code)
             }
         }
     }
 
     private val sequences = HashSet<Long>()
-    private val events = TreeSet(NEWEST)
-    private val eventsBySource = TreeMap<String, TreeSet<Entry>>()
-    private val runners = TreeMap<String, String>()
+    private val events = TreeSet(ComponentLogProjection.newestFirst)
+    private val eventsBySource = HashMap<String, TreeSet<Entry>>()
+    private val runners = HashMap<String, String>()
     private val gui = ArrayDeque<Entry>()
     private var initialized = false
     var before = 0L
@@ -95,7 +83,9 @@ internal class ComponentLog {
             events.add(row)
             serverRows = null
             if (!eventsBySource.containsKey(row.source)) cachedSources = null
-            eventsBySource.getOrPut(row.source) { TreeSet(NEWEST) }.add(row)
+            eventsBySource
+                .getOrPut(row.source) { TreeSet(ComponentLogProjection.newestFirst) }
+                .add(row)
             if (cachedSelection == ALL || row.source == cachedSelection) cachedEntries = null
             latest = maxOf(latest, sequence)
             changed = true
@@ -143,28 +133,20 @@ internal class ComponentLog {
     }
 
     fun sources(): List<Source> {
-        cachedSources?.let {
-            return it
-        }
-        val ids = TreeMap(runners)
-        for (source in eventsBySource.keys) if (source.startsWith(RUNNER)) {
-            val id = source.substring(RUNNER.length)
-            ids.putIfAbsent(id, id)
-        }
-        val values =
-            arrayListOf(Source(ALL, "Alle Komponenten"), Source(GUI, GUI), Source(FACTORY, FACTORY))
-        ids.forEach { (id, name) -> values.add(Source(RUNNER + id, "Runner · $name")) }
-        return Collections.unmodifiableList(values).also { cachedSources = it }
+        return cachedSources
+            ?: ComponentLogProjection.sources(runners, eventsBySource.keys).also {
+                cachedSources = it
+            }
     }
 
     fun entries(): List<Entry> {
         cachedEntries?.let { if (selected == cachedSelection) return it }
         val rows: List<Entry>
         if (selected == ALL || selected == GUI) {
-            val local = ArrayList(gui).apply { sortWith(NEWEST) }
+            val local = ArrayList(gui).apply { sortWith(ComponentLogProjection.newestFirst) }
             if (selected == ALL) {
                 val server = serverRows ?: ArrayList(events).also { serverRows = it }
-                rows = MergedRows(server, local)
+                rows = ComponentLogProjection.merge(server, local)
             } else rows = local
         } else rows = eventsBySource[selected]?.let { ArrayList(it) } ?: ArrayList()
         cachedSelection = selected
@@ -172,100 +154,38 @@ internal class ComponentLog {
     }
 
     fun export(anonymized: Boolean): Export {
-        val names = TreeMap<String, String>()
-        if (!anonymized) for (source in sources()) names[source.key] = source.label
+        val names = if (anonymized) emptyMap() else sources().associate { it.key to it.label }
         return Export(entries(), Collections.unmodifiableMap(names), anonymized)
     }
 
-    /** GUI-only updates never copy the full server history on the UI thread. */
-    private class MergedRows(private val server: List<Entry>, private val local: List<Entry>) :
-        AbstractList<Entry>(), RandomAccess {
-        private val positions =
-            IntArray(local.size) { index -> indexOf(server, local[index]).inv() + index }
-        override val size
-            get() = server.size + local.size
-
-        override fun get(index: Int): Entry {
-            val position = positions.binarySearch(index)
-            return if (position >= 0) local[position] else server[index - position.inv()]
-        }
-    }
-
     companion object {
-        const val ALL = ""
-        const val GUI = "GUI"
-        const val FACTORY = "Factory"
+        const val ALL = ComponentLogProjection.ALL
+        const val GUI = ComponentLogProjection.GUI
+        const val FACTORY = ComponentLogProjection.FACTORY
         const val LOCAL_LIMIT = 2000
-        private const val RUNNER = "runner:"
         private val TIME = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm:ss", Locale.ROOT)
-        private val NEWEST =
-            compareByDescending<Entry> { it.time }
-                .thenBy { it.source != GUI }
-                .thenByDescending { it.sequence }
 
-        fun rawLine(row: Entry, sourceName: String?, zone: ZoneId): String {
-            val stamp =
-                if (row.time == 0L) "—"
-                else TIME.format(Instant.ofEpochMilli(row.time).atZone(zone))
-            return "$stamp  [$sourceName]  ${row.message}"
+        fun timeFormatter(zone: ZoneId): (Long) -> String = { millis ->
+            TIME.format(Instant.ofEpochMilli(millis).atZone(zone))
         }
-
-        fun indexOf(rows: List<Entry>, entry: Entry) = Collections.binarySearch(rows, entry, NEWEST)
 
         private fun entry(event: JSONObject, sequence: Long): Entry {
             val payload = event.optJSONObject("payload")
-            val kind = IntentFlow.field(event, "kind")
-            val state = IntentFlow.field(payload, "state")
-            var source = FACTORY
-            var description = kind
-            if (kind == "command.created") description = "Auftrag eingeplant"
-            else if (kind == "command.updated") {
-                description =
-                    when (state) {
-                        "accepted" -> "Auftrag angenommen"
-                        "succeeded" -> "Auftrag abgeschlossen"
-                        "failed" -> "Auftrag fehlgeschlagen"
-                        else -> kind
-                    }
-                if (description != kind)
-                    try {
-                        source = RUNNER + UUID.fromString(IntentFlow.field(payload, "runner_id"))
-                    } catch (_: IllegalArgumentException) {}
-            }
-            val parts = arrayListOf(description)
-            val command = IntentFlow.field(payload, "kind")
-            val phase = IntentFlow.field(IntentFlow.child(payload, "agent_progress"), "phase")
-            if (kind.startsWith("command.") && command.isNotEmpty()) parts.add(command)
-            if (phase.isNotEmpty()) parts.add(phase)
-            parts.add(IntentFlow.field(event, "aggregate_id"))
-            return Entry(
+            return ComponentLogProjection.event(
                 event.optLong("created_unix_ms"),
-                source,
-                parts.joinToString(" · "),
                 sequence,
-                anonymousEvent(kind, state),
-            )
-        }
-
-        // Keep in sync with the desktop projection. Never export arbitrary event fields.
-        private fun anonymousEvent(kind: String, state: String): String =
-            when (kind) {
-                "command.updated" ->
-                    when (state) {
-                        "accepted" -> "command.accepted"
-                        "succeeded" -> "command.succeeded"
-                        "failed" -> "command.failed"
-                        else -> "command.updated"
-                    }
-                "command.created",
-                "project.created",
-                "project.updated",
-                "project.sync",
-                "ticket.created",
-                "ticket.updated",
-                "question.created",
-                "question.updated" -> kind
-                else -> "factory.event"
+                IntentFlow.field(event, "kind"),
+                IntentFlow.field(payload, "state"),
+                IntentFlow.field(payload, "kind"),
+                IntentFlow.field(IntentFlow.child(payload, "agent_progress"), "phase"),
+                IntentFlow.field(event, "aggregate_id"),
+            ) {
+                try {
+                    UUID.fromString(IntentFlow.field(payload, "runner_id")).toString()
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
             }
+        }
     }
 }

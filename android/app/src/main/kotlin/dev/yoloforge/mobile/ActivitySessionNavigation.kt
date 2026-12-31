@@ -5,7 +5,6 @@ import android.widget.LinearLayout
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.isVisible
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,7 +13,7 @@ internal fun ActivityConversation.presentNavigation() {
     if (state.root.isBlank()) return
     val select: (String?) -> Unit = { selectSubsession(it) }
     val shell: (String) -> Unit = { openNativeShell(it) }
-    val more: () -> Unit = { readNavigationRemainder() }
+    val more: () -> Unit = { readNavigationPage() }
     val composer = editor
     if (composer != null && composer.container.isVisible) {
         composer.navigation(state, select, shell, more)
@@ -34,37 +33,45 @@ internal fun ActivityConversation.presentNavigation() {
     }
 }
 
-internal fun ActivityConversation.readNavigationRemainder() {
-    val after = navigation.next ?: return
+internal fun ActivityConversation.readNavigationPage(firstRoot: String? = null) {
+    val suffix = if (firstRoot != null) "" else "?after=${navigation.next ?: return}"
+    if (firstRoot != null) subagentCommand = firstRoot
     if (familyPageRead || !owner.online) return
     familyPageRead = true
-    val root = navigation.root
-    reads.submit {
-        try {
-            val page = owner.api().request("GET", "/v1/commands/$root/subagents?after=$after", null)
-            owner.ui {
-                familyPageRead = false
-                if (
-                    owner.liveConversation !== this@readNavigationRemainder ||
-                        navigation.root != root
-                )
-                    return@ui
-                navigation = navigation.merge(root, page, true)
-                presentNavigation()
-                readNavigationRemainder()
+    val root = firstRoot ?: navigation.root
+    reads.navigation {
+        var error: Exception? = null
+        val page =
+            try {
+                owner.api().optionalObject("/v1/commands/$root/subagents$suffix")
+            } catch (failure: Exception) {
+                error = failure
+                null
             }
-        } catch (failure: Exception) {
-            owner.ui {
-                familyPageRead = false
-                if (owner.liveConversation === this@readNavigationRemainder)
-                    owner.reportReadFailure(failure, "Subsessions konnten nicht geladen werden.")
+        owner.ui {
+            familyPageRead = false
+            if (owner.liveConversation !== this@readNavigationPage || !owner.foreground) return@ui
+            if (subagentCommand != root) {
+                subagentCommand?.takeIf { it.isNotBlank() }?.let { readNavigationPage(it) }
+                return@ui
+            }
+            if (error != null) {
+                owner.reportReadFailure(error, "Subsessions konnten nicht geladen werden.")
+                return@ui
+            }
+            if (firstRoot != null) showSubagents(root, page)
+            else if (navigation.root == root && page != null) {
+                navigation = navigation.merge(root, page)
+                presentNavigation()
+                readNavigationPage()
             }
         }
     }
 }
 
 internal fun ActivityConversation.selectSubsession(id: String?) {
-    if (navigation.selected == id) return
+    val selectedNavigation = navigation.select(id)
+    if (selectedNavigation === navigation) return
     editor?.flushEdit()
     saveReplyDraft()
     val mainRoute = navigationMainRoute ?: conversationKey ?: "native-family/${navigation.root}"
@@ -80,7 +87,7 @@ internal fun ActivityConversation.selectSubsession(id: String?) {
             expandedTranscriptBlocks,
         ),
     )
-    navigation = navigation.copy(selected = id)
+    navigation = selectedNavigation
     conversationKey = if (id == null) mainRoute else "$mainRoute/subsession/$id"
     val remembered = owner.conversationModel.activate(requireNotNull(conversationKey))
     savedViewport = remembered
@@ -101,12 +108,13 @@ internal fun ActivityConversation.selectSubsession(id: String?) {
     val selected = id ?: "main"
     scroll.post {
         if ((navigation.selected ?: "main") == selected) {
+            val savedAnchor = remembered.anchor
             if (remembered.following) scroll.jumpToEnd()
-            else if (remembered.anchor != null)
+            else if (savedAnchor != null)
                 TranscriptAnchors.restore(
                     messages,
                     scroll,
-                    TranscriptAnchors.Anchor(remembered.anchor, remembered.offset),
+                    TranscriptAnchors.Anchor(savedAnchor, remembered.offset),
                     { (navigation.selected ?: "main") == selected },
                     {},
                 )
@@ -145,11 +153,11 @@ internal fun ActivityConversation.updateSubsessionComposer() {
     if (reply == null)
         editor?.action("Senden", "Subsessions können nur auf native Rückfragen antworten.", false)
     val child = navigation.selectedChild
-    val (label, color, _) = nativeChildStatus(child?.status ?: "archived")
+    val status = child?.status ?: NativeChildStatus.Archived
     activityRow.show(
         ConversationActivityState(
-            label,
-            color,
+            status.label,
+            status.color,
             child?.title.orEmpty(),
             true,
             true,
@@ -262,9 +270,14 @@ internal fun ActivityConversation.renderSubsession(): Boolean {
     messages.removeAllViews()
     olderLink.visibility = View.GONE
     val child = navigation.selectedChild
-    val (status, color, _) = nativeChildStatus(child?.status ?: "archived")
+    val status = child?.status ?: NativeChildStatus.Archived
     messages.addView(
-        TranscriptPanelView.plain(owner, "${child?.title ?: "Subagent"} · $status", color, true)
+        TranscriptPanelView.plain(
+            owner,
+            "${child?.title ?: "Subagent"} · ${status.label}",
+            status.color,
+            true,
+        )
     )
     child?.started?.let {
         messages.addView(
@@ -360,7 +373,7 @@ internal fun ActivityConversation.renderSubsession(): Boolean {
 }
 
 internal fun ActivityConversation.openNativeShell(id: String) {
-    val shell = navigation.shells.firstOrNull { it.optString("id") == id } ?: return
+    val shell = navigation.shells.firstOrNull { it.id == id } ?: return
     shellDialog?.dismiss()
     val dialog = NativeShellDialog(owner, shell)
     shellDialog = dialog
@@ -387,7 +400,7 @@ internal fun ActivityConversation.refreshNativeShell() {
                 owner.api().request("GET", "/v1/commands/$root/shells/${dialog.shellId}", null)
             owner.ui {
                 shellRead = false
-                if (shellDialog === dialog) dialog.refresh(result)
+                if (shellDialog === dialog) dialog.refresh(result.toNativeShell())
                 if (shellRefreshPending || shellDialog != null && shellDialog !== dialog) {
                     shellRefreshPending = false
                     refreshNativeShell()

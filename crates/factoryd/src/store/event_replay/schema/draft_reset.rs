@@ -71,11 +71,5 @@ pub(super) const HISTORY_DRAFT_RESET_MERGER_COMMANDS: Table = Table {
     path: &["merger_commands"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::COMMAND_ID,
 };

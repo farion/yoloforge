@@ -2,38 +2,23 @@ package dev.yoloforge.mobile
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import org.json.JSONObject
-
-internal data class ChatViewportState(
-    val anchor: String? = null,
-    val offset: Int = 0,
-    val following: Boolean = true,
-    val scrollY: Int = 0,
-    val expanded: Set<String> = emptySet(),
-)
-
-internal data class ConversationUiState(
-    val route: String = "",
-    val viewport: ChatViewportState = ChatViewportState(),
-    val reply: QuestionReplyUiState? = null,
-)
 
 /**
  * Survives Activity recreation; process state contains IDs/positions, never reply text or
  * credentials.
  */
 internal class ConversationViewModel(private val saved: SavedStateHandle) : ViewModel() {
-    private val mutableState = MutableStateFlow(ConversationUiState())
-    val state = mutableState.asStateFlow()
-    private val viewports = LinkedHashMap<String, ChatViewportState>()
-    private val replyTabs = LinkedHashMap<String, ReplyTabState>()
+    private val conversation =
+        ConversationState(
+            savedViewport = saved[VIEWPORT],
+            savedReplyTab = saved[REPLY_TAB],
+            persistViewport = { persist(VIEWPORT, it) },
+            persistReplyTab = { persist(REPLY_TAB, it) },
+        )
+    val state = conversation.state
     private val histories = LinkedHashMap<String, ConversationArchiveReader>()
     private val intents = LinkedHashMap<String, IntentHistoryState>()
-    private var persistedReplyTab =
-        saved.get<String>("chatReplyTab")?.let { ReplyTabState.decode(it) }
 
     fun history(route: String): ConversationArchiveReader =
         histories.getOrPut(route) { ConversationArchiveReader(readPrompts = true) }
@@ -43,30 +28,15 @@ internal class ConversationViewModel(private val saved: SavedStateHandle) : View
 
     fun archiveChanged(base: String, id: String, archive: JSONObject) {
         for ((route, reader) in histories) if (route.startsWith("$base/")) {
-            reader.push(id, archive)
-            intents[route]?.let { state -> if (state.page != null) state.page = reader.cached() }
+            val intent = intents[route]
+            if (intent == null) reader.push(id, archive) else intent.archiveChanged(id, archive)
         }
     }
 
-    fun activate(route: String): ChatViewportState {
-        if (mutableState.value.route == route) return mutableState.value.viewport
-        val viewport =
-            viewports[route] ?: ChatViewportCodec.restore(saved.get<String>("chatViewport"), route)
-        mutableState.value = ConversationUiState(route, viewport)
-        return viewport
-    }
+    fun activate(route: String): ChatViewportState = conversation.activate(route)
 
-    fun remember(route: String, viewport: ChatViewportState) {
-        val immutable = viewport.copy(expanded = viewport.expanded.toSet())
-        viewports.remove(route)
-        viewports[route] = immutable
-        // Every visited subsession keeps its reading position. These records
-        // contain only coordinates/IDs, not transcripts or prompt text.
-        if (mutableState.value.route == route) {
-            mutableState.update { it.copy(viewport = immutable) }
-            saved["chatViewport"] = ChatViewportCodec.save(route, immutable)
-        }
-    }
+    fun remember(route: String, viewport: ChatViewportState) =
+        conversation.remember(route, viewport)
 
     fun presentReply(
         reply: OpenCodeQuestion.Reply?,
@@ -76,85 +46,24 @@ internal class ConversationViewModel(private val saved: SavedStateHandle) : View
     ) {
         val projection =
             reply?.let { QuestionReplyProjection.from(it, locked, promptToggle, writingPrompt) }
-        mutableState.update { it.copy(reply = projection) }
-        if (projection != null) {
-            val selection =
-                ReplyTabState(mutableState.value.route, projection.version, projection.index)
-            replyTabs.remove(selection.route)
-            replyTabs[selection.route] = selection
-            if (replyTabs.size > 8) replyTabs.remove(replyTabs.keys.first())
-            if (persistedReplyTab != selection) {
-                persistedReplyTab = selection
-                saved["chatReplyTab"] = selection.encode()
-            }
-        }
+        conversation.presentReply(projection)
     }
 
-    fun restoredReplyIndex(version: String, choices: Int): Int? {
-        val route = mutableState.value.route
-        val selection =
-            replyTabs[route] ?: persistedReplyTab?.takeIf { it.route == route } ?: return null
-        return if (selection.version == version) selection.index.coerceIn(0, choices) else null
-    }
+    fun restoredReplyIndex(version: String, choices: Int): Int? =
+        conversation.restoredReplyIndex(version, choices)
 
     fun clear() {
-        viewports.clear()
         histories.clear()
         intents.clear()
-        replyTabs.clear()
-        persistedReplyTab = null
-        mutableState.value = ConversationUiState()
-        saved.remove<String>("chatViewport")
-        saved.remove<String>("chatReplyTab")
+        conversation.clear()
     }
 
-    private data class ReplyTabState(val route: String, val version: String, val index: Int) {
-        fun encode(): String =
-            JSONObject().put("route", route).put("version", version).put("index", index).toString()
-
-        companion object {
-            fun decode(encoded: String): ReplyTabState? =
-                try {
-                    val value = JSONObject(encoded)
-                    ReplyTabState(
-                        value.getString("route"),
-                        value.getString("version"),
-                        value.getInt("index"),
-                    )
-                } catch (_: org.json.JSONException) {
-                    null
-                }
-        }
+    private fun persist(key: String, value: String?) {
+        if (value == null) saved.remove<String>(key) else saved[key] = value
     }
-}
 
-internal object ChatViewportCodec {
-    fun save(route: String, viewport: ChatViewportState): String =
-        JSONObject()
-            .put("route", route)
-            .put("anchor", viewport.anchor)
-            .put("offset", viewport.offset)
-            .put("following", viewport.following)
-            .put("scrollY", viewport.scrollY)
-            .put("expanded", org.json.JSONArray(viewport.expanded))
-            .toString()
-
-    fun restore(encoded: String?, route: String): ChatViewportState {
-        return try {
-            val value = encoded?.let(::JSONObject) ?: return ChatViewportState()
-            if (value.optString("route") != route) return ChatViewportState()
-            val expanded = value.optJSONArray("expanded")
-            ChatViewportState(
-                anchor = if (value.isNull("anchor")) null else value.getString("anchor"),
-                offset = value.optInt("offset"),
-                following = value.optBoolean("following", true),
-                scrollY = value.optInt("scrollY").coerceAtLeast(0),
-                expanded =
-                    if (expanded == null) emptySet()
-                    else (0 until expanded.length()).map { expanded.getString(it) }.toSet(),
-            )
-        } catch (_: org.json.JSONException) {
-            ChatViewportState()
-        }
+    private companion object {
+        const val VIEWPORT = "chatViewport"
+        const val REPLY_TAB = "chatReplyTab"
     }
 }

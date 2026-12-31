@@ -8,7 +8,36 @@ import org.junit.Test
 
 class ProjectSyncTest {
     @Test
-    fun targetsSortByNameThenIdentityAndCountOnlyCurrentReceipts() {
+    fun observationsPreferCacheWithoutReplacingLiveRunnerReceipts() {
+        val offline = UUID.randomUUID().toString()
+        val live = UUID.randomUUID().toString()
+        val observed =
+            JSONObject()
+                .put("$offline/main", "old")
+                .put("$offline/cache", "cached")
+                .put("$live/cache", "stale")
+                .put("invalid/cache", "invalid")
+        val runner =
+            JSONObject()
+                .put("id", live)
+                .put("connection", "online")
+                .put(
+                    "project_sync_status",
+                    JSONObject().put("p", JSONObject().put("applied", "new")),
+                )
+        val response =
+            JSONObject()
+                .put("state", JSONObject().put("observed", observed))
+                .put("runners", JSONArray().put(runner))
+        val rows = ProjectSync.fromStatus(response, "p", true).rows
+        assertEquals(
+            mapOf(offline to "cached", live to "new"),
+            rows.associate { it.id to it.applied },
+        )
+    }
+
+    @Test
+    fun targetsSortByNameThenIdentity() {
         val entries = JSONArray()
         val runners = JSONArray()
         for ((id, name) in listOf("3" to "Desktop", "2" to "beatricewin", "1" to "BEATRICEWIN")) {
@@ -25,13 +54,6 @@ class ProjectSyncTest {
             )
         assertEquals(listOf("1", "2", "3"), sync.orderedCopies.map { it.getString("desktop") })
         assertEquals(listOf("1", "2", "3"), sync.rows.map { it.id })
-        val current = SyncTile("Desktop", "", ProjectSync.Status.CURRENT, "head", "")
-        val copies = listOf(current, current.copy(commit = "old"))
-        assertEquals(
-            "Factory-Stand bestätigt: 3 von 4 Zielen",
-            syncConfirmations("head", copies, listOf(current, current)),
-        )
-        assertNull(syncConfirmations("head", listOf(current), listOf(current)))
     }
 
     @Test
@@ -43,38 +65,32 @@ class ProjectSyncTest {
             ProjectSync.runnerCheckoutPath(project, runner),
         )
         val checkout = JSONObject().put("runner", runner).put("phase", "local_changes")
-        assertEquals(
-            ProjectSync.Status.CHECKOUT_CHANGES,
-            ProjectSync.runnerCheckoutStatus(checkout),
-        )
+        assertEquals(SyncStatus.CHECKOUT_CHANGES, checkout.checkoutReport().checkoutStatus)
         assertEquals(
             FactoryStyle.AMBER.toLong(),
-            ProjectSync.runnerCheckoutStatus(checkout).color().toLong(),
+            checkout.checkoutReport().checkoutStatus.color().toLong(),
         )
         checkout.put("phase", "waiting").put("request", UUID.randomUUID().toString())
-        assertEquals(
-            ProjectSync.Status.CHECKOUT_WAITING,
-            ProjectSync.runnerCheckoutStatus(checkout),
-        )
+        assertEquals(SyncStatus.CHECKOUT_WAITING, checkout.checkoutReport().checkoutStatus)
         assertEquals(
             R.drawable.ic_clock.toLong(),
-            ProjectSync.runnerCheckoutStatus(checkout).icon().toLong(),
+            checkout.checkoutReport().checkoutStatus.icon().toLong(),
         )
         checkout.put("phase", "unavailable").put("error", "Git index is locked")
-        assertEquals(ProjectSync.Status.UNAVAILABLE, ProjectSync.runnerCheckoutStatus(checkout))
+        assertEquals(SyncStatus.UNAVAILABLE, checkout.checkoutReport().checkoutStatus)
     }
 
     @Test
     fun temporaryConnectionWaitIsBlueAndOfflineCheckoutNeverLooksRunning() {
         val checkout = JSONObject().put("phase", "waiting").put("error", "Factory transport failed")
-        val status = ProjectSync.checkoutStatus(ProjectSync.Status.CURRENT, checkout, true)
-        assertEquals(ProjectSync.Status.CONNECTION_WAITING, status)
+        val status = checkout.checkoutReport().status(SyncStatus.CURRENT, true)
+        assertEquals(SyncStatus.CONNECTION_WAITING, status)
         assertEquals(FactoryStyle.BLUE, status.color())
         assertEquals(R.drawable.ic_clock, status.icon())
         checkout.put("phase", "syncing").remove("error")
         assertEquals(
-            ProjectSync.Status.CHECKOUT_OFFLINE,
-            ProjectSync.checkoutStatus(ProjectSync.Status.RUNNING, checkout, false),
+            SyncStatus.CHECKOUT_OFFLINE,
+            checkout.checkoutReport().status(SyncStatus.RUNNING, false),
         )
     }
 
@@ -115,30 +131,24 @@ class ProjectSyncTest {
         for (working in booleanArrayOf(true, false)) for (blocked in booleanArrayOf(false, true)) {
             general.put("working", working).put("blocked", blocked)
             val sync = ProjectSync.fromStatus(response, project, true)
-            assertEquals(ProjectSync.Status.CURRENT, sync.summary)
-            assertEquals(ProjectSync.Status.CURRENT, sync.factoryStatus(true))
+            assertEquals(SyncStatus.CURRENT, sync.summary)
+            assertEquals(SyncStatus.CURRENT, sync.factoryStatus(true))
             assertEquals(FactoryStyle.GREEN.toLong(), sync.summary.color().toLong())
         }
         integration.put("waiting", 1)
         var sync = ProjectSync.fromStatus(response, project, true)
-        assertEquals(ProjectSync.Status.CURRENT, sync.summary)
-        assertEquals(ProjectSync.Status.CURRENT, sync.factoryStatus(true))
+        assertEquals(SyncStatus.CURRENT, sync.summary)
+        assertEquals(SyncStatus.CURRENT, sync.factoryStatus(true))
         integration.put("working", true)
         sync = ProjectSync.fromStatus(response, project, true)
-        assertEquals(ProjectSync.Status.CURRENT, sync.summary)
-        assertEquals(ProjectSync.Status.CURRENT, sync.factoryStatus(true))
+        assertEquals(SyncStatus.CURRENT, sync.summary)
+        assertEquals(SyncStatus.CURRENT, sync.factoryStatus(true))
         integration.put("working", false).put("blocked", true)
-        assertEquals(
-            ProjectSync.Status.CURRENT,
-            ProjectSync.fromStatus(response, project, true).summary,
-        )
+        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, project, true).summary)
         integration.remove("waiting")
         integration.remove("blocked")
         copies.put("working", true)
-        assertEquals(
-            ProjectSync.Status.CURRENT,
-            ProjectSync.fromStatus(response, project, true).summary,
-        )
+        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, project, true).summary)
     }
 
     @Test
@@ -192,44 +202,26 @@ class ProjectSyncTest {
                                 .put("project_sync_status", JSONObject().put("p", evidence))
                         ),
                 )
-        assertEquals(
-            ProjectSync.Status.CURRENT,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, "p", true).summary)
         evidence.put("syncing", true)
-        assertEquals(
-            ProjectSync.Status.RUNNING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         evidence.put("syncing", false)
         state.put("blocked", JSONObject().put(id, "Git fetch failed"))
-        assertEquals(
-            ProjectSync.Status.RETRYING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, "p", true).summary)
         state.remove("blocked")
         copies.put("working", true)
-        assertEquals(
-            ProjectSync.Status.CURRENT,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, "p", true).summary)
         copies.put("working", false).put("blocked", true)
-        assertEquals(
-            ProjectSync.Status.CURRENT,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, "p", true).summary)
         copies.put("blocked", false)
         state.put("head", "b".repeat(40))
-        assertEquals(
-            ProjectSync.Status.UNKNOWN,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.UNKNOWN, ProjectSync.fromStatus(response, "p", true).summary)
     }
 
     @Test
     fun offlineRunnerNamesConnectionWaitAndUsesNeutralColor() {
-        assertEquals("Offline", ProjectSync.Status.OFFLINE.runnerLabel())
-        assertEquals(FactoryStyle.MUTED.toLong(), ProjectSync.Status.OFFLINE.color().toLong())
+        assertEquals("Offline", SyncStatus.OFFLINE.runnerLabel())
+        assertEquals(FactoryStyle.MUTED.toLong(), SyncStatus.OFFLINE.color().toLong())
     }
 
     @Test
@@ -247,11 +239,7 @@ class ProjectSyncTest {
                 val copy =
                     JSONObject().put("phase", phase).put("fresh", fresh).put("commit", "main")
                 val status = sync.copyStatus(copy, online)
-                assertEquals(
-                    phase + "/" + online + "/" + fresh,
-                    ProjectSync.Status.COPY_OFFLINE,
-                    status,
-                )
+                assertEquals(phase + "/" + online + "/" + fresh, SyncStatus.COPY_OFFLINE, status)
                 assertEquals(FactoryStyle.MUTED.toLong(), status.color().toLong())
                 assertEquals("Warte auf Sync · GUI offline", status.label)
                 assertEquals(R.drawable.ic_minus.toLong(), status.icon().toLong())
@@ -270,12 +258,12 @@ class ProjectSyncTest {
         val phases =
             arrayOf<String?>("current", "syncing", "local_changes", "waiting", "unavailable")
         val statuses =
-            arrayOf<ProjectSync.Status?>(
-                ProjectSync.Status.CURRENT,
-                ProjectSync.Status.RUNNING,
-                ProjectSync.Status.LOCAL_CHANGES,
-                ProjectSync.Status.CHECKOUT_WAITING,
-                ProjectSync.Status.UNAVAILABLE,
+            arrayOf<SyncStatus?>(
+                SyncStatus.CURRENT,
+                SyncStatus.RUNNING,
+                SyncStatus.LOCAL_CHANGES,
+                SyncStatus.CHECKOUT_WAITING,
+                SyncStatus.UNAVAILABLE,
             )
         val colors =
             intArrayOf(
@@ -328,13 +316,9 @@ class ProjectSyncTest {
                     check.put("state", phase).put("repair_state", repair)
                     response.put("requires_input", input)
                     val sync = ProjectSync.fromStatus(response, "p", true)
-                    assertEquals(
-                        phase + "/" + repair,
-                        ProjectSync.Status.CURRENT,
-                        sync.factoryStatus(true),
-                    )
-                    assertEquals(phase + "/" + repair, ProjectSync.Status.CURRENT, sync.summary)
-                    assertEquals(ProjectSync.Status.OFFLINE, sync.factoryStatus(false))
+                    assertEquals(phase + "/" + repair, SyncStatus.CURRENT, sync.factoryStatus(true))
+                    assertEquals(phase + "/" + repair, SyncStatus.CURRENT, sync.summary)
+                    assertEquals(SyncStatus.OFFLINE, sync.factoryStatus(false))
                 }
             }
         }
@@ -389,8 +373,8 @@ class ProjectSyncTest {
         assertEquals("fatal: bad object copy", sync.distance("copy", comparison))
         comparison.put("head", "old")
         assertEquals("Kein Git-Abstand vorhanden", sync.distance("copy", comparison))
-        assertEquals(FactoryStyle.MUTED.toLong(), ProjectSync.Status.UNKNOWN.color().toLong())
-        assertEquals(FactoryStyle.RED.toLong(), ProjectSync.Status.RETRYING.color().toLong())
+        assertEquals(FactoryStyle.MUTED.toLong(), SyncStatus.UNKNOWN.color().toLong())
+        assertEquals(FactoryStyle.RED.toLong(), SyncStatus.RETRYING.color().toLong())
     }
 
     @Test
@@ -415,12 +399,9 @@ class ProjectSyncTest {
                                 .put("project_sync_status", JSONObject().put("p", evidence))
                         ),
                 )
-        assertEquals(ProjectSync.Status.QUEUED, ProjectSync.fromStatus(response, "p", true).summary)
+        assertEquals(SyncStatus.QUEUED, ProjectSync.fromStatus(response, "p", true).summary)
         evidence.put("syncing", true)
-        assertEquals(
-            ProjectSync.Status.RUNNING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
     }
 
     @Test
@@ -443,23 +424,17 @@ class ProjectSyncTest {
                 .put("runners", JSONArray())
                 .put("copies", JSONObject().put("entries", JSONArray().put(upload).put(behind)))
         val sync = ProjectSync.fromStatus(response, "p", true)
-        assertEquals(ProjectSync.Status.LOCAL_CHANGES, sync.summary)
+        assertEquals(SyncStatus.LOCAL_CHANGES, sync.summary)
         assertEquals("Lokale Änderungen vorhanden", sync.summary.label)
         assertEquals(FactoryStyle.AMBER.toLong(), sync.summary.color().toLong())
         assertEquals(R.drawable.ic_box_arrow_up.toLong(), sync.summary.icon().toLong())
         copies.put("local_changes", false)
         upload.put("phase", "current")
-        assertEquals(
-            ProjectSync.Status.LOCAL_BEHIND,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_BEHIND, ProjectSync.fromStatus(response, "p", true).summary)
         copies.put("local_changes", true)
         copies.put("waiting", 0)
         upload.put("phase", "local_changes")
-        assertEquals(
-            ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
     }
 
     @Test
@@ -481,77 +456,41 @@ class ProjectSyncTest {
                 .put("state", state)
                 .put("runners", JSONArray())
                 .put("copies", JSONObject().put("entries", JSONArray().put(copy)))
-        assertEquals(
-            ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
         integration.put("waiting", 1)
-        assertEquals(
-            ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
         integration.put("working", true)
-        assertEquals(
-            ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
         integration.put("blocked", true)
-        assertEquals(
-            ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
         response.put("requires_input", true)
-        assertEquals(
-            ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
         response.put("requires_input", false)
         copies.put("blocked", true)
-        assertEquals(
-            ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(response, "p", true).summary)
         copies.remove("blocked")
         state.put("conflict", JSONArray().put("b".repeat(40)))
-        assertEquals(
-            ProjectSync.Status.RETRYING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, "p", true).summary)
         integration.put("working", false)
+        assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, "p", true).summary)
         assertEquals(
-            ProjectSync.Status.RETRYING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
-        assertEquals(
-            ProjectSync.Status.RETRYING,
+            SyncStatus.RETRYING,
             ProjectSync.fromStatus(response, "p", true).factoryStatus(true),
         )
         val check = JSONObject().put("state", "running")
         integration.put("check", check)
-        assertEquals(
-            ProjectSync.Status.RETRYING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, "p", true).summary)
         check.put("state", "failed").put("repair_state", "accepted")
+        assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, "p", true).summary)
         assertEquals(
-            ProjectSync.Status.RETRYING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
-        assertEquals(
-            ProjectSync.Status.RETRYING,
+            SyncStatus.RETRYING,
             ProjectSync.fromStatus(response, "p", true).factoryStatus(true),
         )
         response.put("requires_input", true)
-        assertEquals(
-            ProjectSync.Status.RETRYING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RETRYING, ProjectSync.fromStatus(response, "p", true).summary)
         copies.put("working", true)
         copy.put("phase", "syncing")
-        assertEquals(
-            ProjectSync.Status.RUNNING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
     }
 
     @Test
@@ -569,26 +508,17 @@ class ProjectSyncTest {
                 .put("runners", JSONArray())
                 .put("copies", JSONObject().put("entries", JSONArray().put(copy)))
         val sync = ProjectSync.fromStatus(response, "p", true)
-        assertEquals(ProjectSync.Status.RUNNING, sync.summary)
+        assertEquals(SyncStatus.RUNNING, sync.summary)
         assertEquals(FactoryStyle.BLUE.toLong(), sync.summary.color().toLong())
         assertTrue(sync.validationMessages().get(0).contains("#1714"))
         check.put("repair_state", "pending")
-        assertEquals(
-            ProjectSync.Status.RUNNING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         check.put("repair_state", "accepted")
-        assertEquals(
-            ProjectSync.Status.RUNNING,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.RUNNING, ProjectSync.fromStatus(response, "p", true).summary)
         check.put("state", "succeeded")
         state.put("local_targets", JSONObject())
         copy.put("phase", "current")
-        assertEquals(
-            ProjectSync.Status.CURRENT,
-            ProjectSync.fromStatus(response, "p", true).summary,
-        )
+        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(response, "p", true).summary)
     }
 
     @Test
@@ -610,19 +540,18 @@ class ProjectSyncTest {
                 .put("repairs", JSONObject().put(offline, "Queued repair"))
         val status = JSONObject().put("runners", JSONArray().put(runner)).put("state", state)
         val sync = ProjectSync.fromStatus(status, "p", true)
-        assertEquals(ProjectSync.Status.CURRENT, sync.summary)
+        assertEquals(SyncStatus.CURRENT, sync.summary)
         assertTrue(
             sync.rows.stream().anyMatch { row: ProjectSync.Row? ->
-                requireNotNull(row).pending &&
-                    requireNotNull(row).status == ProjectSync.Status.OFFLINE
+                requireNotNull(row).pending && requireNotNull(row).status == SyncStatus.OFFLINE
             }
         )
-        assertEquals(ProjectSync.Status.OFFLINE, ProjectSync.fromStatus(status, "p", false).summary)
+        assertEquals(SyncStatus.OFFLINE, ProjectSync.fromStatus(status, "p", false).summary)
         copies.put("waiting", 1)
-        assertEquals(ProjectSync.Status.CURRENT, ProjectSync.fromStatus(status, "p", true).summary)
+        assertEquals(SyncStatus.CURRENT, ProjectSync.fromStatus(status, "p", true).summary)
         copies.remove("waiting")
         evidence.put("applied", "b".repeat(40))
-        assertEquals(ProjectSync.Status.UNKNOWN, ProjectSync.fromStatus(status, "p", true).summary)
+        assertEquals(SyncStatus.UNKNOWN, ProjectSync.fromStatus(status, "p", true).summary)
         copies.put("local_changes", true)
         status.put(
             "copies",
@@ -638,10 +567,7 @@ class ProjectSyncTest {
                         ),
                 ),
         )
-        assertEquals(
-            ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.fromStatus(status, "p", true).summary,
-        )
+        assertEquals(SyncStatus.LOCAL_CHANGES, ProjectSync.fromStatus(status, "p", true).summary)
         assertEquals(
             R.drawable.ic_box_arrow_up.toLong(),
             ProjectSync.fromStatus(status, "p", true).summary.icon().toLong(),
@@ -650,7 +576,7 @@ class ProjectSyncTest {
         status.remove("copies")
         state.remove("head")
         runner.put("connection", "unreachable")
-        assertEquals(ProjectSync.Status.UNKNOWN, ProjectSync.fromStatus(status, "p", true).summary)
+        assertEquals(SyncStatus.UNKNOWN, ProjectSync.fromStatus(status, "p", true).summary)
     }
 
     @Test
@@ -671,19 +597,10 @@ class ProjectSyncTest {
             JSONObject()
                 .put("runners", JSONArray().put(runner))
                 .put("project_sync", JSONObject().put("p", state))
-        assertEquals(
-            ProjectSync.Status.RETRYING,
-            ProjectSync(snapshot, "p", true).rows.get(0).status,
-        )
+        assertEquals(SyncStatus.RETRYING, ProjectSync(snapshot, "p", true).rows.get(0).status)
         evidence.put("syncing", true)
-        assertEquals(
-            ProjectSync.Status.RUNNING,
-            ProjectSync(snapshot, "p", true).rows.get(0).status,
-        )
+        assertEquals(SyncStatus.RUNNING, ProjectSync(snapshot, "p", true).rows.get(0).status)
         runner.put("connection", "offline")
-        assertEquals(
-            ProjectSync.Status.OFFLINE,
-            ProjectSync(snapshot, "p", true).rows.get(0).status,
-        )
+        assertEquals(SyncStatus.OFFLINE, ProjectSync(snapshot, "p", true).rows.get(0).status)
     }
 }

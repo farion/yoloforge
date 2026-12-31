@@ -127,11 +127,5 @@ pub(super) const HISTORY_WORKSTREAM_TICKET_IDS: Table = Table {
     path: &["ticket_ids"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::TICKET_ID,
 };

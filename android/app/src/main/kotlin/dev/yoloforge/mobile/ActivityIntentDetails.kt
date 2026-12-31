@@ -4,15 +4,12 @@ import android.util.Log
 import android.widget.LinearLayout
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
-import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.ModelLabels.label
-import dev.yoloforge.mobile.PromptDelivery.actions
 import java.util.UUID
 import org.json.JSONObject
 
-internal fun MainActivity.intentDetails(ticket: JSONObject?) {
+internal fun MainActivity.intentDetails(ticket: JSONObject?, retry: Boolean = false) {
     if (ticket == null) {
         showSection()
         return
@@ -22,16 +19,107 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
         return
     }
     val selected = ticket.optString("id")
-    if (!selectedContext(selected, null, { intentDetails(find("tickets", selected)) })) return
-    val flow = intentFlow()
-    val command = flow.command(ticket)
-    val run = flow.currentRun(ticket)
+    val draft = IntentFlow.state(ticket) == IntentState.Draft
+    val complete = !draft && intentFlow().supports("intent-history-input-v1")
+    if (
+        !complete &&
+            online &&
+            !selectedContext(selected, null, { intentDetails(find("tickets", selected)) })
+    )
+        return
+    val current =
+        find("tickets", selected)?.takeIf { it.optLong("revision") >= ticket.optLong("revision") }
+            ?: ticket
+    val cached =
+        if (!complete || retry) null
+        else
+            liveConversation?.let { conversation ->
+                conversation.unifiedHistory?.let {
+                    CompleteIntentDetails.cached(current, it, conversation.historyReady)
+                }
+            }
     val header =
         intentScreen(
             "Intent",
             { this.showSection() },
-            find("projects", ticket.optString("project_id")),
+            find("projects", current.optString("project_id")),
         )
+    if (!complete) {
+        renderIntentDetails(header, ticket, legacy = true)
+        return
+    }
+    if (cached != null) {
+        showCompleteIntentDetails(header, current, cached)
+        return
+    }
+    if (!online && !retry) {
+        renderIntentDetails(header, current, error = "Keine Verbindung zur Factory.")
+        return
+    }
+    contentLoading("Der Intent-Verlauf wird gerade geladen.")
+    val started = generation
+    navigationRead {
+        val result =
+            try {
+                val client = api()
+                Result.success(
+                    CompleteIntentDetails.read(selected) { client.request("GET", it, null) }
+                )
+            } catch (cancelled: InterruptedException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+        ui {
+            if (generation != started) return@ui
+            result.fold(
+                { showCompleteIntentDetails(header, current, it) },
+                {
+                    val reason = (it as? Exception)?.let(::factoryFailureMessage).orEmpty()
+                    Log.w("YoloForge", "Intent-Verlauf konnte nicht geladen werden. $reason")
+                    renderIntentDetails(
+                        header,
+                        current,
+                        error = "Verlauf konnte nicht geladen werden. $reason".trimEnd(),
+                    )
+                },
+            )
+            loading(false)
+        }
+    }
+}
+
+private fun MainActivity.showCompleteIntentDetails(
+    header: LinearLayout,
+    ticket: JSONObject,
+    document: CompleteIntentDetails,
+) {
+    val id = ticket.optString("id")
+    val current = find("tickets", id) ?: ticket
+    document.context?.let { context ->
+        setSnapshot(IntentHistoryProjection.applyContext(snapshot, context, current))
+        loadedView?.observeIntent(context.getJSONObject("intent"))
+    }
+    val payload = document.payload
+    val fresh =
+        if (payload.optLong("revision") < current.optLong("revision")) current
+        else {
+            loadedView?.fullIntent = payload
+            payload
+        }
+    renderIntentDetails(header, fresh, document)
+}
+
+private fun MainActivity.renderIntentDetails(
+    header: LinearLayout,
+    ticket: JSONObject,
+    document: CompleteIntentDetails? = null,
+    legacy: Boolean = false,
+    error: String? = null,
+) {
+    val flow = intentFlow()
+    val command = flow.command(ticket)
+    val run = flow.currentRun(ticket)
     bindIntentTitle(screenHeading, ticket, true)
     openTicket = ticket.optString("id")
     intentDetailActions(header, flow, ticket, command, run)
@@ -60,7 +148,7 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
         collectionAction(page, "Runner wechseln") { beginDraftEdit(ticket, true) }
     }
     sectionLabel(page, "Prompt")
-    val original: String = IntentText.prompt(ticket)
+    val original = IntentText.prompt(document?.payload ?: ticket)
     val prompt = IntentPromptContent.from(original)
     collectionContent(
         labels =
@@ -79,7 +167,10 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
         intentModel(if (spec == null) null else spec.optJSONObject("profile"), "provider_id")
     collectionContent {
         val reads by intentDetailsModel.state.collectAsStateWithLifecycle()
-        val selection = reads.model?.let { intentModel(it, "access_id") }.orEmpty()
+        val selection =
+            (if (document == null) reads.model else document.model?.takeIf { command == null })
+                ?.let { intentModel(it, "access_id") }
+                .orEmpty()
         IntentMetadataScreen(
             if (selection.isEmpty()) "Modell: " + model.ifEmpty { "Default" }
             else getString(R.string.model_selection, selection)
@@ -111,12 +202,15 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
                 openIntentIntegration(ticket, { intentDetails(ticket) })
             }
         sectionLabel(page, "Verlauf")
+        val complete = document?.let { IntentDetailHistory().after(it.history) }
         collectionContent {
             val reads by intentDetailsModel.state.collectAsStateWithLifecycle()
+            val history =
+                complete ?: if (legacy) reads.history else IntentDetailHistory(error = error)
             val linked = HashSet<String>()
             if (run != null) linked.add(run.optString("id"))
             val rows =
-                reads.entries.map { entry ->
+                history.entries.map { entry ->
                     val label =
                         when (entry.factoryOrder) {
                             "prompt" -> getString(R.string.factory_order_prompt)
@@ -130,9 +224,12 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
                         } else null
                     IntentHistoryRow(entry, label, open)
                 }
-            IntentHistoryScreen(reads, rows, intentDetailsModel::loadHistory)
+            IntentHistoryScreen(history, rows, intentDetailsModel::loadHistory)
+            if (!legacy && document == null)
+                CollectionAction("Erneut versuchen") { intentDetails(ticket, retry = true) }
         }
     }
+    if (!legacy) return
     val id = ticket.optString("id")
     val repository =
         try {
@@ -152,8 +249,9 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
         }
     intentDetailsModel.open(
         repository,
-        online && IntentFlow.state(ticket) != IntentState.Draft,
-        online && command == null,
+        history = IntentFlow.state(ticket) != IntentState.Draft,
+        autoHistory = online && IntentFlow.state(ticket) != IntentState.Draft,
+        model = online && command == null,
     )
 }
 

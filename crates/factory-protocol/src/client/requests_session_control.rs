@@ -32,23 +32,18 @@ impl FactoryClient {
         .await
     }
 
-    pub async fn poll_session_prompt_queue(
+    async fn post_session_report<T: serde::de::DeserializeOwned>(
         &self,
         runner: RunnerId,
         registration: RegistrationId,
         id: CommandId,
-        body: &SessionPromptQueuePoll,
-    ) -> Result<Option<QueuedSessionPrompt>, ClientError> {
+        kind: ReportKind,
+        route: &str,
+        body: &(impl serde::Serialize + Sync),
+    ) -> Result<T, ClientError> {
         if let Some(result) = self
             .reports
-            .report(
-                &self.base,
-                runner,
-                registration,
-                id,
-                ReportKind::PromptQueue,
-                body,
-            )
+            .report(&self.base, runner, registration, id, kind, body)
             .await
         {
             return result;
@@ -56,13 +51,31 @@ impl FactoryClient {
         Self::decode(
             self.http
                 .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/prompt-queue",
+                    "{}/v1/runners/{runner}/commands/{id}/{route}",
                     self.base
                 ))
                 .header(RUNNER_HEADER, registration.to_string())
                 .json(body)
                 .send()
                 .await,
+        )
+        .await
+    }
+
+    pub async fn poll_session_prompt_queue(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        id: CommandId,
+        body: &SessionPromptQueuePoll,
+    ) -> Result<Option<QueuedSessionPrompt>, ClientError> {
+        self.post_session_report(
+            runner,
+            registration,
+            id,
+            ReportKind::PromptQueue,
+            "prompt-queue",
+            body,
         )
         .await
     }
@@ -150,30 +163,13 @@ impl FactoryClient {
         id: CommandId,
         body: &SessionInterruptPoll,
     ) -> Result<Option<RequestId>, ClientError> {
-        if let Some(result) = self
-            .reports
-            .report(
-                &self.base,
-                runner,
-                registration,
-                id,
-                ReportKind::Interrupt,
-                body,
-            )
-            .await
-        {
-            return result;
-        }
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/interrupt",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
+        self.post_session_report(
+            runner,
+            registration,
+            id,
+            ReportKind::Interrupt,
+            "interrupt",
+            body,
         )
         .await
     }
@@ -185,30 +181,13 @@ impl FactoryClient {
         id: CommandId,
         body: &crate::directs::SessionSelectionPoll,
     ) -> Result<Option<crate::directs::SessionSelectionUpdate>, ClientError> {
-        if let Some(result) = self
-            .reports
-            .report(
-                &self.base,
-                runner,
-                registration,
-                id,
-                ReportKind::Selection,
-                body,
-            )
-            .await
-        {
-            return result;
-        }
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/selection",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
+        self.post_session_report(
+            runner,
+            registration,
+            id,
+            ReportKind::Selection,
+            "selection",
+            body,
         )
         .await
     }
@@ -291,30 +270,13 @@ impl FactoryClient {
         id: CommandId,
         body: &QuestionSnapshot,
     ) -> Result<Vec<RunnerQuestion>, ClientError> {
-        if let Some(result) = self
-            .reports
-            .report(
-                &self.base,
-                runner,
-                registration,
-                id,
-                ReportKind::Questions,
-                body,
-            )
-            .await
-        {
-            return result;
-        }
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/questions",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
+        self.post_session_report(
+            runner,
+            registration,
+            id,
+            ReportKind::Questions,
+            "questions",
+            body,
         )
         .await
     }
@@ -362,30 +324,13 @@ impl FactoryClient {
         id: CommandId,
         body: &ObserveAgent,
     ) -> Result<RunnerCommand, ClientError> {
-        if let Some(result) = self
-            .reports
-            .report(
-                &self.base,
-                runner,
-                registration,
-                id,
-                ReportKind::Observe,
-                body,
-            )
-            .await
-        {
-            return result;
-        }
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/observe",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
+        self.post_session_report(
+            runner,
+            registration,
+            id,
+            ReportKind::Observe,
+            "observe",
+            body,
         )
         .await
     }
@@ -397,30 +342,13 @@ impl FactoryClient {
         id: CommandId,
         body: &ObserveAgentReport,
     ) -> Result<RunnerCommand, ClientError> {
-        if let Some(result) = self
-            .reports
-            .report(
-                &self.base,
-                runner,
-                registration,
-                id,
-                ReportKind::Observe,
-                body,
-            )
-            .await
-        {
-            return result;
-        }
-        Self::decode(
-            self.http
-                .post(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/observe",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
-                .send()
-                .await,
+        self.post_session_report(
+            runner,
+            registration,
+            id,
+            ReportKind::Observe,
+            "observe",
+            body,
         )
         .await
     }

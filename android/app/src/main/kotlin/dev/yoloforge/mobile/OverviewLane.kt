@@ -7,7 +7,7 @@ import android.widget.ScrollView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlin.math.min
+import androidx.compose.ui.res.painterResource
 
 /** Pager/vertical-scroll boundary only. Heading, connector and expansion content are Compose. */
 internal class OverviewLane(
@@ -26,26 +26,35 @@ internal class OverviewLane(
 
     init {
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        addView(column, LayoutParams(-1, -1).apply { topMargin = FactoryStyle.dp(context, 12) })
+        addView(
+            column,
+            LayoutParams(-1, -1).apply {
+                topMargin = FactoryStyle.dp(context, OverviewLaneLayout.TOP_MARGIN)
+            },
+        )
         heading.apply {
-            show(listOf(title.orEmpty())) { OverviewLaneHeading(caption, icon, before, after) }
+            show(listOf(title.orEmpty())) {
+                OverviewLaneHeading(caption, painterResource(icon), before, after)
+            }
         }
         column.addView(
             heading,
-            LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 54)).apply {
-                bottomMargin = FactoryStyle.dp(context, 16)
-            },
+            LinearLayout.LayoutParams(
+                    -1,
+                    FactoryStyle.dp(context, OverviewLaneLayout.HEADING_HEIGHT),
+                )
+                .apply { bottomMargin = FactoryStyle.dp(context, OverviewLaneLayout.HEADING_GAP) },
         )
         scroll.isFillViewport = true
         column.addView(
             scroll,
             LinearLayout.LayoutParams(-1, 0, 1f).apply {
-                marginStart = FactoryStyle.dp(context, 20)
-                marginEnd = FactoryStyle.dp(context, 20)
+                marginStart = FactoryStyle.dp(context, OverviewLaneLayout.SIDE_INSET)
+                marginEnd = marginStart
             },
         )
         cards.orientation = LinearLayout.VERTICAL
-        cards.setPadding(0, 0, 0, FactoryStyle.dp(context, 14))
+        cards.setPadding(0, 0, 0, FactoryStyle.dp(context, OverviewLaneLayout.BOTTOM_PADDING))
         scroll.addView(cards)
     }
 
@@ -78,28 +87,24 @@ internal class OverviewLane(
 
     fun setCards(count: Int, expanded: Boolean, addCard: (Int) -> Unit, toggle: () -> Unit) {
         cards.removeAllViews()
-        val shown = if (expanded) count else min(count, VISIBLE_CARDS)
-        for (index in 0 until shown) addCard(index)
-        if (count > VISIBLE_CARDS) {
-            val label =
-                if (expanded) context.getString(R.string.overview_show_less)
-                else
+        val presentation = OverviewLaneCards(count, expanded)
+        for (index in presentation.visibleIndices) addCard(index)
+        val label =
+            when {
+                presentation.canCollapse -> context.getString(R.string.overview_show_less)
+                presentation.hiddenCount > 0 ->
                     resources.getQuantityString(
                         R.plurals.overview_more_intents,
-                        count - shown,
-                        count - shown,
+                        presentation.hiddenCount,
+                        presentation.hiddenCount,
                     )
-            cards.addView(
-                CollectionContent(context).apply {
-                    show(listOf(label)) { CollectionAction(label, toggle) }
-                },
-                LinearLayout.LayoutParams(-1, -2),
-            )
-        }
-    }
-
-    companion object {
-        const val PAGE_PEEK = 12
-        private const val VISIBLE_CARDS = 20
+                else -> return
+            }
+        cards.addView(
+            CollectionContent(context).apply {
+                show(listOf(label)) { CollectionAction(label, toggle) }
+            },
+            LinearLayout.LayoutParams(-1, -2),
+        )
     }
 }

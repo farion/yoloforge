@@ -1,4 +1,5 @@
 use super::*;
+use factory_protocol::interactive::{direct_state, InteractiveState as I};
 
 pub(crate) fn activity(
     label: impl Into<std::borrow::Cow<'static, str>>,
@@ -35,7 +36,7 @@ pub(crate) fn navigation_indicator(
                     d.project_id == project && !d.release_agent && d.state != DirectState::Archived
                 })
                 .map(|d| {
-                    let status = status(s, d, true, false, false);
+                    let status = status(s, d);
                     if status.working {
                         DirectsAttention::Working
                     } else if status.color == PURPLE {
@@ -108,20 +109,21 @@ pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
                 }))
 }
 
+fn input_questions(s: &Snapshot, command: Option<CommandId>) -> impl Iterator<Item = &Question> {
+    s.questions.iter().filter(move |q| {
+        Some(q.command_id) == command
+            && matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
+            && !q.is_factory_handoff()
+    })
+}
+
 pub(crate) fn input_status(
     s: &Snapshot,
     command: Option<CommandId>,
     continuation: bool,
 ) -> design::SessionTabStatus {
-    let (question, approval) = s
-        .questions
-        .iter()
-        .filter(|q| {
-            Some(q.command_id) == command
-                && matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
-                && !q.is_factory_handoff()
-        })
-        .fold((false, false), |(_, approval), q| {
+    let (question, approval) =
+        input_questions(s, command).fold((false, false), |(_, approval), q| {
             (
                 true,
                 approval || q.external.kind == QuestionKind::Permission,
@@ -171,84 +173,92 @@ pub(crate) fn runner_wait(
     status
 }
 
-pub(crate) fn status(
-    s: &Snapshot,
-    direct: &Direct,
-    online: bool,
-    sending: bool,
-    ended: bool,
-) -> design::SessionTabStatus {
-    let active = |label: &'static str| activity(label, BLUE, true);
-    let input = || input_status(s, direct.current_command_id, false);
-    let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
-    let wait = || runner_wait(s, direct.current_command_id, Some(direct));
-    if !online {
-        return activity(crate::tr!("Keine Verbindung zur Factory."), AMBER, false);
-    }
+pub(crate) fn status(s: &Snapshot, direct: &Direct) -> design::SessionTabStatus {
+    use crate::tab_activity::direct_turn_status;
     if direct.state == DirectState::Archived {
         return activity(crate::tr!("Archiviert"), MUTED, false);
     }
-    if sending {
-        return active(crate::tr!("Wird gesendet …"));
-    }
+    let id = direct.current_command_id;
     if direct.decision_pending {
-        return input_status(s, direct.current_command_id, true);
+        return input_status(s, id, true);
     }
-    if let Some(wait) = &direct.queue_wait {
-        return match wait {
-            DirectQueueWait::Publication => {
-                activity(crate::tr!("Wartet auf Git-Übernahme"), AMBER, false)
-            }
-            DirectQueueWait::Paused => activity(crate::tr!("Projekt pausiert"), AMBER, false),
-            DirectQueueWait::Admission => active(crate::tr!("Antwort wird vorbereitet …")),
-            DirectQueueWait::CurrentTurn => {
-                if let Some(state) = direct
-                    .current_command_id
-                    .and_then(|id| s.session_states.get(&id))
-                {
-                    use factory_protocol::interactive::InteractiveState as I;
-                    if matches!(
-                        state,
-                        I::NeedsInput | I::Retry(_) | I::Finalizing | I::Recovering
-                    ) {
-                        if matches!(state, I::NeedsInput) {
-                            return input();
-                        }
-                        return crate::tab_activity::interactive_status(state);
-                    }
-                }
-                active(crate::tr!("Antwort wird vorbereitet …"))
-            }
-            DirectQueueWait::Retry(detail) => activity(
-                crate::tr!(
-                    "Automatischer Wiederholungsversuch: {reason}",
-                    reason = detail
-                ),
-                RED,
-                false,
-            ),
-        };
+    if direct.queue_wait == Some(DirectQueueWait::Publication) {
+        return activity(crate::tr!("Wartet auf Git-Übernahme"), AMBER, false);
     }
-    let idle = || activity(crate::tr!("Fertig"), GREEN, false);
-    let Some(id) = direct.current_command_id else {
-        return activity(crate::tr!("Neuer Chat"), MUTED, false);
-    };
-    let Some(command) = s.commands.iter().find(|c| c.id == id) else {
-        if direct.preparation_failed {
-            return failed();
+    let command = id.and_then(|id| s.commands.iter().find(|c| c.id == id));
+    let projected = id
+        .and_then(|id| s.session_states.get(&id))
+        .and_then(|state| match direct.queue_wait {
+            None if command.is_some() && !direct.preparation_failed => Some(state),
+            // The queue overrides an older projection except for a blocker
+            // belonging to the current turn.
+            Some(DirectQueueWait::CurrentTurn) => Some(match state {
+                I::NeedsInput | I::Retry(_) | I::Finalizing | I::Recovering => state,
+                _ => &I::WaitingTurn,
+            }),
+            _ => None,
+        });
+    let fallback;
+    let state = match projected {
+        Some(state) => state,
+        None => {
+            let queued = s
+                .prompt_deliveries
+                .iter()
+                .any(|p| Some(p.command_id) == id && !p.is_terminal());
+            fallback = direct_state(
+                direct,
+                command,
+                queued,
+                input_questions(s, id).next().is_some(),
+            );
+            &fallback
         }
-        // The prompt receipt can arrive before the first scoped command read.
-        if direct.selection.as_ref().is_some_and(|selection| {
-            s.runners.iter().any(|runner| {
-                runner.id == selection.runner_id
-                    && runner.connection == ConnectionState::Unreachable
+    };
+    if direct.queue_wait.is_some() {
+        return direct_turn_status(s, id, state, false);
+    }
+
+    let Some(command) = command else {
+        // A prompt receipt can arrive before the first scoped command read.
+        if *state == I::Preparing
+            && direct.selection.as_ref().is_some_and(|selection| {
+                s.runners.iter().any(|runner| {
+                    runner.id == selection.runner_id
+                        && runner.connection == ConnectionState::Unreachable
+                })
             })
-        }) {
-            return wait();
+        {
+            return runner_wait(s, id, Some(direct));
         }
-        return active(crate::tr!("Antwort wird vorbereitet …"));
+        return direct_turn_status(s, id, state, false);
     };
-    if let Some(reason) = match command.result.as_ref() {
+    if let Some(reason) = command_failure_detail(command) {
+        return activity(reason.to_owned(), RED, false);
+    }
+    if !direct.preparation_failed && projected.is_none() {
+        if let Some(override_status) = legacy_command_status(s, direct, command) {
+            return override_status;
+        }
+    }
+    let status = direct_turn_status(s, id, state, false);
+    if projected.is_some() && status.working && runner_offline_for_command(s, command) {
+        return runner_wait(s, id, Some(direct));
+    }
+    if *state == I::Preparing
+        || *state == I::Delivering
+            && projected.is_none()
+            && factory_protocol::interactive::prompt_wait(command.agent_progress.as_ref()).is_none()
+    {
+        if let Some(label) = startup_label(command) {
+            return activity(label, BLUE, true);
+        }
+    }
+    status
+}
+
+fn command_failure_detail(command: &RunnerCommand) -> Option<&str> {
+    match command.result.as_ref() {
         Some(CommandOutput::WorkspaceError { workspace_error }) => Some(workspace_error.as_str()),
         Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed => {
             Some(agent.summary.as_str())
@@ -256,39 +266,19 @@ pub(crate) fn status(
         _ => None,
     }
     .filter(|reason| !reason.is_empty())
-    {
-        return activity(reason.to_owned(), RED, false);
-    }
-    if direct.preparation_failed {
-        return failed();
-    }
-    if let Some(state) = s.session_states.get(&command.id) {
-        if matches!(
-            state,
-            factory_protocol::interactive::InteractiveState::NeedsInput
-        ) {
-            return input();
-        }
-        if crate::tab_activity::interactive_status(state).working
-            && runner_offline_for_command(s, command)
-        {
-            return wait();
-        }
-        if matches!(
-            state,
-            factory_protocol::interactive::InteractiveState::Preparing
-        ) {
-            if let Some(label) = startup_label(command) {
-                return activity(label, BLUE, true);
-            }
-        }
-        return crate::tab_activity::interactive_status(state);
-    }
+}
+
+fn legacy_command_status(
+    s: &Snapshot,
+    direct: &Direct,
+    command: &RunnerCommand,
+) -> Option<design::SessionTabStatus> {
+    use crate::tab_activity::interactive_status;
     if command.state == CommandState::Accepted {
         if let Some(progress) = command.agent_progress.as_ref().filter(|p| {
             p.phase == AgentPhase::Unknown && p.summary.starts_with("Project Engineer:")
         }) {
-            return activity(progress.summary.clone(), RED, false);
+            return Some(activity(progress.summary.clone(), RED, false));
         }
     }
     if command.state == CommandState::Pending
@@ -296,68 +286,33 @@ pub(crate) fn status(
             .iter()
             .any(|p| p.id == direct.project_id && p.paused)
     {
-        return activity(crate::tr!("Projekt pausiert"), AMBER, false);
+        return Some(interactive_status(&I::Paused));
     }
     let label = session_status(s, command);
-    if command.state == CommandState::Failed {
-        return failed();
-    }
-    if ended {
-        return if label == crate::tr!("Braucht Antwort")
-            || command
-                .agent_progress
-                .as_ref()
-                .is_some_and(|p| p.phase == AgentPhase::WaitingInput)
-        {
-            input()
-        } else {
-            idle()
-        };
-    }
-    if label != command_status(command) && !crate::overview::agent_running(s, command) {
+    if command.state != CommandState::Failed
+        && label != command_status(command)
+        && !crate::overview::agent_running(s, command)
+    {
         if label == crate::tr!("Braucht Antwort") {
-            return input();
+            return Some(input_status(s, Some(command.id), false));
         }
         let color = crate::views::pill_status_color(label);
-        return activity(label, if color == BLUE { MUTED } else { color }, false);
+        return Some(activity(
+            label,
+            if color == BLUE { MUTED } else { color },
+            false,
+        ));
     }
     if runner_offline_for_command(s, command) {
-        return wait();
+        return Some(runner_wait(s, Some(command.id), Some(direct)));
     }
     if command.kind == CommandKind::PrepareWorkspace && command.state == CommandState::Succeeded {
-        return active(crate::tr!("Antwort wird vorbereitet …"));
+        return Some(interactive_status(&I::Preparing));
     }
     if command.state == CommandState::Pending {
         if let Some(("runner_wait", detail)) = startup_step(command.agent_progress.as_ref()) {
-            return activity(detail.to_owned(), AMBER, false);
-        }
-        return active(crate::tr!("Antwort wird vorbereitet …"));
-    }
-    if command.state == CommandState::Accepted {
-        if let Some(wait) =
-            factory_protocol::interactive::prompt_wait(command.agent_progress.as_ref())
-        {
-            return crate::tab_activity::interactive_status(&wait);
-        }
-        if let Some(label) = startup_label(command) {
-            return activity(label, BLUE, true);
+            return Some(activity(detail.to_owned(), AMBER, false));
         }
     }
-    match (
-        command.state,
-        command.agent_progress.as_ref().map(|p| p.phase),
-    ) {
-        (CommandState::Succeeded, _) => idle(),
-        (CommandState::Pending, _) => active(crate::tr!("Antwort wird vorbereitet …")),
-        (CommandState::Accepted, Some(AgentPhase::Failed | AgentPhase::Interrupted)) => failed(),
-        (CommandState::Accepted, Some(AgentPhase::Unknown)) => wait(),
-        (CommandState::Accepted, Some(AgentPhase::WaitingInput)) => input(),
-        (CommandState::Accepted, Some(AgentPhase::Succeeded)) => idle(),
-        (CommandState::Accepted, _) if label == crate::tr!("Braucht Antwort") => input(),
-        (CommandState::Accepted, _) if !prompt_received(command) => {
-            active(crate::tr!("Antwort wird vorbereitet …"))
-        }
-        (CommandState::Accepted, _) => active(crate::tr!("Antwort entsteht …")),
-        (CommandState::Failed, _) => failed(),
-    }
+    None
 }

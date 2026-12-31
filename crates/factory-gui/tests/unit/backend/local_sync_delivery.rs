@@ -5,12 +5,7 @@ fn local_sync_starts_and_resumes_without_a_separate_sync_events_route() {
     let server = format!("http://{}", listener.local_addr().unwrap());
     let project = ProjectId::new();
     let directory = tempfile::tempdir().unwrap();
-    let copy = crate::persistence::LocalCopy {
-        import_existing: false,
-        server: server.clone(),
-        project,
-        path: directory.path().join("checkout").to_str().unwrap().into(),
-    };
+    let copy = sync_copy(&server, project, &directory.path().join("checkout"));
     let worker = std::thread::spawn(move || {
         for _ in 0..2 {
             for method in ["GET", "PUT"] {
@@ -47,15 +42,7 @@ fn local_sync_starts_and_resumes_without_a_separate_sync_events_route() {
         }
     });
     let mut backend = Backend::new(egui::Context::default());
-    backend.client = Some(
-        FactoryClient::new_desktop(
-            &server,
-            "desktop-sync-test-token-at-least-32-bytes",
-            RequestId::new(),
-        )
-        .unwrap(),
-    );
-    backend.shared.borrow().reads.online.send_replace(true);
+    backend.preview_server_for_test(&server);
     backend.configure_local_copies(&server, &[copy]);
     for iteration in 0..2 {
         if iteration > 0 {
@@ -101,7 +88,7 @@ fn local_sync_retries_a_failed_delivery_receipt_without_another_gui_event() {
             "/v1/projects/{project}/local-sync",
             get(move || {
                 sync_reads.fetch_add(1, Ordering::SeqCst);
-                async { Json(serde_json::json!({"head":null,"branch":"main","conflicted":false})) }
+                async { Json(main_checkout(None)) }
             }),
         )
         .route(
@@ -128,27 +115,10 @@ fn local_sync_retries_a_failed_delivery_receipt_without_another_gui_event() {
     let server = backend
         .runtime
         .spawn(async move { axum::serve(listener, app).await.unwrap() });
-    backend.client = Some(
-        FactoryClient::new_desktop(
-            &url,
-            "desktop-sync-test-token-at-least-32-bytes",
-            RequestId::new(),
-        )
-        .unwrap(),
-    );
-    backend.shared.borrow().reads.online.send_replace(true);
+    backend.preview_server_for_test(&url);
     backend.configure_local_copies(
         &url,
-        &[crate::persistence::LocalCopy {
-            import_existing: false,
-            server: url.clone(),
-            project,
-            path: directory
-                .path()
-                .join("checkout")
-                .to_string_lossy()
-                .into_owned(),
-        }],
+        &[sync_copy(&url, project, &directory.path().join("checkout"))],
     );
 
     loop {
@@ -220,41 +190,21 @@ async fn new_project_copy_waits_for_the_first_factory_commit_without_an_error() 
     use project_sync::TargetPhase;
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("checkout");
-    let copy = crate::persistence::LocalCopy {
-        import_existing: false,
-        server: "http://127.0.0.1:1".into(),
-        project: ProjectId::new(),
-        path: path.to_str().unwrap().into(),
-    };
-    let client =
-        FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
-    let (tx, rx) = mpsc::channel();
-    let sender = Sender {
-        wake: Default::default(),
-        id: RequestId::new(),
-        tx,
-        ctx: egui::Context::default(),
-        generation: 0,
-        local_readers: None,
-    };
-    let mut report = project_sync::TargetReport {
-        auto_submit_at_ms: None,
-        name: "Desktop".into(),
-        path: copy.path.clone(),
-        commit: None,
-        phase: TargetPhase::Waiting,
-    };
-    let preparing = || project_sync::CheckoutState {
-        head: None,
-        branch: "main".into(),
-        conflicted: false,
-    };
+    let copy = sync_copy(UNREACHABLE_FACTORY, ProjectId::new(), &path);
+    let client = sync_client(&copy, None);
+    let (sender, rx) = sync_sender();
+    let mut report = waiting_report(&copy.path);
     for _ in 0..2 {
-        assert!(
-            sync_checkout(&client, &copy, &mut report, &sender, preparing(), None)
-                .await
-                .unwrap()
-        );
+        assert!(sync_checkout(
+            &client,
+            &copy,
+            &mut report,
+            &sender,
+            main_checkout(None),
+            None
+        )
+        .await
+        .unwrap());
         assert_eq!(report.phase, TargetPhase::Waiting);
         assert!(
             !path.exists(),
@@ -263,32 +213,9 @@ async fn new_project_copy_waits_for_the_first_factory_commit_without_an_error() 
         assert!(rx.try_recv().is_err());
     }
     crate::personal_checkout::prepare(&copy.path, "main").unwrap();
-    assert!(std::process::Command::new("git")
-        .current_dir(&path)
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "initial"
-        ])
-        .output()
-        .unwrap()
-        .status
-        .success());
-    let head = crate::personal_checkout::current(&copy.path)
-        .unwrap()
-        .unwrap();
-    let ready = project_sync::CheckoutState {
-        head: Some(head.clone()),
-        branch: "main".into(),
-        conflicted: false,
-    };
+    sync_git(&path, &["commit", "--allow-empty", "-m", "initial"]);
+    let head = sync_git(&path, &["rev-parse", "HEAD"]);
+    let ready = main_checkout(Some(&head));
     assert!(
         sync_checkout(&client, &copy, &mut report, &sender, ready, None)
             .await
@@ -297,9 +224,8 @@ async fn new_project_copy_waits_for_the_first_factory_commit_without_an_error() 
     assert_eq!(report.phase, TargetPhase::Current);
     assert_eq!(report.commit, Some(head));
     let conflicted = project_sync::CheckoutState {
-        head: None,
-        branch: "main".into(),
         conflicted: true,
+        ..main_checkout(None)
     };
     assert!(
         sync_checkout(&client, &copy, &mut report, &sender, conflicted, None)
@@ -313,48 +239,27 @@ async fn new_project_copy_waits_for_the_first_factory_commit_without_an_error() 
 async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_result() {
     use crate::personal_checkout as checkout;
     use std::process::Command;
-    let git = |path: &std::path::Path, args: &[&str]| {
-        let out = Command::new("git")
-            .current_dir(path)
-            .args([
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "-c",
-                "core.hooksPath=/dev/null",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
     let source = tempfile::tempdir().unwrap();
-    git(source.path(), &["init", "-b", "main"]);
-    git(source.path(), &["config", "core.autocrlf", "false"]);
+    sync_git(source.path(), &["init", "-b", "main"]);
+    sync_git(source.path(), &["config", "core.autocrlf", "false"]);
     std::fs::write(source.path().join("file"), "base\n").unwrap();
-    git(source.path(), &["add", "."]);
-    git(source.path(), &["commit", "-m", "base"]);
-    let base = git(source.path(), &["rev-parse", "HEAD"]);
+    sync_git(source.path(), &["add", "."]);
+    sync_git(source.path(), &["commit", "-m", "base"]);
+    let base = sync_git(source.path(), &["rev-parse", "HEAD"]);
     let target = tempfile::tempdir().unwrap();
     let path = target.path().to_str().unwrap();
     checkout::prepare(path, "main").unwrap();
-    git(target.path(), &["config", "core.autocrlf", "false"]);
-    git(
+    sync_git(target.path(), &["config", "core.autocrlf", "false"]);
+    sync_git(
         target.path(),
         &["fetch", source.path().to_str().unwrap(), "HEAD"],
     );
-    git(target.path(), &["merge", "--ff-only", &base]);
+    sync_git(target.path(), &["merge", "--ff-only", &base]);
     std::fs::write(source.path().join("file"), "Factory\n").unwrap();
-    git(source.path(), &["add", "."]);
-    git(source.path(), &["commit", "-m", "Factory"]);
-    let head = git(source.path(), &["rev-parse", "HEAD"]);
-    git(
+    sync_git(source.path(), &["add", "."]);
+    sync_git(source.path(), &["commit", "-m", "Factory"]);
+    let head = sync_git(source.path(), &["rev-parse", "HEAD"]);
+    sync_git(
         target.path(),
         &["fetch", source.path().to_str().unwrap(), "HEAD"],
     );
@@ -366,46 +271,17 @@ async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_resu
     let project = ProjectId::new();
     let desktop = RequestId::new();
     let (server, worker, _remote, uploads) = native_sync_fixture(project, desktop, None).await;
-    let copy = crate::persistence::LocalCopy {
-        import_existing: false,
-        server: server.clone(),
-        project,
-        path: path.into(),
-    };
-    let client = FactoryClient::new_desktop(
-        &server,
-        "desktop-sync-test-token-at-least-32-bytes",
-        desktop,
-    )
-    .unwrap();
-    let (tx, _rx) = mpsc::channel();
-    let sender = Sender {
-        wake: Default::default(),
-        id: RequestId::new(),
-        tx,
-        ctx: egui::Context::default(),
-        generation: 0,
-        local_readers: None,
-    };
-    let mut report = project_sync::TargetReport {
-        auto_submit_at_ms: None,
-        name: "Desktop".into(),
-        path: path.into(),
-        commit: None,
-        phase: project_sync::TargetPhase::Waiting,
-    };
-    let state = |head: String| project_sync::CheckoutState {
-        head: Some(head),
-        branch: "main".into(),
-        conflicted: false,
-    };
+    let copy = sync_copy(&server, project, target.path());
+    let client = sync_client(&copy, Some(desktop));
+    let (sender, _rx) = sync_sender();
+    let mut report = waiting_report(path);
     let mut quiet = checkout::QuietPeriod::default();
     assert!(sync_checkout_with_quiet(
         &client,
         &copy,
         &mut report,
         &sender,
-        state(head.clone()),
+        main_checkout(Some(&head)),
         Some(desktop),
         &mut quiet,
         false
@@ -434,7 +310,7 @@ async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_resu
         &copy,
         &mut report,
         &sender,
-        state(head.clone()),
+        main_checkout(Some(&head)),
         Some(desktop),
         &mut quiet,
         false
@@ -444,23 +320,20 @@ async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_resu
     assert_eq!(report.phase, project_sync::TargetPhase::Waiting);
     let local = checkout::current(path).unwrap().unwrap();
     assert_ne!(local, base);
-    assert!(git(target.path(), &["status", "--porcelain"]).is_empty());
-    assert!(
-        Command::new("git")
-            .current_dir(target.path())
-            .args(["cat-file", "-e", &format!("{local}:secret")])
-            .output()
-            .unwrap()
-            .status
-            .success()
-            == false
-    );
+    assert!(sync_git(target.path(), &["status", "--porcelain"]).is_empty());
+    assert!(!Command::new("git")
+        .current_dir(target.path())
+        .args(["cat-file", "-e", &format!("{local}:secret")])
+        .output()
+        .unwrap()
+        .status
+        .success());
     assert!(sync_checkout(
         &client,
         &copy,
         &mut report,
         &sender,
-        state(head.clone()),
+        main_checkout(Some(&head)),
         Some(desktop)
     )
     .await
@@ -472,7 +345,7 @@ async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_resu
     );
 
     // The Factory Merger resolves the conflict in its own repository.
-    git(source.path(), &["fetch", path, "HEAD"]);
+    sync_git(source.path(), &["fetch", path, "HEAD"]);
     let merge = Command::new("git")
         .current_dir(source.path())
         .args([
@@ -492,13 +365,13 @@ async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_resu
         "Conflicting edits require the Factory Merger"
     );
     std::fs::write(source.path().join("file"), "Factory\nlocal\n").unwrap();
-    git(source.path(), &["add", "."]);
-    git(
+    sync_git(source.path(), &["add", "."]);
+    sync_git(
         source.path(),
         &["commit", "-m", "Factory Merger resolution"],
     );
-    let resolved = git(source.path(), &["rev-parse", "HEAD"]);
-    git(
+    let resolved = sync_git(source.path(), &["rev-parse", "HEAD"]);
+    sync_git(
         target.path(),
         &["fetch", source.path().to_str().unwrap(), "HEAD"],
     );
@@ -507,7 +380,7 @@ async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_resu
         &copy,
         &mut report,
         &sender,
-        state(resolved.clone()),
+        main_checkout(Some(&resolved)),
         Some(desktop)
     )
     .await
@@ -542,54 +415,13 @@ async fn local_sync_defers_while_submission_holds_the_checkout_lock() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_str().unwrap();
     personal_checkout::prepare(path, "main").unwrap();
-    assert!(std::process::Command::new("git")
-        .current_dir(path)
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "test"
-        ])
-        .output()
-        .unwrap()
-        .status
-        .success());
-    let head = personal_checkout::current(path).unwrap().unwrap();
-    let state = || project_sync::CheckoutState {
-        head: Some(head.clone()),
-        branch: "main".into(),
-        conflicted: false,
-    };
-    let copy = crate::persistence::LocalCopy {
-        import_existing: false,
-        server: "http://127.0.0.1:1".into(),
-        project: ProjectId::new(),
-        path: path.into(),
-    };
-    let client =
-        FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
-    let (tx, rx) = mpsc::channel();
-    let sender = Sender {
-        wake: Default::default(),
-        id: RequestId::new(),
-        tx,
-        ctx: egui::Context::default(),
-        generation: 0,
-        local_readers: None,
-    };
-    let mut report = project_sync::TargetReport {
-        auto_submit_at_ms: None,
-        name: "Desktop".into(),
-        path: copy.path.clone(),
-        commit: None,
-        phase: TargetPhase::Waiting,
-    };
+    sync_git(dir.path(), &["commit", "--allow-empty", "-m", "test"]);
+    let head = sync_git(dir.path(), &["rev-parse", "HEAD"]);
+    let state = || main_checkout(Some(&head));
+    let copy = sync_copy(UNREACHABLE_FACTORY, ProjectId::new(), dir.path());
+    let client = sync_client(&copy, None);
+    let (sender, rx) = sync_sender();
+    let mut report = waiting_report(path);
 
     let submission = personal_checkout::lock(path).unwrap();
     assert!(

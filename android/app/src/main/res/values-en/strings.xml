@@ -38,8 +38,6 @@
     <string name="intent_history_order">Order</string>
     <string name="intent_history_section_title">%1$s · Run %2$d</string>
     <string name="intent_phase_discussion">Discussion</string>
-    <string name="intent_phase_implementation">Implementation</string>
-    <string name="intent_phase_review">Review</string>
     <string name="intent_input_queued">Queued</string>
     <string name="intent_input_delivered">Delivered</string>
     <string name="intent_input_processed">Processed</string>

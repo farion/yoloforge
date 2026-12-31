@@ -211,11 +211,5 @@ pub(super) const HISTORY_DIRECT_SELECTION_OPTIONAL_MCPS: Table = Table {
     path: &["selection", "optional_mcps"],
     depth: 1,
     named: false,
-    columns: &[Column {
-        path: &[],
-        name: "record_root",
-        kind: Kind::Text,
-        source: None,
-        scope: false,
-    }],
+    columns: shared::STRING,
 };

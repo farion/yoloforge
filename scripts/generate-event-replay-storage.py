@@ -479,7 +479,9 @@ tables = []
 def table(root, path, parent, depth, named, ty):
     index = len(tables)
     name = short("history_" + snake(root) + ("_" + "_".join(path) if path else ""))
-    t = dict(name=name, parent=parent, path=path, depth=depth, named=named, columns=[])
+    t = dict(
+        name=name, parent=parent, path=path, depth=depth, named=named, columns=[], wire_type=ty
+    )
     tables.append(t)
     walk(t, [], ty)
     return index
@@ -786,7 +788,7 @@ outputs[ROOT / "crates/factoryd/src/store/event_replay/history_migration.rs"] = 
 outputs.update(
     {
         ROOT / "crates/factoryd/src/store/event_replay" / name: contents
-        for name, contents in schema_files(rust).items()
+        for name, contents in schema_files(rust, [table["wire_type"] for table in tables]).items()
     }
 )
 format_rust(outputs, ROOT / "crates/factoryd/src/store/event_replay")

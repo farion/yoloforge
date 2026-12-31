@@ -1,7 +1,6 @@
 package dev.yoloforge.mobile
 
 import android.net.Uri
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.McpObservation.watch
 import dev.yoloforge.mobile.ModelLabels.sameSelection
 import org.json.JSONArray

@@ -391,7 +391,7 @@ class AppNavigationTest : AppFlowFixture() {
                 )
                 selectDemo()
                 click("Navigation öffnen")
-                compose.assertActionReason("Chats", "Eingabe nötig")
+                compose.assertActionReason("Chats", "Bereit")
             }
         )
     }

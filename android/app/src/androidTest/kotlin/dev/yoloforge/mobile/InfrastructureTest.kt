@@ -14,7 +14,7 @@ class InfrastructureTest {
     @Test
     fun runnerStartupIsDistinctFromOfflineAndDisplaysTheFailure() {
         val runner = JSONObject().put("id", "r").put("connection", "unreachable")
-        fun node() = Infrastructure.projectRunner(runner, null, true)
+        fun node() = Infrastructure.runner(runner, true)
         assertEquals(MUTED, node().color)
         runner.put("starting", true)
         assertTrue(node().card!!.starting)
@@ -34,14 +34,22 @@ class InfrastructureTest {
         val first = "https://first.example"
         val second = "https://second.example"
         val initial = JSONObject().put("server_version", "1.2.3")
-        val polled = JSONObject().put("server_version", "1.2.4")
-        val desktop = JSONObject().put("id", "desktop:fixture").put("name", "Fixture Desktop")
+        val polled = JSONObject("""{"server_version":"1.2.4","runners":[]}""")
+        val desktop =
+            JSONObject()
+                .put("id", "desktop:fixture")
+                .put("name", "Fixture Desktop")
+                .put("observed_unix_ms", 100000)
         observations.open(first, initial)
         observations.update(first, polled, mutableListOf<JSONObject>(desktop))
         observations.open(first, initial) // Reopen after an unsuccessful refresh.
         val offline = observations.nodes("Offline", MUTED, false, false, 100000)
         assertTrue(offline.get(0).facts.contains("v1.2.4"))
-        assertEquals("Fixture Desktop", offline.get(2).title)
+        assertEquals(2, offline.size)
+        assertEquals(
+            "Fixture Desktop",
+            observations.nodes("Online", GREEN, true, false, 100001).last().title,
+        )
 
         observations.open(first, JSONObject().put("server_version", "1.2.5"))
         assertTrue(
@@ -59,7 +67,7 @@ class InfrastructureTest {
         val snapshot =
             JSONObject(
                 """
-                {"server_version":"1.2.3","protocol_version":1,
+                {"server_version":"1.2.3","protocol_version":${Api.PROTOCOL_VERSION},
                  "runners":[{"id":"r","name":"Build Runner","connection":"online","location":"server",
                              "ip":"192.0.2.4","ping_ms":13,"version":"1.2.1","last_seen_unix_ms":100000,
                              "opencode":{"status":"ready","version":"1.0.0"}}],
@@ -84,7 +92,7 @@ class InfrastructureTest {
             JSONObject(
                 """
                 {"name":"Desktop","id":"desktop:other","version":"1.1.0","ip":"192.0.2.5",
-                  "protocol_version":2,"observed_unix_ms":100000,"operating_system":"Windows"}
+                  "protocol_version":${Api.PROTOCOL_VERSION+1},"observed_unix_ms":100000,"operating_system":"Windows"}
                 
                 """
                     .trimIndent()
@@ -97,7 +105,7 @@ class InfrastructureTest {
         assertEquals(
             mutableListOf<String>(
                 url,
-                "v1.2.3 · Protokoll 1",
+                "v1.2.3 · Protokoll ${Api.PROTOCOL_VERSION}",
                 "Protokoll kompatibel",
                 "2 aktiv · 1 wartet auf Antwort · 1 eingereiht",
             ),
@@ -113,26 +121,31 @@ class InfrastructureTest {
         assertEquals(
             mutableListOf<String>(
                 "192.0.2.4 · Ping 13 ms",
-                "Auf dem Factory-Server",
-                "v1.2.1",
-                "OpenCode: bereit · 1.0.0",
-                "2 aktiv · 1 wartet auf Antwort · 1 eingereiht",
+                "v1.2.1 · OpenCode 1.0.0",
+                "Chats & Intents",
+                "Sync-Status unbekannt",
             ),
             nodes.get(3).facts,
         )
+        assertEquals("2 aktiv · 1 wartet auf Antwort · 1 eingereiht", nodes[3].activity)
         assertTrue(nodes.get(3).working)
 
         val stale =
             Infrastructure.nodes(snapshot, clients, url, "Online", GREEN, true, false, 131000)
         assertEquals(3, stale.size)
         assertEquals("Dieses Gerät", stale[1].status)
-        assertEquals("Wartet auf Runner-Rückmeldung", stale[2].status)
-        assertFalse(stale[2].working)
+        // Client presence expires locally; only the Factory evaluates runner heartbeats.
+        assertEquals("Online", stale[2].status)
+        assertTrue(stale[2].working)
         val offline =
             Infrastructure.nodes(snapshot, clients, url, "Offline", MUTED, false, false, 100100)
         assertEquals("Offline", offline.get(0).status)
         assertEquals(3, offline.size)
-        assertEquals("Stand veraltet", offline[2].status)
+        assertEquals("Offline", offline[2].status)
+        assertEquals(
+            "2 aktiv · 1 wartet auf Antwort · 1 eingereiht (letzter Stand)",
+            offline[2].activity,
+        )
         assertTrue(offline[2].facts.contains("192.0.2.4 · Ping unbekannt"))
         assertTrue(
             offline.stream().allMatch { node: Infrastructure.Node? ->
@@ -167,11 +180,11 @@ class InfrastructureTest {
             )
         val idle =
             JSONObject("{\"id\":\"idle\",\"connection\":\"online\",\"last_seen_unix_ms\":100000}")
-        assertTrue(Infrastructure.runner(runner, true, 100100).working)
-        assertTrue(Infrastructure.runner(runner, true, 100100).facts.contains("Release läuft"))
-        assertFalse(Infrastructure.runner(idle, true, 100100).working)
-        assertFalse(Infrastructure.runner(runner, false, 100100).working)
+        assertTrue(Infrastructure.runner(runner, true).working)
+        assertEquals("Release läuft", Infrastructure.runner(runner, true).activity)
+        assertFalse(Infrastructure.runner(idle, true).working)
+        assertFalse(Infrastructure.runner(runner, false).working)
         runner.remove("release_running")
-        assertFalse(Infrastructure.runner(runner, true, 100100).working)
+        assertFalse(Infrastructure.runner(runner, true).working)
     }
 }

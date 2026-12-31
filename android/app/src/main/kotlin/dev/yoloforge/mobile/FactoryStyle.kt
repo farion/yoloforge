@@ -55,7 +55,7 @@ import kotlin.math.min
 internal object FactoryStyle {
     const val PANEL: Int = FactoryColors.PANEL
     const val SHELL: Int = FactoryColors.SHELL
-    const val INPUT: Int = -0xedeae5
+    const val INPUT: Int = FactoryColors.INPUT
     const val CELL: Int = FactoryColors.CELL
     const val SUBAGENT_BACKGROUND: Int = FactoryColors.SUBAGENT_BACKGROUND
     const val SUBAGENT_ACCENT: Int = FactoryColors.SUBAGENT_ACCENT
@@ -74,7 +74,7 @@ internal object FactoryStyle {
     const val GREEN: Int = FactoryColors.GREEN
     const val RED: Int = FactoryColors.RED
     const val AMBER: Int = FactoryColors.AMBER
-    const val PURPLE: Int = -0x4b7015
+    const val PURPLE: Int = FactoryColors.PURPLE
     private const val PRIMARY_HOVER = -0xcf8841
     const val PETROL: Int = FactoryColors.PETROL
     const val FACTORY_BACKGROUND: Int = -0xebd5d2
@@ -111,7 +111,6 @@ internal object FactoryStyle {
         )
     }
 
-    const val FLOW_HEADER: Int = -0xe2ddd5
     const val FLOW_CARD: Int = FactoryColors.FLOW_CARD
     const val FLOW_ACTION_TEXT: Int = -0x522701
     const val FLOW_TITLE_SIZE: Int = 14
@@ -162,11 +161,8 @@ internal object FactoryStyle {
 
     fun infoTooltip(view: View, info: InfoTooltip) {
         view.setContentDescription(info.plainText())
-        passiveTooltip(view, { componentTooltipContent(view.getContext(), info) })
+        passiveTooltip(view) { InfoTooltipContent(view.context, info) }
     }
-
-    fun componentTooltipContent(context: Context, info: InfoTooltip): View =
-        InfoTooltipContent(context, info)
 
     /** Native tooltips cannot color their text; use an accessible status popup. */
     fun statusTooltip(view: View, detail: String?, color: Int) {
@@ -174,36 +170,25 @@ internal object FactoryStyle {
         passiveTooltip(view, { InfoTooltipContent(view.context, detail = detail, color = color) })
     }
 
-    private fun passiveTooltip(view: View, content: () -> View?) {
+    private fun passiveTooltip(view: View, content: () -> InfoTooltipContent) {
         view.setTooltipText(null)
-        val current = arrayOfNulls<PopupWindow>(1)
+        var current: PopupWindow? = null
         val dismiss: () -> Unit = {
-            if (current[0] != null) {
-                current[0]!!.dismiss()
-                current[0] = null
-            }
+            current?.dismiss()
+            current = null
         }
         val show: () -> Unit = {
             dismiss()
             val label = content()
-            label!!.setViewTreeLifecycleOwner(view.findViewTreeLifecycleOwner())
+            label.setViewTreeLifecycleOwner(view.findViewTreeLifecycleOwner())
             label.setViewTreeSavedStateRegistryOwner(view.findViewTreeSavedStateRegistryOwner())
-            val maxWidth =
-                min(
-                    dp(view.getContext(), 360),
-                    view.getResources().getDisplayMetrics().widthPixels - dp(view.getContext(), 32),
-                )
-            label.measure(
-                View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            )
+            // Compose needs the popup window's recomposer before its first measurement.
             val popup = PopupWindow(label, -2, -2, false)
-            popup.setWidth(label.getMeasuredWidth())
             popup.setTouchable(false)
             popup.setElevation(dp(view.getContext(), 4).toFloat())
             popup.showAsDropDown(view, 0, dp(view.getContext(), 4), Gravity.CENTER_HORIZONTAL)
-            current[0] = popup
-            label.postDelayed(dismiss, 5000)
+            current = popup
+            label.postDelayed({ if (current === popup) dismiss() }, 5000)
         }
         view.setOnLongClickListener(
             OnLongClickListener { v: View? ->
@@ -386,9 +371,7 @@ internal object FactoryStyle {
         return shape
     }
 
-    fun tileFill(opaqueColor: Int): Int {
-        return (opaqueColor and 0x00ffffff) or -0x34000000
-    }
+    fun tileFill(opaqueColor: Int): Int = FactoryColors.tileFill(opaqueColor)
 
     fun intentCardBackground(context: Context, border: Int): Drawable {
         return listCardBackground(context, border, tileFill(FLOW_CARD))

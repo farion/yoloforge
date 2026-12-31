@@ -54,9 +54,6 @@ class IntentOpeningRegressionTest {
                 assertEquals("intent", conversation.ticket?.optString("id"))
                 val history = requireNotNull(conversation.unifiedHistory)
                 history.commands["merge"] = command
-                history.detailsLoaded = true
-                history.inputsLoaded = true
-                history.eventsLoaded = true
                 history.details =
                     IntentHistoryDetails(
                         JSONObject(intent.toString())
