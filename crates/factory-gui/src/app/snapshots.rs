@@ -158,11 +158,15 @@ impl App {
         s.tickets.append(&mut s.intent_archive_context);
         if let Some(old) = &self.snapshot {
             let previous = old.event_cursor;
-            for failure in s.release_failures.iter().filter(|f| f.sequence > previous) {
-                self.project_notice(
+            let project = self.settings.project;
+            for failure in s.release_failures.iter().filter(|f| {
+                Some(f.project) == project && f.sequence > previous && f.sequence <= s.event_cursor
+            }) {
+                self.push_scoped_toast(
                     ToastKind::Error,
-                    Some(failure.project),
-                    crate::tr!("Release fehlgeschlagen. Details stehen im Release-Log."),
+                    self.toast_logo(project),
+                    crate::tr!("Release fehlgeschlagen. Details stehen im Release-Log.").into(),
+                    project,
                 );
             }
         }

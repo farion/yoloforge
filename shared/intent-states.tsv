@@ -57,14 +57,14 @@ waiting_source	WaitingSource	Backlog	Orchestrator	Wartet auf Synchronisierung	Wa
 waiting_session	WaitingSession	Backlog	Orchestrator	Wartet auf Session	Waiting for session	edit,cancel
 waiting_release	WaitingRelease	Backlog	Orchestrator	Wartet auf Release	Waiting for release	edit,cancel
 discussion_queued	DiscussionQueued	Backlog	Orchestrator	Diskussion eingereiht	Discussion queued	edit,cancel
-discussion_preparing	DiscussionPreparing	InProgress	Implementer	Diskussion wird vorbereitet	Preparing discussion	cancel
+discussion_preparing	DiscussionPreparing	InProgress	Implementer	Diskussion wird vorbereitet	Preparing discussion	edit,cancel
 discussion_running	DiscussionRunning	InProgress	Implementer	Diskussion läuft	Discussion running	prompt,cancel
 discussion_needs_reply	DiscussionNeedsReply	InProgress	Implementer	Antwort benötigt	Reply needed	answer,cancel
 discussion_needs_decision	DiscussionNeedsDecision	InProgress	Implementer	Entscheidung benötigt	Decision needed	prompt,implement,close,cancel
 discussion_waiting_runner	DiscussionWaitingRunner	InProgress	Implementer	Verbinde …	Connecting …	cancel
 discussion_closed	DiscussionClosed	Done	Completed	Diskussion abgeschlossen	Discussion closed	reopen
 implementation_queued	ImplementationQueued	Backlog	Orchestrator	Umsetzung eingereiht	Implementation queued	cancel
-implementation_preparing	ImplementationPreparing	InProgress	Implementer	Wird vorbereitet	Preparing	manual,cancel
+implementation_preparing	ImplementationPreparing	InProgress	Implementer	Wird vorbereitet	Preparing	edit,manual,cancel
 implementation_starting	ImplementationStarting	InProgress	Implementer	Wird gestartet	Starting	manual,cancel
 implementation_needs_reply	ImplementationNeedsReply	InProgress	Implementer	Antwort benötigt	Reply needed	answer,cancel
 implementation_waiting_runner	ImplementationWaitingRunner	InProgress	Implementer	Verbinde …	Connecting …	cancel
