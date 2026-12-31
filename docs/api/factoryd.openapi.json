@@ -38531,6 +38531,7 @@
               "en": "Preparing Orchestrator"
             },
             "actions": [
+              "edit",
               "cancel"
             ]
           },
@@ -38542,6 +38543,7 @@
               "en": "Analyzing intent"
             },
             "actions": [
+              "edit",
               "cancel"
             ]
           },
@@ -38565,6 +38567,7 @@
               "en": "Retry scheduled"
             },
             "actions": [
+              "edit",
               "retry",
               "cancel"
             ]
