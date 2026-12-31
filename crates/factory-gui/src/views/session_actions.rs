@@ -308,6 +308,24 @@ impl App {
             crate::directs::OptionKind::Model,
             crate::directs::OptionKind::Mcps,
         ] {
+            let queued_intent_model = matches!(kind, crate::directs::OptionKind::Model)
+                && self.tabs[index].intent.is_some_and(|id| {
+                    self.snapshot.as_ref().is_some_and(|s| {
+                        server_supports(
+                            s,
+                            factory_protocol::models::INTENT_MODEL_SELECTION_CAPABILITY,
+                        ) && s
+                            .tickets
+                            .iter()
+                            .find(|ticket| ticket.id == id)
+                            .is_some_and(factory_protocol::models::task_model_editable)
+                    })
+                });
+            if queued_intent_model {
+                // The Intent actions below edit the queued selection, not the
+                // unrelated Orchestrator session currently visible in this tab.
+                continue;
+            }
             if session_menu_item(ui, kind.title(), blocked).clicked() {
                 self.dialog = Some(Dialog::SessionOptions(crate::directs::OptionsDialog::open(
                     self, index, initial, kind,

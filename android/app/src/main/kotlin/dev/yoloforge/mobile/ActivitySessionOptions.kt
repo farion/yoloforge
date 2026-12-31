@@ -2,6 +2,45 @@ package dev.yoloforge.mobile
 
 import org.json.JSONObject
 
+internal fun MainActivity.loadSessionOptions(
+    live: ActivityConversation?,
+    model: Boolean,
+    project: String,
+    root: String,
+    active: () -> Boolean,
+) {
+    val path = "/v1/commands/" + root + "/session-options"
+    contentLoading("Session-Einstellungen werden geladen …")
+    background {
+        try {
+            val client = api()
+            val current = client.request("GET", path, null)
+            val options =
+                if (model) DirectOptions.load(client, project)
+                else if (current.optBoolean("mcp_editable")) DirectOptions() else null
+            ui {
+                if (!active()) return@ui
+                loading(false)
+                if (options != null) showSessionOptions(live, model, options, path, current, active)
+                else
+                    OptionMessageDialog(
+                            this,
+                            "MCPs ändern",
+                            "Diese Session erlaubt keine MCP-Tools.",
+                        )
+                        .show()
+            }
+        } catch (e: Exception) {
+            ui {
+                if (active()) {
+                    loading(false)
+                    toast("Session-Einstellungen konnten nicht geladen werden: " + e.message)
+                }
+            }
+        }
+    }
+}
+
 internal fun MainActivity.openIntentModel(ticket: JSONObject) {
     val started = generation
     val id = ticket.getString("id")

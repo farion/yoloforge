@@ -335,7 +335,19 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
             )
                 "Für diese Ansicht können keine Session-Einstellungen gespeichert werden."
             else null
-        menu.action("Modell ändern", 0, optionsBlocked) { openSessionOptions(live, true) }
+        val queuedModel =
+            live.ticket?.takeIf {
+                intentFlow().supports(IntentModels.CAPABILITY) && IntentModels.editable(it)
+            }
+        menu.action(
+            "Modell ändern",
+            0,
+            if (queuedModel == null) optionsBlocked
+            else if (!online) "Keine Verbindung zur Factory." else pendingIntentWriteBlocker(),
+        ) {
+            if (queuedModel != null) openIntentModel(queuedModel)
+            else openSessionOptions(live, true)
+        }
         menu.action("MCPs ändern", 0, optionsBlocked) { openSessionOptions(live, false) }
         menu.action("Aktualisieren") { live.request(true) }
         val editor = live.editor
@@ -379,7 +391,8 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
                 setManual(IntentFlow.root(live.run), false)
             }
         }
-        if (live.ticket != null) intentActionMenu(menu, intentFlow(), live.ticket!!, true)
+        if (live.ticket != null)
+            intentActionMenu(menu, intentFlow(), live.ticket!!, true, includeModel = false)
         if (manualDirectActions(live.direct)) {
             val brief = live.followUpBrief()
             if (brief != null)
@@ -457,45 +470,6 @@ internal fun MainActivity.openSessionOptions(live: ActivityConversation, model: 
         (if (live.direct != null) live.direct!!.optString("project_id")
         else if (live.ticket != null) live.ticket!!.optString("project_id") else projectId)!!
     loadSessionOptions(live, model, project, root, { liveConversation == live })
-}
-
-internal fun MainActivity.loadSessionOptions(
-    live: ActivityConversation?,
-    model: Boolean,
-    project: String,
-    root: String,
-    active: () -> Boolean,
-) {
-    val path = "/v1/commands/" + root + "/session-options"
-    contentLoading("Session-Einstellungen werden geladen …")
-    background {
-        try {
-            val client = api()
-            val current = client.request("GET", path, null)
-            val options =
-                if (model) DirectOptions.load(client, project)
-                else if (current.optBoolean("mcp_editable")) DirectOptions() else null
-            ui {
-                if (!active()) return@ui
-                loading(false)
-                if (options != null) showSessionOptions(live, model, options, path, current, active)
-                else
-                    OptionMessageDialog(
-                            this,
-                            "MCPs ändern",
-                            "Diese Session erlaubt keine MCP-Tools.",
-                        )
-                        .show()
-            }
-        } catch (e: Exception) {
-            ui {
-                if (active()) {
-                    loading(false)
-                    toast("Session-Einstellungen konnten nicht geladen werden: " + e.message)
-                }
-            }
-        }
-    }
 }
 
 internal fun MainActivity.showSessionOptions(

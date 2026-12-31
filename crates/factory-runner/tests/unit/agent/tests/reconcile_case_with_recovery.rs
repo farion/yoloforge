@@ -186,7 +186,13 @@ async fn reconcile_case_with_recovery(
         assert_eq!(retained.command.session_id(), session);
         assert_eq!(retained.agent.as_ref().unwrap().workspace, workspace);
         assert_eq!(
-            retained.command.agent_spec.as_ref().unwrap().profile.model_id,
+            retained
+                .command
+                .agent_spec
+                .as_ref()
+                .unwrap()
+                .profile
+                .model_id,
             "test",
             "Completion must not rewrite the original command's model"
         );

@@ -6,10 +6,12 @@ internal object IntentModels {
     const val CAPABILITY = "intent-model-selection-v1"
 
     fun editable(ticket: JSONObject): Boolean =
-        !ticket.optBoolean("draft") &&
-            IntentFlow.field(ticket, "execution_command").isEmpty() &&
-            IntentFlow.field(ticket, "requested_session").isEmpty() &&
-            IntentFlow.state(ticket).lifecycle in listOf("backlog", "ready")
+        IntentModelPolicy.editable(
+            IntentFlow.state(ticket),
+            ticket.optBoolean("draft"),
+            IntentFlow.field(ticket, "execution_command").isNotEmpty(),
+            IntentFlow.field(ticket, "requested_session").isNotEmpty(),
+        )
 
     fun selectionRequest(
         requestId: String,

@@ -34,7 +34,9 @@ class IntentModelsTest {
             ticket.put("status", state)
             assertFalse(IntentModels.editable(ticket))
         }
-        ticket.put("status", "draft").put("draft", true)
+        ticket.put("status", "draft")
+        assertFalse(IntentModels.editable(ticket))
+        ticket.put("status", "waiting_capacity").put("draft", true)
         assertFalse(IntentModels.editable(ticket))
     }
 }

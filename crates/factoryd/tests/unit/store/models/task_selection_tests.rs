@@ -62,7 +62,11 @@ fn stateless_model_change_rejects_stale_revision_and_started_or_closed_intents()
         Err(StoreError::RevisionConflict(Revision(7)))
     ));
     body.expected_revision = ticket.revision;
-    for state in [TicketState::Done, TicketState::Cancelled, TicketState::InProgress] {
+    for state in [
+        TicketState::Done,
+        TicketState::Cancelled,
+        TicketState::InProgress,
+    ] {
         ticket.status = state;
         assert!(revised_selection(&ticket, &current, &body, Reasoning::ModelDefault).is_err());
     }
@@ -73,6 +77,9 @@ fn stateless_model_change_rejects_stale_revision_and_started_or_closed_intents()
     ticket.requested_session = Some(CommandId::new());
     assert!(revised_selection(&ticket, &current, &body, Reasoning::ModelDefault).is_err());
     ticket.requested_session = None;
+    ticket.status = TicketState::Draft;
+    assert!(revised_selection(&ticket, &current, &body, Reasoning::ModelDefault).is_err());
+    ticket.status = TicketState::WaitingCapacity;
     ticket.draft = true;
     assert!(revised_selection(&ticket, &current, &body, Reasoning::ModelDefault).is_err());
 }

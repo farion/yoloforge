@@ -269,8 +269,6 @@ internal fun MainActivity.intentDetailActions(
             actions.put("Entwurf bearbeiten", { beginDraftEdit(ticket) })
         }
     } else if (online) {
-        if (flow.supports(IntentModels.CAPABILITY) && IntentModels.editable(ticket))
-            actions.put("Modell ändern", { openIntentModel(ticket) })
         if (flow.editable(ticket)) {
             actions.put("Bearbeiten", { beginDraftEdit(ticket) })
             actions.put("Aus der Queue nehmen", { beginDraftEdit(ticket, false) })
@@ -352,7 +350,16 @@ internal fun MainActivity.intentActionMenu(
     flow: IntentFlow,
     ticket: JSONObject,
     includeAccept: Boolean,
+    includeModel: Boolean = true,
 ) {
+    if (includeModel && flow.supports(IntentModels.CAPABILITY) && IntentModels.editable(ticket))
+        menu.action(
+            "Modell ändern",
+            0,
+            if (!online) "Keine Verbindung zur Factory." else pendingIntentWriteBlocker(),
+        ) {
+            openIntentModel(ticket)
+        }
     menu.action("Intent löschen", R.drawable.ic_trash, intentDeleteBlocker(flow, ticket)) {
         compactConfirmation(
             "Intent löschen",

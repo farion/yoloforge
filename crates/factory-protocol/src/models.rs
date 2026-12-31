@@ -353,6 +353,7 @@ pub struct SetTaskModel {
 
 pub fn task_model_editable(ticket: &factory_core::Ticket) -> bool {
     !ticket.draft
+        && ticket.status != factory_core::TicketState::Draft
         && ticket.execution_command.is_none()
         && ticket.requested_session.is_none()
         && matches!(
