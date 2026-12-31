@@ -224,6 +224,7 @@ fn releases_allow_project_work_and_never_redispatch() {
         )
         .unwrap();
     assert!(store.active_release_runners().unwrap().is_empty());
+    let before_failure = store.snapshot().unwrap().cursor;
     store.expire_releases().unwrap();
     assert_eq!(
         store
@@ -233,10 +234,18 @@ fn releases_allow_project_work_and_never_redispatch() {
             .status,
         Status::Failed
     );
-    assert_eq!(
-        store.snapshot().unwrap().release_failures[0].project,
-        project.id
-    );
+    let snapshot = store.snapshot().unwrap();
+    let failure = &snapshot.release_failures[0];
+    let delivered = store
+        .desktop_events(before_failure)
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|event| event.kind == "release.finished" && event.aggregate_id == retry.id.to_string())
+        .unwrap();
+    assert_eq!(failure.project, project.id);
+    assert_eq!(failure.sequence, delivered.sequence);
+    assert!(failure.sequence <= snapshot.cursor);
     // The workspace command queued during the first release is still
     // pending; it does not reserve this release's publication destination.
     assert!(store

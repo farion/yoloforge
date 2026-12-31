@@ -396,7 +396,7 @@ pub(super) fn recoverable_publication(
 }
 pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
     if !editable_before_assignment(t.status, t.execution_command, t.requested_session) {
-        return Ok(false);
+        return Ok(editable_preparation(db, t)?.is_some());
     }
     Ok(!db.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM active_projects WHERE id=$2)
@@ -405,6 +405,54 @@ pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
         params![t.id.to_string(), t.project_id.to_string()],
         |r| r.get::<_, bool>(0),
     )?)
+}
+
+fn editable_preparation(db: &Connection, ticket: &Ticket) -> Result<Option<CommandId>> {
+    let Some(command) = ticket.execution_command.filter(|_| {
+        ticket.requested_session.is_none()
+            && ticket.session_prompt_request.is_none()
+            && matches!(
+                ticket.status,
+                TicketState::ImplementationPreparing | TicketState::DiscussionPreparing
+            )
+    }) else {
+        return Ok(None);
+    };
+    let allowed: bool = db.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM scheduler_runs r
+            JOIN tickets t ON t.id=r.ticket_id JOIN active_projects p ON p.id=t.project_id
+            JOIN commands c ON c.id=r.prepare_id AND c.stream_id=r.stream_id
+            JOIN streams s ON s.id=r.stream_id AND s.project_id=t.project_id
+            WHERE r.ticket_id=$1 AND c.id=$2 AND r.agent_id IS NULL
+            AND c.kind='prepare_workspace'
+            AND c.runner_id=s.runner_id AND c.ownership_epoch=s.ownership_epoch
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+            AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=s.id)
+            AND NOT EXISTS(SELECT 1 FROM stream_tickets other
+                WHERE other.stream_id=s.id AND other.ticket_id<>t.id)
+            AND NOT EXISTS(SELECT 1 FROM commands other WHERE other.stream_id=s.id
+                AND other.id<>c.id AND (other.kind='run_agent' OR other.state IN ('pending','accepted')))
+            AND NOT EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=t.id AND e.kind='scheduler.started')
+        )",
+        params![ticket.id.to_string(), command.to_string()],
+        |r| r.get(0),
+    )?;
+    Ok(allowed.then_some(command))
+}
+
+fn invalidate_assignment_for_edit(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
+    super::draft_resets::require_not_resetting(tx, ticket.id)?;
+    if ticket.execution_command.is_some() {
+        let preparation = editable_preparation(tx, ticket)?.ok_or(StoreError::WorkConflict)?;
+        let command = super::command_storage::load(tx, preparation)?;
+        // A pending preparation can be withdrawn. An accepted preparation
+        // keeps its runner ownership until its normal completion, but its
+        // result can no longer start an Implementer for this Intent.
+        stop_closed_command(tx, command)?;
+        return super::intent_actions::clear_assignment(tx, ticket);
+    }
+    super::routing::invalidate_for_edit(tx, ticket.id)
 }
 
 fn editable_before_assignment(

@@ -239,7 +239,7 @@ impl Store {
 
     pub fn begin_task_edit(&self, id: TicketId, body: BeginTaskEdit) -> Result<TaskEdit> {
         self.mutate(body.request_id,&format!("task.edit/{id}"),&body,|tx| {
-            let mut ticket=super::super::relational::load_ticket(tx,id)?;
+            let mut ticket=super::super::relational::load_visible_ticket(tx,id)?;
             if ticket.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(ticket.revision));}
             if !editable(tx,&ticket)? {return Err(StoreError::WorkState("Der Intent ist nicht mehr zur Bearbeitung verfügbar. Änderungen an einer laufenden Umsetzung als Folgeanweisung senden."));}
             if body.keep_queued {
@@ -257,7 +257,7 @@ impl Store {
             } else {
                 let token=body.edit_token.unwrap_or(body.request_id);
                 tx.execute("INSERT INTO task_edits(ticket_id,token,expires_ms) VALUES($1,$2,$3)",params![id.to_string(),token.to_string(),now.saturating_add(60_000)])?;
-                super::super::routing::invalidate_for_edit(tx, id)?;
+                invalidate_assignment_for_edit(tx, &mut ticket)?;
                 ticket.draft=true;
                 ticket.status=TicketState::Draft;
                 ticket.revision.0=ticket.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
