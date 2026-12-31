@@ -164,9 +164,9 @@ impl App {
             }) {
                 self.push_scoped_toast(
                     ToastKind::Error,
-                    self.toast_logo(project),
+                    self.toast_logo(Some(failure.project)),
                     crate::tr!("Release fehlgeschlagen. Details stehen im Release-Log.").into(),
-                    project,
+                    Some(failure.project),
                 );
             }
         }

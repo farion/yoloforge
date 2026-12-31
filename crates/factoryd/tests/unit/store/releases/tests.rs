@@ -225,6 +225,13 @@ fn releases_allow_project_work_and_never_redispatch() {
         .unwrap();
     assert!(store.active_release_runners().unwrap().is_empty());
     let before_failure = store.snapshot().unwrap().cursor;
+    // History keys can be consumed without publishing a feed event.
+    let _: u64 = store
+        .0
+        .get()
+        .unwrap()
+        .query_row("SELECT nextval('factory_history_id')", [], |row| row.get(0))
+        .unwrap();
     store.expire_releases().unwrap();
     assert_eq!(
         store
