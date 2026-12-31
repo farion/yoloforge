@@ -15,7 +15,7 @@ DOWNLOAD = re.compile(r"[0-9a-f]{64}-(server|runner)\.tar\.gz")
 RELEASE = re.compile(r"(runner-)?[0-9A-Za-z._-]+-x86_64-[0-9a-f]{12}")
 
 
-def expired_archives(root, now, days=7, keep=2):
+def expired_archives(root, now, days=7, keep=2, *, after_rollout=False):
     """Only known package archives; protect recent uploads and newest builds."""
     cutoff = now - days * 86400
     result = []
@@ -50,7 +50,9 @@ def expired_archives(root, now, days=7, keep=2):
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )
-            result.extend(p for p in archives[keep:] if p.stat().st_mtime < cutoff)
+            result.extend(
+                p for p in archives[keep:] if after_rollout or p.stat().st_mtime < cutoff
+            )
     return result
 
 
@@ -65,7 +67,7 @@ def obsolete_images(images, used, keep=2):
     ]
 
 
-def obsolete_releases(root, now, protected, keep=3):
+def obsolete_releases(root, now, protected, keep=3, *, after_rollout=False):
     """Keep the deployed paths and the newest rollback candidates of each kind."""
     directory = root / "yoloforge" / "releases"
     if not directory.is_dir() or directory.is_symlink():
@@ -87,7 +89,7 @@ def obsolete_releases(root, now, protected, keep=3):
         path
         for entries in groups.values()
         for modified, path in sorted(entries, reverse=True)[keep:]
-        if modified < now - 86400 and path.resolve() not in protected
+        if (after_rollout or modified < now - 86400) and path.resolve() not in protected
     ]
 
 
@@ -100,14 +102,23 @@ def main():
     parser.add_argument("--root", type=Path, default=Path("/opt/localbox"))
     parser.add_argument("--archive-days", type=int, default=2)
     parser.add_argument("--active-release", type=Path, action="append", default=[])
+    parser.add_argument("--after-rollout", action="store_true")
     parser.add_argument(
         "--apply", action="store_true", help="Delete expired cache entries; otherwise preview"
     )
     args = parser.parse_args()
     now = time.time()
-    archives = expired_archives(args.root, now, days=args.archive_days)
     protected = {path.resolve(strict=True) for path in args.active_release}
-    releases = obsolete_releases(args.root, now, protected) if protected else []
+    if args.after_rollout and not protected:
+        parser.error("--after-rollout requires --active-release")
+    archives = expired_archives(
+        args.root, now, days=args.archive_days, after_rollout=args.after_rollout
+    )
+    releases = (
+        obsolete_releases(args.root, now, protected, after_rollout=args.after_rollout)
+        if protected
+        else []
+    )
     images = [
         json.loads(line)
         for line in docker_output(

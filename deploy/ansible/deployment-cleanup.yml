@@ -62,7 +62,7 @@
   command:
     argv: >-
       {{ ['/usr/bin/python3', yoloforge_service_dir ~ '/cleanup-deployment-cache.py',
-          '--apply', '--active-release', yoloforge_release_dir]
+          '--apply', '--after-rollout', '--active-release', yoloforge_release_dir]
          + (['--active-release', yoloforge_runner_release_dir]
             if yoloforge_runner_release_dir is defined else []) }}
   register: yoloforge_cleanup
