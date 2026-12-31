@@ -525,7 +525,9 @@ impl FactoryClient {
             report.auto_submit_at_ms = None;
             let (current, dirty) = io
                 .run(move |path, head, _| {
-                    git::fast_forward(path, head, runner)?;
+                    // Incoming changes may overlap with edits that this session
+                    // still owns. Defer those without stashing or staging them.
+                    git::advance_during_edits(path, head, runner)?;
                     // No quiet deadline while staging is protected: avoid hashing
                     // the entire in-progress worktree on each filesystem event.
                     Ok((
