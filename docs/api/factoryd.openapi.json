@@ -38653,6 +38653,7 @@
               "en": "Preparing discussion"
             },
             "actions": [
+              "edit",
               "cancel"
             ]
           },
@@ -38735,6 +38736,7 @@
               "en": "Preparing"
             },
             "actions": [
+              "edit",
               "manual",
               "cancel"
             ]
