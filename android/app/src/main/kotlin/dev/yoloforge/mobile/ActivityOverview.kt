@@ -232,8 +232,7 @@ internal fun MainActivity.intentCard(
     val gitCommands = flow.overviewGitCommands(ticket)
     val inlinePreview = preview && (activityRun != null || gitCommands.isNotEmpty())
     val metadata =
-        if (presentation.state.isCandidatePhase) "Factory"
-        else actor + (if (model.isEmpty()) "" else " · " + model)
+        flow.integrationActor(ticket) ?: (actor + (if (model.isEmpty()) "" else " · " + model))
     val card = WorkCardView(this)
     if (overview) {
         card.tag = "intent-relation-${ticket.optString("id")}"

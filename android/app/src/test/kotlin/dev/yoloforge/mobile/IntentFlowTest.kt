@@ -13,6 +13,27 @@ import org.junit.Test
 
 class IntentFlowTest {
     @Test
+    fun validationFooterUsesItsOwnRunnerNotTheImplementerOrRequestedRunner() {
+        val ticket =
+            JSONObject()
+                .put("id", "intent")
+                .put("status", "integration_check_running")
+                .put("requested_runner", "old")
+        val activity = JSONObject().put("runner", "check")
+        val snapshot =
+            JSONObject()
+                .put("runner_names", JSONObject().put("check", "Laptop").put("old", "Old Runner"))
+                .put("intent_integration_activity", JSONObject().put("intent", activity))
+        val flow = IntentFlow(snapshot)
+        assertEquals("Laptop", flow.integrationActor(ticket))
+        activity.remove("runner")
+        assertEquals("Runner", flow.integrationActor(ticket))
+        activity.put("runner", "check")
+        ticket.put("status", "integration_repair_queued")
+        assertEquals("Factory", flow.integrationActor(ticket))
+    }
+
+    @Test
     fun durableRunnerNameDoesNotDependOnPresenceOrInventConnectionState() {
         val snapshot =
             JSONObject()

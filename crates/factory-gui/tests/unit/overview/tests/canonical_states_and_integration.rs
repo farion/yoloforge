@@ -174,6 +174,7 @@ fn integration_activity_replaces_previous_overview_run() {
         factory_protocol::desktop_reads::IntegrationPreview {
             command: Some(run),
             git_commands: vec!["git status".into()],
+            runner: None,
         },
     );
     assert_eq!(overview_activity_run(&s, &s.tickets[0]).unwrap().id, run);
@@ -209,6 +210,7 @@ fn integration_preview_uses_its_own_integrator_instead_of_the_implementer() {
         IntegrationPreview {
             command: None,
             git_commands: vec!["$ git merge-tree --write-tree base source".into()],
+            runner: None,
         },
     );
     assert!(
@@ -247,6 +249,7 @@ fn overview_tile_renders_git_commands_then_the_integrator_transcript() {
         IntegrationPreview {
             command: None,
             git_commands: vec!["$ git merge-tree --write-tree base source".into()],
+            runner: None,
         },
     );
     let size = egui::vec2(1600.0, 1000.0);

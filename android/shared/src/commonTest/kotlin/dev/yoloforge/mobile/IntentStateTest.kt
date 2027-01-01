@@ -6,6 +6,25 @@ import kotlin.test.assertFailsWith
 
 class IntentStateTest {
     @Test
+    fun validationNamesItsOwnRunnerWhileFactoryStatesKeepTheirOrigin() {
+        for (state in
+            listOf(IntentState.IntegrationCheckPreparing, IntentState.IntegrationCheckRunning)) {
+            assertEquals("Laptop", state.integrationActor("Laptop"))
+            assertEquals("Runner", state.integrationActor(null))
+        }
+        for (state in
+            listOf(
+                IntentState.IntegrationCheckQueued,
+                IntentState.IntegrationRepairQueued,
+                IntentState.IntegrationRepairRunning,
+                IntentState.IntegrationBug,
+            )) {
+            assertEquals("Factory", state.integrationActor("Laptop"))
+        }
+        assertEquals(null, IntentState.InProgress.integrationActor("Laptop"))
+    }
+
+    @Test
     fun integrationBugIsRedImmediatelyAndDoesNotInventAUserQuestion() {
         val state = IntentState.parse("integration_bug")
         assertEquals("Bug erkannt", state.label(true))

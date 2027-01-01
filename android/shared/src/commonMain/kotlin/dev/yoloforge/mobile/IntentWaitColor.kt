@@ -21,6 +21,14 @@ val IntentState.isCandidatePhase: Boolean
             else -> false
         }
 
+fun IntentState.integrationActor(runnerName: String?): String? =
+    when {
+        !isCandidatePhase -> null
+        this == IntentState.IntegrationCheckPreparing ||
+            this == IntentState.IntegrationCheckRunning -> runnerName ?: "Runner"
+        else -> "Factory"
+    }
+
 /** One local deadline per visible presentation; never reloads data or polls status. */
 @Composable
 fun intentWaitColor(state: IntentState?, since: Long, fallback: Int): Int {

@@ -326,6 +326,9 @@ internal fun IntentFlow.overviewActivityRun(ticket: JSONObject): JSONObject? {
 internal fun IntentFlow.overviewIntegrationActivity(ticket: JSONObject): JSONObject? =
     child(child(snapshot, "intent_integration_activity"), field(ticket, "id"))
 
+internal fun IntentFlow.integrationActor(ticket: JSONObject): String? =
+    state(ticket).integrationActor(runnerName(field(overviewIntegrationActivity(ticket), "runner")))
+
 internal fun IntentFlow.overviewGitCommands(ticket: JSONObject): List<String> {
     val activity = overviewIntegrationActivity(ticket) ?: return emptyList()
     if (field(activity, "command").isNotEmpty() || permits(ticket, "accept")) return emptyList()

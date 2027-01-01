@@ -46288,6 +46288,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "runner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RunnerId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

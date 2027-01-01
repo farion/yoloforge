@@ -327,6 +327,37 @@ fn stateless_integration_failure_is_red_and_clears_after_factory_integration() {
 }
 
 #[test]
+fn stateless_candidate_notes_name_the_runner_only_when_factory_reports_for_it() {
+    for state in [
+        TicketState::IntegrationCheckPreparing,
+        TicketState::IntegrationCheckRunning,
+    ] {
+        let note = candidate_note(
+            state,
+            Some("running"),
+            "abcdef0123456890",
+            Some("Laptop"),
+            None,
+        );
+        assert_eq!(
+            note,
+            format!("{} Prüfstand: abcdef012345.", state.explanation(true))
+        );
+        assert!(!note.contains("Runner"));
+        assert!(!note.contains("Laptop"));
+    }
+    let note = candidate_note(
+        TicketState::IntegrationRepairQueued,
+        Some("failed"),
+        "abcdef0123456890",
+        Some("Laptop"),
+        Some(17),
+    );
+    assert!(note.contains("Runner: Laptop."));
+    assert!(note.contains("Exit-Code: 17."));
+}
+
+#[test]
 fn stateless_candidate_reports_the_check_then_repair_until_main_receipt() {
     use factory_protocol::project_sync::{Integration, IntegrationStatus};
     use TicketState::*;

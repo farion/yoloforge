@@ -166,28 +166,38 @@ pub(super) fn overview_integration_activity(
     // head-of-queue or another intent's Integrator. All data is already stored.
     let rows=db.prepare("SELECT t.id,
         CASE WHEN i.status='conflict' AND mc.state IN ('pending','accepted') THEN mc.id END,
-        g.sequence,substring(string_agg(a.value,' ' ORDER BY a.position) FROM 1 FOR 321)
+         g.sequence,substring(string_agg(a.value,' ' ORDER BY a.position) FROM 1 FOR 321),
+         v.runner_id
         FROM tickets t JOIN commands c ON c.id=t.execution_command
         LEFT JOIN command_agents owner ON owner.command_id=c.id
         LEFT JOIN command_agents parent ON parent.command_id=owner.merge_parent
         JOIN project_integrations i ON i.project_id=t.project_id
             AND i.command_id=COALESCE(owner.merge_source,parent.merge_source,owner.approved_publication_source,c.id)
-        LEFT JOIN commands mc ON mc.id=COALESCE(i.merger_command,i.merger_prepare)
+         LEFT JOIN commands mc ON mc.id=COALESCE(i.merger_command,i.merger_prepare)
+         LEFT JOIN LATERAL (SELECT run.runner_id FROM project_integration_check_runs check_run
+             JOIN project_validation_runs run ON run.id=check_run.id
+             WHERE check_run.owner_integration=i.sequence AND check_run.state='running'
+                 AND t.status IN ('integration_check_preparing','integration_check_running')
+             ORDER BY check_run.sequence DESC LIMIT 1) v ON true
         LEFT JOIN LATERAL (SELECT sequence FROM project_merger_git_operations
             WHERE project_id=i.project_id AND integration_sequence=i.sequence AND integration_step IS NULL
             ORDER BY sequence DESC LIMIT 3) g ON true
         LEFT JOIN project_merger_git_arguments a ON a.operation_sequence=g.sequence AND a.position>=6
         WHERE t.id=ANY($1::text[]) AND i.status<>'integrated'
-        GROUP BY t.id,i.status,mc.state,mc.id,g.sequence ORDER BY t.id,g.sequence")?
-        .query_map([tickets.to_vec()],|row|Ok((row.get::<_,String>(0)?,
-            row.get::<_,Option<String>>(1)?,row.get::<_,Option<String>>(3)?)))?
+         GROUP BY t.id,i.status,mc.state,mc.id,g.sequence,v.runner_id ORDER BY t.id,g.sequence")?
+         .query_map([tickets.to_vec()],|row|Ok((row.get::<_,String>(0)?,
+             row.get::<_,Option<String>>(1)?,row.get::<_,Option<String>>(3)?,
+             row.get::<_,Option<String>>(4)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
     let mut result = std::collections::BTreeMap::<TicketId, IntegrationPreview>::new();
-    for (ticket, command, line) in rows {
+    for (ticket, command, line, runner) in rows {
         let activity = result
             .entry(ticket.parse().map_err(|_| StoreError::Internal)?)
             .or_default();
         activity.command = command
+            .map(|id| id.parse().map_err(|_| StoreError::Internal))
+            .transpose()?;
+        activity.runner = runner
             .map(|id| id.parse().map_err(|_| StoreError::Internal))
             .transpose()?;
         if let Some(line) = line.filter(|line| !line.is_empty()) {

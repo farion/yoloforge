@@ -474,7 +474,30 @@ pub(crate) fn card_model_label(
 
 pub(super) fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
     if card.ticket.status.is_candidate_phase() {
-        return "Factory".into();
+        if !matches!(
+            card.ticket.status,
+            TicketState::IntegrationCheckPreparing | TicketState::IntegrationCheckRunning
+        ) {
+            return "Factory".into();
+        }
+        if let Some(id) = s
+            .intent_integration_activity
+            .get(&card.ticket.id)
+            .and_then(|activity| activity.runner)
+        {
+            return s
+                .runner_names
+                .get(&id)
+                .cloned()
+                .or_else(|| {
+                    s.runners
+                        .iter()
+                        .find(|runner| runner.id == id)
+                        .map(|runner| runner.name.clone())
+                })
+                .unwrap_or_else(|| crate::tr!("Unbekannter Runner").into());
+        }
+        return "Runner".into();
     }
     let project = s
         .projects

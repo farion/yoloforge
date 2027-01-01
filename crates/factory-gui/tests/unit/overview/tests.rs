@@ -1,5 +1,6 @@
 include!("tests/preview_metadata_receipts_never_replace_native_text_with_a_permanent_loader.rs");
 include!("tests/canonical_states_and_integration.rs");
+include!("tests/validation_actor.rs");
 include!(
     "tests/unreachable_publication_runner_has_short_pill_and_full_blocker_not_git_activity.rs"
 );
