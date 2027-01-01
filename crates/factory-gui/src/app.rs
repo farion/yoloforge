@@ -191,7 +191,7 @@ pub struct SessionTab {
     intent_caption: Option<String>,
     pub archives: BTreeMap<CommandId, Vec<std::sync::Arc<ArchivedMessage>>>,
     archive_indices: BTreeMap<CommandId, archive_stream::ArchiveIndex>,
-    pub(crate) execution_details: BTreeMap<CommandId, RunnerCommand>,
+    pub(crate) execution_details: BTreeMap<CommandId, std::sync::Arc<RunnerCommand>>,
     pub(crate) question_details: BTreeMap<QuestionId, Question>,
     pub(crate) question_details_failed: bool,
     pub(crate) question_details_loading: BTreeSet<QuestionId>,

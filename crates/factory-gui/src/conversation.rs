@@ -492,9 +492,14 @@ type AttachmentCache = egui::cache::FrameCache<Arc<PreparedArchiveAttachments>, 
 #[path = "../tests/unit/conversation/tests.rs"]
 mod tests;
 
+#[path = "conversation/execution_metadata.rs"]
+mod execution_metadata;
 #[cfg(test)]
 #[path = "../tests/unit/conversation/render_cache.rs"]
 mod render_cache;
+#[cfg(test)]
+#[path = "../tests/unit/conversation/snapshot_memory.rs"]
+mod snapshot_memory;
 
 #[path = "conversation/activity_groups.rs"]
 mod activity_groups;

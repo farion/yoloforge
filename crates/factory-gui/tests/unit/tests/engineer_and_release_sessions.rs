@@ -33,7 +33,7 @@ fn engineer_result_follows_its_own_prompt_and_precedes_the_next_prompt_during_ar
         app.open_direct(&direct);
         app.tabs[0]
             .execution_details
-            .insert(command.id, command.clone());
+            .insert(command.id, Arc::new(command.clone()));
         let current = "Aktueller Engineer-Auftrag";
         let later = "Nächster Engineer-Auftrag";
         app.queued_session_prompts.insert(

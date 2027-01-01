@@ -31,6 +31,21 @@ impl SessionTab {
         }
     }
 
+    pub(super) fn remember_phase_refs<'a>(
+        &mut self,
+        commands: impl IntoIterator<Item = &'a RunnerCommand>,
+    ) {
+        for command in commands {
+            if self.intent_history.commands.get(&command.id) == Some(command)
+                && (command.kind != CommandKind::RunAgent
+                    || self.phase_commands.get(&command.id) == Some(command))
+            {
+                continue;
+            }
+            self.remember_phases([command.clone()]);
+        }
+    }
+
     pub(super) fn remember_phases(&mut self, commands: impl IntoIterator<Item = RunnerCommand>) {
         for mut command in commands {
             if let Some(current) = self.intent_history.commands.get(&command.id) {

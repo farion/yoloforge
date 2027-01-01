@@ -105,37 +105,21 @@ pub(super) fn message_content(
         && value["finish"]
             .as_str()
             .is_none_or(|finish| finish == "stop");
-    let mut snapshot = if user || can_show_decision {
+    let snapshot = if user || can_show_decision {
         app.snapshot.clone()
     } else {
         None
     };
-    if let Some(snapshot) = &mut snapshot {
-        let snapshot = std::sync::Arc::make_mut(snapshot);
-        for detail in app
-            .tabs
-            .iter()
-            .flat_map(|tab| tab.execution_details.values())
-        {
-            if let Some(command) = snapshot.commands.iter_mut().find(|c| c.id == detail.id) {
-                *command = detail.clone();
-            }
-        }
-    }
-    let owner = snapshot.as_ref().and_then(|s| {
-        let archive = s.commands.iter().find(|c| c.id == command)?;
-        s.commands.iter().find(|c| {
-            c.session_root() == archive.session_root()
-                && value["id"].as_str() == Some(agent_message_id(c.id).as_str())
-        })
-    });
-    let agent_spec = owner
-        .or_else(|| {
-            snapshot
-                .as_ref()
-                .and_then(|s| s.commands.iter().find(|c| c.id == command))
-        })
-        .and_then(|c| c.agent_spec.as_ref());
+    let execution = snapshot
+        .as_deref()
+        .and_then(|snapshot| execution_metadata::for_message(app, snapshot, command, value));
+    let owner = execution
+        .as_ref()
+        .filter(|execution| execution.native_prompt)
+        .map(|execution| execution.command());
+    let agent_spec = execution
+        .as_ref()
+        .and_then(|execution| execution.command().agent_spec.as_ref());
     let feedback = direct.and_then(|chat| {
         let key = format!("factory-result:{}", value["id"].as_str()?);
         user.then(|| chat.follow_ups.get(&key))

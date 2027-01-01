@@ -186,7 +186,7 @@ fn selected_execution_details_survive_compact_session_refreshes() {
             Ok(full.clone()),
         ));
     app.receive();
-    assert_eq!(app.tabs[0].execution_details[&full.id], full);
+    assert_eq!(*app.tabs[0].execution_details[&full.id], full);
     let snapshot = app.snapshot.as_ref().unwrap();
     app.backend
         .emit_for_test(crate::backend::Event::SessionContext(

@@ -61,6 +61,7 @@ impl App {
             // of an already open conversation. Retain every observed turn
             // before replacing the snapshot, including background tabs.
             for tab in &mut self.tabs {
+                let root = tab.root;
                 let turns = self
                     .snapshot
                     .iter()
@@ -68,31 +69,26 @@ impl App {
                     .chain(std::iter::once(&s))
                     .flat_map(|source| source.commands.iter())
                     .filter(|command| {
-                        command.kind == CommandKind::RunAgent && command.session_root() == tab.root
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                tab.remember_phases(turns);
+                        command.kind == CommandKind::RunAgent && command.session_root() == root
+                    });
+                tab.remember_phase_refs(turns);
             }
             if let Some(tab) = self
                 .active_tab
                 .checked_sub(1)
                 .and_then(|i| self.tabs.get_mut(i))
             {
-                let refreshed = s
-                    .commands
-                    .iter()
-                    .filter(|c| {
-                        tab.phase_commands.contains_key(&c.id)
-                            || tab.intent.is_some_and(|id| {
-                                c.agent_spec.as_ref().is_some_and(|spec| {
-                                    spec.role == "reviewer" && spec.review_of == Some(id)
-                                })
+                let phase_ids = tab.phase_commands.keys().copied().collect::<BTreeSet<_>>();
+                let intent = tab.intent;
+                let refreshed = s.commands.iter().filter(|c| {
+                    phase_ids.contains(&c.id)
+                        || intent.is_some_and(|id| {
+                            c.agent_spec.as_ref().is_some_and(|spec| {
+                                spec.role == "reviewer" && spec.review_of == Some(id)
                             })
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                tab.remember_phases(refreshed);
+                        })
+                });
+                tab.remember_phase_refs(refreshed);
                 for command in tab.phase_commands.values() {
                     if !s.commands.iter().any(|c| c.id == command.id) {
                         s.commands.push(command.clone());

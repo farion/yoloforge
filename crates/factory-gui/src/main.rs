@@ -1,5 +1,8 @@
 //! Native, read-only OpenCode observation and dialog-driven Factory management.
 mod ai_providers;
+#[cfg(test)]
+#[path = "../tests/unit/allocation.rs"]
+mod allocation;
 mod app;
 mod backend;
 mod chat_sync_view;
