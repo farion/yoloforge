@@ -8,12 +8,12 @@ const handoffDescription = await readFile(new URL("../../../prompts/shared/facto
 const directSystem = await readFile(new URL("../../../prompts/shared/direct-system.md", import.meta.url), "utf8")
 const factoryContext = await readFile(new URL("../../../prompts/shared/factory-context.md", import.meta.url), "utf8")
 const knowledgeSource = await readFile(new URL("../../factory-opencode/src/project_knowledge_tool.js", import.meta.url), "utf8")
-const { registerFactoryContext } = await import(`data:text/javascript;base64,${Buffer.from(knowledgeSource).toString("base64")}`)
+const { registerFactoryContext, registerFactoryValues } = await import(`data:text/javascript;base64,${Buffer.from(knowledgeSource).toString("base64")}`)
 const buildGuidance = await readFile(new URL("../../../prompts/shared/no-intents-chat.md", import.meta.url), "utf8")
 const root = "00000000-0000-4000-8000-000000000001"
 const sessionID = `ses_factory_${root.replaceAll("-", "")}`
 
-async function fixture(session, permission = async () => {}, pluginSource = source, noIntents = false) {
+async function fixture(session, permission = async () => {}, pluginSource = source, noIntents = false, valuesOptions) {
   const tools = new Map()
   const hooks = []
   const context = {
@@ -21,7 +21,7 @@ async function fixture(session, permission = async () => {}, pluginSource = sour
     FACTORY_HANDOFF_DESCRIPTION: handoffDescription,
     FACTORY_HANDOFF_ACTION: "factory_handoff",
     registerProjectKnowledge: async () => {},
-    registerFactoryValues: async () => {},
+    registerFactoryValues: valuesOptions ? ctx => registerFactoryValues(ctx, valuesOptions) : async () => {},
     registerFactoryContext,
     FACTORY_CONTEXT_SYSTEM: factoryContext,
     FACTORY_DIRECT_SYSTEM: directSystem,
@@ -318,6 +318,51 @@ test("explicit Intent creation uses scoped administration; suggestions and reque
   assert.match(formPolicy, /keinen Inline-Bestätigungsdialog/u)
   assert.match(formPolicy, /links only open editable forms/u)
   assert.match(formPolicy, /Do not claim that an Intent or release was created/u)
+})
+
+test("Chat plugin retains scoped Intent creation and forwards the exact request without a handoff", async () => {
+  for (const noIntents of [false, true]) {
+    const calls = []
+    let status = 403
+    const f = await fixture({
+      id: sessionID, metadata: { factory_command: root, factory_direct: true },
+    }, async () => { assert.fail("Intent creation must not request an implementation handoff") }, source, noIntents, {
+      grantFor: id => id === sessionID ? {
+        analysis: true, token: "scoped-token",
+        endpoint: "https://factory.example/values-runtime/runner/command",
+      } : undefined,
+      request: (url, options) => {
+        calls.push({ url, options })
+        return Response.json(status === 403
+          ? { code: "unauthorized", message: "Intent creation denied by current grant" }
+          : { request_id: root, result: { state: "draft" } }, { status })
+      },
+    })
+    const event = { sessionID, system: [], tools: Object.fromEntries(f.tools) }
+    await f.hook(event)
+    assert.ok(event.tools.factory_admin_context)
+    assert.ok(event.tools.factory_admin_manage)
+    assert.equal("factory_create_intent" in event.tools, false)
+    assert.equal("factory_handoff" in event.tools, false)
+    assert.equal(calls.length, 0, "Opening Chat context must not create an Intent")
+    const input = { request: { reason: "Explicitly requested draft", operation: {
+      action: "create_intent", body: { request_id: root, title: "Regression", depends_on: [] },
+    } } }
+    const run = () => event.tools.factory_admin_manage.execute(input, { sessionID })
+    assert.equal(JSON.parse((await run()).content).status, 403)
+    assert.equal(calls.length, 1, "Denied writes must not retry automatically")
+    status = 200
+    assert.equal(JSON.parse((await run()).content).result.state, "draft")
+    assert.equal(calls.length, 2)
+    assert.equal(calls[0].options.body, calls[1].options.body)
+    assert.equal(calls[1].url, "https://factory.example/chat-runtime/runner/command")
+    assert.deepEqual(JSON.parse(calls[1].options.body), { action: "intent_write", ...input })
+    const child = { sessionID: "child", system: [], tools: Object.fromEntries(f.tools) }
+    await f.hook(child)
+    assert.equal("factory_admin_manage" in child.tools, false)
+    await f.tools.get("factory_admin_manage").execute(input, { sessionID: "child" })
+    assert.equal(calls.length, 2, "Non-root sessions cannot submit an Intent")
+  }
 })
 
 test("follow-up briefs contain the conversation requirements, not draft form instructions", () => {
