@@ -24,11 +24,11 @@
 
 - name: Install bounded deployment-cache cleanup
   vars:
+    # The release's CLI and this task's arguments must stay together. An old
+    # controller-side copy must not silently replace the versioned release tool.
+    # Operators can still select a reviewed override explicitly.
     cleanup_controller_source: >-
-      {{ yoloforge_cleanup_source | default(
-         lookup('first_found', {'files': ['cleanup-deployment-cache.py'],
-                                'paths': [(role_path | default(playbook_dir)) ~ '/files'], 'skip': true},
-                errors='ignore') | default('', true)) }}
+      {{ yoloforge_cleanup_source | default('') }}
   copy:
     src: "{{ cleanup_controller_source or (yoloforge_release_dir ~ '/cleanup-deployment-cache.py') }}"
     dest: "{{ yoloforge_service_dir }}/cleanup-deployment-cache.py"
@@ -90,6 +90,7 @@
   register: yoloforge_cleanup
   when: not ansible_check_mode
   changed_when: >-
-    (yoloforge_cleanup.stdout_lines[0] | from_json).archive_count > 0 or
-    (yoloforge_cleanup.stdout_lines[0] | from_json).obsolete_releases | length > 0 or
-    (yoloforge_cleanup.stdout_lines[0] | from_json).obsolete_images | length > 0
+    yoloforge_cleanup.rc == 0 and
+    ((yoloforge_cleanup.stdout_lines[0] | from_json).archive_count > 0 or
+     (yoloforge_cleanup.stdout_lines[0] | from_json).obsolete_releases | length > 0 or
+     (yoloforge_cleanup.stdout_lines[0] | from_json).obsolete_images | length > 0)
