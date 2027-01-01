@@ -27,36 +27,10 @@ fun MainActivity.projectEditor(project: JSONObject?) {
 }
 
 private fun MainActivity.showProjectConfigurationEditor(project: JSONObject) {
-    val path = projectPath(project)
-    val key =
-        try {
-            api().base + path
-        } catch (_: Exception) {
-            toast("Bitte zuerst anmelden.")
-            return
-        }
-    val state = projectConfiguration.editor(key, project.configurationSnapshot())
-    screen("Projekteinstellungen", { returnToProjectMenu() }, project)
-    collectionContent(
-        labels = listOf("Projektname", "Kürzel", "Repository", "Basisbranch", "Werte und Secrets")
-    ) {
-        ProjectEditorScreen(state) {
-            CollectionAction("Werte und Secrets") { projectValues(project) }
-            CollectionAction("Models / Reasoning") { projectModelOptions(project) }
-        }
-    }
-    projectCreateFooter(
-        "Speichern",
-        save@{
-            try {
-                val body = state.submit(UUID.randomUUID().toString())?.toJson() ?: return@save
-                write("PATCH", path, body)
-            } catch (_: Exception) {
-                toast("Projekt konnte nicht gespeichert werden.")
-            }
-        },
-        null,
-    )
+    administration.section = null
+    administration.current = null
+    administrationSettings(project)
+    administration.open(AdministrationSection.General)
 }
 
 internal fun MainActivity.projectAddChoice() {

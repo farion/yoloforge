@@ -38,7 +38,7 @@
 
 - Desktop-GUI und Android-App müssen funktional immer auf dem gleichen Stand sein. Die iOS-App ist noch nicht implementiert; sämtliche iOS-Vorgaben in diesen Anweisungen gelten erst, sobald dieser Client implementiert ist. Ab dann sind Änderungen an Funktionen und Bedienabläufen für alle drei Clients umzusetzen. Die Darstellung darf sich je nach Gerät unterscheiden.
 - Android und iOS teilen sich die Geschäftslogik und die adaptive Oberfläche mit Compose Multiplatform. Plattformspezifischen Code nur einsetzen, wenn er technisch notwendig ist.
-- Factory-Einstellungen gibt es ausschließlich in der Desktop-GUI. Die iOS-App erhält keine Hintergrundbenachrichtigungen. Sie aktualisiert sich im Vordergrund live und synchronisiert sich bei jeder Rückkehr in den Vordergrund automatisch.
+- Factory- und Projekt-Einstellungen unterliegen ebenfalls der funktionalen Gleichwertigkeit der Clients. Die mobile Geschäftslogik und adaptive Einstellungsoberfläche werden gemeinsam mit Compose Multiplatform umgesetzt. Die iOS-App erhält keine Hintergrundbenachrichtigungen. Sie aktualisiert sich im Vordergrund live und synchronisiert sich bei jeder Rückkehr in den Vordergrund automatisch.
 
 ## Performance
 
