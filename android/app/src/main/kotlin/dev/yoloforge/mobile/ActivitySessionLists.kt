@@ -1,6 +1,5 @@
 package dev.yoloforge.mobile
 
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import dev.yoloforge.mobile.ImageAttachments.thumbnail
 import java.util.UUID
@@ -44,11 +43,8 @@ internal fun MainActivity.promptImageThumbnails(
     changed: (() -> Unit)? = null,
 ) {
     if (images.isEmpty()) return
-    val strip = HorizontalScrollView(this)
-    if (inset) OpenCodeTranscript.insetLog(strip)
-    val tiles = LinearLayout(this)
-    strip.addView(tiles)
-    val size = dp(80)
+    val tiles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    if (inset) OpenCodeTranscript.insetLog(tiles)
     for (image in images) {
         val tile =
             thumbnail(
@@ -68,12 +64,12 @@ internal fun MainActivity.promptImageThumbnails(
                     )
                 },
             )
-        val params = LinearLayout.LayoutParams(size, size)
-        params.setMarginEnd(dp(8))
+        val params = LinearLayout.LayoutParams(-1, -2)
+        if (tiles.childCount != 0) params.topMargin = dp(8)
         tiles.addView(tile, params)
     }
-    if (inset) addControl(target, strip, true)
-    else target.addView(strip, LinearLayout.LayoutParams(-1, -2))
+    if (inset) addControl(target, tiles, true)
+    else target.addView(tiles, LinearLayout.LayoutParams(-1, -2))
 }
 
 internal fun MainActivity.sessionTitle(command: JSONObject): String {

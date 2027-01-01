@@ -176,12 +176,18 @@ impl Backend {
         });
     }
 
-    pub fn preview(&self, key: String, image: PromptImage, max_texture_side: usize) {
+    pub fn preview(
+        &self,
+        key: String,
+        image: PromptImage,
+        max_texture_side: usize,
+        resolution: (u32, u32),
+    ) {
         let s = self.sender();
         self.runtime.spawn_blocking(move || {
             let started = Instant::now();
             let bytes = crate::persistence::image_bytes(&image);
-            let result = decode_thumbnail(bytes, max_texture_side);
+            let result = decode_thumbnail(bytes, max_texture_side, resolution);
             s.send(Event::Preview(
                 key,
                 result.map_err(|e| e.to_string()),

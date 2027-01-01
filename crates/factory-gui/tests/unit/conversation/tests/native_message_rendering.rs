@@ -561,7 +561,7 @@ fn transcript_images_align_with_the_activity_marker_without_save_links() {
         let key = format!("archive/{command}/2/0");
         let texture = ctx.load_texture(
             "test-transcript-image",
-            egui::ColorImage::filled([240, 18], Color32::BLUE),
+            egui::ColorImage::filled([600, 45], Color32::BLUE),
             Default::default(),
         );
         app.previews.insert(key.clone(), Some(Ok(texture)));
@@ -577,14 +577,26 @@ fn transcript_images_align_with_the_activity_marker_without_save_links() {
             ),
             TranscriptRow::Message(command, Arc::new(image)),
         ];
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                transcript_style(ui);
-                for row in display_rows(&rows, false) {
-                    show_display_row(ui, &mut app, &row, false, false);
-                }
-            });
-        });
+        let mut render = |width| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        transcript_style(ui);
+                        for row in display_rows(&rows, false) {
+                            show_display_row(ui, &mut app, &row, false, false);
+                        }
+                    });
+                },
+            )
+        };
+        let output = render(800.0);
         let text_x = |prefix: &str| {
             output
                 .shapes
@@ -597,12 +609,13 @@ fn transcript_images_align_with_the_activity_marker_without_save_links() {
                 })
                 .unwrap()
         };
-        let thumbnail = ctx
-            .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key))))
-            .unwrap();
-        assert_eq!(
-            thumbnail.size(),
-            egui::vec2(240.0, 18.0),
+        let thumbnail_rect = || {
+            ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key))))
+                .unwrap()
+        };
+        let thumbnail = thumbnail_rect();
+        assert!(
+            (thumbnail.width() - 600.0).abs() < 0.1 && (thumbnail.height() - 45.0).abs() < 0.1,
             "{role} image must not reserve a fixed-height slot"
         );
         let marker_x = text_x("+ ");
@@ -612,6 +625,11 @@ fn transcript_images_align_with_the_activity_marker_without_save_links() {
             egui::Shape::Text(text) if text.galley.text() == "example.png")),
             "{role} image must not have a separate save link"
         );
+        let _ = render(320.0);
+        let narrow = thumbnail_rect();
+        assert_eq!(narrow.left(), thumbnail.left());
+        assert!(narrow.width() > 240.0 && narrow.right() <= 320.0);
+        assert!((narrow.height() - narrow.width() * 150.0 / 2000.0).abs() < 0.1);
     }
 }
 

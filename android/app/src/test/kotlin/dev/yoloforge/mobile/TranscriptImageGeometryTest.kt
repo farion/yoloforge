@@ -4,7 +4,10 @@ import android.graphics.Bitmap
 import android.view.View
 import android.widget.LinearLayout
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -15,11 +18,13 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,6 +78,60 @@ class TranscriptImageGeometryTest {
             image.performClick()
         }
         compose.runOnIdle { assertEquals(3, previews) }
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1100dp")
+    fun archivedAndSubmittedImagesFitTheAvailableWidthAndSubmittedImagesStack() {
+        val width = mutableStateOf(320.dp)
+        val previews = mutableListOf<Int>()
+        compose.setContent {
+            Box(Modifier.width(width.value)) {
+                YoloTheme {
+                    Column {
+                        AndroidView(
+                            factory = {
+                                ImageThumbnailView(
+                                    it,
+                                    "Archive",
+                                    bytes = { ByteArray(0) },
+                                    open = {},
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SubmittedPromptScreen(
+                            SubmittedPromptContent(
+                                listOf(
+                                    ComposerAttachment(0, "First", ""),
+                                    ComposerAttachment(1, "Second", ""),
+                                ),
+                                emptyList(),
+                                null,
+                            ),
+                            { previews.add(it) },
+                            {},
+                        )
+                    }
+                }
+            }
+        }
+        val archive = compose.onNodeWithContentDescription("Bild vergrößern: Archive")
+        val first = compose.onNodeWithContentDescription("Bild vergrößern: First")
+        val second = compose.onNodeWithContentDescription("Bild vergrößern: Second")
+        for (available in listOf(320.dp, 180.dp)) {
+            compose.runOnIdle { width.value = available }
+            val archiveBounds = archive.getUnclippedBoundsInRoot()
+            val firstBounds = first.getUnclippedBoundsInRoot()
+            val secondBounds = second.getUnclippedBoundsInRoot()
+            assertEquals(available, archiveBounds.right - archiveBounds.left)
+            assertEquals(available, firstBounds.right - firstBounds.left)
+            assertEquals(available, secondBounds.right - secondBounds.left)
+            assertEquals(firstBounds.left, secondBounds.left)
+            assertTrue(firstBounds.bottom < secondBounds.top)
+        }
+        first.performClick()
+        compose.runOnIdle { assertEquals(listOf(0), previews) }
     }
 
     @Test

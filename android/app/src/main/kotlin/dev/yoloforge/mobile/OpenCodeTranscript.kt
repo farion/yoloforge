@@ -210,7 +210,7 @@ internal class OpenCodeTranscript(
             flushTools()
             block(message to file.optString("name"), inset = LOG_INSET_DP) {
                 if (MainActivity.previewableImage(file))
-                    ImageAttachments.strip(context, file, openPreview)
+                    ImageAttachments.archiveThumbnail(context, file, openPreview)
                 else
                     ConversationActionView(context, link = true).apply {
                         show(
