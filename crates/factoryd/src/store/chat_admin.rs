@@ -153,12 +153,30 @@ fn no_release_command(db: &Connection, command: CommandId) -> Result<RunnerComma
         [c.stream_id.to_string()],
         |r| r.get(0),
     )?;
-    if release || c.requires_target_git() {
+    require_no_release(release || c.requires_target_git())?;
+    Ok(c)
+}
+
+/// The same fence for every command of the stream. It loads none of them: that would lock all
+/// Intents a Reviewer stream ever served.
+fn no_release_stream(db: &Connection, stream: StreamId) -> Result<()> {
+    require_no_release(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM commands c
+        LEFT JOIN command_agents a ON a.command_id=c.id
+        LEFT JOIN command_workspaces w ON w.command_id=c.id
+        WHERE c.stream_id=$1 AND (c.kind='target_git' OR a.role='release-agent' OR w.git_present))",
+        [stream.to_string()],
+        |r| r.get(0),
+    )?)
+}
+
+fn require_no_release(release: bool) -> Result<()> {
+    if release {
         return Err(StoreError::Forbidden(
             "Release, deployment and target-Git execution are not covered by Chat administration",
         ));
     }
-    Ok(c)
+    Ok(())
 }
 
 fn validate_permission(db: &Connection, project: ProjectId, p: &Permission) -> Result<()> {
@@ -294,13 +312,7 @@ fn operation_scope(db: &Connection, project: ProjectId, op: &Operation) -> Resul
     validate_permission(db, project, &permission)?;
     match op {
         Operation::RetryTransition { resource, .. } | Operation::ControlStream { resource, .. } => {
-            let ids = db
-                .prepare("SELECT id FROM commands WHERE stream_id=$1")?
-                .query_map([resource.to_string()], |r| r.get::<_, String>(0))?
-                .collect::<pg::Result<Vec<_>>>()?;
-            for id in ids {
-                no_release_command(db, id.parse().map_err(|_| StoreError::Internal)?)?;
-            }
+            no_release_stream(db, *resource)?;
         }
         Operation::EditIntent { resource, body } => {
             if body.task.id != Some(*resource)
@@ -347,13 +359,7 @@ fn intent_streams(db: &Connection, id: TicketId) -> Result<Vec<StreamId>> {
 
 fn intent_no_release(db: &Connection, id: TicketId) -> Result<()> {
     for stream in intent_streams(db, id)? {
-        let ids = db
-            .prepare("SELECT id FROM commands WHERE stream_id=$1")?
-            .query_map([stream.to_string()], |r| r.get::<_, String>(0))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        for id in ids {
-            no_release_command(db, id.parse().map_err(|_| StoreError::Internal)?)?;
-        }
+        no_release_stream(db, stream)?;
     }
     Ok(())
 }

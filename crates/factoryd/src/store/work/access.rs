@@ -170,7 +170,7 @@ impl AccessQueries for Connection<'_> {
 
     fn lock_members(&self, sql: &str, id: CommandId) -> Result<()> {
         self.prepare(sql)?
-            .query_map([id.to_string()], |_| Ok(()))?
+            .query_map(params![vec![id.to_string()]], |_| Ok(()))?
             .collect::<pg::Result<()>>()?;
         Ok(())
     }
@@ -198,13 +198,7 @@ fn authorized(
     if db.workflow() {
         // The scheduler already owns tickets when it takes the stream lock.
         // Command events can transition those same tickets during admission.
-        db.lock_members(
-            "SELECT t.id FROM commands c
-            JOIN stream_memberships m ON m.stream_id=c.stream_id
-            JOIN tickets t ON t.id=m.ticket_id
-            WHERE c.id=$1 ORDER BY t.id FOR NO KEY UPDATE OF t",
-            id,
-        )?;
+        db.lock_members(super::super::command_storage::LOCK_TICKETS, id)?;
         db.lock_command(
             "SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
             WHERE c.id=$1 FOR NO KEY UPDATE OF s,c",

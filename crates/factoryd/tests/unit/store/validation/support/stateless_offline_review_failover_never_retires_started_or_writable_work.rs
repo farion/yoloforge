@@ -28,8 +28,9 @@ fn stateless_offline_review_failover_never_retires_started_or_writable_work() {
         "runtime_bindings",
         "k.state<>'released'",
         "answer_queued",
-        "FOR UPDATE OF c",
     ] {
         assert!(OFFLINE_PENDING_REVIEWS.contains(guard), "{guard}");
     }
+    // Loading the commands locks the tickets first; unstarted_review then checks the locked state.
+    assert!(!OFFLINE_PENDING_REVIEWS.contains("FOR UPDATE"));
 }

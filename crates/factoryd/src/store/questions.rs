@@ -123,6 +123,15 @@ pub(super) fn save(tx: &Transaction<'_>, question: &mut Question) -> Result<()> 
 }
 pub(super) fn load(tx: &Transaction<'_>, id: QuestionId) -> Result<Question> {
     if tx.workflow {
+        let command: String = tx
+            .query_row(
+                "SELECT command_id FROM questions WHERE id=$1",
+                [id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+        super::command_storage::lock_tickets(tx, vec![command])?;
         tx.query_row(
             "SELECT id FROM questions WHERE id=$1 FOR NO KEY UPDATE",
             [id.to_string()],

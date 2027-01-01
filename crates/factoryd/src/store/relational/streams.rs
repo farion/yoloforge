@@ -58,8 +58,20 @@ pub(in super::super) fn save_stream(tx: &Transaction<'_>, stream: &Workstream) -
     Ok(())
 }
 
+// A Reviewer stream serves one Intent after the other: only that of its active command counts.
+const LOCK_STREAM_TICKETS: &str = "WITH active AS (
+        SELECT id FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))
+    SELECT t.id FROM tickets t WHERE t.id IN (
+        SELECT ticket_id FROM stream_memberships WHERE stream_id=$1
+        UNION ALL SELECT v.ticket_id FROM active c JOIN validations v ON v.reviewer_id=c.id
+        UNION ALL SELECT i.ticket_id FROM active c JOIN intent_input_commands i ON i.command_id=c.id
+    ) ORDER BY t.id FOR NO KEY UPDATE OF t";
+
 pub(in super::super) fn load_stream(db: &Connection, stream: StreamId) -> Result<Workstream> {
     if db.workflow {
+        db.prepare(LOCK_STREAM_TICKETS)?
+            .query_map([stream.to_string()], |_| Ok(()))?
+            .collect::<pg::Result<()>>()?;
         db.query_row(
             "SELECT id FROM streams WHERE id=$1 FOR NO KEY UPDATE",
             [stream.to_string()],

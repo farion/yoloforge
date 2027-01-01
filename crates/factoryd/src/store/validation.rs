@@ -578,7 +578,7 @@ const OFFLINE_PENDING_REVIEWS: &str = "SELECT c.id FROM validations v
       AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id
           AND q.state IN ('pending','answer_queued','rejected','unknown'))
       AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-    ORDER BY c.rowid,c.id LIMIT 32 FOR UPDATE OF c";
+    ORDER BY c.rowid,c.id LIMIT 32";
 
 fn unstarted_review(command: &RunnerCommand) -> bool {
     command.kind == CommandKind::RunAgent
@@ -594,12 +594,23 @@ fn unstarted_review(command: &RunnerCommand) -> bool {
 
 fn recover_offline_pending_reviews(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     let since = super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS);
-    for mut command in super::command_storage::select(
-        tx,
-        OFFLINE_PENDING_REVIEWS,
-        params![project.to_string(), since],
-    )? {
-        if !unstarted_review(&command) {
+    let select = || {
+        super::command_storage::select(
+            tx,
+            OFFLINE_PENDING_REVIEWS,
+            params![project.to_string(), since],
+        )
+    };
+    let locked = select()?
+        .into_iter()
+        .map(|command| command.id)
+        .collect::<std::collections::BTreeSet<_>>();
+    if locked.is_empty() {
+        return Ok(());
+    }
+    // The first selection only took the locks; a review may have moved on before it got them.
+    for mut command in select()? {
+        if !locked.contains(&command.id) || !unstarted_review(&command) {
             continue;
         }
         let progress=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),

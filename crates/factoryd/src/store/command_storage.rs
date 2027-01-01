@@ -159,6 +159,22 @@ fn selected<'a>(
     commands.get_mut(&id).ok_or(StoreError::Internal)
 }
 
+/// Every workflow locks tickets, then streams, then commands. A reviewer and a
+/// title run work for a ticket that is no member of their stream.
+pub(super) const LOCK_TICKETS: &str = "SELECT t.id FROM tickets t WHERE t.id IN (
+        SELECT m.ticket_id FROM commands c JOIN stream_memberships m ON m.stream_id=c.stream_id
+            WHERE c.id=ANY($1::text[])
+        UNION ALL SELECT ticket_id FROM validations WHERE reviewer_id=ANY($1::text[])
+        UNION ALL SELECT ticket_id FROM intent_input_commands WHERE command_id=ANY($1::text[])
+    ) ORDER BY t.id FOR NO KEY UPDATE OF t";
+
+pub(super) fn lock_tickets(db: &Connection, commands: Vec<String>) -> Result<()> {
+    db.prepare(LOCK_TICKETS)?
+        .query_map(params![commands], |_| Ok(()))?
+        .collect::<pg::Result<()>>()?;
+    Ok(())
+}
+
 /// Selected execution/detail inputs only. Normal REST lists must use explicit
 /// metadata columns, never this loader. Every relationship is read set-wise.
 pub(super) fn for_ids(db: &Connection, requested: &[CommandId]) -> Result<Vec<RunnerCommand>> {
@@ -171,12 +187,13 @@ pub(super) fn for_ids(db: &Connection, requested: &[CommandId]) -> Result<Vec<Ru
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let ids = params![keys];
     let fence = if db.workflow {
+        lock_tickets(db, keys.clone())?;
         " ORDER BY id FOR NO KEY UPDATE"
     } else {
         ""
     };
+    let ids = params![keys];
     let mut statement = db.prepare(&format!(
         "SELECT {HEADER} FROM commands WHERE id=ANY($1::text[]){fence}"
     ))?;
