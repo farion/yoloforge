@@ -178,7 +178,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         };
                     (
                         card.ticket.id,
-                        card_height(ui, card, width)
+                        card_height(ui, &s, card, width)
                             + design::acceptance_stats(
                                 ui,
                                 &s,

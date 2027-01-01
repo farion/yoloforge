@@ -44,6 +44,7 @@ data class WorkCard(
     val wrapFooter: Boolean = false,
     val runner: RunnerPresentation = RunnerPresentation(),
     val explanation: String = "",
+    val wrapTitle: Boolean = false,
 ) {
     internal fun footerText() =
         runner.details(
@@ -52,6 +53,11 @@ data class WorkCard(
         )
 
     internal fun statusLabel() = runner.label(status)
+
+    internal fun explanationText(): String? =
+        explanation.trim().takeIf {
+            it.isNotEmpty() && it.split(Regex("\\s+")) != statusLabel().trim().split(Regex("\\s+"))
+        }
 
     internal fun titleText() = buildAnnotatedString {
         if (reference.isNotEmpty()) {

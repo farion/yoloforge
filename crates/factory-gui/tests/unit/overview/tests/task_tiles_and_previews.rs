@@ -519,6 +519,21 @@ fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards
             .iter()
             .find(|text| text.galley.text().starts_with("Test-Runner"))
             .unwrap();
+        let tokens = texts
+            .iter()
+            .find(|text| text.galley.text().contains(" Tks"))
+            .unwrap();
+        for text in [*title, *pill, *description, *runner, *tokens, line.0] {
+            assert!(
+                text.galley
+                    .job
+                    .sections
+                    .iter()
+                    .all(|section| section.format.font_id.size == 12.0),
+                "Kachelschrift: {}",
+                text.galley.text()
+            );
+        }
         assert!(title.pos.y < pill.pos.y && pill.pos.y < description.pos.y);
         assert!(description.pos.y < panel.top());
         assert!(panel.bottom() < runner.pos.y);

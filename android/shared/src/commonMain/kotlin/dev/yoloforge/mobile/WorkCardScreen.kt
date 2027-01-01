@@ -34,6 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val WorkCardFontSize = 12.sp
+
 interface WorkCardResources {
     val acceptLabel: String
 
@@ -81,9 +83,9 @@ fun WorkCardScreen(
                         card.titleText(),
                         Modifier.padding(bottom = 4.dp),
                         color = Color(FactoryColors.TEXT),
-                        fontSize = 14.sp,
-                        lineHeight = 19.sp,
-                        maxLines = 1,
+                        fontSize = WorkCardFontSize,
+                        lineHeight = 16.sp,
+                        maxLines = if (card.wrapTitle) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(
@@ -104,24 +106,31 @@ fun WorkCardScreen(
                                 )
                             }
                     }
-                    if (card.explanation.isNotBlank())
+                    card.explanationText()?.let { explanation ->
                         Text(
-                            card.explanation,
+                            explanation,
                             Modifier.padding(top = 4.dp),
                             color = Color(runner.color(color)),
-                            fontSize = 13.sp,
+                            fontSize = WorkCardFontSize,
                             lineHeight = 16.sp,
                         )
-                    card.error?.let { Text(it, color = Color(FactoryColors.RED), fontSize = 12.sp) }
+                    }
+                    card.error?.let {
+                        Text(it, color = Color(FactoryColors.RED), fontSize = WorkCardFontSize)
+                    }
                     if (card.preview.isNotEmpty())
                         Text(
                             card.preview,
                             color = Color(FactoryColors.TEXT),
-                            fontSize = 14.sp,
+                            fontSize = WorkCardFontSize,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    Text(card.tokenText(), color = Color(FactoryColors.MUTED), fontSize = 12.sp)
+                    Text(
+                        card.tokenText(),
+                        color = Color(FactoryColors.MUTED),
+                        fontSize = WorkCardFontSize,
+                    )
                     if (lines.isNotEmpty())
                         Box(Modifier.padding(top = 8.dp)) { WorkCardPreview(lines, motionEnabled) }
                     if (footer.isNotEmpty() || card.milestones.isNotEmpty())
@@ -134,7 +143,7 @@ fun WorkCardScreen(
                                     footer,
                                     Modifier.weight(1f),
                                     color = Color(FactoryColors.MUTED),
-                                    fontSize = 12.sp,
+                                    fontSize = WorkCardFontSize,
                                     maxLines = if (card.wrapFooter) Int.MAX_VALUE else 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -187,7 +196,7 @@ private fun WorkCardPreview(lines: List<WorkPreviewLine>, motionEnabled: Boolean
                 line?.text ?: AnnotatedString(""),
                 Modifier.alpha(workAlpha(line?.active == true, motionEnabled)),
                 color = Color(line?.color ?: FactoryColors.TEXT),
-                fontSize = 12.sp,
+                fontSize = WorkCardFontSize,
                 lineHeight = 15.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,

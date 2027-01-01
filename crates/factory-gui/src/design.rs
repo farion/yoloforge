@@ -187,10 +187,11 @@ fn paint_status_contents(
     }
 }
 
-pub const FLOW_CARD_TITLE_SIZE: f32 = 14.0;
-pub const FLOW_CARD_META_SIZE: f32 = 12.0;
-pub(crate) const LIST_CARD_TITLE_SIZE: f32 = 14.0;
-pub(crate) const LIST_CARD_DETAIL_SIZE: f32 = 13.0;
+pub const CARD_TEXT_SIZE: f32 = 12.0;
+pub const FLOW_CARD_TITLE_SIZE: f32 = CARD_TEXT_SIZE;
+pub const FLOW_CARD_META_SIZE: f32 = CARD_TEXT_SIZE;
+pub(crate) const LIST_CARD_TITLE_SIZE: f32 = CARD_TEXT_SIZE;
+pub(crate) const LIST_CARD_DETAIL_SIZE: f32 = CARD_TEXT_SIZE;
 pub(crate) const SYNC_ITEM_GAP: f32 = 8.0;
 pub(crate) const SYNC_SECTION_GAP: f32 = 24.0;
 pub(crate) const SYNC_HEADING_SIZE: f32 = 14.0;
@@ -765,7 +766,6 @@ pub use attachments::attachment_tile;
 pub use attachments::file_thumbnail;
 pub(crate) use attachments::image_loading_bar;
 pub use attachments::number;
-pub(crate) use intent_cards::card_title_job;
 #[cfg(test)]
 pub(crate) use intent_cards::flow_status_text;
 pub(crate) use intent_cards::intent_card_accept_action;
@@ -779,6 +779,7 @@ pub(crate) use intent_cards::intent_list_metadata;
 pub(crate) use intent_cards::intent_list_preview;
 use intent_cards::list_card;
 pub(crate) use intent_cards::tile_fill;
+pub(crate) use intent_cards::{card_explanation, card_title_job};
 pub(crate) use navigation::gear_angle;
 pub(crate) use navigation::navigation_icon;
 pub use navigation::navigation_row;

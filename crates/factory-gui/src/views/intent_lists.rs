@@ -270,16 +270,19 @@ impl App {
                                         );
                                     }
                                 });
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(
-                                            crate::model::intent_status_description(&s, t),
+                                if let Some(explanation) = design::card_explanation(
+                                    &task_display_status(&s, t),
+                                    &crate::model::intent_status_description(&s, t),
+                                ) {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(explanation)
+                                                .size(design::LIST_CARD_DETAIL_SIZE)
+                                                .color(offline.color(color)),
                                         )
-                                        .size(design::LIST_CARD_DETAIL_SIZE)
-                                        .color(offline.color(color)),
-                                    )
-                                    .selectable(false),
-                                );
+                                        .selectable(false),
+                                    );
+                                }
                                 if let Some(stats) =
                                     design::acceptance_stats(ui, &s, t, ui.available_width())
                                 {

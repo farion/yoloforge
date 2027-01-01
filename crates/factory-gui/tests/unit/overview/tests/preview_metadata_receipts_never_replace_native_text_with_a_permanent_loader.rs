@@ -350,7 +350,7 @@ fn intent_milestones_are_bottom_right_and_only_active_icon_fades() {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let width = design::FLOW_MIN_CARD_WIDTH;
-                        let height = card_height(ui, &card, width)
+                        let height = card_height(ui, &snapshot, &card, width)
                             + if preview { activity_height(ui) } else { 0.0 };
                         bounds = Rect::from_min_size(ui.cursor().min, egui::vec2(width, height));
                         draw_card(
@@ -425,7 +425,7 @@ fn intent_milestones_are_bottom_right_and_only_active_icon_fades() {
 }
 
 #[test]
-fn yolo_151_animated_card_keeps_its_single_line_title_at_the_width_boundary() {
+fn yolo_151_animated_card_keeps_its_wrapped_title_at_the_width_boundary() {
     let app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
     let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
@@ -437,7 +437,7 @@ fn yolo_151_animated_card_keeps_its_single_line_title_at_the_width_boundary() {
     let mut boundary = 0.0;
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let unwrapped = card_title(ui, title.clone(), f32::INFINITY);
+            let unwrapped = card_title(ui, "", &title, f32::INFINITY);
             let edge = unwrapped.rows[0].glyphs.last().unwrap().max_x();
             boundary = (edge - 0.5).ceil() - 0.5 + 2.0 * CARD_INSET;
         });
@@ -458,7 +458,7 @@ fn yolo_151_animated_card_keeps_its_single_line_title_at_the_width_boundary() {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let rect = Rect::from_min_size(
                         motion.at(clock).to_pos2(),
-                        egui::vec2(width, card_height(ui, &card, width)),
+                        egui::vec2(width, card_height(ui, &snapshot, &card, width)),
                     );
                     draw_card(
                         ui,
@@ -491,7 +491,7 @@ fn yolo_151_animated_card_keeps_its_single_line_title_at_the_width_boundary() {
             })
             .unwrap()
     };
-    assert_eq!(render(boundary - 1.0, 0).1.len(), 1);
+    assert_eq!(render(boundary - 1.0, 0).1.len(), 2);
     assert_eq!(render(boundary + 1.0, 0).1.len(), 1);
     let (initial, expected) = render(boundary, 0);
     let mut moved = false;
@@ -648,7 +648,7 @@ fn card_pill_combines_reference_and_status_with_optional_icon_and_ellipsis() {
 }
 
 #[test]
-fn overview_places_the_single_line_title_above_the_combined_pill_and_status() {
+fn overview_places_the_complete_wrapped_title_above_the_pill_and_status() {
     let app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
     let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
@@ -665,7 +665,7 @@ fn overview_places_the_single_line_title_above_the_combined_pill_and_status() {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     tile = Rect::from_min_size(
                         ui.cursor().min,
-                        egui::vec2(width, card_height(ui, &card, width)),
+                        egui::vec2(width, card_height(ui, &snapshot, &card, width)),
                     );
                     draw_card(ui, &snapshot, &card, &[], tile, width, None, None, false, 0);
                 });
@@ -691,10 +691,8 @@ fn overview_places_the_single_line_title_above_the_combined_pill_and_status() {
                     _ => None,
                 })
                 .unwrap();
-            assert_eq!(prompt.galley.rows.len(), 1);
-            if rows > 1 {
-                assert!(prompt.galley.elided);
-            }
+            assert!(prompt.galley.rows.len() >= rows);
+            assert!(!prompt.galley.elided);
             let detail = output
                 .shapes
                 .iter()
@@ -709,6 +707,7 @@ fn overview_places_the_single_line_title_above_the_combined_pill_and_status() {
             assert_eq!(detail.pos, pill.left_bottom() + egui::vec2(0.0, 4.0));
             assert!(prompt.pos.y + prompt.galley.size().y < pill.top());
             assert!(prompt.pos.y + prompt.galley.size().y <= tile.bottom() - 23.0);
+            assert!(detail.pos.y + detail.galley.size().y <= tile.bottom() - 23.0);
         }
     }
 }

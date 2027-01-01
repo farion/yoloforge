@@ -3,9 +3,21 @@ package dev.yoloforge.mobile
 import androidx.compose.ui.graphics.Color
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WorkCardTest {
+    @Test
+    fun repeatedStatusExplanationIsOmittedButAdditionalInformationIsKept() {
+        val card = WorkCard("Titel", "", "Wartet auf Start", FactoryColors.BLUE)
+        assertNull(card.explanationText())
+        assertNull(card.copy(explanation = " Wartet  auf\nStart ").explanationText())
+        assertEquals(
+            "Wartet auf Start: Laptop offline",
+            card.copy(explanation = "Wartet auf Start: Laptop offline").explanationText(),
+        )
+    }
+
     @Test
     fun runnerAndMetadataShareTheFooterWithoutRepeatingTheOfflineLabel() {
         val runner = RunnerPresentation(savedName = "Laptop", snapshotOffline = true)

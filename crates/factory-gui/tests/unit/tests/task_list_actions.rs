@@ -125,7 +125,7 @@ fn check_task_list_layout(size: egui::Vec2) {
             .format
             .font_id
             .size,
-        14.0
+        12.0
     );
     let panel = output
         .shapes

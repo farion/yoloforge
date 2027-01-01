@@ -41,7 +41,7 @@ fn unreachable_publication_runner_has_short_pill_and_full_blocker_not_git_activi
             egui::CentralPanel::default().show(ctx, |ui| {
                 bounds = Rect::from_min_size(
                     ui.cursor().min,
-                    egui::vec2(width, card_height(ui, &tile, width)),
+                    egui::vec2(width, card_height(ui, &s, &tile, width)),
                 );
                 draw_card(ui, &s, &tile, &[], bounds, width, None, None, true, 0);
             });

@@ -330,7 +330,7 @@ fn acceptance_checkmark_sits_between_status_and_menu_in_opencode() {
 }
 
 #[test]
-fn chat_statistics_is_immediately_left_of_rightmost_more_and_opens_dialog() {
+fn chat_statistics_precedes_more_and_right_aligned_workspace_and_opens_dialog() {
     use factory_protocol::directs::{Direct, DirectState};
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         for state in [DirectState::Open, DirectState::Archived] {
@@ -361,6 +361,12 @@ fn chat_statistics_is_immediately_left_of_rightmost_more_and_opens_dialog() {
             let statistics = rect("test-statistics-button");
             let more = rect("test-session-more");
             let trash = rect("test-direct-trash");
+            let workspace = ctx
+                .data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-workspace-button")))
+                .unwrap()
+                .0;
+            let header = rect("test-page-header");
+            let back = rect("test-session-back");
             assert!(trash.right() < statistics.left());
             if state == DirectState::Open {
                 let archive = ctx
@@ -373,8 +379,21 @@ fn chat_statistics_is_immediately_left_of_rightmost_more_and_opens_dialog() {
             }
             assert!(statistics.right() <= more.left());
             assert!((statistics.center().y - more.center().y).abs() < 1.0);
-            assert!(more.left() - statistics.right() <= crate::design::ICON_BUTTON_SIZE);
-            assert!(more.right() <= size.x && more.right() > size.x - 64.0);
+            assert!((more.left() - statistics.right() - 10.0).abs() < 1.0);
+            assert!((workspace.left() - more.right() - 10.0).abs() < 1.0);
+            assert!((workspace.center().y - more.center().y).abs() < 1.0);
+            for control in [statistics, more, workspace] {
+                assert!(header.contains_rect(control));
+                assert_eq!(
+                    control.size(),
+                    egui::Vec2::splat(crate::design::ICON_BUTTON_SIZE)
+                );
+            }
+            assert!(
+                (header.right() - workspace.right() - (back.left() - header.left())).abs() < 1.0,
+                "Arbeitsordner und Zurück müssen an den gegenüberliegenden Inhaltskanten liegen"
+            );
+            assert!(workspace.right() <= size.x && workspace.right() > size.x - 64.0);
             let _ = draw(&mut app, click_events(more.center()));
             let output = draw(&mut app, vec![]);
             let text = frame_text(&output);

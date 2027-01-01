@@ -1,5 +1,11 @@
 use super::*;
 
+pub(crate) fn card_explanation<'a>(status: &str, explanation: &'a str) -> Option<&'a str> {
+    let explanation = explanation.trim();
+    (!explanation.is_empty() && !status.split_whitespace().eq(explanation.split_whitespace()))
+        .then_some(explanation)
+}
+
 /// Keep the action outside the card, within the original row/lane bounds.
 
 pub(crate) fn intent_card_action_rects(
@@ -176,7 +182,9 @@ fn intent_list_reference_title(
     title: &str,
     width: f32,
 ) -> egui::Response {
-    let size = egui::vec2(width.max(1.0), FLOW_PILL_HEIGHT);
+    let height =
+        ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(LIST_CARD_TITLE_SIZE)));
+    let size = egui::vec2(width.max(1.0), height);
     ui.allocate_ui_with_layout(
         size,
         egui::Layout::left_to_right(egui::Align::Center),

@@ -118,7 +118,7 @@ fn canonical_state_cards_fit_small_and_large_windows_in_both_languages() {
                             let tile = card(&s, &s.tickets[0]);
                             let rect = Rect::from_min_size(
                                 ui.cursor().min,
-                                egui::vec2(360.0, card_height(ui, &tile, 360.0)),
+                                egui::vec2(360.0, card_height(ui, &s, &tile, 360.0)),
                             );
                             assert!(screen.contains_rect(rect));
                             draw_card(ui, &s, &tile, &[], rect, rect.width(), None, None, false, 0);

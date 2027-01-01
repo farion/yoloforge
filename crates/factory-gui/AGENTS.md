@@ -57,6 +57,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   OpenCode-Sidebar und im OpenCode-Inhaltskopf sind einzeilig mit Ellipse.
   Volltexte bleiben per Tooltip bzw. Anzeige erreichbar; Dialoginhalte und
   OpenCode-Verlauf werden nicht auf eine Zeile beschränkt.
+  Overview-Kacheltitel werden vollständig mehrzeilig umgebrochen; ihre
+  Texthöhe bestimmt die Kachelhöhe einschließlich der fett gesetzten Referenz.
   Ausnahme: Schmale OpenCode-Tabs und Runner-Namen im globalen Header blenden
   bei Kürzung die letzten fünf sichtbaren Zeichen ohne Ellipse aus. Der
   vollständige Titel bzw. Name bleibt im Tooltip; den Status zeigen Icons.
@@ -159,6 +161,10 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Doppelpunkt. Die Status-Pill enthält nur den Status und optional dessen Icon.
   Jede Chat- und Intentkachel hat eine eigene Tokenzeile ohne graue Pill;
   vorhandene Diff-Zeilenzahlen folgen als grünes `+` und rotes `-`.
+  Alle Texte in Chat- und Intentkacheln verwenden die kleine Kachelschrift
+  (12 pt), einschließlich Titel, Status, Tokenzeile und Vorschau.
+  Statuserklärungen ohne Zusatzinformation gegenüber der Status-Pill entfallen
+  mitsamt ihrem Zeilenabstand.
   Die Statistikerfassung bleibt unverändert.
   Außerhalb von Kacheln bleiben neutrale Referenz-Pills möglich.
   Keine clientseitig erfundenen Nummern oder Änderungen an Prompttexten.

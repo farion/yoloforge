@@ -139,25 +139,31 @@ pub(super) fn edge(ui: &egui::Ui, from: Pos2, to: Pos2, color: Color32, active: 
     }
 }
 
-pub(super) fn card_title(ui: &egui::Ui, title: String, width: f32) -> std::sync::Arc<egui::Galley> {
-    ui.painter().layout_job(design::elided_text_job(
+pub(super) fn card_title(
+    ui: &egui::Ui,
+    reference: &str,
+    title: &str,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = design::card_title_job(
+        ui,
+        reference,
         title,
-        FontId::proportional(design::FLOW_CARD_TITLE_SIZE),
-        ui.visuals().text_color(),
-        (width - 24.0).max(1.0),
-        1,
-    ))
+        design::FLOW_CARD_TITLE_SIZE,
+        width - 2.0 * CARD_INSET,
+    );
+    job.wrap.max_rows = usize::MAX;
+    job.wrap.break_anywhere = false;
+    ui.painter().layout_job(job)
 }
 
-pub(super) fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
-    let galley = card_title(ui, task_intent_text(card.ticket), width);
-    CARD_INSET
-        + galley.size().y
-        + 4.0
-        + design::FLOW_PILL_HEIGHT
-        + 4.0
-        + explanation_text(ui, &card.explanation, width).size().y
-        + 38.0
+pub(super) fn card_height(ui: &egui::Ui, s: &Snapshot, card: &Card<'_>, width: f32) -> f32 {
+    let galley = card_title(ui, &card.ticket.key, &task_intent_text(card.ticket), width);
+    let explanation_height = design::card_explanation(&card.status(s), &card.explanation)
+        .map_or(0.0, |detail| {
+            explanation_text(ui, detail, width).size().y + 4.0
+        });
+    CARD_INSET + galley.size().y + 4.0 + design::FLOW_PILL_HEIGHT + explanation_height + 38.0
 }
 
 fn explanation_text(ui: &egui::Ui, detail: &str, width: f32) -> std::sync::Arc<egui::Galley> {
@@ -187,7 +193,7 @@ pub(super) fn card_border_color(
 }
 
 pub(super) fn activity_font() -> FontId {
-    FontId::monospace(11.0)
+    FontId::monospace(design::CARD_TEXT_SIZE)
 }
 
 pub(super) fn activity_height(ui: &egui::Ui) -> f32 {
@@ -292,13 +298,7 @@ pub(super) fn draw_card(
         .extend(design::intent_card_shapes(rect, border_color, fill));
     let reference = &c.ticket.key;
     let title = task_intent_text(c.ticket);
-    let heading = ui.painter().layout_job(design::card_title_job(
-        ui,
-        reference,
-        &title,
-        design::FLOW_CARD_TITLE_SIZE,
-        content_width,
-    ));
+    let heading = card_title(ui, reference, &title, card_width);
     let pill_top = CARD_INSET + heading.size().y + 4.0;
     ui.painter().galley(
         at(CARD_INSET, CARD_INSET),
@@ -315,14 +315,17 @@ pub(super) fn draw_card(
     )
     .with_runner(offline)
     .paint(ui, at(CARD_INSET, pill_top));
-    let explanation = explanation_text(ui, &c.explanation, card_width);
-    let status_top = pill_top + design::FLOW_PILL_HEIGHT + 4.0;
-    let status_bottom = status_top + explanation.size().y;
-    ui.painter().galley_with_override_text_color(
-        at(CARD_INSET, status_top),
-        explanation,
-        offline.color(status_pill_color),
-    );
+    let mut status_bottom = pill_top + design::FLOW_PILL_HEIGHT;
+    if let Some(detail) = design::card_explanation(&status, &c.explanation) {
+        let explanation = explanation_text(ui, detail, card_width);
+        let status_top = status_bottom + 4.0;
+        status_bottom = status_top + explanation.size().y;
+        ui.painter().galley_with_override_text_color(
+            at(CARD_INSET, status_top),
+            explanation,
+            offline.color(status_pill_color),
+        );
+    }
     if let Some(stats) = design::acceptance_stats(ui, s, c.ticket, content_width) {
         let pos = at(CARD_INSET, status_bottom + 4.0);
         ui.painter().galley(pos, stats, MUTED);

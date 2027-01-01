@@ -319,7 +319,7 @@ fn direct_row_opens_its_session_without_legacy_intent_actions() {
         assert!(ctx
             .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-row-close", root))))
             .is_none());
-        assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(t) if t.galley.job.text=="DEMO-17: Titel aus OpenCode" && t.galley.job.sections.iter().all(|s|s.format.font_id.size==14.0))));
+        assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(t) if t.galley.job.text=="DEMO-17: Titel aus OpenCode" && t.galley.job.sections.iter().all(|s|s.format.font_id.size==12.0))));
     }
     let _ = draw(
         &mut app,

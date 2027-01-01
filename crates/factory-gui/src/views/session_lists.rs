@@ -561,7 +561,12 @@ impl App {
                 });
                 if let Some(CommandOutput::WorkspaceError { workspace_error }) = &command.result {
                     ui.add(
-                        egui::Label::new(egui::RichText::new(workspace_error).color(RED)).wrap(),
+                        egui::Label::new(
+                            egui::RichText::new(workspace_error)
+                                .size(design::CARD_TEXT_SIZE)
+                                .color(RED),
+                        )
+                        .wrap(),
                     );
                 } else if let Some(progress) = &command.agent_progress {
                     design::intent_list_preview(ui, &progress.summary, 3);
@@ -620,11 +625,13 @@ impl App {
                             _title.rect,
                         )
                     });
-                    ui.label(
-                        egui::RichText::new(label)
-                            .size(design::LIST_CARD_DETAIL_SIZE)
-                            .color(offline.color(color)),
-                    );
+                    if let Some(explanation) = design::card_explanation(&shown, label) {
+                        ui.label(
+                            egui::RichText::new(explanation)
+                                .size(design::LIST_CARD_DETAIL_SIZE)
+                                .color(offline.color(color)),
+                        );
+                    }
                     design::card_token_line(
                         ui,
                         direct

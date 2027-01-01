@@ -258,6 +258,7 @@ internal fun MainActivity.intentCard(
             footer = metadata,
             runner = infrastructureObservations.connections.intent(flow, ticket),
             compact = overview,
+            wrapTitle = overview,
             error =
                 if (overview) overviewDismissals.error(overviewCloseKey(ticket.optString("id")))
                 else null,
