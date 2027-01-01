@@ -92,7 +92,7 @@ fn response_object(summary: &str) -> Option<serde_json::Map<String, serde_json::
     serde_json::from_str(json).ok()
 }
 
-const MCP_TITLE_PREFIX: &str = "title-mcps-v1:";
+pub(super) const MCP_TITLE_PREFIX: &str = "title-mcps-v1:";
 
 fn inferred_mcps(
     value: &serde_json::Value,

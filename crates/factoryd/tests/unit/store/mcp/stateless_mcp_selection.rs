@@ -133,6 +133,103 @@ fn unavailable_required_and_optional_tools_are_skipped_individually() {
 }
 
 #[test]
+fn runner_misses_only_the_mcps_it_would_not_be_handed() {
+    let [with, without] = [RunnerId::new(), RunnerId::new()];
+    let local = |id: &str, runners: Vec<RunnerId>| LocalMcp {
+        id: id.into(),
+        name: id.into(),
+        command: vec![],
+        all_runners: false,
+        runners,
+        excluded_runners: vec![],
+    };
+    let pinned = McpProfile {
+        local: vec![
+            local("blender", vec![with]),
+            local("shared", vec![with, without]),
+            local("revoked", vec![with]),
+        ],
+        remote: vec![],
+    };
+    let grants = ProjectLocalMcps {
+        revision: Revision(0),
+        required: vec![],
+        optional: ids(&["blender", "shared"]),
+    };
+    let catalog = LocalMcpCatalog {
+        revision: Revision(0),
+        entries: pinned.local.clone(),
+    };
+    // A revoked MCP is handed to no runner and so prefers none.
+    assert_eq!(
+        missing(&pinned, &grants, &catalog, &[with, without]),
+        BTreeMap::from([(with, 1), (without, 2)])
+    );
+}
+
+#[test]
+fn stateless_chat_title_keeps_text_preference_until_an_mcp_answer_exists() {
+    let title = Some("Render in Blender");
+    let empty = BTreeSet::new();
+    let request = Some("title-mcps-v1:example");
+    assert_eq!(title_inference(title, None, &empty), None);
+    assert_eq!(
+        title_inference(title, Some("title-only:example"), &empty),
+        None
+    );
+    assert_eq!(title_inference(None, request, &empty), None);
+    assert_eq!(title_inference(title, request, &empty), Some(&empty));
+}
+
+#[test]
+fn stateless_only_inferred_or_named_mcps_are_needed() {
+    let local = |id: &str, name: &str| LocalMcp {
+        id: id.into(),
+        name: name.into(),
+        command: vec![],
+        all_runners: true,
+        runners: vec![],
+        excluded_runners: vec![],
+    };
+    let needed = |inferred: Option<&[&str]>, text: &str| {
+        let mut pinned = McpProfile {
+            local: vec![
+                local("blender-mcp", "Blender MCP"),
+                local("a1", "Chrome DevTools"),
+                local("mcp-server", "MCP Server"),
+                local("unity", "Unity"),
+            ],
+            remote: vec![],
+        };
+        let grants = ProjectLocalMcps {
+            revision: Revision(0),
+            required: ids(&["unity"]),
+            optional: ids(&["blender-mcp", "a1", "mcp-server"]),
+        };
+        let inferred = inferred.map(|entries| entries.iter().map(|id| (*id).to_owned()).collect());
+        keep_needed(&mut pinned, &grants, inferred.as_ref(), text);
+        pinned
+            .local
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    };
+    assert!(needed(None, "Fix the login").is_empty());
+    assert_eq!(needed(None, "Render the logo in BLENDER."), ["blender-mcp"]);
+    assert_eq!(
+        needed(None, "Open chrome-devtools, then Unity"),
+        ["a1", "unity"]
+    );
+    // Whole words in order only; the generic part of a name is no name.
+    assert!(needed(None, "Replace the blenders, Chrome and the mcp server").is_empty());
+    // The Orchestrator's answer replaces the look at the text, also when it is empty.
+    assert!(needed(Some(&[]), "Correct the Blender docs").is_empty());
+    assert_eq!(needed(Some(&["a1"]), "Correct the Blender docs"), ["a1"]);
+    // It is never offered the historical required MCPs, so the text still decides on those.
+    assert_eq!(needed(Some(&[]), "Build the Unity scene"), ["unity"]);
+}
+
+#[test]
 fn historical_required_mcp_can_be_omitted_for_automatic_recovery() {
     let mut profile = McpProfile {
         local: vec![LocalMcp {

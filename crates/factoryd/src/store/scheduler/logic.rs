@@ -44,6 +44,12 @@ impl Hardware {
         };
         (cpu_slots.min(memory_slots), self.memory, self.cpus)
     }
+
+    /// Unknown hardware has no slot to count on, so it never counts as free.
+    /// Only Intents occupy slots, as in `strongest`.
+    fn has_free_slot(self, load: Load) -> bool {
+        (load.intents as u64) < self.power().0
+    }
 }
 
 /// CPU is a bounded, continuous secondary penalty, not an eligibility gate.
@@ -123,6 +129,35 @@ pub(super) fn strongest(
             },
         )
         .map(|(id, _, _, _)| id)
+}
+
+/// Like `strongest`, but first among the runners with a free slot that lack the
+/// fewest MCPs the Intent needs. MCPs are optional tools: without such a runner
+/// the load alone decides, and the Intent starts without them.
+pub(super) fn strongest_with_mcps(
+    runners: Vec<(RunnerId, Hardware, Load, u64)>,
+    missing: &BTreeMap<RunnerId, usize>,
+) -> Option<RunnerId> {
+    let lacks = |id: &RunnerId| missing.get(id).copied().unwrap_or(0);
+    let most = runners.iter().map(|(id, ..)| lacks(id)).max()?;
+    let free =
+        |(_, hardware, load, _): &&(RunnerId, Hardware, Load, u64)| hardware.has_free_slot(*load);
+    let fewest = runners
+        .iter()
+        .filter(free)
+        .map(|(id, ..)| lacks(id))
+        .min()
+        .unwrap_or(most);
+    if fewest == most {
+        return strongest(runners);
+    }
+    strongest(
+        runners
+            .iter()
+            .filter(free)
+            .filter(|(id, ..)| lacks(id) == fewest)
+            .copied(),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

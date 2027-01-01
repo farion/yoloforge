@@ -26,6 +26,19 @@ fn strongest(
     )
 }
 
+fn strongest_with_mcps(
+    runners: Vec<(RunnerId, Hardware, usize, u64)>,
+    missing: &BTreeMap<RunnerId, usize>,
+) -> Option<RunnerId> {
+    super::strongest_with_mcps(
+        runners
+            .into_iter()
+            .map(|(id, hardware, intents, cpu)| (id, hardware, Load { intents, chats: 9 }, cpu))
+            .collect(),
+        missing,
+    )
+}
+
 #[test]
 fn stateless_full_implementer_capacity_replaces_previous_transient_waits() {
     for status in [
@@ -107,6 +120,65 @@ fn stateless_runner_load_share_precedes_power_and_breaks_ties_stably() {
     // The MCP/source filter supplies only compatible candidates, irrespective of power.
     assert_eq!(strongest([(weak, remote, 0, 100_000)]), Some(weak));
     assert_eq!(strongest([]), None);
+}
+
+#[test]
+fn stateless_needed_mcps_prefer_a_runner_only_while_it_has_a_free_slot() {
+    let [blender, idle, other] = [RunnerId::new(), RunnerId::new(), RunnerId::new()];
+    let four = Hardware {
+        cpus: 4,
+        memory: 8 * 1024 * 1024 * 1024,
+    };
+    let missing = |pairs: &[(RunnerId, usize)]| pairs.iter().copied().collect::<BTreeMap<_, _>>();
+    let choose = |blender_active, idle_active, missing: &BTreeMap<_, _>| {
+        strongest_with_mcps(
+            vec![
+                (blender, four, blender_active, 0),
+                (idle, four, idle_active, 0),
+            ],
+            missing,
+        )
+    };
+    let only_blender = missing(&[(blender, 0), (idle, 1)]);
+    assert_eq!(choose(3, 0, &only_blender), Some(blender));
+    // Full: the load decides as without MCPs, also when every runner is full.
+    assert_eq!(choose(4, 0, &only_blender), Some(idle));
+    assert_eq!(choose(9, 5, &only_blender), Some(idle));
+    assert_eq!(choose(5, 9, &only_blender), Some(blender));
+    // No difference in MCPs, or none needed: exactly the choice by load.
+    assert_eq!(choose(3, 0, &BTreeMap::new()), Some(idle));
+    assert_eq!(
+        choose(3, 0, &missing(&[(blender, 1), (idle, 1)])),
+        Some(idle)
+    );
+    // Partly equipped runners come before those that lack more.
+    let ranked = missing(&[(blender, 0), (other, 1), (idle, 2)]);
+    let three = |blender_active| {
+        vec![
+            (blender, four, blender_active, 0),
+            (other, four, 3, 0),
+            (idle, four, 0, 0),
+        ]
+    };
+    assert_eq!(strongest_with_mcps(three(0), &ranked), Some(blender));
+    assert_eq!(strongest_with_mcps(three(4), &ranked), Some(other));
+    // Unknown hardware is never preferred for its MCPs, but like a runner without them never excluded.
+    assert_eq!(
+        strongest_with_mcps(
+            vec![(blender, Hardware::default(), 0, 0), (idle, four, 0, 0)],
+            &only_blender
+        ),
+        Some(idle)
+    );
+    assert_eq!(
+        strongest_with_mcps(vec![(blender, Hardware::default(), 7, 0)], &only_blender),
+        Some(blender)
+    );
+    assert_eq!(
+        strongest_with_mcps(vec![(idle, four, 9, 0)], &only_blender),
+        Some(idle)
+    );
+    assert_eq!(strongest_with_mcps(vec![], &only_blender), None);
 }
 
 // Independent decision tables, not copies of the implementation predicates.
