@@ -392,16 +392,29 @@ fn tile_tooltip_shows_only_prompt_dependencies_and_ten_clipped_log_rows() {
         let prompt = tooltip_text(&prompt);
         assert_eq!(prompt.galley.rows.len(), 5);
         assert!(prompt.galley.elided);
-        let heading = tooltip_text(crate::tr!("Abhängigkeiten"));
-        assert!(prompt.pos.y + prompt.galley.size().y < heading.pos.y);
+        let dependencies = tooltip_text(&format!("{}: ", crate::tr!("Abhängigkeiten")));
+        assert!(prompt.pos.y + prompt.galley.size().y < dependencies.pos.y);
+        assert!(dependencies.pos.y + dependencies.galley.size().y < panel.top());
         if with_dependencies {
-            let dependency = tooltip_text("WOAI-6 · Required integration · ");
-            let fallback = tooltip_text(&missing.to_string());
-            assert!(heading.pos.y < dependency.pos.y && dependency.pos.y < fallback.pos.y);
-            assert!(fallback.pos.y < panel.top());
+            assert!(dependencies.galley.job.text.starts_with(&format!(
+                "{}: WOAI-6 · Required integration · ",
+                crate::tr!("Abhängigkeiten")
+            )));
+            assert!(dependencies
+                .galley
+                .job
+                .text
+                .ends_with(&format!(", {missing}")));
         } else {
-            let empty = tooltip_text(crate::tr!("Keine"));
-            assert!(heading.pos.y < empty.pos.y && empty.pos.y < panel.top());
+            assert_eq!(
+                dependencies.galley.job.text,
+                format!("{}: {}", crate::tr!("Abhängigkeiten"), crate::tr!("Keine"))
+            );
+        }
+        for (line, _) in &text {
+            for section in &line.galley.job.sections {
+                assert_eq!(section.format.font_id.size, 12.0);
+            }
         }
         assert!(panel.width() >= 630.0);
     }

@@ -21,6 +21,6 @@ internal fun Context.intentTooltipDependencies(flow: IntentFlow, ticket: JSONObj
                     .joinToString(" · ")
         }
     return getString(R.string.intent_tooltip_dependencies) +
-        "\n" +
-        rows.joinToString("\n").ifEmpty { getString(R.string.intent_tooltip_no_dependencies) }
+        ": " +
+        rows.joinToString(", ").ifEmpty { getString(R.string.intent_tooltip_no_dependencies) }
 }
