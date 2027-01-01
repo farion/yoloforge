@@ -151,6 +151,29 @@ internal object IntentHistoryProjection {
                     after[-1].orEmpty().forEach { add(Row(question = it)) }
                 }
                 .toMutableList()
+        val lastTurn = HashMap<String, Int>()
+        val firstChild = HashMap<String, Int>()
+        val firstBySource = HashMap<String, Int>()
+        val lastBySource = HashMap<String, Int>()
+        native.forEachIndexed { index, row ->
+            val source = row.native?.source ?: row.question?.command() ?: return@forEachIndexed
+            firstBySource.putIfAbsent(source, index)
+            lastBySource[source] = index
+            val value = row.native?.value ?: return@forEachIndexed
+            when (value.optString("type", value.optString("role"))) {
+                "assistant",
+                "user" -> lastTurn[source] = index
+            }
+            value
+                .optString("parentID")
+                .takeIf { it.isNotEmpty() }
+                ?.let { firstChild.putIfAbsent(it, index) }
+            value
+                .optJSONObject("info")
+                ?.optString("parentID")
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { firstChild.putIfAbsent(it, index) }
+        }
         val visibleFacts =
             facts.filter { fact ->
                 if (
@@ -159,14 +182,7 @@ internal object IntentHistoryProjection {
                         !fact.entry.isNull("log")
                 )
                     return@filter true
-                val index =
-                    native.indexOfLast { row ->
-                        row.native?.let {
-                            it.source == fact.source &&
-                                it.value.optString("type", it.value.optString("role")) in
-                                    listOf("assistant", "user")
-                        } == true
-                    }
+                val index = lastTurn[fact.source] ?: return@filter true
                 val message = native.getOrNull(index)?.native ?: return@filter true
                 val value = message.value
                 val marker = value.optJSONObject("_factory_turn_marker")
@@ -224,7 +240,6 @@ internal object IntentHistoryProjection {
                     )
                 false
             }
-        fun rowSource(row: Row): String? = row.native?.source ?: row.question?.command()
         var previousTime = 0L
         val times =
             native.map { row ->
@@ -252,14 +267,18 @@ internal object IntentHistoryProjection {
             }
         fun bounds(source: String?): IntRange? {
             if (source == null) return null
-            val first = native.indexOfFirst { rowSource(it) == source }
-            return if (first < 0) null else first..native.indexOfLast { rowSource(it) == source }
+            val first = firstBySource[source] ?: return null
+            return first..lastBySource.getValue(source)
         }
         val gaps = sortedMapOf<Int, MutableList<Fact>>()
         for (fact in visibleFacts) {
             val scope = bounds(fact.source)
             val first = scope?.first ?: 0
             val end = scope?.let { it.last + 1 } ?: native.size
+            val child =
+                if (fact.order == 2 && fact.entry != null)
+                    firstChild[inputMessageId(fact.entry.optString("request_id"))]
+                else null
             val slot =
                 when {
                     fact.command != null && fact.order == 0 && scope != null -> first
@@ -268,22 +287,7 @@ internal object IntentHistoryProjection {
                         fact.entry?.optString("command_state") in listOf("pending", "accepted") ->
                         first
                     fact.order == 3 && scope != null -> end
-                    fact.order == 2 &&
-                        fact.entry != null &&
-                        native.any { row ->
-                            row.native?.let {
-                                val id = inputMessageId(fact.entry.optString("request_id"))
-                                it.value.optString("parentID") == id ||
-                                    it.value.optJSONObject("info")?.optString("parentID") == id
-                            } == true
-                        } ->
-                        native.indexOfFirst { row ->
-                            row.native?.let {
-                                val id = inputMessageId(fact.entry.optString("request_id"))
-                                it.value.optString("parentID") == id ||
-                                    it.value.optJSONObject("info")?.optString("parentID") == id
-                            } == true
-                        }
+                    child != null -> child
                     // Delayed status events may follow the next role's start.
                     // Keep the command's lower bound, not its terminal upper bound.
                     fact.order == 1 ->
@@ -354,14 +358,7 @@ internal object IntentHistoryProjection {
                 val owner =
                     boundaries[message.value.optString("id")] ?: owners[root] ?: message.source
                 owners[root] = owner
-                ConversationHistory.Message(
-                    owner,
-                    message.value,
-                    message.sequence,
-                    message.position,
-                    message.capturedMs,
-                    message.positionRevision,
-                )
+                if (message.source == owner) message else message.copy(source = owner)
             }
             .sortedWith(
                 compareBy({ commands[it.source]?.optLong("created_unix_ms") ?: 0L }, { it.source })

@@ -119,9 +119,14 @@ internal fun MainActivity.previewImage(
 }
 
 internal fun MainActivity.chooseArchiveFile(file: JSONObject) {
+    if (file.optString("status") != "stored_blob") {
+        exportPreview(file.optString("name"), "application/octet-stream", false) {
+            it.write(ArchiveContent.bytes(file))
+        }
+        return
+    }
     try {
-        if ("stored_blob" == file.optString("status")) ArchiveBlobs.validate(file)
-        else ArchiveContent.bytes(file)
+        ArchiveBlobs.validate(file)
         vault.put(
             "archive-export",
             JSONObject()

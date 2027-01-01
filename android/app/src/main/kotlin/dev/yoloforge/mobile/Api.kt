@@ -80,16 +80,31 @@ internal class Api(
         requestDecoded("GET", path, null, StatisticsData::decode)
 
     fun requestJson(method: String, path: String, body: Any?): Any =
-        requestDecoded(method, path, body) { JSONTokener(it).nextValue() }
+        requestDecoded(
+            method,
+            path,
+            body,
+            { JSONTokener(it).nextValue() },
+            if (
+                method == "GET" &&
+                    (path.contains("/archive/") ||
+                        path.contains("/subagents/") ||
+                        path.endsWith("/context?complete=true") ||
+                        path.endsWith("/excerpt"))
+            )
+                ArchiveJson::read
+            else null,
+        )
 
     private fun <T> requestDecoded(
         method: String,
         path: String,
         body: Any?,
         decode: (String) -> T,
+        stream: (suspend (HttpResponse, Int?) -> T)? = null,
     ): T {
         try {
-            val result = transport.exchange(method, path, body, decode)
+            val result = transport.exchange(method, path, body, stream, decode)
             validateIntentResponse(method, path, result)
             return result
         } catch (failure: Exception) {

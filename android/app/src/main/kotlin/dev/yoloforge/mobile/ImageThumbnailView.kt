@@ -32,10 +32,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.customview.poolingcontainer.addPoolingContainerListener
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import java.util.concurrent.Callable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 
@@ -58,6 +60,7 @@ internal class ImageThumbnailView(
     constructor(context: Context) : this(context, "Bild", Callable { ByteArray(0) }, {})
 
     private val localRequest = ThumbnailRequest()
+    private var decode: Job? = null
     private val request
         get() = sharedRequest ?: localRequest
 
@@ -65,6 +68,7 @@ internal class ImageThumbnailView(
         get() = request.bitmap
 
     init {
+        addPoolingContainerListener { if (sharedRequest == null) decode?.cancel() }
         setViewCompositionStrategy(
             ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
         )
@@ -76,28 +80,29 @@ internal class ImageThumbnailView(
         val request = request
         if (!request.loadOnce.claim()) return
         val target = FactoryStyle.dp(context, 80)
-        scope.launch {
-            var decoded: Bitmap? = null
-            try {
-                runInterruptible(FactoryOperations.previews) {
-                    val input = source.call()
-                    try {
-                        decoded = ThumbnailDecoder.decode(input, target)
-                    } finally {
-                        (input as? PreviewBitmapSource.Stored)?.file?.delete()
+        decode =
+            scope.launch {
+                var decoded: Bitmap? = null
+                try {
+                    runInterruptible(FactoryOperations.previews) {
+                        val input = source.call()
+                        try {
+                            decoded = ThumbnailDecoder.decode(input, target)
+                        } finally {
+                            (input as? PreviewBitmapSource.Stored)?.file?.delete()
+                        }
                     }
+                    request.bitmap = decoded
+                    decoded = null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The named preview action remains available after a decode/read failure.
+                } finally {
+                    decoded?.recycle()
+                    request.loading = false
                 }
-                request.bitmap = decoded
-                decoded = null
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The named preview action remains available after a decode/read failure.
-            } finally {
-                decoded?.recycle()
-                request.loading = false
             }
-        }
     }
 
     @Composable

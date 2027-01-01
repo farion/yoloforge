@@ -39,6 +39,20 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal data class FooterSlot(var content: TranscriptFooter) {
+    var view: TranscriptFooterView? = null
+
+    fun append(text: String) {
+        content = content.append(text)
+        view?.show(content)
+    }
+
+    fun markOutcome(outcome: String?) {
+        content = content.mark(outcome)
+        view?.show(content)
+    }
+}
+
 /** Temporary placement boundary; the footer itself is rendered and updated by Compose. */
 internal class TranscriptFooterView @JvmOverloads constructor(context: Context, text: String = "") :
     AbstractComposeView(context) {
@@ -59,6 +73,10 @@ internal class TranscriptFooterView @JvmOverloads constructor(context: Context, 
     }
 
     fun state(): TranscriptFooter = footer
+
+    fun show(content: TranscriptFooter) {
+        footer = content
+    }
 
     @Composable
     override fun Content() {

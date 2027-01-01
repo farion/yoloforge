@@ -22,7 +22,7 @@ internal object ConversationOrdering {
                             sameNativeValue(a.value, b.value)
                 }
 
-    private fun sameNativeValue(a: Any?, b: Any?): Boolean =
+    fun sameNativeValue(a: Any?, b: Any?): Boolean =
         when {
             a === b -> true
             a is JSONObject && b is JSONObject ->
@@ -35,6 +35,46 @@ internal object ConversationOrdering {
                     (0 until a.length()).all { sameNativeValue(a.opt(it), b.opt(it)) }
             else -> a == b
         }
+
+    private val nativeOrder =
+        compareBy<Message> { it.position }
+            .thenBy { it.value.optString("id") }
+            .thenBy { it.sequence }
+
+    private fun revision(first: Message, row: Message): Message {
+        val content = if (row.sequence >= first.sequence) row else first
+        val order = if (row.positionRevision >= first.positionRevision) row else first
+        if (content === first && order === first) return first
+        if (content === row && order === row && row.source == first.source) return row
+        return content.copy(
+            source = first.source,
+            position = order.position,
+            positionRevision = order.positionRevision,
+        )
+    }
+
+    /**
+     * Published windows are ordered and immutable. Streaming usually replaces just the last row.
+     */
+    fun applyChanges(previous: List<Message>, changes: List<Message>): List<Message> {
+        if (changes.isEmpty()) return previous
+        val row = changes.singleOrNull() ?: return ordered(listOf(previous, changes))
+        val id = row.value.optString("id")
+        val index =
+            if (id.isEmpty()) -1 else previous.indexOfLast { it.value.optString("id") == id }
+        val next = if (index < 0) row else revision(previous[index], row)
+        if (index >= 0 && next === previous[index]) return previous
+        val result = ArrayList<Message>(previous.size + 1)
+        result.addAll(previous)
+        if (index >= 0 && previous[index].position == next.position) {
+            result[index] = next
+        } else {
+            if (index >= 0) result.removeAt(index)
+            val slot = result.binarySearch(next, nativeOrder)
+            result.add(if (slot < 0) slot.inv() else slot + 1, next)
+        }
+        return result
+    }
 
     fun ordered(batches: List<List<Message>>): MutableList<Message> {
         val rows = ArrayList<Message>()
@@ -49,29 +89,11 @@ internal object ConversationOrdering {
             if (position == null) {
                 rows.add(row)
             } else {
-                val first = rows[position]
-                val content = if (row.sequence >= first.sequence) row else first
-                val order = if (row.positionRevision >= first.positionRevision) row else first
-                rows[position] =
-                    if (content === first && order === first) first
-                    else
-                        Message(
-                            first.source,
-                            content.value,
-                            content.sequence,
-                            order.position,
-                            content.capturedMs,
-                            order.positionRevision,
-                        )
+                rows[position] = revision(rows[position], row)
             }
         }
+        rows.sortWith(nativeOrder)
         return rows
-            .sortedWith(
-                compareBy<Message> { it.position }
-                    .thenBy { it.value.optString("id") }
-                    .thenBy { it.sequence }
-            )
-            .toMutableList()
     }
 
     fun extendsPlainAssistantText(archived: JSONObject, sample: JSONObject): Boolean {

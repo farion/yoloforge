@@ -25,11 +25,12 @@ internal class TranscriptDisclosure(
     saved: MutableSet<String>,
     result: Int?,
     middleEllipsis: Boolean,
+    private val expandedChanged: (() -> Unit)? = null,
     private val fill: (LinearLayout) -> Unit,
 ) : LinearLayout(context) {
     constructor(
         context: Context
-    ) : this(context, "", false, "", null, mutableSetOf(), null, false, {})
+    ) : this(context, "", false, "", null, mutableSetOf(), null, false, fill = {})
 
     private val activities = group?.toList()
     private val expansion =
@@ -83,19 +84,20 @@ internal class TranscriptDisclosure(
             )
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         if (factory) details.setPaddingRelative(FactoryStyle.dp(context, 24), 0, 0, 0)
-        if (expansion.open) fill(details)
+        if (expansion.open && expandedChanged == null) fill(details)
         details.visibility = if (expansion.open) View.VISIBLE else View.GONE
         addView(details)
-        activities
-            ?.mapNotNull { it.turn() }
-            ?.distinct()
-            ?.forEach { turn ->
-                turn.onComplete {
-                    header.update(
-                        header.state.copy(active = activities.any { it.running() } == true)
-                    )
+        if (expandedChanged == null)
+            activities
+                ?.mapNotNull { it.turn() }
+                ?.distinct()
+                ?.forEach { turn ->
+                    turn.onComplete {
+                        header.update(
+                            header.state.copy(active = activities.any { it.running() } == true)
+                        )
+                    }
                 }
-            }
     }
 
     fun state(): TranscriptDisclosureState = header.state
@@ -104,13 +106,14 @@ internal class TranscriptDisclosure(
 
     fun toggle() {
         val open = !expansion.open
-        if (open && details.isEmpty()) fill(details)
+        if (open && details.isEmpty() && expandedChanged == null) fill(details)
         expansion.toggle()
         details.visibility = if (open) View.VISIBLE else View.GONE
         header.update(
             header.state.copy(open = open, active = activities?.any { it.running() } == true)
         )
-        if (open && activities != null) revealActivityEnd(details)
+        if (expandedChanged != null) expandedChanged.invoke()
+        else if (open && activities != null) revealActivityEnd(details)
     }
 
     private fun revealActivityEnd(details: View) {

@@ -1,7 +1,6 @@
 package dev.yoloforge.mobile
 
 import android.view.View
-import android.widget.LinearLayout
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -283,8 +282,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                         return@ui
                     }
                     val initial = !historyReady
-                    val anchor =
-                        if (scroll.following) null else TranscriptAnchors.capture(messages, scroll)
+                    val anchor = if (scroll.following) null else scroll.capture()
                     state.commands.clear()
                     ordered.associateByTo(state.commands) { it.getString("id") }
                     state.details = details
@@ -315,6 +313,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     renderUnifiedHistory(anchor)
                     updateUnifiedHistory(intentFlow(), run, shownTicket)
                     historyReady = true
+                    if (initial) restoreSavedViewport()
                     if (initial) viewport.showPreparedHistory() else viewport.showLoading(false)
                     hasOlder = page.hasOlder
                     completeHistoryRead()
@@ -331,6 +330,12 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                         failure.message ?: "Intent-Verlauf konnte nicht geladen werden."
                     viewport.showLoading(false)
                     toast(intentReadError)
+                    if (historyReady) {
+                        renderUnifiedHistory(if (scroll.following) null else scroll.capture())
+                        completeHistoryRead()
+                        return@ui
+                    }
+                    messages.begin()
                     intentIntegrationLabel(messages, intentReadError, FactoryStyle.RED)
                     val retry = ConversationActionView(this)
                     retry.show(
@@ -339,6 +344,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                         action = { requestUnifiedHistory(true) },
                     )
                     messages.addView(retry)
+                    scroll.publish(messages)
                     completeHistoryRead()
                 }
             }
@@ -352,14 +358,22 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
     val page = state.page ?: return
     with(owner) {
         state.restoring = true
-        messages.removeAllViews()
-        ticket?.let { renderIntentSupport(messages, it) }
+        messages.begin()
+        ticket?.let { intent ->
+            val support = intentSupport(intent)
+            if (support.recovery != null || support.blockerDetail.isNotEmpty())
+                messages.defer("intent-support", intent to support) {
+                    column().also { renderIntentSupport(it, intent, support) }
+                }
+        }
         for (error in state.details.errors.values) intentIntegrationLabel(
             messages,
             error,
             FactoryStyle.RED,
         )
-        if (state.details.errors.isNotEmpty()) {
+        if (intentReadError.isNotEmpty())
+            intentIntegrationLabel(messages, intentReadError, FactoryStyle.RED)
+        if (state.details.errors.isNotEmpty() || intentReadError.isNotEmpty()) {
             val retry = ConversationActionView(this)
             retry.show(
                 "Erneut versuchen",
@@ -378,21 +392,21 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     "user_action" -> FactoryStyle.PURPLE
                     else -> if (receipt) FactoryStyle.MUTED else FactoryStyle.PETROL
                 }
-            val panel = IntentHistoryActivityView(this, text, receipt, color)
-            panel.tag = key
-            messages.addView(panel, LinearLayout.LayoutParams(-1, -2))
+            messages.defer(key, Triple(text, receipt, color)) {
+                IntentHistoryActivityView(this, text, receipt, color).apply { tag = key }
+            }
         }
         val commands = state.commands.values.toList()
         state.details.payload?.let { payload ->
-            val header =
+            messages.defer("intent-order", R.string.intent_history_order) {
                 IntentHistoryActivityView(
-                    this,
-                    getString(R.string.intent_history_order),
-                    color = FactoryStyle.MUTED,
-                    orderHeader = true,
-                )
-            header.tag = "intent-order"
-            messages.addView(header)
+                        this,
+                        getString(R.string.intent_history_order),
+                        color = FactoryStyle.MUTED,
+                        orderHeader = true,
+                    )
+                    .apply { tag = "intent-order" }
+            }
             val renderer = OpenCodeTranscript(messages)
             renderer.submittedPrompt(
                 IntentText.prompt(payload),
@@ -407,14 +421,22 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
             )
             renderer.finish()
         }
-        ticket?.let {
-            renderIntentSettings(
-                messages,
-                it,
-                state.details.settings,
-                state.details.settingsUnavailable,
-                state.details.mcps,
-            )
+        ticket?.let { intent ->
+            val details = state.details
+            messages.defer(
+                "intent-settings",
+                listOf(intent, details, online, infrastructureObservations.connections),
+            ) {
+                column().also {
+                    renderIntentSettings(
+                        it,
+                        intent,
+                        details.settings,
+                        details.settingsUnavailable,
+                        details.mcps,
+                    )
+                }
+            }
         }
         val nativeIds = page.messages.map { it.value.optString("id") }.toSet()
         val blocks = IntentHistoryProjection.sections(commands).toMutableList()
@@ -519,15 +541,17 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
             val block = requireNotNull(row.fact)
             if (block.command != null) {
                 val c = block.command
-                messages.addView(
+                messages.defer(
+                    block.key,
+                    labels.getValue(c.getString("id")) to c.optLong("created_unix_ms"),
+                ) {
                     IntentHistorySectionView(
                             this,
                             labels.getValue(c.getString("id")),
                             IntentHistoryProjection.time(c.optLong("created_unix_ms")),
                         )
-                        .apply { tag = block.key },
-                    LinearLayout.LayoutParams(-1, -2),
-                )
+                        .apply { tag = block.key }
+                }
             } else if (block.order == 1) {
                 factory(
                     block.key,
@@ -603,16 +627,14 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                 renderer.finish()
             }
         }
+        scroll.publish(messages)
         if (anchor != null) {
-            TranscriptAnchors.restore(
-                messages,
-                scroll,
+            scroll.restore(
                 anchor,
                 { liveConversation === this@renderUnifiedHistory },
                 { state.restoring = false },
             )
         } else {
-            if (scroll.following) scroll.jumpToEnd()
             scroll.post { state.restoring = false }
         }
         scroll.setOnScrollChangeListener(null as View.OnScrollChangeListener?)

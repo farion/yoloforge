@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import androidx.collection.LruCache
 import io.ktor.client.HttpClient
 import io.ktor.client.statement.HttpResponse
+import io.ktor.http.contentLength
 import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -94,6 +95,7 @@ class FactoryHttp(
         path: String,
         json: String? = null,
         view: FactoryViewRequest? = null,
+        stream: (suspend (HttpResponse, Int?) -> T)? = null,
         decode: (String) -> T,
     ): T {
         require(path.startsWith('/'))
@@ -105,7 +107,18 @@ class FactoryHttp(
             val status = response.status.value
             if (status == 304 && cached != null) return@exchangeHttp decode(cached.json)
             if (status !in 200..299) throw failure(response, method, path, view)
-            val text = response.readBytesLimited(responseLimit(path, view?.name)).decodeToString()
+            val limit = responseLimit(path, view?.name)
+            // Only small, sized, revalidatable documents need a second, immutable copy.
+            if (
+                stream != null &&
+                    (!complete ||
+                        response.headers["ETag"] == null ||
+                        (response.contentLength() ?: Long.MAX_VALUE) > 1024 * 1024)
+            ) {
+                if (complete) intentDocuments.remove(path)
+                return@exchangeHttp stream(response, limit)
+            }
+            val text = response.readBytesLimited(limit).decodeToString()
             val parsed = decode(text)
             if (complete) {
                 val tag = response.headers["ETag"]
