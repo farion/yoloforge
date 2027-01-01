@@ -227,11 +227,19 @@ pub(super) fn for_ticket(
     ticket: TicketId,
     project_id: ProjectId,
 ) -> Result<McpProfile> {
+    ticket_profile(db, ticket, project_id, &inferred_ids(db, ticket)?)
+}
+
+fn ticket_profile(
+    db: &Connection,
+    ticket: TicketId,
+    project_id: ProjectId,
+    inferred: &BTreeSet<String>,
+) -> Result<McpProfile> {
     let mut profile = match super::catalog_storage::load_task_mcps(db, ticket)? {
         Some((profile, _)) => profile,
         None => selected(db, project_id)?,
     };
-    let inferred = inferred_ids(db, ticket)?;
     if !inferred.is_empty() {
         for entry in catalog(db)?.entries {
             if inferred.contains(&entry.id) && !profile.local.iter().any(|e| e.id == entry.id) {
@@ -367,24 +375,41 @@ pub(super) fn missing_on(
     if runners.len() < 2 || !bound_to_runners(db)? {
         return Ok(BTreeMap::new());
     }
-    let mut pinned = for_ticket(db, ticket.id, ticket.project_id)?;
+    let inferred = inferred_ids(db, ticket.id)?;
+    let mut pinned = ticket_profile(db, ticket.id, ticket.project_id, &inferred)?;
     if pinned.local.is_empty() {
         return Ok(BTreeMap::new());
     }
     let grants = project(db, ticket.project_id)?;
-    // The Orchestrator names the needed MCPs together with the title.
-    let inferred = ticket
-        .intent_title
-        .is_some()
-        .then(|| inferred_ids(db, ticket.id))
-        .transpose()?;
+    let resolved_input: Option<String> = db
+        .query_row(
+            "SELECT input FROM task_title_runs WHERE ticket_id=$1 AND resolved",
+            [ticket.id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
     keep_needed(
         &mut pinned,
         &grants,
-        inferred.as_ref(),
+        title_inference(
+            ticket.intent_title.as_deref(),
+            resolved_input.as_deref(),
+            &inferred,
+        ),
         ticket.prompt.as_deref().unwrap_or(&ticket.description),
     );
     Ok(missing(&pinned, &grants, &catalog(db)?, runners))
+}
+
+// A chat can supply a title without asking the Orchestrator about MCPs.
+fn title_inference<'a>(
+    title: Option<&str>,
+    resolved_input: Option<&str>,
+    ids: &'a BTreeSet<String>,
+) -> Option<&'a BTreeSet<String>> {
+    (title.is_some()
+        && resolved_input.is_some_and(|input| input.starts_with(super::routing::MCP_TITLE_PREFIX)))
+    .then_some(ids)
 }
 
 /// An Intent gets every MCP of its project by default, so having one says nothing

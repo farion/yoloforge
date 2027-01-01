@@ -168,6 +168,20 @@ fn runner_misses_only_the_mcps_it_would_not_be_handed() {
 }
 
 #[test]
+fn stateless_chat_title_keeps_text_preference_until_an_mcp_answer_exists() {
+    let title = Some("Render in Blender");
+    let empty = BTreeSet::new();
+    let request = Some("title-mcps-v1:example");
+    assert_eq!(title_inference(title, None, &empty), None);
+    assert_eq!(
+        title_inference(title, Some("title-only:example"), &empty),
+        None
+    );
+    assert_eq!(title_inference(None, request, &empty), None);
+    assert_eq!(title_inference(title, request, &empty), Some(&empty));
+}
+
+#[test]
 fn stateless_only_inferred_or_named_mcps_are_needed() {
     let local = |id: &str, name: &str| LocalMcp {
         id: id.into(),
