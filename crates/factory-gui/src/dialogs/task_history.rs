@@ -381,6 +381,7 @@ impl TaskDialog {
                     .clone()
                     .unwrap_or_else(|| source.description.clone());
                 self.draft.images = source.images.clone();
+                self.draft.clipboard_images.clear();
                 self.draft.files = source.files.clone();
                 self.draft.requested_session = source.requested_session;
                 self.payloads_complete = data.is_some();

@@ -62,13 +62,51 @@ impl App {
                     && d.implementer == implementer
                     && d.local_mcps == local_mcps
             };
+            // A confirmed server draft still needs its local lossless material.
+            // Keep it in the existing draft store, now under the confirmed ticket.
+            let direct = request
+                .path
+                .strip_prefix("/v1/directs/")
+                .and_then(|path| path.split('/').next())
+                .and_then(|id| id.parse::<CommandId>().ok());
+            let proposal = request.body["message_id"].as_str();
+            let clipboard_draft = if submitted.draft {
+                let source = if let Some(direct) = direct {
+                    self.settings
+                        .direct_intent_drafts
+                        .iter()
+                        .find(|saved| {
+                            saved.direct == direct
+                                && saved.proposal.as_deref() == proposal
+                                && matches_draft(&saved.draft)
+                        })
+                        .map(|saved| &saved.draft)
+                } else {
+                    self.settings
+                        .task_drafts
+                        .iter()
+                        .find(|draft| matches_draft(draft))
+                };
+                source
+                    .filter(|draft| !draft.clipboard_images.is_empty())
+                    .cloned()
+                    .and_then(|mut draft| {
+                        let ticket = serde_json::from_value::<Ticket>(value.clone()).ok()?;
+                        draft.ticket = Some(ticket.id);
+                        draft.revision = ticket.revision;
+                        draft.edit_token = None;
+                        draft.base = Some(crate::persistence::TaskDraftBase {
+                            content: draft.content_digest(),
+                            model_known: draft.model_loaded,
+                            implementer: draft.implementer.clone(),
+                            reasoning: draft.reasoning.clone(),
+                        });
+                        Some(draft)
+                    })
+            } else {
+                None
+            };
             if request.path.starts_with("/v1/directs/") {
-                let direct = request
-                    .path
-                    .split('/')
-                    .nth(3)
-                    .and_then(|id| id.parse::<CommandId>().ok());
-                let proposal = request.body["message_id"].as_str();
                 self.settings.direct_intent_drafts.retain(|d| {
                     Some(d.direct) != direct
                         || d.proposal.as_deref() != proposal
@@ -76,6 +114,9 @@ impl App {
                 });
             } else {
                 self.settings.task_drafts.retain(|d| !matches_draft(d));
+            }
+            if let Some(draft) = clipboard_draft {
+                self.settings.task_drafts.push(draft);
             }
             task_notice = Some(
                 if request.path.starts_with("/v1/directs/") && value["status"] == "done" {

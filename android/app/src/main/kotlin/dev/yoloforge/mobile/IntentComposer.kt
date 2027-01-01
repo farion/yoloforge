@@ -17,6 +17,7 @@ internal data class IntentComposerOptions(
     val runnerSelectable: Boolean,
     val runnerLabel: String,
     val dependencies: Map<String, String> = emptyMap(),
+    val preparingAttachments: Boolean = false,
 )
 
 internal interface IntentComposerEvents {
@@ -67,6 +68,7 @@ internal class IntentComposer(
     private var error by mutableStateOf<String?>(null)
     private var mode by mutableStateOf(initialMode)
     private var options by mutableStateOf(IntentComposerOptions(false, true, false, "Auto Runner"))
+    private var preparingClipboard by mutableIntStateOf(0)
 
     val body =
         ComposeView(context).apply {
@@ -86,6 +88,7 @@ internal class IntentComposer(
                         paste = events::pasteImage,
                         preview = ::openImage,
                         removeFile = ::removeFile,
+                        selectOriginal = ::selectOriginal,
                         description = "Was soll bearbeitet werden?",
                         hint = "Was soll bearbeitet werden?",
                         minLines = 5,
@@ -107,7 +110,7 @@ internal class IntentComposer(
                     androidx.compose.foundation.layout.Column {
                         DependencyChips(options.dependencies, events)
                         IntentComposerActions(
-                            options,
+                            options.copy(preparingAttachments = preparingClipboard > 0),
                             mode,
                             queued,
                             deleteVisible,
@@ -132,6 +135,10 @@ internal class IntentComposer(
         focusRequests++
     }
 
+    fun preparingClipboard(active: Boolean) {
+        preparingClipboard += if (active) 1 else -1
+    }
+
     fun showError(message: String) {
         error = message
     }
@@ -149,6 +156,7 @@ internal class IntentComposer(
                             System.identityHashCode(it),
                             it.optString("name", "Bild"),
                             it.optString("data"),
+                            ClipboardImages.originalSelected(it),
                         )
                     },
                 files =
@@ -171,6 +179,13 @@ internal class IntentComposer(
                 events.draftChanged()
             },
         )
+    }
+
+    private fun selectOriginal(id: Int, original: Boolean) {
+        val image = pictures.firstOrNull { System.identityHashCode(it) == id } ?: return
+        ClipboardImages.select(image, original)
+        refreshAttachments()
+        events.draftChanged()
     }
 
     private fun removeFile(id: Int) {

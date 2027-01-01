@@ -10,21 +10,38 @@ pub(super) fn clipboard_attachment(name: &str, bytes: &[u8]) -> Result<InputAtta
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
         return Err(crate::tr!("Bildgröße ungültig (maximal 8192 × 8192).").into());
     }
-    let image = if image::guess_format(bytes).ok() == Some(image::ImageFormat::Bmp) {
-        let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Bmp)
-            .map_err(|error| error.to_string())?;
+    let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let stem = std::path::Path::new(name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("clipboard");
+    let original = if image::guess_format(bytes).ok() == Some(image::ImageFormat::Bmp) {
         let mut png = std::io::Cursor::new(Vec::new());
         decoded
             .write_to(&mut png, image::ImageFormat::Png)
             .map_err(|error| error.to_string())?;
-        PromptImage::from_bytes(
-            format!("{}.png", name.strip_suffix(".bmp").unwrap_or(name)),
-            png.get_ref(),
-        )
+        PromptImage::from_bytes(format!("{stem}.png"), png.get_ref())
     } else {
         PromptImage::from_bytes(name.into(), bytes)
     }?;
-    Ok(InputAttachment::Image(image))
+    // JPEG has no alpha channel. Composite onto white, not black or the
+    // current UI theme; the untouched original retains its transparency.
+    let rgba = decoded.into_rgba8();
+    let rgb = image::RgbImage::from_fn(width, height, |x, y| {
+        let pixel = rgba.get_pixel(x, y).0;
+        let alpha = u32::from(pixel[3]);
+        image::Rgb(std::array::from_fn(|channel| {
+            ((u32::from(pixel[channel]) * alpha + 255 * (255 - alpha) + 127) / 255) as u8
+        }))
+    });
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+        .encode_image(&rgb)
+        .map_err(|error| error.to_string())?;
+    Ok(InputAttachment::ClipboardImage {
+        jpeg: PromptImage::from_bytes(format!("{stem}.jpg"), &jpeg)?,
+        original,
+    })
 }
 
 pub(super) fn load_attachment(path: &std::path::Path) -> Result<InputAttachment, String> {

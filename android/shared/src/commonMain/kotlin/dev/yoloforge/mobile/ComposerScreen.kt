@@ -78,6 +78,7 @@ fun <U> ComposerBody(
     submitOnEnter: Boolean = true,
     error: String? = null,
     focusChanged: (Boolean) -> Unit = {},
+    selectOriginal: (Int, Boolean) -> Unit = { _, _ -> },
 ) {
     val editNow by rememberUpdatedState(edit)
     val focusManager = LocalFocusManager.current
@@ -99,6 +100,7 @@ fun <U> ComposerBody(
             state.attachmentsEditable,
             preview,
             removeFile,
+            selectOriginal = selectOriginal,
         )
         Row(
             Modifier.fillMaxWidth()

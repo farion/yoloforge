@@ -1,4 +1,6 @@
 {
+  "JPEG (komprimiert)": ["JPEG (komprimiert)", "JPEG (compressed)"],
+  "Original (PNG etc.)": ["Original (PNG etc.)", "Original (PNG etc.)"],
   "Tokens gesamt": ["Tokens gesamt", "Total tokens"],
   "Zeit gesamt": ["Zeit gesamt", "Total time"],
   "LLM": ["LLM", "LLM"],

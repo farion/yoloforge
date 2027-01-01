@@ -151,6 +151,7 @@ impl TaskDialog {
         {
             self.draft.prompt.clear();
             self.draft.images.clear();
+            self.draft.clipboard_images.clear();
             self.draft.files.clear();
             self.image_keys.clear();
             self.focused = false;
@@ -172,6 +173,7 @@ impl TaskDialog {
         self.draft.prompt = request.body["prompt"].as_str().unwrap_or_default().into();
         self.draft.images =
             serde_json::from_value(request.body["images"].clone()).unwrap_or_default();
+        self.draft.clipboard_images.clear();
         self.draft.files =
             serde_json::from_value(request.body["files"].clone()).unwrap_or_default();
         self.dirty = true;
@@ -531,6 +533,7 @@ impl TaskDialog {
         self.id = RequestId::new();
         self.draft.prompt.clear();
         self.draft.images.clear();
+        self.draft.clipboard_images.clear();
         self.draft.files.clear();
         self.image_keys.clear();
         self.focused = false;

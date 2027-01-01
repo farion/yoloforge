@@ -56,6 +56,7 @@ impl Dialog {
                 }),
                 images: ticket.map_or_else(Vec::new, |t| t.images.clone()),
                 files: ticket.map_or_else(Vec::new, |t| t.files.clone()),
+                clipboard_images: Vec::new(),
                 requested_session: ticket.and_then(|t| t.requested_session),
                 requested_runner: ticket.and_then(|t| t.requested_runner),
                 include_project_knowledge: ticket.is_none(),

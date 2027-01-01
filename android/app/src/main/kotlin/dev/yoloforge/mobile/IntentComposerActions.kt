@@ -139,6 +139,12 @@ internal fun IntentComposerActions(
                 }
             }
         }
-        Button(onClick = { events.submit(mode) }, shape = FactoryControlShape) { Text(mode.label) }
+        Button(
+            onClick = { events.submit(mode) },
+            enabled = !options.preparingAttachments,
+            shape = FactoryControlShape,
+        ) {
+            Text(mode.label)
+        }
     }
 }

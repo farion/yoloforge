@@ -257,6 +257,12 @@ impl App {
                         }
                     }
                 }
+                Event::QuestionClipboardImage(server, question, jpeg, original)
+                    if server == self.server =>
+                {
+                    self.receive_question_clipboard(server, question, jpeg, original);
+                }
+                Event::QuestionClipboardImage(..) => {}
                 Event::QuestionImage(..) => {}
                 Event::AttachmentPreparing(target, import, name) => {
                     if let Some(task) = self.attachment_task(target) {

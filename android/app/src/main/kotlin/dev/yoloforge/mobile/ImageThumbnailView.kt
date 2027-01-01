@@ -122,9 +122,9 @@ internal class ImageThumbnailView(
                 ImageThumbnailScreen(
                     name,
                     bitmap,
-                    request.loading,
-                    Modifier.transcriptPreviewSize(),
-                    open,
+                    modifier = Modifier.transcriptPreviewSize(),
+                    loading = request.loading,
+                    open = open,
                 )
             }
         }
@@ -136,8 +136,8 @@ internal class ImageThumbnailView(
 internal fun ImageThumbnailScreen(
     name: String,
     bitmap: Bitmap?,
+    modifier: Modifier = Modifier,
     loading: Boolean = false,
-    modifier: Modifier = Modifier.fillMaxSize(),
     open: () -> Unit,
 ) {
     TooltipBox(
@@ -148,6 +148,7 @@ internal fun ImageThumbnailScreen(
     ) {
         Box(
             modifier
+                .fillMaxSize()
                 .clip(RoundedCornerShape(4.dp))
                 .background(Color(FactoryStyle.CELL))
                 .semantics { contentDescription = "Bild vergrößern: $name" }

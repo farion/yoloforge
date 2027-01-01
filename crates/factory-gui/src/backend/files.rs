@@ -41,6 +41,7 @@ impl Backend {
                 for path in paths {
                     let image = load_attachment(&path).and_then(|attachment| match attachment {
                         InputAttachment::Image(image) => Ok(image),
+                        InputAttachment::ClipboardImage { jpeg, .. } => Ok(jpeg),
                         InputAttachment::File(_) => {
                             Err("PNG, JPEG, GIF oder WebP erforderlich".into())
                         }

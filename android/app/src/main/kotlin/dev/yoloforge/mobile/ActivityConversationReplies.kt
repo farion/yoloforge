@@ -11,7 +11,6 @@ import dev.yoloforge.mobile.MainActivity.Companion.MANUAL_PROMPT
 import dev.yoloforge.mobile.OpenCodeQuestion.Reply
 import dev.yoloforge.mobile.SentDraft.matches
 import java.util.stream.Collectors
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -493,12 +492,14 @@ internal fun ActivityConversation.updateReplyAction() {
                                 questionBlocked() != null
                         )
                             return@paste
-                        try {
-                            appendImage(uri, current.images)
+                        pasteClipboardImage(
+                            uri,
+                            current.images,
+                            preparing = target::preparingClipboard,
+                            accept = { reply == current && !replyLocked() },
+                        ) {
                             saveReplyDraft()
                             updateReplyAction()
-                        } catch (failure: Exception) {
-                            toast(failure.message)
                         }
                     }
                 }
@@ -548,7 +549,8 @@ internal fun ActivityConversation.submitReply() {
                 val answer = current.answer()
                 if (!compatibleIntentSnapshot(true)) return
                 val body = answerRequest(current.question.row, answer)
-                if (!current.images.isEmpty()) body.put("images", JSONArray(current.images))
+                if (!current.images.isEmpty())
+                    body.put("images", ClipboardImages.wire(current.images))
                 saveReplyDraft()
                 Outbox(vault).prepare(api(), "POST", answerPath(current.question), body)
                 submittedAnswers.put(current.question.version(), answer)

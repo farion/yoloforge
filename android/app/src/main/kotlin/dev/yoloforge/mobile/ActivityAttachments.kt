@@ -4,6 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.view.View
 import android.widget.LinearLayout
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal fun MainActivity.launchDocument(intent: Intent, request: Int) {
@@ -15,9 +19,39 @@ internal fun MainActivity.addImage(uri: Uri) {
         appendAttachment(uri, images, promptFiles)
         updateIntentAttachments()
         saveDraft()
-        prompt!!.requestFocus()
-    } catch (e: Exception) {
-        message(e.message)
+        prompt?.requestFocus()
+    } catch (failure: Exception) {
+        message(failure.message)
+    }
+}
+
+internal fun MainActivity.pasteClipboardImage(
+    uri: Uri,
+    target: MutableList<JSONObject>,
+    preparing: (Boolean) -> Unit = {},
+    accept: () -> Boolean = { true },
+    changed: () -> Unit,
+) {
+    preparing(true)
+    lifecycleScope.launch {
+        try {
+            val image = withContext(Dispatchers.IO) { ClipboardImages.read(contentResolver, uri) }
+            if (!accept()) return@launch
+            AttachmentImageLimits.validateCount(target.size)
+            AttachmentImageLimits.validateTotal(
+                target.sumOf { android.util.Base64.decode(it.getString("data"), 0).size.toLong() } +
+                    android.util.Base64.decode(image.getString("data"), 0).size
+            )
+            target.add(image)
+            changed()
+        } catch (failure: Exception) {
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            message(
+                if (failure is ClipboardImageFailure) getString(failure.text) else failure.message
+            )
+        } finally {
+            preparing(false)
+        }
     }
 }
 

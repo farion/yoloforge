@@ -219,6 +219,7 @@ struct QuestionAnswer {
     custom_answers: BTreeMap<String, CustomQuestionAnswer>,
     decision: String,
     images: Vec<PromptImage>,
+    clipboard_images: Vec<crate::persistence::ClipboardImageAlternative>,
 }
 pub struct FormDialog {
     pub(crate) follow_up_archive: Option<(String, CommandId)>,

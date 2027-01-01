@@ -241,6 +241,7 @@ impl App {
                             prompt: submitted.task.prompt,
                             images: submitted.task.images,
                             files: submitted.files,
+                            clipboard_images: Vec::new(),
                             requested_session: submitted.task.requested_session,
                             requested_runner: submitted
                                 .runner_selection
