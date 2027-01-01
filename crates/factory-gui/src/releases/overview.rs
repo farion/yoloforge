@@ -88,8 +88,8 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                         design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
                             design::intent_list_header(
                                 ui,
+                                "",
                                 title,
-                                None,
                                 (release.status == Status::Failed)
                                     .then_some(design::ICON_BUTTON_SIZE),
                                 |ui, width| {

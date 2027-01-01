@@ -136,7 +136,7 @@ class CollectionsComposeTest {
     }
 
     @Test
-    fun statusAndTokenPillsKeepTheirGapWithLongStatusOnNarrowCards() {
+    fun tokenLineStaysBelowStatusOnNarrowCards() {
         var width by mutableStateOf(240.dp)
         var status by mutableStateOf("Wartet auf eine ausführliche Nutzerentscheidung")
         compose.setContent {
@@ -167,26 +167,17 @@ class CollectionsComposeTest {
             val statusBounds =
                 compose
                     .onNode(
-                        SemanticsMatcher.expectValue(
-                            SemanticsProperties.StateDescription,
-                            "DEMO-123: $label",
-                        ),
+                        SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label),
                         useUnmergedTree = true,
                     )
                     .getUnclippedBoundsInRoot()
             val tokenBounds =
                 compose
-                    .onNode(
-                        SemanticsMatcher.expectValue(
-                            SemanticsProperties.StateDescription,
-                            "123.456 Tks",
-                        ),
-                        useUnmergedTree = true,
-                    )
+                    .onNodeWithText("123.456 Tks", useUnmergedTree = true)
                     .getUnclippedBoundsInRoot()
             assertTrue(
-                "Pills need at least 8 dp gap: $statusBounds / $tokenBounds",
-                tokenBounds.left - statusBounds.right >= 7.5.dp,
+                "Tokens belong below the status: $statusBounds / $tokenBounds",
+                tokenBounds.top >= statusBounds.bottom,
             )
         }
     }

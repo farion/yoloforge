@@ -14,6 +14,9 @@ impl App {
             return;
         }
         let lines = self.factory_flow.activity_lines(command.map(|run| run.id));
+        if command.is_some() || !git.is_empty() {
+            ui.add_space(4.0);
+        }
         if command.is_some() {
             crate::overview::inline_activity(ui, lines.unwrap_or_default());
         } else if !git.is_empty() {

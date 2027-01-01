@@ -29,9 +29,10 @@ fn acceptance_cards_show_colored_net_lines_and_tokens_once() {
             })
             .collect();
         assert_eq!(labels.len(), 1, "{page:?}");
-        assert_eq!(labels[0].text, "+321  -0  987.654 Tks");
-        assert_eq!(labels[0].sections[0].format.color, crate::app::GREEN);
-        assert_eq!(labels[0].sections[1].format.color, crate::app::RED);
+        assert_eq!(labels[0].text, "987.654 Tks  +321  -0");
+        assert_eq!(labels[0].sections[0].format.color, crate::app::MUTED);
+        assert_eq!(labels[0].sections[1].format.color, crate::app::GREEN);
+        assert_eq!(labels[0].sections[2].format.color, crate::app::RED);
     }
 }
 
@@ -375,7 +376,18 @@ fn overview_uses_one_implementation_lane_and_keeps_intents_clickable() {
     let second = card(second_ticket);
     assert!(first.width() >= design::FLOW_MIN_CARD_WIDTH - 0.01);
     assert!((first.width() - header.width()).abs() < 0.01);
-    assert!((design::FLOW_CARD_SIZE.y - 32.0..=design::FLOW_CARD_SIZE.y).contains(&first.height()));
+    let first_text: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if first.contains(text.pos) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert!(first_text.iter().any(|text| text.galley.text() == "— Tks"));
+    assert!(first_text
+        .iter()
+        .all(|text| first.contains_rect(text.visual_bounding_rect())));
     assert!((second.width() - first.width()).abs() < 0.01);
     assert!(second.height() >= design::FLOW_CARD_SIZE.y - 32.0);
     assert_eq!(header.left(), first.left());

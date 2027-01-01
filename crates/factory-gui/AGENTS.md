@@ -155,9 +155,12 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   verwenden `design::SEPARATOR_COLOR`: hellerer Ton der Hintergrundfarbe,
   kein neutrales Framework-Grau. Statusfarben und Fokusakzente bleiben erhalten.
 - **Ticketnummern:** In Intentkacheln stehen Serverreferenzen wie `WOAI-1`
-  zusammen mit dem Status in einer statusfarbenen Pill vor dem Aufgabentext:
-  optionales Statusicon, dann `WOAI-1: Status`. Ohne Nummer entfällt der
-  Doppelpunkt. Außerhalb von Kacheln bleiben neutrale Referenz-Pills möglich.
+  fett vor dem normal gesetzten Titel: `WOAI-1: Titel`. Ohne Nummer entfällt der
+  Doppelpunkt. Die Status-Pill enthält nur den Status und optional dessen Icon.
+  Jede Chat- und Intentkachel hat eine eigene Tokenzeile ohne graue Pill;
+  vorhandene Diff-Zeilenzahlen folgen als grünes `+` und rotes `-`.
+  Die Statistikerfassung bleibt unverändert.
+  Außerhalb von Kacheln bleiben neutrale Referenz-Pills möglich.
   Keine clientseitig erfundenen Nummern oder Änderungen an Prompttexten.
   Buttons und Pulldowns zeigen bei Hover den Hand-Cursor; obere Tabs haben
   genau einen Titel-Tooltip (das Schließen-X hat seinen eigenen Aktionshinweis).

@@ -23,7 +23,10 @@ class TokenTotalsTest {
                 TokenTotals.acceptanceStats(snapshot, ticket),
             )
         }
-        assertNull(TokenTotals.acceptanceStats(snapshot, ticket.put("status", "accepted")))
+        assertEquals(
+            AcceptanceStats("+0", "-37", "1.234 Tks"),
+            TokenTotals.acceptanceStats(snapshot, ticket.put("status", "accepted")),
+        )
     }
 
     @Test

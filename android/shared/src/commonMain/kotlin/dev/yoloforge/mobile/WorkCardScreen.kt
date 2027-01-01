@@ -69,10 +69,10 @@ fun WorkCardScreen(
                         .padding(12.dp)
                 ) {
                     Text(
-                        card.title,
+                        card.titleText(),
                         Modifier.padding(bottom = 4.dp),
                         color = Color(FactoryColors.TEXT),
-                        fontSize = if (card.compact) 14.sp else 16.sp,
+                        fontSize = 14.sp,
                         lineHeight = 19.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -94,20 +94,13 @@ fun WorkCardScreen(
                                     motionEnabled = motionEnabled,
                                 )
                             }
-                        if (card.tokens.isNotEmpty())
-                            StatusPillScreen(
-                                card.tokens,
-                                FactoryColors.MUTED,
-                                icon = resources.statusIcon(card.tokens, FactoryColors.MUTED),
-                                motionEnabled = motionEnabled,
-                            )
                     }
                     if (card.explanation.isNotBlank())
                         Text(
                             card.explanation,
                             Modifier.padding(top = 4.dp),
                             color = Color(runner.color(color)),
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             lineHeight = 16.sp,
                         )
                     card.error?.let { Text(it, color = Color(FactoryColors.RED), fontSize = 12.sp) }
@@ -119,14 +112,9 @@ fun WorkCardScreen(
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    card.acceptanceStats?.let { stats ->
-                        Text(
-                            stats.annotatedText(),
-                            color = Color(FactoryColors.MUTED),
-                            fontSize = 12.sp,
-                        )
-                    }
-                    if (lines.isNotEmpty()) WorkCardPreview(lines, motionEnabled)
+                    Text(card.tokenText(), color = Color(FactoryColors.MUTED), fontSize = 12.sp)
+                    if (lines.isNotEmpty())
+                        Box(Modifier.padding(top = 8.dp)) { WorkCardPreview(lines, motionEnabled) }
                     if (footer.isNotEmpty() || card.milestones.isNotEmpty())
                         Row(
                             Modifier.fillMaxWidth().padding(top = 4.dp),

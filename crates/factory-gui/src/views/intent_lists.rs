@@ -244,15 +244,14 @@ impl App {
                             ui.set_width(width);
                             design::intent_list_card(ui, border, true, |ui| {
                                 let status = crate::overview::intent_status_label(&s, t);
-                                let tokens = if has_accept { None } else { task_tokens(&s, t) };
                                 let (_title, _pills) = design::intent_list_header(
                                     ui,
+                                    &t.key,
                                     &task_intent_text(t),
-                                    tokens,
                                     None,
                                     |ui, width| {
                                         design::IntentCardPill::status(
-                                            ui, &t.key, &status, color, gear_angle, width,
+                                            ui, "", &status, color, gear_angle, width,
                                         )
                                         .with_runner(offline)
                                     },
@@ -276,6 +275,7 @@ impl App {
                                         egui::RichText::new(
                                             crate::model::intent_status_description(&s, t),
                                         )
+                                        .size(design::LIST_CARD_DETAIL_SIZE)
                                         .color(offline.color(color)),
                                     )
                                     .selectable(false),
@@ -633,12 +633,10 @@ impl App {
         let card = design::intent_list_card(ui, color.gamma_multiply(0.8), clickable, |ui| {
             design::intent_list_header(
                 ui,
+                &row.key,
                 &title,
-                tokens,
                 None,
-                |ui, width| {
-                    design::IntentCardPill::status(ui, &row.key, status, color, None, width)
-                },
+                |ui, width| design::IntentCardPill::status(ui, "", status, color, None, width),
                 |_| {},
             );
             let ticket = snapshot.tickets.iter().find(|ticket| ticket.id == row.id);
@@ -646,6 +644,7 @@ impl App {
                 .map(|ticket| crate::model::intent_status_description(snapshot, ticket))
                 .unwrap_or_else(|| status.to_owned());
             ui.colored_label(color, description);
+            design::card_token_line(ui, tokens);
             let command = row
                 .execution_command
                 .and_then(|id| snapshot.commands.iter().find(|run| run.id == id));

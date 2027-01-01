@@ -141,7 +141,41 @@ pub(super) fn list_card(
     }
 }
 
-pub(crate) fn intent_list_title(ui: &mut egui::Ui, title: &str, width: f32) -> egui::Response {
+pub(crate) fn card_title_job(
+    ui: &egui::Ui,
+    reference: &str,
+    title: &str,
+    size: f32,
+    width: f32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    if !reference.is_empty() {
+        job.append(
+            &format!("{reference}: "),
+            0.0,
+            egui::TextFormat::simple(
+                egui::FontId::new(size, egui::FontFamily::Name("factory-bold".into())),
+                ui.visuals().text_color(),
+            ),
+        );
+    }
+    job.append(
+        title,
+        0.0,
+        egui::TextFormat::simple(egui::FontId::proportional(size), ui.visuals().text_color()),
+    );
+    job.wrap.max_width = width.max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job
+}
+
+fn intent_list_reference_title(
+    ui: &mut egui::Ui,
+    reference: &str,
+    title: &str,
+    width: f32,
+) -> egui::Response {
     let size = egui::vec2(width.max(1.0), FLOW_PILL_HEIGHT);
     ui.allocate_ui_with_layout(
         size,
@@ -149,10 +183,16 @@ pub(crate) fn intent_list_title(ui: &mut egui::Ui, title: &str, width: f32) -> e
         |ui| {
             ui.set_min_size(size);
             ui.add(
-                egui::Label::new(RichText::new(title).size(LIST_CARD_TITLE_SIZE))
-                    .truncate()
-                    .selectable(false)
-                    .show_tooltip_when_elided(false),
+                egui::Label::new(card_title_job(
+                    ui,
+                    reference,
+                    title,
+                    LIST_CARD_TITLE_SIZE,
+                    width,
+                ))
+                .truncate()
+                .selectable(false)
+                .show_tooltip_when_elided(false),
             )
             .on_hover_text(title)
         },
@@ -162,27 +202,22 @@ pub(crate) fn intent_list_title(ui: &mut egui::Ui, title: &str, width: f32) -> e
 
 pub(crate) fn intent_list_header(
     ui: &mut egui::Ui,
+    reference: &str,
     title: &str,
-    tokens: Option<u64>,
     action_width: Option<f32>,
     status: impl FnOnce(&egui::Ui, f32) -> IntentCardPill,
     action: impl FnOnce(&mut egui::Ui),
 ) -> (egui::Response, Option<egui::Response>) {
-    let tokens = IntentCardPill::tokens(ui, tokens);
-    let title = intent_list_title(ui, title, ui.available_width());
+    let title = intent_list_reference_title(ui, reference, title, ui.available_width());
     ui.horizontal_top(|ui| {
         let spacing = ui.spacing().item_spacing.x;
-        let trailing_width = tokens.as_ref().map_or(0.0, |pill| pill.width() + spacing)
-            + action_width.map_or(0.0, |width| width + spacing);
+        let trailing_width = action_width.map_or(0.0, |width| width + spacing);
         let max_width = (ui.available_width() - trailing_width).max(0.0);
         status(ui, max_width).show(ui);
-        let trailing = (tokens.is_some() || action_width.is_some()).then(|| {
+        let trailing = action_width.is_some().then(|| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 if action_width.is_some() {
                     action(ui);
-                }
-                if let Some(tokens) = tokens {
-                    tokens.show(ui);
                 }
             })
             .response
@@ -413,19 +448,6 @@ impl IntentCardPill {
         Self::new(ui, text, color, icon, gear_angle, max_width)
     }
 
-    pub(crate) fn tokens(ui: &egui::Ui, tokens: Option<u64>) -> Option<Self> {
-        token_label(tokens).map(|text| {
-            Self::new(
-                ui,
-                text,
-                crate::app::MUTED,
-                None,
-                None,
-                ui.available_width(),
-            )
-        })
-    }
-
     pub(super) fn new(
         ui: &egui::Ui,
         text: String,
@@ -452,10 +474,6 @@ impl IntentCardPill {
             width,
             offline: false,
         }
-    }
-
-    pub(crate) fn width(&self) -> f32 {
-        self.width
     }
 
     pub(crate) fn show(self, ui: &mut egui::Ui) {

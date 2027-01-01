@@ -1,5 +1,5 @@
 #[test]
-fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt() {
+fn ticket_numbers_prefix_titles_are_searchable_and_never_change_the_prompt() {
     let mut app = fixture();
     let snapshot = app.fixture_snapshot_mut();
     snapshot.projects[0].key = "WOAI".into();
@@ -19,7 +19,8 @@ fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt(
         app.snapshot.as_ref().unwrap(),
         &original,
     ));
-    let label = format!("WOAI-7: {status}");
+    let summary = task_text(app.snapshot.as_ref().unwrap(), &original);
+    let label = format!("WOAI-7: {summary}");
     let number = output
         .shapes
         .iter()
@@ -28,19 +29,29 @@ fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt(
             _ => None,
         })
         .expect("Ticket reference must remain visible when searched");
-    assert!(number
-        .galley
-        .job
-        .sections
+    assert_eq!(
+        number.galley.job.sections[0].format.font_id.family,
+        egui::FontFamily::Name("factory-bold".into())
+    );
+    assert_eq!(
+        number.galley.job.sections[1].format.font_id.family,
+        egui::FontFamily::Proportional
+    );
+    let status_text = output
+        .shapes
         .iter()
-        .all(|section| section.format.color == crate::design::FLOW_STATUS_TEXT));
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == status => Some(text),
+            _ => None,
+        })
+        .expect("Status remains visible without the reference");
     let pill_rect = |fill| {
         output
             .shapes
             .iter()
             .find_map(|shape| match &shape.shape {
                 egui::epaint::Shape::Rect(rect)
-                    if rect.fill == fill && rect.rect.contains(number.pos) =>
+                    if rect.fill == fill && rect.rect.contains(status_text.pos) =>
                 {
                     Some(rect.rect)
                 }
@@ -51,7 +62,7 @@ fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt(
     let ticket_rect = pill_rect(crate::design::pill_fill(crate::views::intent_pill_color(
         original.status,
     )));
-    assert!(ticket_rect.contains(number.pos));
+    assert!(!ticket_rect.contains(number.pos));
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", original.id))))
         .unwrap();
@@ -67,12 +78,11 @@ fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt(
         (title.left() - ticket_rect.left()).abs() < 1.0,
         "Title and ticket/status pill must align at the card's content edge"
     );
-    let summary = task_text(app.snapshot.as_ref().unwrap(), &original);
     let painted_title = output
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::epaint::Shape::Text(text) if text.galley.job.text == summary => Some(text),
+            egui::epaint::Shape::Text(text) if text.galley.job.text == label => Some(text),
             _ => None,
         })
         .expect("Expected a visible task title");

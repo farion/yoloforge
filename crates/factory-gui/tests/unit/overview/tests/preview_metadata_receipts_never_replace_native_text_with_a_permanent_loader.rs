@@ -541,7 +541,8 @@ fn task_tile_uses_the_ticket_reference_without_repeating_the_project_name() {
     });
     let text = crate::tests::frame_text(&output);
     let status = card(&snapshot, ticket).status(&snapshot);
-    assert!(text.contains(&format!("WOAI-7: {}", design::flow_status_text(&status))));
+    assert!(text.contains(&design::flow_status_text(&status).to_owned()));
+    assert!(text.contains(&format!("WOAI-7: {}", task_intent_text(ticket))));
     assert!(text
         .iter()
         .any(|value| value.contains("gpt-5 / OpenAI Sub")));
@@ -658,7 +659,7 @@ fn overview_places_the_single_line_title_above_the_combined_pill_and_status() {
                 Some(["First line", "Second line", "Third line", "Fourth line"][..rows].join("\n"));
             ticket.key = "YOLO-1234".into();
             let card = card(&snapshot, &snapshot.tickets[0]);
-            let title = task_intent_text(card.ticket);
+            let title = format!("YOLO-1234: {}", task_intent_text(card.ticket));
             let mut tile = Rect::NOTHING;
             let output = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -691,7 +692,9 @@ fn overview_places_the_single_line_title_above_the_combined_pill_and_status() {
                 })
                 .unwrap();
             assert_eq!(prompt.galley.rows.len(), 1);
-            assert_eq!(prompt.galley.elided, rows > 1);
+            if rows > 1 {
+                assert!(prompt.galley.elided);
+            }
             let detail = output
                 .shapes
                 .iter()

@@ -322,7 +322,7 @@ fn acceptance_checkmark_submits_once_from_overview_and_list_without_opening_the_
             .push(factory_protocol::INTENT_ACTION_CAPABILITY.into());
         s.tickets[0].status = TicketState::WaitingAcceptance;
         s.tickets[0].key = "YOLO-226".into();
-        let title = task_intent_text(&s.tickets[0]);
+        let title = format!("YOLO-226: {}", task_intent_text(&s.tickets[0]));
         let id = s.tickets[0].id;
         let revision = s.tickets[0].revision;
         let size = egui::vec2(width, 900.0);

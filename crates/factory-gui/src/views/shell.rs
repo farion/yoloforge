@@ -178,7 +178,7 @@ impl App {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         let add = design::navigation_action_button(
-                                            ui, icon, label, blocked, true,
+                                            ui, icon, label, blocked, false,
                                         );
                                         let hidden = if page == Page::Tasks {
                                             &mut self.settings.hide_intent_session_activity

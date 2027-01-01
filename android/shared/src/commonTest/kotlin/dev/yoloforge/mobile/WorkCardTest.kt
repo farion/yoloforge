@@ -19,7 +19,9 @@ class WorkCardTest {
                 footer = "Zuletzt aktiv heute",
                 runner = runner,
             )
-        assertEquals("DEMO-1: Wartet", card.statusLabel())
+        assertEquals("Wartet", card.statusLabel())
+        assertEquals("DEMO-1: Titel", card.titleText().text)
+        assertEquals("— Tks", card.tokenText().text)
         assertEquals("Laptop (offline) · Modell · Zuletzt aktiv heute", card.footerText())
         val compact = card.copy(compact = true, metadata = "", footer = "Laptop")
         assertEquals("Laptop (offline)", compact.footerText())
@@ -34,11 +36,11 @@ class WorkCardTest {
     @Test
     fun acceptanceColorsCoverOnlyTheLineCountsNotSpacingOrTokens() {
         val stats = AcceptanceStats("+12", "-3", "100 Tks").annotatedText()
-        assertEquals("+12  -3  100 Tks", stats.text)
+        assertEquals("100 Tks  +12  -3", stats.text)
         assertEquals(
             listOf(
-                Triple(0, 3, Color(FactoryColors.GREEN)),
-                Triple(5, 7, Color(FactoryColors.RED)),
+                Triple(9, 12, Color(FactoryColors.GREEN)),
+                Triple(14, 16, Color(FactoryColors.RED)),
             ),
             stats.spanStyles.map { Triple(it.start, it.end, it.item.color) },
         )
