@@ -88,10 +88,11 @@ fn adopt(
             .all(|r| r == full || r.starts_with("refs/factory/inputs/")),
         "Legacy Factory repository has additional refs; preserve them before migration"
     );
-    let destination = canonical.to_str().context("Git path encoding")?;
+    // Git reads a verbatim Windows path as a remote host.
+    let destination = factory_platform::git_path(&canonical)?;
     // Preserve all named objects through a single native, fast-forward-only
     // push. An interrupted migration can repeat it without moving any files.
-    let mut args = vec!["push", "--atomic", "--", destination, &full];
+    let mut args = vec!["push", "--atomic", "--", destination.as_ref(), &full];
     if refs.lines().any(|r| r.starts_with("refs/factory/inputs/")) {
         args.push("refs/factory/inputs/*:refs/factory/inputs/*");
     }

@@ -418,9 +418,9 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
             52 => session["data"]["id"] = json!("ses_different"),
             _ => {}
         }
-        if matches!(mode, 30 | 31 | 32 | 33 | 34 | 35) {
+        if matches!(mode, 30 | 31 | 32 | 33 | 34 | 35 | 53) {
             session["data"]["metadata"]["factory_turn_signal"] = json!({
-                "status": if mode == 31 {"idle"} else if mode == 32 {"invalid"} else {"needs_input"},
+                "status": match mode { 31 => "idle", 32 => "invalid", 53 => "completed", _ => "needs_input" },
                 "reason":"Offered Intent creation needs approval","message_id":"msg_signal_source"});
         }
         session

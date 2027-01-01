@@ -175,8 +175,10 @@ async fn interruption_at_each_transport_boundary_resumes_without_losing_edits_or
                 Ok::<_, anyhow::Error>(done)
             }
         };
+        // Only detects a hang: an attempt runs dozens of Git processes, slow beside the other tests.
+        let limit = Duration::from_secs(30);
         let worker = tokio::spawn(attempt(true));
-        tokio::time::timeout(Duration::from_secs(5), gate.reached.notified())
+        tokio::time::timeout(limit, gate.reached.notified())
             .await
             .unwrap();
         if step == 2 {
@@ -205,7 +207,7 @@ async fn interruption_at_each_transport_boundary_resumes_without_losing_edits_or
         worker.abort();
         let _ = worker.await;
         gate.resume.notify_one();
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(limit, async {
             loop {
                 if attempt(false).await.unwrap() {
                     break;

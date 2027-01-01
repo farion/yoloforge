@@ -159,7 +159,7 @@ async fn restart_closes_blocked_chat_after_native_idle_and_releases_only_its_che
     );
     let lock = git::lock(path).unwrap();
     assert!(
-        !crate::journal::chat_sync::checkout_turns(&file, path, &lock, false)
+        !crate::journal::chat_sync::checkout_turns(journal.path(), path, &lock, false)
             .unwrap()
             .active
     );

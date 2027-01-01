@@ -43,9 +43,12 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     let files = &record.command.agent_spec.as_ref().unwrap().files;
     let prompt = prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap();
     let canonical = checkout.canonicalize().unwrap();
+    // The Journal stores Git's spelling, and callers look files up by that stored path.
+    let stored = crate::workspace::git_path(&canonical).unwrap();
+    let stored = Path::new(stored.as_ref() as &str);
     record.agent = Some(
         serde_json::from_value(json!({
-            "workspace":{"path":crate::workspace::git_path(&canonical).unwrap(),
+            "workspace":{"path":stored,
                 "branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
             "endpoint":"http://127.0.0.1:1","session_attempted":true,"prompt_attempted":true
         }))
@@ -53,7 +56,7 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     );
     journal.save(&record).unwrap();
     cleanup(&canonical, record.command.id).unwrap();
-    restore_for_command(&journal, &canonical, &record.command).unwrap();
+    restore_for_command(&journal, stored, &record.command).unwrap();
     let files = &record.command.agent_spec.as_ref().unwrap().files;
     assert_eq!(
         prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap(),
@@ -66,10 +69,10 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
         .join("00.txt");
     assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
     fs::remove_file(&attachment).unwrap();
-    restore_for_command(&journal, &canonical, &record.command).unwrap();
+    restore_for_command(&journal, stored, &record.command).unwrap();
     assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
     fs::write(&attachment, "edited").unwrap();
-    restore_for_command(&journal, &canonical, &record.command).unwrap();
+    restore_for_command(&journal, stored, &record.command).unwrap();
     assert_eq!(fs::read(&attachment).unwrap(), b"edited");
     assert!(prepare_for_command(&checkout, &record.command, "Read notes", files).is_err());
 
@@ -78,7 +81,7 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     fs::remove_file(root.join(".owner")).unwrap();
     let short = &record.command.id.to_string()[..8];
     fs::rename(root.join(record.command.id.to_string()), root.join(short)).unwrap();
-    restore_for_command(&journal, &canonical, &record.command).unwrap();
+    restore_for_command(&journal, stored, &record.command).unwrap();
     assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
     assert!(!root.join(".owner").exists());
     cleanup(&canonical, record.command.id).unwrap();
