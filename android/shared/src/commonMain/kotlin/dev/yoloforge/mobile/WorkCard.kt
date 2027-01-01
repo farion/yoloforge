@@ -42,6 +42,7 @@ data class WorkCard(
     val stateSince: Long = 0,
     val wrapFooter: Boolean = false,
     val runner: RunnerPresentation = RunnerPresentation(),
+    val explanation: String = "",
 ) {
     private val runnerInFooter
         get() = wrapFooter || compact && metadata.isEmpty()

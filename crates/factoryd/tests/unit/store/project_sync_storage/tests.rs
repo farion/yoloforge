@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn stateless_intent_validation_and_repair_never_count_as_sync_work() {
+    let mut state = wire::State::default();
+    for (working, blocked) in [(true, false), (false, true), (true, true)] {
+        add_sync_integration_activity(
+            &mut state,
+            true,
+            wire::IntegrationActivity {
+                waiting: 1,
+                working,
+                blocked,
+                ..Default::default()
+            },
+        );
+        assert!(state.integration.is_empty());
+    }
+    add_sync_integration_activity(
+        &mut state,
+        false,
+        wire::IntegrationActivity {
+            waiting: 2,
+            working: true,
+            blocked: false,
+            ..Default::default()
+        },
+    );
+    assert_eq!(state.integration.waiting, 2);
+    assert!(state.integration.working);
+    assert!(!state.integration.blocked);
+    assert!(state.integration.check.is_none());
+}
+
+#[test]
 fn stateless_general_integrator_jobs_and_prompts_do_not_change_git_sync() {
     let mut state = wire::State {
         head: Some("a".repeat(40)),

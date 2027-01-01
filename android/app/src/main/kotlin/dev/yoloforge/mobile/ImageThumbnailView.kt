@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,10 +33,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.customview.poolingcontainer.addPoolingContainerListener
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import java.util.concurrent.Callable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 
@@ -45,19 +48,30 @@ internal class ImageThumbnailView(
     private val name: String,
     private val open: () -> Unit,
     private val source: Callable<PreviewBitmapSource>,
+    digest: String = "",
 ) : AbstractComposeView(context) {
-    internal var sharedRequest: ThumbnailRequest? = null
+    private val sampleTarget =
+        transcriptPreviewSampleTarget(
+            FactoryStyle.dp(context, resources.configuration.screenWidthDp)
+        )
+    private val sharedRequest =
+        (context as? MainActivity)
+            ?.takeIf { digest.isNotEmpty() }
+            ?.transcriptThumbnails
+            ?.request(digest, sampleTarget)
 
     constructor(
         context: Context,
         name: String,
         bytes: Callable<ByteArray>,
         open: () -> Unit,
-    ) : this(context, name, open, Callable { PreviewBitmapSource.Inline(bytes.call()) })
+        digest: String = "",
+    ) : this(context, name, open, Callable { PreviewBitmapSource.Inline(bytes.call()) }, digest)
 
     constructor(context: Context) : this(context, "Bild", Callable { ByteArray(0) }, {})
 
     private val localRequest = ThumbnailRequest()
+    private var decode: Job? = null
     private val request
         get() = sharedRequest ?: localRequest
 
@@ -65,6 +79,7 @@ internal class ImageThumbnailView(
         get() = request.bitmap
 
     init {
+        addPoolingContainerListener { if (sharedRequest == null) decode?.cancel() }
         setViewCompositionStrategy(
             ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
         )
@@ -75,34 +90,44 @@ internal class ImageThumbnailView(
         val scope = findViewTreeLifecycleOwner()?.lifecycleScope ?: return
         val request = request
         if (!request.loadOnce.claim()) return
-        val target = FactoryStyle.dp(context, 80)
-        scope.launch {
-            var decoded: Bitmap? = null
-            try {
-                runInterruptible(FactoryOperations.previews) {
-                    val input = source.call()
-                    try {
-                        decoded = ThumbnailDecoder.decode(input, target)
-                    } finally {
-                        (input as? PreviewBitmapSource.Stored)?.file?.delete()
+        decode =
+            scope.launch {
+                var decoded: Bitmap? = null
+                try {
+                    runInterruptible(FactoryOperations.previews) {
+                        val input = source.call()
+                        try {
+                            decoded = ThumbnailDecoder.decode(input, sampleTarget)
+                        } finally {
+                            (input as? PreviewBitmapSource.Stored)?.file?.delete()
+                        }
                     }
+                    request.bitmap = decoded
+                    decoded = null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The named preview action remains available after a decode/read failure.
+                } finally {
+                    decoded?.recycle()
+                    request.loading = false
                 }
-                request.bitmap = decoded
-                decoded = null
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The named preview action remains available after a decode/read failure.
-            } finally {
-                decoded?.recycle()
-                request.loading = false
             }
-        }
     }
 
     @Composable
     override fun Content() {
-        YoloTheme { ImageThumbnailScreen(name, bitmap, request.loading, open) }
+        YoloTheme {
+            Box(Modifier.fillMaxWidth()) {
+                ImageThumbnailScreen(
+                    name,
+                    bitmap,
+                    request.loading,
+                    Modifier.transcriptPreviewSize(),
+                    open,
+                )
+            }
+        }
     }
 }
 
@@ -112,6 +137,7 @@ internal fun ImageThumbnailScreen(
     name: String,
     bitmap: Bitmap?,
     loading: Boolean = false,
+    modifier: Modifier = Modifier.fillMaxSize(),
     open: () -> Unit,
 ) {
     TooltipBox(
@@ -121,7 +147,7 @@ internal fun ImageThumbnailScreen(
         state = rememberTooltipState(),
     ) {
         Box(
-            Modifier.fillMaxSize()
+            modifier
                 .clip(RoundedCornerShape(4.dp))
                 .background(Color(FactoryStyle.CELL))
                 .semantics { contentDescription = "Bild vergrößern: $name" }
@@ -132,7 +158,7 @@ internal fun ImageThumbnailScreen(
                 Image(
                     painterResource(R.drawable.ic_paperclip),
                     null,
-                    Modifier.fillMaxSize(),
+                    Modifier.size(72.dp).align(Alignment.Center),
                     contentScale = ContentScale.Fit,
                 )
             } else {

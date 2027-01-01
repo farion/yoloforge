@@ -82,6 +82,14 @@ class IntentComposerComposeTest {
             calls.add("mcps")
         }
 
+        override fun chooseDependencies() {
+            calls.add("dependencies")
+        }
+
+        override fun removeDependency(id: String) {
+            calls.add("remove-dependency:$id")
+        }
+
         override fun chooseRunner() {
             calls.add("runner")
         }

@@ -1,5 +1,5 @@
 #[test]
-fn stateless_shared_candidate_validation_has_one_run_and_only_interruptions_are_repeated() {
+fn stateless_intent_validation_has_one_run_even_after_interruption_or_repair() {
     for current in [false, true] {
         for validated in [false, true] {
             for latest in [
@@ -13,13 +13,13 @@ fn stateless_shared_candidate_validation_has_one_run_and_only_interruptions_are_
             ] {
                 assert_eq!(
                     validation_required(current, validated, latest),
-                    current && !validated && (latest.is_none() || latest == Some("interrupted"))
+                    current && !validated && latest.is_none()
                 );
             }
         }
     }
-    // A disconnected runner retries the same candidate, not an agent prompt.
-    assert!(validation_required(true, false, Some("interrupted")));
+    // A consumed attempt is repaired without re-executing the script.
+    assert!(!validation_required(true, false, Some("interrupted")));
     assert!(!validation_required(true, false, Some("running")));
     assert!(!validation_required(false, false, Some("interrupted")));
 }

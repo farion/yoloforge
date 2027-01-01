@@ -27,27 +27,32 @@ internal class ApiHttp(base: String, token: String?, client: HttpClient = androi
         http.healthStatus()
     }
 
-    fun <T> exchange(method: String, path: String, body: Any?, decode: (String) -> T): T =
-        runBlocking {
-            NavigationLoad.checkActive()
-            val payload = if (body is String) JSONObject.quote(body) else body?.toString()
-            val view =
-                (body as? JSONObject)
-                    ?.takeIf { path == Api.VIEW_PATH }
-                    ?.let {
-                        FactoryViewRequest(
-                            it.optString("view"),
-                            it.opt("direct") as? String,
-                            !it.isNull("intent") || !it.isNull("session"),
-                        )
-                    }
-            try {
-                http.exchange(method, path, payload, view, decode)
-            } catch (failure: FactoryHttp.Failure) {
-                throw failure.missingChat?.let { Api.MissingChat(it) }
-                    ?: Api.HttpFailure(failure.status, failure.message)
-            }
+    fun <T> exchange(
+        method: String,
+        path: String,
+        body: Any?,
+        stream: (suspend (HttpResponse, Int?) -> T)? = null,
+        decode: (String) -> T,
+    ): T = runBlocking {
+        NavigationLoad.checkActive()
+        val payload = if (body is String) JSONObject.quote(body) else body?.toString()
+        val view =
+            (body as? JSONObject)
+                ?.takeIf { path == Api.VIEW_PATH }
+                ?.let {
+                    FactoryViewRequest(
+                        it.optString("view"),
+                        it.opt("direct") as? String,
+                        !it.isNull("intent") || !it.isNull("session"),
+                    )
+                }
+        try {
+            http.exchange(method, path, payload, view, stream, decode)
+        } catch (failure: FactoryHttp.Failure) {
+            throw failure.missingChat?.let { Api.MissingChat(it) }
+                ?: Api.HttpFailure(failure.status, failure.message)
         }
+    }
 
     companion object {
         internal fun responseLimit(path: String, body: Any?): Int? =

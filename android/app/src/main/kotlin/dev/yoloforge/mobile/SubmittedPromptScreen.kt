@@ -40,14 +40,11 @@ internal fun SubmittedPromptScreen(
     delivery: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        ComposerAttachments(
+        SubmittedImagePreviews(
             AndroidComposerPlatform,
             content.images,
-            emptyList(),
-            false,
-            preview,
-            {},
             content.transferring,
+            preview,
         )
         if (content.transferring)
             SubmittedPromptText(

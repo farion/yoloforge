@@ -58,16 +58,16 @@ internal class PhaseStatusState {
         value = value.copy(visible = false)
     }
 
-    fun showIntent(text: String, ticket: org.json.JSONObject, runner: RunnerPresentation) {
-        val color = IntentFlow.intentColor(ticket)
+    fun showIntent(status: IntentPresentation, runner: RunnerPresentation) {
+        val color = status.color
         value =
             PhasePill(
-                text,
+                status.label,
                 color,
-                FactoryStyle.labeledStatusIcon(text, color),
+                FactoryStyle.labeledStatusIcon(status.label, color),
                 true,
-                IntentFlow.state(ticket),
-                ticket.optLong("state_changed_unix_ms"),
+                status.state,
+                status.since,
                 runner,
             )
     }

@@ -436,8 +436,13 @@ impl OpenCodeClient {
         );
         // The PUT may cover both the transport handshake and tool discovery.
         // The short timeout for ordinary session reads must not cancel it.
-        config["timeout"] =
-            serde_json::json!({"startup":phase.as_millis(),"catalog":phase.as_millis()});
+        // OpenCode otherwise waits up to 12 hours for a single tool result.
+        // Let it report the timeout on the original call and resume the agent.
+        config["timeout"] = serde_json::json!({
+            "startup": phase.as_millis(),
+            "catalog": phase.as_millis(),
+            "execution": Duration::from_secs(300).as_millis(),
+        });
         let response = self
             .client
             .put(format!(

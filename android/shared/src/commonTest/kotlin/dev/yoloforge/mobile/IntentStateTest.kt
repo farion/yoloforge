@@ -6,6 +6,21 @@ import kotlin.test.assertFailsWith
 
 class IntentStateTest {
     @Test
+    fun integrationBugIsRedImmediatelyAndDoesNotInventAUserQuestion() {
+        val state = IntentState.parse("integration_bug")
+        assertEquals("Bug erkannt", state.label(true))
+        assertEquals("Bug detected", state.label(false))
+        assertEquals("error", state.presentationStatus(100L, 100L))
+        assertEquals("error", state.presentationStatus(100L, Long.MAX_VALUE))
+        assertEquals(FactoryColors.RED, intentPillColor(state))
+        assertEquals(true, state.isCandidatePhase)
+        assertEquals(true, state.requiresAttention())
+        assertEquals(false, state.milestoneWorking)
+        assertEquals(false, state.permits("answer"))
+        assertEquals("in_progress", state.lifecycle)
+    }
+
+    @Test
     fun removedOrFutureStateCodesAreRejectedInsteadOfInventingAStatus() {
         for (code in
             listOf(

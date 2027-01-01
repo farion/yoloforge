@@ -96,10 +96,8 @@ internal object IntegrationPresentation {
                     "succeeded" -> "Validiert · wartet auf Übernahme in den Factory-Stand"
                     "failed",
                     "script_error" -> "Validierung fehlgeschlagen"
-                    "interrupted" -> "Validierung unterbrochen · wartet auf Wiederholung"
-                    else ->
-                        if (progress.optBoolean("working")) "Validierung läuft"
-                        else "Integrationskandidat wartet auf erfolgreiche Validierung"
+                    "interrupted" -> "Validierung unterbrochen"
+                    else -> "Merge-Ergebnis liegt der Factory zur Übernahme vor"
                 }
 
             "queued" ->

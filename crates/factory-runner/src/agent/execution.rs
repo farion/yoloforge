@@ -723,11 +723,21 @@ pub(super) async fn advance(
         startup.show("send", "");
         admit_prepared_prompt_cancellable(client, journal, record, &prompt, factory, admission)
             .await?;
-        if reconciles_prompt_admission(&command) {
+        let review = spec.role == "reviewer" && restartable_controller(spec);
+        if review || reconciles_prompt_admission(&command) {
             // The POST receipt is for the inbox, not delivery. Check the exact
             // message now, so a running turn needn't wait for another Runner poll.
             if let Some(message) = client.message(&session_id, &message_id).await? {
                 validate_projected_prompt(&message, &prompt, spec)?;
+                // An inbox receipt alone is not reviewer activity. Check the
+                // native session now rather than waiting for the next pass.
+                if review && !client.active(&session_id).await? {
+                    return Ok(progress(
+                        &command,
+                        AgentPhase::Starting,
+                        "Review prompt delivered",
+                    ));
+                }
                 crate::startup::report_delivery(&mut record.command, &message, factory).await?;
                 return Ok(progress(
                     &command,

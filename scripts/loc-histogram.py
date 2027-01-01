@@ -19,6 +19,7 @@ import subprocess
 import sys
 
 import cloc_tool
+from preflight import command_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,19 +44,20 @@ def positive_width(value):
     return width
 
 
-def file_report(root, cloc=None):
+def file_report(root, cloc=None, languages=()):
     """Delegate language detection and comment/string handling to cloc."""
     cloc = cloc_tool.resolve(cloc)
     executable = ["perl", cloc] if Path(cloc).suffix.lower() == ".pl" else [cloc]
     result = subprocess.run(
         [
             *executable,
-            str(root),
+            command_directory(root),
             "--by-file",
             "--json",
             "--quiet",
             "--skip-uniqueness",
             "--exclude-dir=" + ",".join(EXCLUDED_DIRS),
+            *(["--include-lang=" + ",".join(languages)] if languages else []),
         ],
         check=True,
         capture_output=True,
@@ -181,7 +183,9 @@ def main(argv=None):
     if not args.root.is_dir():
         parser.error(f"Kein Projektverzeichnis: {args.root}")
     try:
-        report = file_report(args.root.resolve(), args.cloc)
+        report = file_report(
+            args.root.resolve(), args.cloc, () if args.all_languages else args.languages
+        )
         languages = group_files(report)
     except FileNotFoundError as error:
         parser.error(

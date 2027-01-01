@@ -121,6 +121,31 @@ class SnapshotEventDecoderTest {
     }
 
     @Test
+    fun liveReviewArrivesBeforeRefreshAndRejectsMismatchedRows() = runBlocking {
+        val calls = mutableListOf<String>()
+        val events =
+            SnapshotEventStream(
+                0,
+                { calls.add("refresh") },
+                {},
+                {},
+                { _, _ -> },
+                {},
+                { calls.add(it) },
+            )
+        val review = """{"id":"task","status":"validating","revision":2}"""
+        val input =
+            listOf(
+                    """{"sequence":1,"kind":"ticket.updated","aggregate_id":"task","payload":{"intent":$review}}""",
+                    """{"sequence":2,"kind":"ticket.updated","aggregate_id":"other","payload":{"intent":$review}}""",
+                    """{"sequence":3,"kind":"ticket.updated","aggregate_id":"task"}""",
+                )
+                .joinToString("") { "data:$it\n\n" }
+        events.consume(ByteReadChannel(input.encodeToByteArray()))
+        assertEquals(listOf(review, "refresh", "refresh", "refresh"), calls)
+    }
+
+    @Test
     fun onlyNewEventsRouteAndReleaseIdentityMustMatch() = runBlocking {
         val calls = mutableListOf<String>()
         val events =

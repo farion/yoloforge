@@ -233,19 +233,47 @@ impl App {
         image: &PromptImage,
         size: egui::Vec2,
     ) -> egui::Response {
-        let response = self.preview_image_surface(ui, key, image, size);
+        self.show_image_thumbnail(ui, key, image, size, (256, 192))
+    }
+
+    pub(crate) fn transcript_thumbnail(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: String,
+        image: &PromptImage,
+    ) -> egui::Response {
+        let resolution = (600, 450);
+        let bounds = egui::vec2(
+            ui.available_width().clamp(0.0, resolution.0 as f32),
+            resolution.1 as f32,
+        );
+        let size = self.transcript_image_size(&key, image, bounds);
+        self.show_image_thumbnail(ui, key, image, size, resolution)
+            .on_hover_text(&image.name)
+    }
+
+    fn show_image_thumbnail(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: String,
+        image: &PromptImage,
+        size: egui::Vec2,
+        resolution: (u32, u32),
+    ) -> egui::Response {
+        let response = self.preview_image_surface(ui, key, image, size, resolution);
         if response.clicked() {
             self.image_preview = Some(ImagePreview::new(image.clone()));
         }
         response
     }
 
-    pub(crate) fn preview_image_surface(
+    fn preview_image_surface(
         &mut self,
         ui: &mut egui::Ui,
         key: String,
         image: &PromptImage,
         size: egui::Vec2,
+        resolution: (u32, u32),
     ) -> egui::Response {
         if !ui.is_rect_visible(egui::Rect::from_min_size(ui.next_widget_position(), size)) {
             return ui.allocate_exact_size(size, egui::Sense::hover()).1;
@@ -255,7 +283,7 @@ impl App {
             self.previews.insert(key.clone(), None);
             let max_texture_side = ui.ctx().input(|input| input.max_texture_side);
             self.backend
-                .preview(key.clone(), image.clone(), max_texture_side);
+                .preview(key.clone(), image.clone(), max_texture_side, resolution);
         }
         // Every state reserves the same space. Loading a texture changes pixels,
         // never the measured transcript row or its scroll anchor.
@@ -299,7 +327,11 @@ impl App {
         };
         #[cfg(test)]
         ui.ctx().data_mut(|d| {
-            d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect)
+            d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect);
+            d.insert_temp(
+                egui::Id::new(("test-image-click-target", &key)),
+                response.interact_rect,
+            );
         });
         response.widget_info(|| {
             egui::WidgetInfo::labeled(

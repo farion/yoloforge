@@ -14,6 +14,7 @@ internal class ProjectFactoryMenuView(context: Context) : AbstractComposeView(co
     var beforeOpen: () -> Boolean = { true }
     var pause: () -> Unit = {}
     var usage: () -> Unit = {}
+    var settings: () -> Unit = {}
 
     init {
         setViewCompositionStrategy(
@@ -29,6 +30,7 @@ internal class ProjectFactoryMenuView(context: Context) : AbstractComposeView(co
                 { beforeOpen() },
                 { if (state.blocked == null) pause() },
                 { if (state.blocked == null) usage() },
+                { if (state.hasProject) settings() },
             )
         }
     }
@@ -40,6 +42,7 @@ internal fun ProjectFactoryMenuScreen(
     beforeOpen: () -> Boolean,
     pause: () -> Unit,
     usage: () -> Unit,
+    settings: () -> Unit = {},
 ) {
     ProjectFactoryMenuScreen(
         state,
@@ -51,5 +54,6 @@ internal fun ProjectFactoryMenuScreen(
             painterResource(if (state.paused) R.drawable.ic_play else R.drawable.ic_pause)
         },
         chart = { painterResource(R.drawable.ic_chart_line) },
+        settings = settings,
     )
 }

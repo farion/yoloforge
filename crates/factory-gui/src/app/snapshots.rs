@@ -11,12 +11,25 @@ impl App {
         {
             return;
         }
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|old| old.boot_id != s.boot_id)
-        {
-            self.header_presence = None;
+        if let Some(old) = &self.snapshot {
+            if old.boot_id != s.boot_id {
+                self.header_presence = None;
+            } else {
+                // A live row may have overtaken the view request or a cached scroll page.
+                let known = old
+                    .tickets
+                    .iter()
+                    .map(|t| (t.id, t))
+                    .collect::<std::collections::HashMap<_, _>>();
+                for ticket in &mut s.tickets {
+                    if let Some(newer) = known
+                        .get(&ticket.id)
+                        .filter(|t| t.revision.0 > ticket.revision.0)
+                    {
+                        ticket.clone_from(newer);
+                    }
+                }
+            }
         }
         // Question receipts can update the current snapshot before
         // the next compact poll drops all answered-question rows.
@@ -158,11 +171,15 @@ impl App {
         s.tickets.append(&mut s.intent_archive_context);
         if let Some(old) = &self.snapshot {
             let previous = old.event_cursor;
-            for failure in s.release_failures.iter().filter(|f| f.sequence > previous) {
-                self.project_notice(
+            let project = self.settings.project;
+            for failure in s.release_failures.iter().filter(|f| {
+                Some(f.project) == project && f.sequence > previous && f.sequence <= s.event_cursor
+            }) {
+                self.push_scoped_toast(
                     ToastKind::Error,
+                    self.toast_logo(Some(failure.project)),
+                    crate::tr!("Release fehlgeschlagen. Details stehen im Release-Log.").into(),
                     Some(failure.project),
-                    crate::tr!("Release fehlgeschlagen. Details stehen im Release-Log."),
                 );
             }
         }

@@ -149,35 +149,25 @@ class MobileNavigationBehaviorTest {
     }
 
     @Test
-    fun sessionHeaderBlocksLocalCheckoutAndKeepsLateActionsBeforeOverflow() {
+    fun sessionHeadersOmitLocalCheckoutAndKeepLateActionsBeforeOverflow() {
         val header = LinearLayout(activity)
         val live = conversation()
         activity.bindSessionMenu(header, live)
         activity.newChatHeader(header)
         val buttons = header.children.filterIsInstance<NavigationActionView>().toList()
         assertEquals(
-            listOf(
-                R.drawable.ic_folder_simple,
-                R.drawable.ic_chart_line,
-                R.drawable.ic_robot,
-                R.drawable.ic_dots_three,
-            ),
+            listOf(R.drawable.ic_chart_line, R.drawable.ic_robot, R.drawable.ic_dots_three),
             buttons.map { it.icon },
         )
-        assertEquals(activity.getString(R.string.worker_directory_open), buttons.first().label)
-        assertEquals(
-            activity.getString(R.string.worker_directory_unavailable),
-            buttons.first().blocked,
-        )
+        assertNotNull(buttons[0].blocked)
+        assertEquals("Neuer Chat", buttons[1].label)
         assertNotNull(buttons[1].blocked)
-        assertEquals("Neuer Chat", buttons[2].label)
-        assertNotNull(buttons[2].blocked)
 
         header.removeAllViews()
         live.ticket = JSONObject().put("id", "task")
         activity.bindSessionMenu(header, live)
         assertEquals(
-            listOf(R.drawable.ic_folder_simple, R.drawable.ic_dots_three),
+            listOf(R.drawable.ic_dots_three),
             header.children.filterIsInstance<NavigationActionView>().map { it.icon }.toList(),
         )
     }

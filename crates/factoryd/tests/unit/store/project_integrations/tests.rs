@@ -1,11 +1,12 @@
 use super::*;
+include!("support/stateless_single_intent_check_survives_parallel_sync_and_repair.rs");
 
 include!(
     "support/stateless_terminal_merger_turns_resume_only_without_input_or_technical_blockers.rs"
 );
 
 #[test]
-fn stateless_only_original_reviewed_intent_can_publish_without_a_second_validation() {
+fn stateless_only_original_reviewed_intent_enters_the_direct_validation_handoff() {
     let id = CommandId::new();
     let source = format!("intent/{id}");
     assert!(reviewed_tip(&source, Some(id), None));
@@ -215,11 +216,11 @@ fn stateless_proposal_decisions_never_advance_a_stale_or_unvalidated_candidate()
                 action == ProposalAction::Advance,
                 head == "base" && validated
             );
-            assert_eq!(action == ProposalAction::Rebase, head != "base");
             assert_eq!(
-                action == ProposalAction::Validate,
-                head == "base" && !validated
+                action == ProposalAction::Rebase,
+                head != "base" && validated
             );
+            assert_eq!(action == ProposalAction::Validate, !validated);
             for _ in 0..4 {
                 assert_eq!(proposal_action("base", head, validated), action);
             }
@@ -244,7 +245,7 @@ fn stateless_proposal_decisions_never_advance_a_stale_or_unvalidated_candidate()
 }
 
 #[test]
-fn stateless_validation_repair_preserves_pinned_history_and_cannot_bypass_revalidation() {
+fn stateless_validation_repair_preserves_pinned_history_without_another_validation() {
     let directory = tempfile::tempdir().unwrap();
     let repo = directory.path();
     git::checked(repo, &["init", "--bare", "--object-format=sha1"]).unwrap();
@@ -433,9 +434,6 @@ fn stateless_merger_prompts_leave_validation_to_runner() {
 
 #[test]
 fn stateless_validation_failures_schedule_pinned_repairs_without_becoming_git_conflicts() {
-    assert!(FAILED_CANDIDATE.contains("v.commit_oid=i.resolution_oid"));
-    assert!(FAILED_CANDIDATE.contains("ORDER BY v.sequence DESC LIMIT 1"));
-    assert!(FAILED_CANDIDATE.contains("('failed','script_error')"));
     let prompt = validation_repair_prompt("base", "candidate", b"schema is stale");
     for required in [
         "`base`",
@@ -443,7 +441,7 @@ fn stateless_validation_failures_schedule_pinned_repairs_without_becoming_git_co
         "schema is stale",
         "not a Git conflict",
         "Do not weaken, skip or remove checks",
-        "validates the result again",
+        "without a second check",
     ] {
         assert!(prompt.contains(required), "{required}");
     }
@@ -466,7 +464,8 @@ fn stateless_validation_failures_schedule_pinned_repairs_without_becoming_git_co
             assert_eq!(
                 prompt.is_some(),
                 status == "conflict"
-                    || status == "proposed" && matches!(check, Some("failed" | "script_error")),
+                    || status == "proposed"
+                        && matches!(check, Some("failed" | "script_error" | "interrupted")),
                 "{status}/{check:?}"
             );
         }

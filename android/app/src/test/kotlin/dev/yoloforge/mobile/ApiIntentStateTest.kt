@@ -242,6 +242,7 @@ class ApiIntentStateTest {
                 "/v1/tasks/intent/discussion-prompt",
                 "/v1/tasks/intent/accept-solution",
                 "/v1/tasks/intent/skip-blocked-mcp",
+                "/v1/tickets/intent/cancel",
             )
         for (route in routes) {
             for (result in

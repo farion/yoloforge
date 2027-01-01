@@ -59,8 +59,9 @@ impl Store {
             let mut statement = tx.prepare(&format!(
                 "SELECT t.id,t.project_id,t.draft,
                 EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)
-                FROM tickets t WHERE t.id IN ({placeholders})
-                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"
+                FROM tickets t WHERE t.id IN ({placeholders}) AND {ready}
+                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                ready = super::scheduler::ready_predicate()
             ))?;
             for row in statement.query_map(values, |r| {
                 Ok((

@@ -432,6 +432,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
             factory_protocol::directs::CAPABILITY.into(),
             DELETE_FAILED_TASK_CAPABILITY.into(),
             DELETE_INACTIVE_TASK_CAPABILITY.into(),
+            factory_protocol::MANUAL_INTENT_ACCEPTANCE_CAPABILITY.into(),
             DELETE_TASK_CAPABILITY.into(),
             DRAFT_RESET_CAPABILITY.into(),
             MERGER_DRAFT_RESET_CAPABILITY.into(),

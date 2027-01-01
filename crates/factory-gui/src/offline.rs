@@ -297,6 +297,7 @@ impl App {
                 "POST",
                 "/v1/tasks/submit-with-model".into(),
                 json!(factory_protocol::models::SubmitTaskWithModel {
+                    depends_on: item.draft.depends_on.clone(),
                     message_id: None,
                     reasoning: Some(item.draft.reasoning.clone()),
                     submission: SubmitTask {

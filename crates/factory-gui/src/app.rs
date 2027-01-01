@@ -119,11 +119,24 @@ pub(crate) struct Toast(
     pub ToastKind,
     pub Option<(Option<ProjectLogo>, String)>,
     RequestId,
+    Option<ProjectId>,
 );
 
 impl Toast {
-    fn new(message: String, kind: ToastKind, logo: Option<(Option<ProjectLogo>, String)>) -> Self {
-        Self(message, Instant::now(), kind, logo, RequestId::new())
+    fn new(
+        message: String,
+        kind: ToastKind,
+        logo: Option<(Option<ProjectLogo>, String)>,
+        project: Option<ProjectId>,
+    ) -> Self {
+        Self(
+            message,
+            Instant::now(),
+            kind,
+            logo,
+            RequestId::new(),
+            project,
+        )
     }
 }
 
@@ -221,6 +234,7 @@ pub struct App {
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub(crate) local_startup: Option<crate::local_startup::Progress>,
     pub(crate) sync_details: crate::project_sync_view::Details,
+    pub(crate) sync_cli: crate::project_sync_view::cli::State,
     pub(crate) sync_status: crate::project_sync_view::StatusRead,
     pub(crate) ai_providers: crate::ai_providers::State,
     pub(crate) tab_activity: crate::tab_activity::Read,

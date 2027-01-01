@@ -78,13 +78,20 @@ async fn report(
     client: &FactoryClient,
     runner: RunnerId,
     reg: RegistrationId,
-    id: RequestId,
+    job: &wire::Job,
     update: &wire::Update,
 ) -> Result<()> {
     // Same offset and bytes are safe to retry after an acknowledgement is lost.
     let mut last_error = String::new();
+    let update = wire::Update {
+        lease_token: job.lease_token,
+        ..update.clone()
+    };
     for _ in 0..3 {
-        match client.update_project_check(runner, reg, id, update).await {
+        match client
+            .update_project_check(runner, reg, job.id, &update)
+            .await
+        {
             Ok(true) => return Ok(()),
             Ok(false) => {
                 return Err(ValidationInterrupted(
@@ -118,6 +125,7 @@ fn execution_error(offset: u64, error: &anyhow::Error) -> wire::Update {
         interrupted,
         exit_code: (!interrupted).then_some(2),
         script_error: !interrupted,
+        ..Default::default()
     }
 }
 
@@ -138,7 +146,7 @@ pub(crate) async fn execute(
                     &client,
                     runner,
                     reg,
-                    job.id,
+                    &job,
                     &wire::Update {
                         offset: offset.load(Ordering::SeqCst),
                         ..Default::default()
@@ -164,7 +172,7 @@ pub(crate) async fn execute(
             client,
             runner,
             reg,
-            job.id,
+            &job,
             &execution_error(offset.load(Ordering::SeqCst), &error),
         )
         .await;
@@ -207,17 +215,36 @@ async fn run(
     offset: &AtomicU64,
     cache_root: &Path,
 ) -> Result<()> {
+    if job.lease_token.is_some() {
+        report(
+            client,
+            runner,
+            reg,
+            job,
+            &wire::Update {
+                preparing: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
     let repository = crate::project_sync::repo(cache_root, job.project)?;
     crate::project_sync::init(&repository, &job.commit)?;
     if crate::project_sync::tip(&repository, &job.commit).is_none() {
         client
             .fetch_git_commit(job.project, Some((runner, reg)), &repository, &job.commit)
-            .await?;
+            .await
+            .map_err(|error| {
+                ValidationInterrupted(format!(
+                    "Validation candidate transfer failed before script start: {error:#}"
+                ))
+            })?;
     }
     let oid = job.commit.clone();
-    let fallback = cache_root.to_owned();
+    let workspace_root = cache_root.to_owned();
     let checkout =
-        crate::lifecycle::spawn_blocking(move || prepare(&repository, &oid, &fallback)).await??;
+        crate::lifecycle::spawn_blocking(move || prepare(&repository, &oid, &workspace_root))
+            .await??;
     let root = checkout.directory.path().join("source");
     let script = root.join(wire::SCRIPT);
     let entry = crate::workspace::git(&root, &["ls-tree", "-z", &job.commit, "--", wire::SCRIPT])?;
@@ -274,6 +301,22 @@ async fn run(
         );
     #[cfg(unix)]
     command.process_group(0);
+    // Admission is durable before execution. A lost acknowledgement is retried
+    // with the same run, never by claiming or starting a second script.
+    if job.lease_token.is_some() {
+        report(
+            client,
+            runner,
+            reg,
+            job,
+            &wire::Update {
+                offset: offset.load(Ordering::SeqCst),
+                script_started: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
     let mut child = command
         .spawn()
         .context("Cannot start validation Bash interpreter")?;
@@ -297,7 +340,7 @@ async fn run(
                 bytes=receiver.recv()=>match bytes {Some(bytes)=>bytes,None=>break},
             };
             let log=output_batch(&mut receiver,bytes).await;
-            report(client,runner,reg,job.id,&wire::Update {offset:offset.load(Ordering::SeqCst),
+            report(client,runner,reg,job,&wire::Update {offset:offset.load(Ordering::SeqCst),
                 log:log.clone(),..Default::default()}).await?;
             offset.fetch_add(log.len() as u64,Ordering::SeqCst);
         }
@@ -317,7 +360,7 @@ async fn run(
         }
         // A validator may explicitly use exit 2 for tooling/setup problems.
         // Other failures are diagnosed by the Engineer before code repair.
-        report(client,runner,reg,job.id,&wire::Update {offset:offset.load(Ordering::SeqCst),
+        report(client,runner,reg,job,&wire::Update {offset:offset.load(Ordering::SeqCst),
             exit_code:Some(status.code().unwrap_or(-1)),script_error:status.code()==Some(2),
             ..Default::default()}).await
     }.await;
@@ -331,28 +374,6 @@ async fn run(
         let _ = child.kill().await;
     }
     outcome
-}
-
-fn validation_directory<T>(
-    fallback: &Path,
-    prepare_source: impl Fn(tempfile::TempDir) -> Result<T>,
-) -> Result<T> {
-    let attempt = |parent: &Path| -> Result<T> {
-        let directory = tempfile::Builder::new()
-            .prefix("factory-validation-")
-            .tempdir_in(parent)?;
-        prepare_source(directory)
-    };
-    // The system temp volume can fill while Git writes its pack or worktree.
-    // Drop the partial checkout before retrying on Runner storage, never the script.
-    match attempt(&std::env::temp_dir()) {
-        Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|io|
-            matches!(io.kind(),std::io::ErrorKind::StorageFull|std::io::ErrorKind::QuotaExceeded))=>{
-            attempt(fallback).with_context(||format!(
-                "Validation checkout exhausted temporary storage ({error:#}); retry on Runner storage failed"))
-        }
-        result=>result,
-    }
 }
 
 struct ValidationCheckout {
@@ -374,33 +395,40 @@ impl Drop for ValidationCheckout {
     }
 }
 
-fn prepare(repository: &Path, oid: &str, fallback: &Path) -> Result<ValidationCheckout> {
+fn prepare(repository: &Path, oid: &str, workspace_root: &Path) -> Result<ValidationCheckout> {
     ensure!(valid_git_oid(oid), "Invalid validation commit");
-    validation_directory(fallback, |directory| {
-        let root = directory.path().join("source");
-        crate::workspace::git_bulk(
-            repository,
-            &[
-                "-c",
-                "core.hooksPath=/dev/null",
-                "worktree",
-                "add",
-                "--detach",
-                "--",
-                crate::workspace::git_path(&root)?.as_ref(),
-                oid,
-            ],
-        )?;
-        let checkout = ValidationCheckout {
-            directory,
-            repository: repository.to_owned(),
-        };
-        ensure!(
-            crate::workspace::git(&root, &["rev-parse", "HEAD"])? == oid,
-            "Validation checkout differs from candidate"
-        );
-        Ok(checkout)
-    })
+    // Validation materializes the entire candidate. Use configured runner
+    // storage from the start; system temp may be a small RAM filesystem.
+    let directory = tempfile::Builder::new()
+        .prefix("factory-validation-")
+        .tempdir_in(workspace_root)
+        .with_context(|| {
+            format!(
+                "Cannot create validation directory in {}",
+                workspace_root.display()
+            )
+        })?;
+    let root = directory.path().join("source");
+    crate::workspace::git_bulk(
+        repository,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            "--",
+            crate::workspace::git_path(&root)?.as_ref(),
+            oid,
+        ],
+    )?;
+    let checkout = ValidationCheckout {
+        directory,
+        repository: repository.to_owned(),
+    };
+    ensure!(
+        crate::workspace::git(&root, &["rev-parse", "HEAD"])? == oid,
+        "Validation checkout differs from candidate"
+    );
+    Ok(checkout)
 }
 
 #[cfg(test)]

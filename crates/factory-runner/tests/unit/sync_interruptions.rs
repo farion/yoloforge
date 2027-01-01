@@ -14,11 +14,13 @@ struct Gate {
 }
 
 impl Gate {
-    async fn pause(&self, step: usize) {
+    async fn pause(&self, step: usize) -> bool {
         if self.step == step && !self.used.swap(true, Ordering::SeqCst) {
             self.reached.notify_one();
             self.resume.notified().await;
+            return true;
         }
+        false
     }
 }
 
@@ -113,8 +115,13 @@ async fn interruption_at_each_transport_boundary_resumes_without_losing_edits_or
                     let packs = packs.clone();
                     async move {
                         let pack = request.uri().path().ends_with("/git-receive-pack");
-                        if pack {
-                            gate.pause(1).await;
+                        if pack && gate.pause(1).await {
+                            // At boundary 1 the request is lost *before* Git receives it.
+                            // A buffered HTTP body can outlive the cancelled client. Passing
+                            // it on here would race two real pushes to an initially empty ref.
+                            return axum::response::IntoResponse::into_response(
+                                axum::http::StatusCode::REQUEST_TIMEOUT,
+                            );
                         }
                         let response = next.run(request).await;
                         if pack {
@@ -175,10 +182,27 @@ async fn interruption_at_each_transport_boundary_resumes_without_losing_edits_or
                 Ok::<_, anyhow::Error>(done)
             }
         };
+        let mut output = factory_platform::sync_cli::subscribe();
         let worker = tokio::spawn(attempt(true));
         tokio::time::timeout(Duration::from_secs(5), gate.reached.notified())
             .await
             .unwrap();
+        if step == 1 {
+            // The server is holding the upload: this must already be visible
+            // while the actual Git process is still waiting for its response.
+            let mut saw_push = false;
+            while let Ok((id, line)) = output.try_recv() {
+                if id == project.to_string() {
+                    assert!(!line.contains(&"x".repeat(32)));
+                    assert!(!line.contains(&reg.to_string()));
+                    saw_push |= line.contains("push") && line.contains("refs/factory/incoming/");
+                }
+            }
+            assert!(
+                saw_push,
+                "missing live Git push at the receive-pack boundary"
+            );
+        }
         if step == 2 {
             // Headers alone do not mean receive-pack has committed its refs.
             // Lose the answer only after the actual Git transaction completed.

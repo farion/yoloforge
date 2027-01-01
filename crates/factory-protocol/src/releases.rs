@@ -307,6 +307,7 @@ pub struct Overview {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FailureNotice {
+    /// Delivery position in the same event feed as the snapshot cursor.
     pub sequence: u64,
     pub project: ProjectId,
 }

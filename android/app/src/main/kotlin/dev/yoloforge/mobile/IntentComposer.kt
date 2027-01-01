@@ -16,9 +16,14 @@ internal data class IntentComposerOptions(
     val projectKnowledge: Boolean,
     val runnerSelectable: Boolean,
     val runnerLabel: String,
+    val dependencies: Map<String, String> = emptyMap(),
 )
 
 internal interface IntentComposerEvents {
+    fun chooseDependencies()
+
+    fun removeDependency(id: String)
+
     fun chooseModel()
 
     fun chooseMcps()
@@ -99,16 +104,19 @@ internal class IntentComposer(
             )
             setContent {
                 YoloTheme {
-                    IntentComposerActions(
-                        options,
-                        mode,
-                        queued,
-                        deleteVisible,
-                        deleteBlocked,
-                        events,
-                    ) { selected ->
-                        mode = selected
-                        events.modeChanged(selected)
+                    androidx.compose.foundation.layout.Column {
+                        DependencyChips(options.dependencies, events)
+                        IntentComposerActions(
+                            options,
+                            mode,
+                            queued,
+                            deleteVisible,
+                            deleteBlocked,
+                            events,
+                        ) { selected ->
+                            mode = selected
+                            events.modeChanged(selected)
+                        }
                     }
                 }
             }

@@ -619,6 +619,55 @@ fn restored_missing_chat_returns_to_previous_page_without_retrying_or_deleting_o
     assert!(app.backend.desktop_pending);
 }
 
+fn presence_event() -> Event {
+    Event::Presence(DesktopPresence {
+        connected_desktops: None,
+        runners: vec![],
+        server_resources: None,
+        runner_activity: None,
+        runner_work: None,
+        instances: vec![],
+        clients: vec![],
+        project_sync: None,
+    })
+}
+
+#[test]
+fn presence_before_first_overview_shows_loading_then_view_or_its_error() {
+    let mut app = crate::tests::fixture();
+    app.set_page(crate::model::Page::Overview);
+    let snapshot = app.snapshot.take().unwrap();
+    app.online = false;
+    app.connecting = true;
+    app.backend.emit_for_test(presence_event());
+    app.receive();
+    let draw = |app: &mut crate::app::App| {
+        let frame = crate::tests::shell_frame(app, egui::vec2(1440.0, 900.0), vec![]);
+        let loading = app.backend.context().data(|d| {
+            d.get_temp::<bool>(egui::Id::new("test-view-loading"))
+                .unwrap()
+        });
+        (loading, crate::tests::frame_text(&frame).join("\n"))
+    };
+    let (loading, text) = draw(&mut app);
+    assert!(app.online && loading);
+    assert!(!text.contains("Verbindung einrichten") && !text.contains("Set up connection"));
+    let query = app.backend.desktop_scope.borrow().clone();
+    assert_eq!(query.view, "overview");
+    app.backend
+        .emit_for_test(failed_chat_view(query.clone(), None));
+    app.receive();
+    let (loading, text) = draw(&mut app);
+    assert!(app.online && !loading && text.contains("/v1/desktop/view"));
+    let response = crate::scroll_window::tests::page(&snapshot, 100);
+    app.backend
+        .emit_for_test(Event::DesktopView(query, response, vec![]));
+    app.receive();
+    let (loading, text) = draw(&mut app);
+    assert!(app.online && !loading && app.snapshot.is_some());
+    assert!(!text.contains("/v1/desktop/view"));
+}
+
 #[test]
 fn routing_404_preserves_chat_and_presence_cannot_clear_a_view_failure() {
     let mut app = crate::tests::fixture();
@@ -634,16 +683,7 @@ fn routing_404_preserves_chat_and_presence_cannot_clear_a_view_failure() {
     let before = app.notices.len();
     app.backend
         .emit_for_test(failed_chat_view(query.clone(), None));
-    app.backend.emit_for_test(Event::Presence(DesktopPresence {
-        connected_desktops: None,
-        runners: vec![],
-        server_resources: None,
-        runner_activity: None,
-        runner_work: None,
-        instances: vec![],
-        clients: vec![],
-        project_sync: None,
-    }));
+    app.backend.emit_for_test(presence_event());
     app.backend.emit_for_test(failed_chat_view(query, None));
     app.receive();
     assert_eq!(app.active_tab, 1);

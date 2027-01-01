@@ -25,6 +25,8 @@ impl Dialog {
 
     pub fn task(server: String, project: ProjectId, ticket: Option<&Ticket>) -> Self {
         Self::Task(Box::new(TaskDialog {
+            choices: Default::default(),
+            dependency_search: String::new(),
             direct_action: None,
             direct_conversion: None,
             advanced: false,
@@ -38,6 +40,9 @@ impl Dialog {
             preparing_attachments: BTreeMap::new(),
             focused: false,
             draft: TaskDraft {
+                depends_on: ticket
+                    .filter(|t| !t.depends_on.is_empty())
+                    .map(|t| t.depends_on.clone()),
                 reasoning: Default::default(),
                 base: None,
                 queue_resolution: None,

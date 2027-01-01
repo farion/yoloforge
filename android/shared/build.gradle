@@ -14,6 +14,7 @@ kotlin {
         namespace = 'dev.yoloforge.mobile.shared'
         compileSdk = 36
         minSdk = 26
+        androidResources.enable = true
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
@@ -33,8 +34,9 @@ kotlin {
             implementation 'org.jetbrains.compose.ui:ui:1.11.1'
             implementation 'org.jetbrains.compose.foundation:foundation:1.11.1'
             implementation 'org.jetbrains.compose.material3:material3:1.9.0'
+            implementation compose.components.resources
             implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2'
-            implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0'
+            api 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0'
         }
         androidMain.dependencies {
             implementation project.dependencies.platform("androidx.compose:compose-bom:${rootProject.ext.composeBom}")
@@ -43,7 +45,12 @@ kotlin {
             resources.srcDir(rootProject.file('../shared'))
             dependencies {
                 implementation kotlin('test')
+                implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2'
             }
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = 'dev.yoloforge.mobile.resources'
 }

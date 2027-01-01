@@ -150,7 +150,7 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
         s.token_totals.by_intent.insert(id, 987654);
         let root = s.commands[0].id;
         s.commands[0].agent_spec.as_mut().unwrap().profile.model_id = "test-model".into();
-        let status = card(s, &s.tickets[0]).status_label(s).into_owned();
+        let status = card(s, &s.tickets[0]).status(s).into_owned();
         let milestones = intent_milestones(&s.tickets[0], card(s, &s.tickets[0]).offline).summary();
         let long = format!("Log 10 {}", "long line ".repeat(100));
         let log_text = (0..10)
@@ -237,7 +237,7 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
                 .unwrap_or_else(|| panic!("Missing tooltip text: {label}"))
                 .0
         };
-        assert!(text
+        assert!(!text
             .iter()
             .any(|(t, _)| t.galley.job.text.contains(routing_note)));
         for omitted in [&milestones] {

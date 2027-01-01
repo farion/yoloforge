@@ -67,6 +67,7 @@ internal fun MainActivity.sessionComposer(
                 },
                 { image, remove -> previewImage(image, true, remove) },
                 { intentFlow().supports("session-prompt-delivery-v1") },
+                attachLogs = if (draftPath.startsWith("/v1/directs/")) this::attachAppLogs else null,
             )
         surface.addView(
             state.container,
@@ -102,11 +103,7 @@ internal fun MainActivity.sessionComposer(
                     return@send
                 }
                 state.persist()
-                val body: JSONObject =
-                    newRequest()
-                        .put("prompt", value)
-                        .put("images", JSONArray(attachments))
-                        .put("files", JSONArray(files))
+                val body = state.promptBody(value)
                 if (
                     (state.intentInput || state.path!!.endsWith(QUEUED_PROMPT)) &&
                         intentFlow().supports("session-prompt-delivery-v1")

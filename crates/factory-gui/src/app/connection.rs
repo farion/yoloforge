@@ -136,6 +136,7 @@ impl App {
             local_runners: vec![],
             local_startup: None,
             sync_details: Default::default(),
+            sync_cli: Default::default(),
             sync_status: Default::default(),
             ai_providers: Default::default(),
             statistics: Default::default(),

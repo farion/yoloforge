@@ -271,6 +271,17 @@ pub(super) fn close_clarification(tx: &Transaction<'_>, ticket: TicketId) -> Res
     Ok(())
 }
 
+/// Detach the superseded evaluation so late results cannot dispatch the old input.
+/// The controller owns its command and historical output independently.
+pub(super) fn invalidate_for_edit(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
+    close_clarification(tx, ticket)?;
+    tx.execute(
+        "DELETE FROM task_routing WHERE ticket_id=$1",
+        [ticket.to_string()],
+    )?;
+    Ok(())
+}
+
 pub(super) fn answer_clarification(
     tx: &Transaction<'_>,
     value: &mut Question,

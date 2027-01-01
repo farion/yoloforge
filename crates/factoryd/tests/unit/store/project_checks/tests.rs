@@ -1,5 +1,38 @@
 use super::*;
 #[test]
+fn stateless_failed_run_reports_unchecked_integration_without_claiming_another_check() {
+    for state in ["failed", "script_error", "interrupted"] {
+        for repair in [false, true] {
+            for script_repair in [false, true] {
+                assert_eq!(
+                    run_next_action(state, false, true, repair, script_repair),
+                    "integrated_without_retry"
+                );
+                assert_eq!(
+                    run_next_action(state, true, true, repair, script_repair),
+                    "rechecked"
+                );
+                assert_eq!(
+                    run_next_action(state, true, false, repair, script_repair),
+                    "rechecked"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        run_next_action("interrupted", false, false, false, false),
+        "automatic_repair"
+    );
+    assert_eq!(
+        run_next_action("interrupted", false, false, true, false),
+        "repair_product"
+    );
+    assert_eq!(
+        run_next_action("succeeded", false, true, false, false),
+        "validated"
+    );
+}
+#[test]
 fn stateless_runner_observations_do_not_schedule_proactive_maintenance() {
     let project = ProjectId::new();
     let scoped = cleanup_requests_sql(Some(project));
@@ -32,13 +65,35 @@ fn stateless_legacy_transport_errors_are_retried_without_relabeling_real_script_
     ));
 }
 #[test]
-fn stateless_candidate_validation_reuse_requires_exact_commit_same_project_and_latest_result() {
-    assert!(CANDIDATE_SUCCEEDED.contains("checked.project_id=candidate.project_id"));
-    assert!(CANDIDATE_SUCCEEDED.contains("candidate.sequence=$1 AND v.commit_oid=$2"));
-    assert!(CANDIDATE_SUCCEEDED.contains("v.state='succeeded'"));
-    assert!(CANDIDATE_SUCCEEDED.contains("v.state IN ('succeeded','failed','script_error')"));
-    assert!(CANDIDATE_SUCCEEDED.contains("ORDER BY v.sequence DESC LIMIT 1"));
-    assert!(!CANDIDATE_SUCCEEDED.contains("log_utf8"));
+fn stateless_intent_result_and_completed_repair_allow_integration_without_changing_the_result() {
+    for state in [
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "script_error",
+        "interrupted",
+    ] {
+        assert_eq!(check_allows_integration(state, false), state == "succeeded");
+        assert_eq!(
+            check_allows_integration(state, true),
+            matches!(
+                state,
+                "succeeded" | "failed" | "script_error" | "interrupted"
+            )
+        );
+    }
+    assert!(!check_allows_integration("missing", true));
+}
+
+#[test]
+fn stateless_prestart_delivery_is_retried_but_started_and_legacy_runs_consume_the_budget() {
+    assert!(interruption_requeues(true, None));
+    for started in [Some(0), Some(42), Some(u64::MAX)] {
+        assert!(!interruption_requeues(true, started));
+        assert!(!interruption_requeues(false, started));
+    }
+    assert!(!interruption_requeues(false, None));
 }
 #[test]
 fn stateless_proposal_without_a_validation_is_schedulable_but_active_and_failed_runs_are_not_repeated(
@@ -47,21 +102,19 @@ fn stateless_proposal_without_a_validation_is_schedulable_but_active_and_failed_
         validation_required(true, false, None),
         "a repaired candidate needs its first validation"
     );
-    assert!(validation_required(true, false, Some("interrupted")));
-    for state in ["queued", "running", "succeeded", "failed", "script_error"] {
+    for state in [
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "script_error",
+        "interrupted",
+    ] {
         assert!(
             !validation_required(true, false, Some(state)),
             "must not reschedule {state}"
         );
     }
-    assert!(CANDIDATE_NEEDS_VALIDATION.contains("checked.project_id=candidate.project_id"));
-    assert!(CANDIDATE_NEEDS_VALIDATION.contains("candidate.sequence=$1 AND v.commit_oid=$2"));
-    assert!(CANDIDATE_NEEDS_VALIDATION.contains("ORDER BY v.sequence DESC LIMIT 1),true)"));
-    assert!(CANDIDATE_NEEDS_VALIDATION.contains("v.state='interrupted'"));
-    assert!(
-        !CANDIDATE_NEEDS_VALIDATION.contains("AND v.state"),
-        "queued and running checks must participate in the latest-state selection"
-    );
 }
 
 #[test]

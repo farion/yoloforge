@@ -5,7 +5,6 @@ import android.widget.LinearLayout
 import androidx.core.view.isEmpty
 import dev.yoloforge.mobile.ConversationHistory.currentTurnEnded
 import dev.yoloforge.mobile.ConversationHistory.sources
-import dev.yoloforge.mobile.IntentFlow.PhaseStatus
 import dev.yoloforge.mobile.IntentFlow.RunPhase
 import dev.yoloforge.mobile.MainActivity.Companion.DISCUSSION_PROMPT
 import dev.yoloforge.mobile.MainActivity.Companion.IMPLEMENTATION_PROMPT
@@ -18,7 +17,7 @@ internal fun ActivityConversation.restoreTranscriptAnchor(anchor: TranscriptAnch
     with(this@restoreTranscriptAnchor.owner) {
         with(this@restoreTranscriptAnchor) {
             if (anchor == null) return
-            restore(messages, scroll, anchor, { liveConversation == this }, { applied -> })
+            scroll.restore(anchor, { liveConversation == this }, {})
         }
     }
 }
@@ -67,7 +66,8 @@ internal fun ActivityConversation.update(
                 displayedPrompts = mapOf<String, TranscriptPrompt.Metadata>()
                 renderedMessages = mutableListOf<ConversationHistory.Message>()
                 renderedQuestions = null
-                messages.removeAllViews()
+                messages.begin()
+                scroll.publish(messages)
                 updateOlderLink()
                 viewport.showLoading(online)
             }
@@ -93,21 +93,7 @@ internal fun ActivityConversation.update(
                 val namedIntent =
                     if (ticket != null) ticket
                     else if (run == null) null else flow.sessionIntent(IntentFlow.root(run))
-                val startup =
-                    if (online && namedIntent != null) flow.implementationStartupLabel(namedIntent)
-                    else null
-                val starting = startup != null && startup == status
-                val headerActivity =
-                    if (starting) PhaseStatus.WORKING
-                    else if (
-                        namedIntent != null && IntentFlow.state(namedIntent).pillStatus == "working"
-                    )
-                        flow.headerActivity(
-                            namedIntent,
-                            online,
-                            { command -> this.phaseTurnEnded(command) },
-                        )
-                    else null
+                val presentation = namedIntent?.let { flow.presentation(it) }
                 val title =
                     if (namedIntent == null) (if (run != null) sessionTitle(run!!) else "OpenCode")
                     else IntentFlow.field(namedIntent, "intent_title")
@@ -135,7 +121,7 @@ internal fun ActivityConversation.update(
                         "\n" +
                         status +
                         "/" +
-                        headerActivity +
+                        presentation +
                         "\n" +
                         followupStatus +
                         "\n" +
@@ -153,16 +139,7 @@ internal fun ActivityConversation.update(
                         bindIntentTitle(screenHeading, namedIntent, true)
                         val runner =
                             infrastructureObservations.connections.intent(flow, namedIntent, run)
-                        if (headerActivity == null)
-                            titleStatus!!.showIntent(status, namedIntent, runner)
-                        else
-                            titleStatus!!.show(
-                                if (headerActivity == PhaseStatus.WORKING) status
-                                else getString(headerActivity.label),
-                                headerActivity.color,
-                                headerActivity.icon,
-                                runner,
-                            )
+                        titleStatus!!.showIntent(requireNotNull(presentation), runner)
                     } else {
                         titleStatus!!.hide()
                         screenHeading.setTag(null)
@@ -398,7 +375,7 @@ internal fun ActivityConversation.renderPassive() {
                             (integrationLog.isEmpty() && inFlight))
             if (key == passiveRenderKey) return
             passiveRenderKey = key
-            messages.removeAllViews()
+            messages.begin()
             if (details) {
                 if (support != null) renderIntentSupport(messages, ticket!!, support)
                 intentIntegrationLabel(messages, "Prompt", FactoryStyle.TEXT)
@@ -468,6 +445,7 @@ internal fun ActivityConversation.renderPassive() {
                 )
                 messages.addView(retry)
             }
+            scroll.publish(messages)
         }
     }
 }

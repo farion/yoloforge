@@ -189,6 +189,7 @@ class ReleaseSetupTests(unittest.TestCase):
         github=None,
         github_only=False,
         pass_gate=False,
+        rs9tm=False,
     ):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -197,6 +198,8 @@ class ReleaseSetupTests(unittest.TestCase):
             tools.mkdir()
             log = root / "calls"
             log.touch()
+            cache = root / "runner project cache"
+            cache.mkdir()
 
             def executable(path, text):
                 path.write_text(text)
@@ -217,6 +220,25 @@ esac
 """,
             )
             executable(tools / "cargo", "#!/bin/bash\nexit 99\n")
+            if rs9tm:
+                # The shared temp can create directories but cannot store key data.
+                executable(
+                    tools / "mktemp",
+                    """#!/bin/bash
+if [[ $* == -d ]]; then
+    directory=$(command -p mktemp -d)
+    ln -s /dev/full "$directory/rs9tm.key"
+    printf '%s\\n' "$directory"
+else
+    command -p mktemp "$@"
+fi
+""",
+                )
+                for tool in ("docker", "ssh", "scp"):
+                    executable(tools / tool, "#!/bin/bash\nexit 99\n")
+                (root / "scripts/release-rs9tm-ssh.sh").write_bytes(
+                    (ROOT / "scripts/release-rs9tm-ssh.sh").read_bytes()
+                )
             # Only inert setup and gate fixtures; no downloads, tags or uploads.
             executable(
                 tools / "python3",
@@ -270,7 +292,21 @@ else:
             )
             executable(
                 root / "scripts/deploy-local-main.sh",
-                '#!/bin/bash\nprintf "prepare\\n" >> "$CALL_LOG"\n',
+                """#!/bin/bash
+set -euo pipefail
+if [[ $FACTORY_RELEASE_DEPLOY_RS9TM == true ]]; then
+    [[ ${TMPDIR%/*} -ef $FACTORY_PROJECT_CACHE ]]
+    [[ $TMP == "$TMPDIR" && $TEMP == "$TMPDIR" ]]
+    [[ $YOLOFORGE_RELEASE_SSH_KEY_FILE == "$TMPDIR/rs9tm.key" ]]
+    [[ $(<"$YOLOFORGE_RELEASE_SSH_KEY_FILE") == "fixture SSH key" ]]
+    [[ ! -v FACTORY_INPUT_SSH_RS9TM_KEY ]]
+fi
+if [[ $1 == --queue ]]; then
+    printf 'queue %s\\n' "$2" >> "$CALL_LOG"
+else
+    printf 'prepare\\n' >> "$CALL_LOG"
+fi
+""",
             )
             env = dict(
                 os.environ,
@@ -280,7 +316,12 @@ else:
                 PASS_GATE=str(pass_gate).lower(),
                 FACTORY_RELEASE_ID=release_identity[0],
                 FACTORY_RELEASE_RUNNER_ID=release_identity[1],
-                FACTORY_RELEASE_DEPLOY_RS9TM="false",
+                FACTORY_PROJECT_CACHE=str(cache),
+                FACTORY_RELEASE_DEPLOY_RS9TM=str(rs9tm).lower(),
+                FACTORY_INPUT_SSH_RS9TM_KEY="fixture SSH key",
+                FACTORY_INPUT_SSH_RS9TM_HOST="example.invalid",
+                FACTORY_INPUT_SSH_RS9TM_USER="fixture",
+                FACTORY_INPUT_SSH_RS9TM_PORT="22",
                 FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL="false",
                 FACTORY_RELEASE_PUSH_GITHUB=push,
                 FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL=str(play).lower(),
@@ -305,7 +346,7 @@ else:
                 if env[name] is None:
                     env.pop(name)
             # Select local instead of Play to exercise the non-Play path.
-            if not play and not github_only:
+            if not play and not github_only and not rs9tm:
                 env["FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL"] = "true"
                 executable(
                     root / "scripts/release-runner-local.sh",
@@ -318,7 +359,16 @@ else:
                 capture_output=True,
                 timeout=10,
             )
+            self.assertEqual(list(cache.iterdir()), [], "release scratch must be removed")
             return result, log.read_text()
+
+    @unittest.skipUnless(Path("/dev/full").exists(), "requires a device that refuses writes")
+    def test_rs9tm_key_and_child_tools_use_project_cache_when_system_temp_refuses_writes(self):
+        result, calls = self.run_fixture(False, rs9tm=True, pass_gate=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("prepare\n", calls)
+        self.assertIn("queue v1.2.3\n", calls)
+        self.assertNotIn(b"fixture SSH key", result.stdout + result.stderr)
 
     def test_optional_github_push_and_credentials_do_not_affect_other_targets(self):
         credentials = {

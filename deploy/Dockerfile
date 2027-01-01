@@ -3,13 +3,16 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY prompts ./prompts
+COPY shared ./shared
+COPY docs/chat-administration.md ./docs/chat-administration.md
 COPY vendor ./vendor
 COPY spikes/opencode/Cargo.toml ./spikes/opencode/Cargo.toml
 COPY spikes/opencode/src ./spikes/opencode/src
 RUN cargo build --locked --release -p factoryd
 
 FROM ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git python3 python3-psycopg libssl3t64 && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git git-lfs python3 python3-psycopg libssl3t64 && rm -rf /var/lib/apt/lists/* \
+    && git lfs install --system --skip-repo \
     && groupadd --gid 10001 factory && useradd --uid 10001 --gid factory --no-create-home factory \
     && install -d -o factory -g factory -m 0700 /data
 COPY --from=build /src/target/release/factoryd /usr/local/bin/factoryd

@@ -139,6 +139,38 @@ class OutboxRepositoryTest {
     }
 
     @Test
+    fun intentDeletionClearsTheOutboxOnlyForTheMatchingCancelledIntent() {
+        for (suffix in listOf("/intent", "/inactive", "")) {
+            val store = MemoryRecords()
+            val outbox = Outbox(store)
+            val path = "/v1/tasks/archived$suffix"
+            outbox.prepare(pending(path = path).copy(method = "DELETE"))
+            for ((id, status) in listOf("other" to "cancelled", "archived" to "done")) {
+                assertThrows(IllegalStateException::class.java) {
+                    outbox.send(
+                        transport { _, _, _ -> JSONObject().put("id", id).put("status", status) },
+                        false,
+                    )
+                }
+                assertEquals("once", store.pendingId())
+            }
+            val confirmed = JSONObject().put("id", "archived").put("status", "cancelled")
+            assertEquals(
+                confirmed,
+                outbox.send(
+                    transport { method, target, _ ->
+                        assertEquals("DELETE", method)
+                        assertEquals(path, target)
+                        confirmed
+                    },
+                    true,
+                ),
+            )
+            assertNull(store.get("pending"))
+        }
+    }
+
+    @Test
     fun queuedPromptsSurviveRestartAndAdvanceInOrderWithoutWaitingForAgentCompletion() {
         val store = MemoryRecords()
         Outbox(store).prepare(pending("first"))
@@ -183,6 +215,40 @@ class OutboxRepositoryTest {
             store.get("pending")!!.getJSONObject("body").getString("request_id"),
         )
         Outbox(store).send(transport { _, _, _ -> receipt("interjection") }, false)
+        assertNull(store.get("pending"))
+    }
+
+    @Test
+    fun guardedDraftDeletionWaitsForEarlierDeliveryAndKeepsItsRevision() {
+        val store = MemoryRecords()
+        val path = "/v1/tasks/draft/inactive"
+        val deletion =
+            PendingDelivery(
+                endpoint,
+                "DELETE",
+                path,
+                JSONObject()
+                    .put("request_id", "delete-draft")
+                    .put("expected_revision", 8)
+                    .put("execution_command", JSONObject.NULL)
+                    .toString(),
+            )
+        Outbox(store).prepare(pending("earlier"))
+        Outbox(store).prepare(deletion)
+        assertThrows(IllegalStateException::class.java) { Outbox(store).prepare(deletion) }
+        Outbox(store).send(transport { _, _, _ -> receipt("earlier") }, false)
+        Outbox(store)
+            .send(
+                transport { method, target, body ->
+                    assertEquals("DELETE", method)
+                    assertEquals(path, target)
+                    val request = body as JSONObject
+                    assertEquals("delete-draft", request.getString("request_id"))
+                    assertEquals(8, request.getInt("expected_revision"))
+                    JSONObject().put("id", "draft").put("status", "cancelled")
+                },
+                false,
+            )
         assertNull(store.get("pending"))
     }
 

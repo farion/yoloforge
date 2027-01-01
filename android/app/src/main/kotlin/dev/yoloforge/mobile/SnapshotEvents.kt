@@ -13,6 +13,7 @@ internal class SnapshotEvents(
     statisticsChanged: (String) -> Unit = {},
     archiveChanged: (String, JSONObject) -> Unit = { _, _ -> },
     releaseChanged: (JSONObject) -> Unit = {},
+    intentChanged: (JSONObject) -> Unit = {},
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AutoCloseable {
     private val stream =
@@ -23,6 +24,7 @@ internal class SnapshotEvents(
             statisticsChanged,
             { id, archive -> archiveChanged(id, JSONObject(archive)) },
             { releaseChanged(JSONObject(it)) },
+            { intentChanged(JSONObject(it)) },
         )
 
     internal val listener = CoroutineScope(dispatcher).launch { stream.listen(api::events) }

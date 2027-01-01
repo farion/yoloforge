@@ -28,6 +28,9 @@ internal class ActivitySnapshotRefresh(
                 { release ->
                     scheduler.ui { if (host.view().foreground) host.releaseChanged(release) }
                 },
+                { intent ->
+                    scheduler.ui { if (host.view().foreground) host.intentChanged(intent) }
+                },
             )
         object : Stream {
             override fun connected(): Boolean = events.connected()
@@ -62,6 +65,8 @@ internal class ActivitySnapshotRefresh(
         fun archiveChanged(id: String, archive: JSONObject) {}
 
         fun releaseChanged(release: JSONObject) {}
+
+        fun intentChanged(intent: JSONObject) {}
     }
 
     interface Stream : AutoCloseable {

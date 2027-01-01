@@ -128,6 +128,7 @@ impl TaskDialog {
             || !self.draft.images.is_empty()
             || !self.draft.files.is_empty()
             || self.draft.implementer.is_some()
+            || self.draft.depends_on.is_some()
             || self.draft.local_mcps.is_some()
             || self.draft.requested_runner.is_some()
             || (self.draft.edit_token.is_some()
@@ -149,6 +150,9 @@ impl TaskDialog {
             return self.show_read_only_body(ui, app);
         }
         let locked = !self.session_prompt && self.request.is_some();
+        if !self.session_prompt {
+            self.dependency_picker(ui, app, !locked);
+        }
         if self.image_keys.len() != self.draft.images.len() {
             self.image_keys = self
                 .draft

@@ -51,6 +51,42 @@ class ConversationNativeOrderTest {
             .toString()
 
     @Test
+    fun chatOpensWithAllWindowsAndKeepsTheOriginalLiveCursor() {
+        ArchiveHttpFixture().use { http ->
+            http.reply(path, json = page(42, 8, mapOf(8L to 3L), row("new", 8, "assistant")))
+            http.reply(
+                "$path&before=8",
+                json = page(50, 23, mapOf(23L to 2L), row("tool", 23, "shell")),
+            )
+            http.reply(
+                "$path&before=23",
+                json = page(50, 0, mapOf(28L to 1L), row("old", 28, "user")),
+            )
+            http.reply(
+                "$path&after=42",
+                json = page(51, 0, mapOf(51L to 4L), row("live", 51, "assistant")),
+            )
+            val reader =
+                ConversationViewModel(androidx.lifecycle.SavedStateHandle()).history("chat")
+            val first = reader.read(http.client, listOf("run"), false, "")
+            assertFalse(first.hasOlder)
+            assertEquals(
+                listOf("old", "tool", "new"),
+                first.messages.map { it.value.getString("id") },
+            )
+            assertEquals(
+                "live",
+                reader
+                    .read(http.client, listOf("run"), true, "")
+                    .messages
+                    .last()
+                    .value
+                    .getString("id"),
+            )
+        }
+    }
+
+    @Test
     fun liveTailBeforeHistoryAndSameContentPositionRepairUseIndependentCursors() {
         ArchiveHttpFixture().use { http ->
             http.reply(

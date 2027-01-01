@@ -116,6 +116,7 @@ internal object TranscriptPrompt {
         text: String,
         parts: JSONArray?,
         prompt: Metadata?,
+        files: List<JSONObject> = emptyList(),
     ): Parts {
         val body = StringBuilder()
         val instructions = StringBuilder()
@@ -126,7 +127,8 @@ internal object TranscriptPrompt {
                 if (part != null && part.optString("type") == "text") {
                     if (text != string(part, "text"))
                         appendPromptText(body, instructions, string(part, "text"), prompt)
-                } else if (parts.opt(index) != null) appendLine(body, parts.opt(index).toString())
+                } else if (part != null) appendLine(body, ArchiveContent.literal(part, files))
+                else if (parts.opt(index) != null) appendLine(body, parts.opt(index).toString())
             }
         val content = string(message, "content")
         if (content != text) appendPromptText(body, instructions, content, prompt)

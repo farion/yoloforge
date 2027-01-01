@@ -24,6 +24,7 @@ async fn join_download(
 
 #[derive(Clone)]
 struct CheckoutIo {
+    project: ProjectId,
     path: String,
     head: String,
     scope: String,
@@ -37,6 +38,7 @@ impl CheckoutIo {
     ) -> anyhow::Result<T> {
         let context = self.clone();
         tokio::task::spawn_blocking(move || {
+            let _project = factory_platform::sync_cli::ProjectScope::new(context.project);
             let _lock = context.lock;
             work(&context.path, &context.head, &context.scope)
         })
@@ -71,7 +73,12 @@ impl FactoryClient {
     ) -> anyhow::Result<()> {
         use factory_platform::checkout_local::{fetch_confirmed, FetchLock};
         let (destination, oid) = (path.to_owned(), head.to_owned());
-        if tokio::task::spawn_blocking(move || git::contains(&destination, &oid)).await? {
+        if tokio::task::spawn_blocking(move || {
+            let _project = factory_platform::sync_cli::ProjectScope::new(project);
+            git::contains(&destination, &oid)
+        })
+        .await?
+        {
             return Ok(());
         }
         // A healthy large transfer can exceed eight seconds. Let Git's own
@@ -80,6 +87,7 @@ impl FactoryClient {
         let mut transfer = join_download(project, head.to_owned()).await;
         let (destination, oid, sources) = (path.to_owned(), head.to_owned(), sources.to_vec());
         let (guard, found) = tokio::task::spawn_blocking(move || {
+            let _project = factory_platform::sync_cli::ProjectScope::new(project);
             let _step = Step::new(project, "check and fetch local objects");
             // Both the destination and the last successful source may have
             // changed while waiting, including when a peer just removed its lock.
@@ -297,6 +305,7 @@ impl FactoryClient {
         let root = path.clone();
         let branch = state.branch;
         let lock = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let _project = factory_platform::sync_cli::ProjectScope::new(project);
             let _step = Step::new(project, "prepare and acquire checkout");
             if importing {
                 git::prepare_import(&root, &branch)?;
@@ -391,6 +400,7 @@ impl FactoryClient {
     ) -> anyhow::Result<bool> {
         let force = gate(&lock)?;
         let io = CheckoutIo {
+            project,
             path: path.into(),
             head: head.into(),
             scope: scope.into(),
@@ -430,6 +440,7 @@ impl FactoryClient {
     ) -> anyhow::Result<()> {
         use factory_platform::checkout_recovery as recovery;
         let io = CheckoutIo {
+            project,
             path: path.into(),
             head: head.into(),
             scope: String::new(),
@@ -505,6 +516,7 @@ impl FactoryClient {
     ) -> anyhow::Result<bool> {
         let runner = matches!(owner, QuietOwner::Runner(..));
         let io = CheckoutIo {
+            project,
             path: path.into(),
             head: head.into(),
             scope: scope.into(),
@@ -525,7 +537,9 @@ impl FactoryClient {
             report.auto_submit_at_ms = None;
             let (current, dirty) = io
                 .run(move |path, head, _| {
-                    git::fast_forward(path, head, runner)?;
+                    // Incoming changes may overlap with edits that this session
+                    // still owns. Defer those without stashing or staging them.
+                    git::advance_during_edits(path, head, runner)?;
                     // No quiet deadline while staging is protected: avoid hashing
                     // the entire in-progress worktree on each filesystem event.
                     Ok((
@@ -594,6 +608,7 @@ impl FactoryClient {
         let operation_lock = lock.clone();
         let advance_step = Step::new(project, "advance checkout");
         let (commit, phase) = tokio::task::spawn_blocking(move || {
+            let _project = factory_platform::sync_cli::ProjectScope::new(project);
             let _lock = operation_lock;
             let _step = advance_step;
             if runner {
@@ -614,6 +629,7 @@ impl FactoryClient {
             let operation_lock = lock.clone();
             let commit_step = Step::new(project, "commit checkout");
             let (oid, after) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                let _project = factory_platform::sync_cli::ProjectScope::new(project);
                 let _lock = operation_lock;
                 let _step = commit_step;
                 if importing {

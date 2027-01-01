@@ -74,6 +74,7 @@ internal fun MainActivity.setSnapshot(fresh: JSONObject?) {
 }
 
 internal fun MainActivity.setView(fresh: ApiView) {
+    loadedView?.let(fresh::retainNewerIntents)
     for (error in changed(snapshot, fresh.snapshot, deliveryFeedback)) toast(error)
     loadedView = fresh
     syncStatus.select(projectId, IntentFlow.field(snapshot, "boot_id"))

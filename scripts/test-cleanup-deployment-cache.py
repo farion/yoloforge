@@ -52,6 +52,10 @@ class CleanupTests(unittest.TestCase):
             external.write_bytes(b"preserve")
             (downloads / f"{99:064x}-server.tar.gz").symlink_to(external)
             self.assertCountEqual(cleanup.expired_archives(root, 30 * 86400), expected)
+            self.assertEqual(cleanup.expired_archives(root, 4 * 86400), [])
+            self.assertCountEqual(
+                cleanup.expired_archives(root, 4 * 86400, after_rollout=True), expected
+            )
             self.assertEqual(external.read_bytes(), b"preserve")
 
     def test_images_retain_two_latest_and_every_container_reference(self):
@@ -64,6 +68,25 @@ class CleanupTests(unittest.TestCase):
             ["local/yoloforge-server:2", "local/yoloforge-server:4"],
         )
         self.assertEqual(cleanup.obsolete_images(images[:1], []), [])
+
+    def test_release_cleanup_retains_active_rollbacks_and_other_release_kind(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            releases = root / "yoloforge" / "releases"
+            for prefix, binary in (("", "factoryd"), ("runner-", "factory-runner")):
+                for n in range(5):
+                    path = releases / f"{prefix}v0.2.{n}-x86_64-{n:012x}"
+                    path.mkdir(parents=True)
+                    (path / binary).touch()
+                    os.utime(path, (n * 86400, n * 86400))
+            active = releases / "v0.2.0-x86_64-000000000000"
+            obsolete = releases / "v0.2.1-x86_64-000000000001"
+            self.assertEqual(cleanup.obsolete_releases(root, 10 * 86400, {active}), [obsolete])
+            self.assertEqual(cleanup.obsolete_releases(root, 86400 + 1, {active}), [])
+            self.assertEqual(
+                cleanup.obsolete_releases(root, 86400 + 1, {active}, after_rollout=True),
+                [obsolete],
+            )
 
 
 if __name__ == "__main__":

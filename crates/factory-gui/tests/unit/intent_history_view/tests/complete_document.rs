@@ -144,6 +144,7 @@ fn complete_document_publishes_all_runs_and_subagents_without_scroll_reads() {
             next_before: None,
         },
         settings: factory_protocol::IntentSettings {
+            dependencies: vec![],
             revision: Revision(1),
             include_project_knowledge: true,
             grill_me: false,

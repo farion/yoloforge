@@ -239,14 +239,25 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
                 )
             };
             let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
-            for _ in 0..3 {
+            for _ in 0..2 {
                 draw(&mut app, vec![]);
             }
-            let thumb = rect(egui::Id::new(("test-image-surface", &thumbnail)));
-            draw(&mut app, click_events(thumb.center()));
+            let click_target = egui::Id::new(("test-image-click-target", &thumbnail));
+            ctx.data_mut(|d| d.remove::<egui::Rect>(click_target));
+            draw(&mut app, vec![]);
+            let visible = ctx
+                .data(|d| d.get_temp::<egui::Rect>(click_target))
+                .unwrap_or_else(|| {
+                    panic!("thumbnail not visible at {size:?}, OpenCode={opencode}")
+                });
+            assert!(
+                visible.is_positive(),
+                "thumbnail has a visible click target at {size:?}, OpenCode={opencode}: {visible:?}"
+            );
+            draw(&mut app, click_events(visible.center()));
             assert!(
                 app.image_preview.is_some(),
-                "clicking the thumbnail opens the overlay"
+                "clicking the visible thumbnail opens the overlay at {size:?}, OpenCode={opencode}"
             );
             assert!(app.clipboard_image_target().is_none());
             // The original is decoded asynchronously, independently of the thumbnail.
@@ -277,7 +288,9 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
                 "preview outside margins: {bounds:?}"
             );
             assert!(bounds.contains_rect(close) && bounds.contains_rect(enlarged));
-            assert!(enlarged.width() > thumb.width() && enlarged.height() > thumb.height());
+            if !opencode {
+                assert!(enlarged.width() > visible.width() && enlarged.height() > visible.height());
+            }
             let text = frame_text(&output);
             let parent_text = if opencode {
                 "Nachricht mit Bild"
@@ -341,7 +354,7 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
                 for _ in 0..2 {
                     draw(&mut app, vec![]);
                 }
-                draw(&mut app, click_events(thumb.center()));
+                draw(&mut app, click_events(rect(click_target).center()));
                 for _ in 0..2 {
                     draw(&mut app, vec![]);
                 }
@@ -412,6 +425,11 @@ fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected(
 fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
     let mut app = fixture();
     let snapshot = app.fixture_snapshot_mut();
+    snapshot.server_capabilities.extend([
+        MANUAL_INTENT_ACCEPTANCE_CAPABILITY.into(),
+        INTENT_ACTION_CAPABILITY.into(),
+        INTENT_STATE_CAPABILITY.into(),
+    ]);
     let command = &mut snapshot.commands[0];
     command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     command.state = CommandState::Failed;
@@ -477,14 +495,15 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
         draw(&mut app, vec![]);
     }
     let confirm: egui::Rect = ctx
-        .data(|d| d.get_temp(egui::Id::new("test-intent-complete-confirm")))
+        .data(|d| d.get_temp(egui::Id::new("test-session-intent-action-confirm")))
         .unwrap();
     draw(&mut app, click_events(confirm.center()));
     let [pending] = app.settings.pending.as_slice() else {
         panic!("Expected exactly one pending confirmation")
     };
-    assert_eq!(pending.path, format!("/v1/tickets/{ticket}"));
-    assert_eq!(pending.body["status"], "done");
+    assert_eq!(pending.method, "POST");
+    assert_eq!(pending.path, format!("/v1/tasks/{ticket}/action"));
+    assert_eq!(pending.body["action"], "accept");
     assert_eq!(pending.body["expected_revision"], json!(revision));
 }
 

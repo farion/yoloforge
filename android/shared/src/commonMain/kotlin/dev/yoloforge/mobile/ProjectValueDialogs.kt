@@ -43,7 +43,7 @@ fun ProjectValueEditorScreen(
 ) {
     var errors by remember(editor) { mutableStateOf(emptyMap<ProjectValueField, String>()) }
     PickerFrame(
-        editor.title,
+        settingsLabel(editor.title),
         null,
         maxHeight,
         {
@@ -66,7 +66,12 @@ fun ProjectValueEditorScreen(
                     editor.description = it
                 }
                 if (editor.secret && !editor.create)
-                    ValueToggle(replaceLabel, editor.replace, mutation, editor::replaceSecret)
+                    ValueToggle(
+                        settingsLabel(replaceLabel),
+                        editor.replace,
+                        mutation,
+                        editor::replaceSecret,
+                    )
                 if (editor.sendValue) {
                     val content: @Composable () -> Unit = {
                         ValueField(
@@ -82,6 +87,8 @@ fun ProjectValueEditorScreen(
                     }
                     if (editor.secret) secureInput(content) else content()
                 }
+                if (editor.projects.isNotEmpty())
+                    Grants("Projekte", editor.projects, mutation) { editor.projects = it }
                 Grants("Agenten", editor.agents, mutation) { editor.agents = it }
                 Grants("Workflows", editor.workflows, mutation) { editor.workflows = it }
             }
@@ -109,7 +116,7 @@ fun ProjectValueDeleteScreen(
     delete: () -> Unit,
 ) {
     PickerFrame(
-        PROJECT_VALUE_DELETE_TITLE,
+        settingsLabel(PROJECT_VALUE_DELETE_TITLE),
         key,
         maxHeight,
         { MutationNotice(mutation) },
@@ -127,16 +134,16 @@ private fun MutationButtons(
 ) {
     Row(Modifier.fillMaxWidth()) {
         TextButton(onClick = cancel, enabled = !mutation.busy) {
-            Text(if (mutation.interrupted) reloadLabel else "Abbrechen")
+            SettingsText(if (mutation.interrupted) reloadLabel else "Abbrechen")
         }
-        TextButton(onClick = accept, enabled = mutation.editable) { Text(action) }
+        TextButton(onClick = accept, enabled = mutation.editable) { SettingsText(action) }
     }
 }
 
 @Composable
 private fun MutationNotice(mutation: ValueMutationState) {
     if (mutation.interrupted)
-        Text("Verbindung beim Speichern unterbrochen. Liste neu laden und Eintrag prüfen.")
+        SettingsText("Verbindung beim Speichern unterbrochen. Liste neu laden und Eintrag prüfen.")
 }
 
 @Composable
@@ -152,11 +159,11 @@ private fun ValueField(
     FormTextInput(
         value,
         change,
-        label,
+        settingsLabel(label),
         Modifier.padding(bottom = 8.dp),
-        label = label,
+        label = settingsLabel(label),
         enabled = mutation.editable,
-        error = errors[field],
+        error = errors[field]?.let { settingsLabel(it) },
         minLines = if (field == ProjectValueField.VALUE) 2 else 1,
         singleLine = field != ProjectValueField.VALUE,
         visualTransformation =
@@ -193,7 +200,7 @@ private fun Grants(
     mutation: ValueMutationState,
     change: (List<ValueGrant>) -> Unit,
 ) {
-    Text(title, Modifier.padding(top = 8.dp))
+    Text(settingsLabel(title), Modifier.padding(top = 8.dp))
     choices.forEachIndexed { index, choice ->
         ValueToggle(choice.label, choice.selected, mutation) { checked ->
             change(choices.toMutableList().apply { this[index] = choice.toggle(checked) })

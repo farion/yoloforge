@@ -369,7 +369,7 @@ fn navigation_actions_are_beside_the_header_status_not_above_the_history() {
 }
 
 #[test]
-fn footer_uses_the_current_execution_model_runner_and_native_completion() {
+fn native_completion_stops_the_dots_but_keeps_the_intent_status_and_current_model() {
     for variant in [None, Some("high")] {
         let (mut app, _, root) = setup();
         let s = app.fixture_snapshot_mut();
@@ -425,7 +425,7 @@ fn footer_uses_the_current_execution_model_runner_and_native_completion() {
         let text = draw(&mut app, vec![]);
         assert!(
             text.iter()
-                .any(|t| t.starts_with(crate::tr!("Abgeschlossen")) && t.contains(&expected)),
+                .any(|t| t.starts_with(TicketState::InProgress.label_de()) && t.contains(&expected)),
             "{text:?}"
         );
         assert!(!app

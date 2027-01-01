@@ -11,6 +11,15 @@ impl App {
         if matches!(
             ticket.status,
             IntegrationQueued
+                | IntegrationCheckQueued
+                | IntegrationCheckPreparing
+                | IntegrationCheckRunning
+                | IntegrationRepairQueued
+                | IntegrationRepairRunning
+                | IntegrationModelProblem
+                | IntegrationFailure
+                | IntegrationBug
+                | IntegrationReconnecting
                 | IntegrationRetry
                 | IntegrationAgentMerge
                 | IntegrationCheckoutBlocked
@@ -66,7 +75,11 @@ impl App {
                 matches!(stage, "Implementer" | "Discussion")
             }
             factory_core::IntentOverviewColumn::Validation => {
-                matches!(stage, "Reviewer" | "Integrator" | "Git Merge")
+                if ticket.status.completed_milestones() == 3 {
+                    matches!(stage, "Integrator" | "Git Merge")
+                } else {
+                    stage == "Reviewer"
+                }
             }
             _ => false,
         };

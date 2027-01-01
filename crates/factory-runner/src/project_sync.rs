@@ -326,7 +326,9 @@ async fn project(
 ) -> Result<()> {
     let id = p.id;
     let head = p.state.head.clone();
-    let result = project_inner(client, runner, root, reg, p, journal).await;
+    let result =
+        factory_platform::sync_cli::scope(id, project_inner(client, runner, root, reg, p, journal))
+            .await;
     if let Err(error) = &result {
         if !error
             .downcast_ref::<factory_protocol::client::ClientError>()
@@ -431,6 +433,7 @@ fn external(
     reference: &str,
     previous: Option<&str>,
 ) -> Result<Option<(PathBuf, String)>> {
+    let _project = factory_platform::sync_cli::ProjectScope::new(id);
     let opts = [
         "-c",
         "protocol.allow=never",

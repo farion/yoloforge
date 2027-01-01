@@ -73,38 +73,7 @@ impl Page {
 
 /// Conservative masking: never return a fragment of a credential-bearing message.
 pub fn redact(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    let sensitive = [
-        "authorization",
-        "bearer ",
-        "password",
-        "passwd",
-        "secret",
-        "token",
-        "api_key",
-        "apikey",
-        "api-key",
-        "private key",
-        "credential",
-        "cookie",
-        "://",
-    ];
-    if sensitive.iter().any(|key| lower.contains(key))
-        || text
-            .split(|c: char| !c.is_ascii_alphanumeric() && !"_-/+=.".contains(c))
-            .any(|word| {
-                word.len() >= 32
-                    && !(word.len() == 36
-                        && word.as_bytes()[8] == b'-'
-                        && word.parse::<RequestId>().is_ok())
-            })
-        || text.contains("-----BEGIN")
-        || text.contains("-----END")
-    {
-        "[REDACTED: credential-bearing diagnostic]".into()
-    } else {
-        text.into()
-    }
+    factory_core::redact_diagnostic(text)
 }
 
 #[cfg(test)]

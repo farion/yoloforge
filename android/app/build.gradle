@@ -26,6 +26,8 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { buildConfig = true; compose = true }
+    // Both supported languages must remain available for the offline language picker.
+    bundle { language { enableSplit = false } }
     testOptions { unitTests.includeAndroidResources = true }
     lint {
         warningsAsErrors = true
@@ -69,6 +71,9 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
 dependencies {
     implementation project(':shared')
     implementation 'io.ktor:ktor-client-okhttp:3.5.1'
+    implementation 'org.nanohttpd:nanohttpd:2.3.1'
+    implementation 'androidx.documentfile:documentfile:1.1.0'
+    implementation 'org.yaml:snakeyaml:2.5'
     testImplementation 'io.ktor:ktor-client-mock:3.5.1'
     implementation 'me.saket.telephoto:sub-sampling-image:0.19.0'
     implementation 'me.saket.telephoto:zoomable:0.19.0'
@@ -84,6 +89,9 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
     implementation 'androidx.viewpager:viewpager:1.0.0'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'androidx.customview:customview-poolingcontainer:1.0.0'
+    implementation 'com.google.code.gson:gson:2.11.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2'

@@ -151,22 +151,14 @@ pub(super) fn card_title(ui: &egui::Ui, title: String, width: f32) -> std::sync:
 
 pub(super) fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
     let galley = card_title(ui, task_intent_text(card.ticket), width);
-    if let Some(detail) = &card.runner_wait {
-        return CARD_TITLE_TOP
-            + galley.size().y
-            + 6.0
-            + runner_wait_text(ui, detail, width).size().y
-            + 30.0;
-    }
-    let rows = galley.rows.len().clamp(1, 3);
-    design::FLOW_CARD_SIZE.y - (3 - rows) as f32 * 16.0
+    CARD_TITLE_TOP
+        + explanation_text(ui, &card.explanation, width).size().y
+        + 6.0
+        + galley.size().y
+        + 30.0
 }
 
-pub(super) fn runner_wait_text(
-    ui: &egui::Ui,
-    detail: &str,
-    width: f32,
-) -> std::sync::Arc<egui::Galley> {
+fn explanation_text(ui: &egui::Ui, detail: &str, width: f32) -> std::sync::Arc<egui::Galley> {
     ui.painter().layout(
         detail.to_owned(),
         FontId::proportional(design::FLOW_CARD_META_SIZE),
@@ -278,7 +270,7 @@ pub(super) fn draw_card(
     let content_width = card_width - 2.0 * CARD_INSET;
     let offline = c.offline;
     let status_pill_color = c.color(s);
-    let status = c.status_label(s);
+    let status = c.status(s);
     let border_color = card_border_color(s, c, animate, clock);
     let fill = if response.hovered() || response.has_focus() {
         design::HOVER_FILL
@@ -299,16 +291,19 @@ pub(super) fn draw_card(
     .with_runner(offline)
     .paint(ui, at(CARD_INSET, CARD_PILL_TOP));
     let title = task_intent_text(c.ticket);
+    let explanation = explanation_text(ui, &c.explanation, card_width);
+    let title_top = CARD_TITLE_TOP + explanation.size().y + 6.0;
+    ui.painter()
+        .galley(at(CARD_INSET, CARD_TITLE_TOP), explanation, MUTED);
     let heading = card_title(ui, title.clone(), card_width);
-    let mut title_height = heading.size().y;
+    let title_height = heading.size().y;
     ui.painter().galley(
-        at(CARD_INSET, CARD_TITLE_TOP),
+        at(CARD_INSET, title_top),
         heading,
         ui.visuals().text_color(),
     );
     if let Some(stats) = design::acceptance_stats(ui, s, c.ticket, content_width) {
-        let pos = at(CARD_INSET, CARD_TITLE_TOP + title_height + 4.0);
-        title_height += stats.size().y + 4.0;
+        let pos = at(CARD_INSET, title_top + title_height + 4.0);
         ui.painter().galley(pos, stats, MUTED);
     }
     let actor = offline.name().unwrap_or_else(|| {
@@ -329,7 +324,9 @@ pub(super) fn draw_card(
                 .find(|project| project.id == c.ticket.project_id)
                 .map(|project| &project.profile)
         });
-    let model = profile.and_then(|profile| card_model_label(profile, accesses));
+    let model = profile
+        .filter(|_| !c.ticket.status.is_candidate_phase())
+        .and_then(|profile| card_model_label(profile, accesses));
     let metadata = model
         .as_ref()
         .map_or_else(|| actor.clone(), |model| format!("{actor} · {model}"));
@@ -342,13 +339,7 @@ pub(super) fn draw_card(
     let milestones = intent_milestones(c.ticket, offline);
     let milestone_rect =
         design::IntentMilestones::rect(rect.right() - CARD_INSET, rect.bottom() - 16.0);
-    if let Some(detail) = &c.runner_wait {
-        ui.painter().galley(
-            at(CARD_INSET, CARD_TITLE_TOP + title_height + 6.0),
-            runner_wait_text(ui, detail, card_width),
-            MUTED,
-        );
-    } else {
+    if c.runner_wait.is_none() {
         text(
             ui,
             at(12.0, body_height - 23.0),
@@ -402,8 +393,7 @@ pub(super) fn draw_card(
         );
         ui.add(
             egui::Label::new(
-                egui::RichText::new(intent_status_description(s, c.ticket))
-                    .color(offline.color(status_pill_color)),
+                egui::RichText::new(&c.explanation).color(offline.color(status_pill_color)),
             )
             .wrap(),
         );
@@ -473,6 +463,9 @@ pub(crate) fn card_model_label(
 }
 
 pub(super) fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
+    if card.ticket.status.is_candidate_phase() {
+        return "Factory".into();
+    }
     let project = s
         .projects
         .iter()

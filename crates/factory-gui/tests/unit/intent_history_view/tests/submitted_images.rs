@@ -22,10 +22,10 @@ fn every_intent_prompt_route_shows_the_user_message_before_a_runner_or_archive_r
                 {"name":"Windows.png","mime":"image/png","data":"AA=="}],"files":[]}),
         );
         assert!(app.in_flight.contains(&local));
-        let status = crate::tab_activity::status(&app, 0).unwrap();
+        let status = app.top_tab_status(0);
         assert_eq!(
             status.label.as_deref(),
-            Some(crate::tr!("Nachricht wird übertragen …"))
+            Some(TicketState::InProgress.label_de())
         );
         assert_eq!(status.color, crate::app::BLUE);
         for _ in 0..3 {
@@ -41,7 +41,8 @@ fn every_intent_prompt_route_shows_the_user_message_before_a_runner_or_archive_r
         );
         assert!(
             text.iter()
-                .any(|line| line == crate::tr!("Nachricht wird übertragen …")),
+                .any(|line| line.starts_with(TicketState::InProgress.label_de())
+                    && line.contains(crate::tr!("Nachricht wird übertragen …"))),
             "{action}: {text:?}"
         );
         assert!(

@@ -21,10 +21,15 @@ internal class ConversationViewModel(private val saved: SavedStateHandle) : View
     private val intents = LinkedHashMap<String, IntentHistoryState>()
 
     fun history(route: String): ConversationArchiveReader =
-        histories.getOrPut(route) { ConversationArchiveReader(readPrompts = true) }
+        histories.getOrPut(route) { ConversationArchiveReader(readPrompts = true, unified = true) }
 
     fun intentHistory(route: String): IntentHistoryState =
         intents.getOrPut(route) { IntentHistoryState().also { histories[route] = it.reader } }
+
+    fun release(reader: ConversationArchiveReader, intent: IntentHistoryState?) {
+        histories.values.remove(intent?.reader ?: reader)
+        if (intent != null) intents.values.remove(intent)
+    }
 
     fun archiveChanged(base: String, id: String, archive: JSONObject) {
         for ((route, reader) in histories) if (route.startsWith("$base/")) {

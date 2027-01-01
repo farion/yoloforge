@@ -329,10 +329,11 @@ pub(super) async fn process_command(
                     startup_readiness.keep(&record.command, registration, native);
                 }
             }
-            // Show delivery of a manual turn before compaction, questions,
+            // Report the first running observation before compaction, questions,
             // transcript sampling or archive transfers can delay the update.
             let reported_running = progress.phase == AgentPhase::Running
-                && record.command.agent_spec.as_ref().is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
+                && record.command.agent_spec.as_ref().is_some_and(|spec|
+                    spec.role == "reviewer" || factory_protocol::directs::is_manual_role(&spec.role))
                 && !record.command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Running);
             if reported_running {
                 eprintln!("direct_start event=running stream={} command={} pass_ms={} at_ms={}",

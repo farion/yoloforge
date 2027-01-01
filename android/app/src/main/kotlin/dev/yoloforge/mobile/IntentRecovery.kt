@@ -33,7 +33,8 @@ internal data class IntentRecovery(
             val command = flow.command(ticket)
             val done =
                 online &&
-                    IntentFlow.permits(ticket, "approve") &&
+                    flow.supports("manual-intent-acceptance-v1") &&
+                    IntentFlow.state(ticket) == IntentState.MergerExhausted &&
                     IntentFlow.role(command) == "merger" &&
                     IntentFlow.field(command, "state") == "failed" &&
                     flow.list("commands").none {

@@ -1,6 +1,5 @@
 package dev.yoloforge.mobile
 
-import dev.yoloforge.mobile.FactoryStyle.label
 import dev.yoloforge.mobile.IntentFlow.Companion.child
 import dev.yoloforge.mobile.IntentFlow.Companion.field
 import java.util.Collections
@@ -21,6 +20,7 @@ private constructor(
     val copiesReadFailed: Boolean,
     runnerCheckouts: List<JSONObject>,
     connectedDesktops: JSONArray? = null,
+    val delays: List<SyncDelay> = emptyList(),
 ) {
     private val connectedIds =
         connectedDesktops?.let { ids ->
@@ -163,6 +163,7 @@ private constructor(
     private fun summarize(online: Boolean): SyncStatus {
         if (!online) return SyncStatus.OFFLINE
         val targets = buildSet {
+            integrationStatus()?.let { add(it) }
             for (row in rows) if (row.connected) add(row.status)
             for (copy in orderedCopies) {
                 val status = copyStatus(copy, online)
@@ -172,39 +173,38 @@ private constructor(
         return syncSummary(head.isNotEmpty(), conflict, targets)
     }
 
-    private fun checkStatus(): SyncStatus? {
-        val check = child(child(state, "integration"), "check")
-        val phase = field(check, "state")
-        val repair = field(check, "repair_state")
+    fun factoryStatus(online: Boolean): SyncStatus {
+        val integration = integrationStatus()
         return when {
-            phase == "running" -> SyncStatus.RUNNING
-            phase in listOf("failed", "script_error") ->
-                when (repair) {
-                    "accepted" -> SyncStatus.RUNNING
-                    "pending" -> SyncStatus.INTEGRATION_WAITING
-                    else -> SyncStatus.CHECK_FAILED
-                }
-            phase == "queued" -> SyncStatus.INTEGRATION_WAITING
-            else -> null
-        }
-    }
-
-    fun validationMessages(): List<String> {
-        val check = child(child(state, "integration"), "check") ?: return emptyList()
-        if (field(check, "state") !in listOf("failed", "script_error")) return emptyList()
-        return listOf(
-            "Integrationsprüfung #${check.optLong("integration")} fehlgeschlagen (Exitcode ${field(check, "exit_code").ifEmpty { "—" }}).",
-            checkStatus()!!.label,
-        )
-    }
-
-    fun factoryStatus(online: Boolean) =
-        when {
             !online -> SyncStatus.OFFLINE
+            integration == SyncStatus.RUNNING -> SyncStatus.RUNNING
             conflict -> SyncStatus.RETRYING
+            integration != null -> integration
             head.isEmpty() -> SyncStatus.UNKNOWN
             else -> SyncStatus.CURRENT
         }
+    }
+
+    fun factoryStand(): String {
+        val integration = child(state, "integration")
+        val waiting = integration?.optLong("waiting") ?: 0
+        return when {
+            integration?.optBoolean("working") == true -> "Factory meldet aktive Sync-Verarbeitung."
+            waiting > 0 -> "$waiting Sync-Einreichungen bei der Factory eingereiht."
+            head.isEmpty() -> "Noch kein Factory-Commit gespeichert."
+            else -> "Factory-Commit $head"
+        }
+    }
+
+    private fun integrationStatus(): SyncStatus? {
+        val integration = child(state, "integration") ?: return null
+        return when {
+            integration.optBoolean("working") -> SyncStatus.RUNNING
+            integration.optBoolean("blocked") -> SyncStatus.RETRYING
+            integration.optLong("waiting") > 0 -> SyncStatus.INTEGRATION_WAITING
+            else -> null
+        }
+    }
 
     fun copyStatus(copy: JSONObject, online: Boolean): SyncStatus {
         val connected =
@@ -263,6 +263,10 @@ private constructor(
 
     fun revision() = state?.optLong("revision", -1) ?: -1L
 
+    fun delaysForDesktop(id: String): List<SyncDelay> = delays.filter { it.source == "desktop/$id" }
+
+    fun delaysForRunner(id: String): List<SyncDelay> = delays.filter { it.source == "personal/$id" }
+
     companion object {
         const val CAPABILITY = "project-sync-repair-v1"
         const val STATUS_CAPABILITY = "project-sync-status-v1"
@@ -309,6 +313,15 @@ private constructor(
                 flag(response, "copies_read_failed"),
                 IntentFlow(response).list("runner_checkouts"),
                 connectedDesktops,
+                IntentFlow(response).list("delays").map {
+                    SyncDelay(
+                        field(it, "source"),
+                        field(it, "integration"),
+                        field(it, "command").takeIf { value -> value.isNotEmpty() },
+                        field(it, "blocker"),
+                        if (it.isNull("retry_at_ms")) null else it.optLong("retry_at_ms"),
+                    )
+                },
             )
 
         private fun flag(value: JSONObject?, name: String) = value?.optBoolean(name) == true

@@ -532,20 +532,11 @@ pub(crate) fn show_tasks(
                             );
                         }
                     }
-                    if let Some(task) =
-                        task.filter(|t| t.progress.status != IntegrationStatus::Integrated)
-                    {
-                        let retry = repairing_validation(&task.progress, &children);
-                        let mut pending = Vec::new();
-                        if retry {
-                            pending.push(crate::tr!("Validierung wiederholen"));
-                        } else if task.progress.status == IntegrationStatus::Queued {
-                            pending.push(crate::tr!("Validierung ausführen"));
-                        }
-                        pending.push(crate::tr!("In Factory-Stand übernehmen"));
-                        for label in pending {
-                            ui.colored_label(crate::app::MUTED, label);
-                        }
+                    if task.is_some_and(|t| t.progress.status != IntegrationStatus::Integrated) {
+                        ui.colored_label(
+                            crate::app::MUTED,
+                            crate::tr!("In Factory-Stand übernehmen"),
+                        );
                     }
                 });
             });
@@ -685,9 +676,8 @@ pub(super) fn progress_status(progress: &MergerIntegrationProgress) -> &'static 
                 crate::tr!("Validiert · wartet auf Übernahme in den Factory-Stand")
             }
             Some("failed" | "script_error") => crate::tr!("Validierung fehlgeschlagen"),
-            Some("interrupted") => crate::tr!("Validierung unterbrochen · wartet auf Wiederholung"),
-            _ if progress.working => crate::tr!("Validierung läuft"),
-            _ => crate::tr!("Integrationskandidat wartet auf erfolgreiche Validierung"),
+            Some("interrupted") => crate::tr!("Validierung unterbrochen"),
+            _ => crate::tr!("Merge-Ergebnis liegt der Factory zur Übernahme vor"),
         },
     }
 }

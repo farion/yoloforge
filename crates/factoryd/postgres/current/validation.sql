@@ -14,6 +14,10 @@ CREATE TABLE project_validation_runs (
     engineer_command TEXT REFERENCES commands(id),
     repair_command TEXT REFERENCES commands(id),
     queued_ms bigint,
+    script_started_ms bigint,
+    start_protocol boolean NOT NULL DEFAULT false,
+    lease_token text,
+    repair_applied boolean NOT NULL DEFAULT false,
     CHECK (state<>'running' OR registration IS NOT NULL)
 );
 CREATE UNIQUE INDEX project_validation_candidate ON project_validation_runs(integration,commit_oid)

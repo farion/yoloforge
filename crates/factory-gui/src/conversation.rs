@@ -521,7 +521,6 @@ use attachments::open_file_preview;
 #[cfg(test)]
 use attachments::prepared_archive_attachments;
 pub(crate) use attachments::show_file_preview;
-use attachments::transcript_thumbnail;
 use factory_steps::activity_block;
 pub(crate) use factory_steps::factory_step;
 pub(crate) use factory_steps::factory_step_log;
@@ -590,7 +589,6 @@ pub(crate) use outcomes::activity_prefix;
 #[cfg(test)]
 use outcomes::activity_trail_age;
 pub use outcomes::current_turn_ended;
-pub(crate) use outcomes::current_turn_outcome;
 use outcomes::empty_user;
 use outcomes::error_message;
 pub(crate) use outcomes::execution_outcome;

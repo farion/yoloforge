@@ -396,4 +396,9 @@ pub(in super::super) const SCHEMAS: &[Schema] = &[
         start: 234,
         end: 235,
     },
+    Schema {
+        name: "TaskModels",
+        start: 235,
+        end: 237,
+    },
 ];

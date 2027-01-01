@@ -98,6 +98,16 @@ internal class ActivityDocuments(
         launch(imagePicker(), QUESTION_IMAGE)
     }
 
+    fun pickSkill(folder: Boolean) {
+        val intent =
+            if (folder) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            else
+                Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .setType("*/*")
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+        launch(intent, if (folder) SKILL_DIRECTORY else SKILL_FILE)
+    }
+
     fun pickSessionAttachment(editor: SessionEditor) {
         if (!editor.canAttach()) return
         attachmentPickerEditor = editor
@@ -133,6 +143,13 @@ internal class ActivityDocuments(
     private fun result(request: Int, code: Int, data: Intent?) {
         val uri = data?.data?.takeIf { code == Activity.RESULT_OK }
         when (request) {
+            SKILL_FILE,
+            SKILL_DIRECTORY -> {
+                val model = ViewModelProvider(activity)[AdministrationViewModel::class.java]
+                if (uri != null)
+                    model.importSkill(activity.applicationContext, uri, request == SKILL_DIRECTORY)
+                else model.pendingSkillImport = null
+            }
             PROJECT_LOGO -> {
                 val target = projectLogoPicker
                 projectLogoPicker = null
@@ -205,6 +222,8 @@ internal class ActivityDocuments(
         const val QUESTION_IMAGE = 15
         const val PROJECT_LOGO = 16
         const val LOG_EXPORT = 17
+        const val SKILL_FILE = 18
+        const val SKILL_DIRECTORY = 19
         private val REQUESTS =
             listOf(
                 INTENT_ATTACHMENT,
@@ -213,6 +232,8 @@ internal class ActivityDocuments(
                 QUESTION_IMAGE,
                 PROJECT_LOGO,
                 LOG_EXPORT,
+                SKILL_FILE,
+                SKILL_DIRECTORY,
             )
 
         private fun imagePicker() =

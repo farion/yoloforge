@@ -138,6 +138,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     let runner = RunnerId::new();
     let ticket = store
         .submit_task_with_model(SubmitTaskWithModel {
+            depends_on: None,
             message_id: None,
             reasoning: Default::default(),
             submission: SubmitTask {
@@ -239,6 +240,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     let mut fixed = submit(project.id, "Continue with incompatible access");
     fixed.requested_session = Some(work.id);
     let result = store.submit_task_with_model(SubmitTaskWithModel {
+        depends_on: None,
         message_id: None,
         reasoning: Default::default(),
         submission: SubmitTask {

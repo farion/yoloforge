@@ -89,27 +89,7 @@ impl Store {
         } else {
             None
         };
-        let paused: bool = db.query_row(
-            "SELECT paused FROM active_projects WHERE id=$1",
-            [project.to_string()],
-            |r| r.get(0),
-        )?;
-        let worker = true; // Execution is owned by this Factory, not a registered Runner.
-        let previous_failed: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_mergers m JOIN commands c ON c.id=m.command_id
-            WHERE m.project_id=$1 AND c.state='failed')",
-            [project.to_string()],
-            |r| r.get(0),
-        )?;
-        let execution_blocker = db
-            .query_row(
-                "SELECT e.blocker FROM project_mergers m JOIN factory_merger_executions e
-            ON e.command_id=COALESCE(m.command_id,m.prepare_id) WHERE m.project_id=$1",
-                [project.to_string()],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .flatten();
+        let blockers = super::project_sync_storage::integration_blockers(&db, project)?;
         let model = match models::role_selection(&db, project, MERGER_ROLE).and_then(|selection| {
             if let Some(model) = &selection {
                 models::require_available(&db, model)?;
@@ -121,29 +101,7 @@ impl Store {
             Err(e) => return Err(e),
         };
         for item in &mut entries {
-            if item.status == Status::Integrated {
-                continue;
-            }
-            if paused {
-                item.blocker = Some("paused".into());
-            } else if !item.working && item.status == Status::Conflict {
-                item.blocker = execution_blocker.clone().or_else(|| {
-                    Some(
-                        if item.merger_retry_available {
-                            "agent_failed"
-                        } else if !worker {
-                            "worker_missing"
-                        } else if !model {
-                            "model_missing"
-                        } else if previous_failed {
-                            "project_merger_failed"
-                        } else {
-                            "preparing"
-                        }
-                        .into(),
-                    )
-                });
-            }
+            super::project_sync_storage::apply_integration_blocker(item, &blockers, model);
         }
         let repo = self.2.join(project.to_string());
         let factory_git_path = repo

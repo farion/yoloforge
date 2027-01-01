@@ -22,7 +22,7 @@ internal class ActivityConversation(
 
     internal val interruptEscape = DoubleEscape()
 
-    internal val messages: LinearLayout = owner.column()
+    internal val messages = TranscriptRows(owner)
 
     internal lateinit var questions: LinearLayout
 
@@ -77,7 +77,7 @@ internal class ActivityConversation(
 
     internal val viewport = owner.pageBody as ConversationViewport
 
-    internal val scroll = viewport.scroll
+    internal val scroll = viewport.installHistory(owner.page, transcript)
 
     internal val olderLink = ConversationActionView(owner, link = true)
 
@@ -143,7 +143,7 @@ internal class ActivityConversation(
 
     internal var questionKey: String? = null
 
-    internal var provisionalKey: String? = null
+    internal var provisionalKey: ProvisionalPresentation? = null
 
     internal var renderedQuestions: String? = null
 
@@ -233,7 +233,6 @@ internal class ActivityConversation(
                 olderLink.setPaddingRelative(dp(14), 0, dp(14), 0)
                 updateOlderLink()
                 transcript.addView(olderLink, LinearLayout.LayoutParams(-1, -2))
-                transcript.addView(messages)
                 emptyArchive.setVisibility(View.GONE)
                 transcript.addView(emptyArchive)
                 questions = conversationControls()

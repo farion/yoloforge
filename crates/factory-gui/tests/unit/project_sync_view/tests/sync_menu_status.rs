@@ -14,6 +14,7 @@ fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
         .insert(format!("{offline}/cache"), "b".repeat(40));
     state.repairs.insert(offline.to_string(), RequestId::new());
     let mut view = wire::StatusView {
+        delays: vec![],
         copies: None,
         boot_id: snapshot.boot_id,
         state: Some(state),
@@ -243,6 +244,7 @@ fn sync_conflict_remains_an_error_while_unrelated_integration_work_runs() {
     state.conflict.push("b".repeat(40));
     state.integration.blocked = true;
     let mut view = wire::StatusView {
+        delays: vec![],
         copies: None,
         boot_id: snapshot.boot_id,
         state: Some(state),

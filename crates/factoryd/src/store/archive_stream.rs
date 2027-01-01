@@ -65,6 +65,7 @@ impl Store {
         // Header, typed archive revision and native content share one snapshot.
         // Only release events need the general history decoder.
         let (mut page, references, mut statuses) = Self::stream_headers(&tx, after, limit.min(4))?;
+        Self::attach_live_intents(&tx, &mut page.events)?;
         let releases = page
             .events
             .iter_mut()

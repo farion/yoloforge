@@ -5,3 +5,4 @@ include!("tests/connection_wait.rs");
 include!("tests/fixture.rs");
 include!("tests/sync_menu_status.rs");
 include!("tests/navigation_matches_targets.rs");
+include!("tests/target_causes.rs");

@@ -174,62 +174,13 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
             let mut footer = crate::dialogs::SessionPromptFooter::default();
             footer.navigation_root = app.navigation_command(index);
             footer.details = app.session_execution_details(current, None, ticket.project_id);
-            footer.status = Some(
-                current
-                    .filter(|c| !review_snapshot_retry_pending(c))
-                    .map(|c| {
-                        (
-                            session_status(&snapshot, c).into(),
-                            crate::views::pill_status_color(session_status(&snapshot, c)),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            task_display_status(&snapshot, &ticket).into(),
-                            crate::views::intent_wait_color(
-                                ticket.status,
-                                ticket.state_changed_unix_ms,
-                            ),
-                        )
-                    }),
-            );
-            if let Some(command) = current.filter(|c| {
-                c.state == CommandState::Accepted
-                    && !app.session_prompt_pending(index)
-                    && app.session_turn_has_ended(index, c, true)
-                    && c.agent_progress
-                        .as_ref()
-                        .is_none_or(|p| p.phase != AgentPhase::Finalizing)
-                    && !snapshot
-                        .questions
-                        .iter()
-                        .any(|q| q.command_id == c.id && question_blocks_prompt(q))
-            }) {
-                use factory_protocol::desktop_reads::TabSessionStatus;
-                let outcome = app.tabs[index]
-                    .archives
-                    .get(&command.id)
-                    .and_then(|entries| {
-                        conversation::current_turn_outcome(
-                            entries,
-                            Some(&app.tabs[index].message_positions),
-                        )
-                    });
-                let status = crate::tab_activity::session_status(
-                    match outcome {
-                        Some("failed" | "error") => TabSessionStatus::Failed,
-                        Some("interrupted") => TabSessionStatus::Paused,
-                        _ => TabSessionStatus::Done,
-                    },
-                    app.online,
-                );
-                footer.status = status.label.map(|label| (label, status.color));
-            }
+            footer.status = Some(crate::views::intent_presentation(&snapshot, &ticket));
             if app.session_prompt_transferring(index) {
-                footer.status = Some((
-                    crate::tr!("Nachricht wird übertragen …").into(),
-                    crate::app::BLUE,
-                ));
+                footer.details = format!(
+                    "{} {}",
+                    crate::tr!("Nachricht wird übertragen …"),
+                    footer.details
+                );
             }
             crate::runner_status::Offline::intent(&snapshot, &ticket).footer(&mut footer);
             if let Some(q) = question {
@@ -277,7 +228,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
                 app.session_prompts.insert(stable, composer);
             }
             footer.ensure_visible(ui);
-            let active = app.online
+            let active = ticket.status.pill_status() == "working"
+                && app.online
                 && app.session_working_for(
                     index,
                     snapshot.questions.iter().filter(|q| {

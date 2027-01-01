@@ -19,6 +19,7 @@ class SnapshotEventStream(
     private val statisticsChanged: (String) -> Unit,
     private val archiveChanged: (String, String) -> Unit,
     private val releaseChanged: (String) -> Unit,
+    private val intentChanged: (String) -> Unit = {},
 ) {
     @Volatile
     var cursor = initialCursor
@@ -85,6 +86,11 @@ class SnapshotEventStream(
                 "statistics.updated" -> statisticsChanged(event.aggregateId)
                 else -> {
                     if (event.kind.startsWith("models.")) invalidateModels()
+                    if (event.kind == "ticket.updated") {
+                        (event.payload?.get("intent") as? JsonObject)
+                            ?.takeIf { it.text("id") == event.aggregateId }
+                            ?.let { intentChanged(it.toString()) }
+                    }
                     if (event.kind == "release.started" || event.kind == "release.finished") {
                         (event.payload?.get("release") as? JsonObject)
                             ?.takeIf { it.text("id") == event.aggregateId }
