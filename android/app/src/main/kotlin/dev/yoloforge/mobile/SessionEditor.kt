@@ -34,6 +34,7 @@ internal class SessionEditor(
     private val normalPaste: (SessionEditor, Uri) -> Unit,
     private val preview: (JSONObject, (() -> Unit)?) -> Unit,
     private val deliverySupported: () -> Boolean,
+    private val attachLogs: ((SessionEditor) -> Unit)? = null,
 ) {
     fun interface DraftWriter {
         fun save(key: String, text: String, images: List<JSONObject>, files: List<JSONObject>)
@@ -60,6 +61,7 @@ internal class SessionEditor(
     private var focused = false
     private var focusRequests by mutableIntStateOf(0)
     private var ui by mutableStateOf(ComposerUiState())
+    var loadingLogAttachment by mutableStateOf(false)
     private var attach: () -> Unit = { attachAction(this) }
     private var questionImages: MutableList<JSONObject> = ArrayList()
     private var questionImagesLocked = false
@@ -103,11 +105,23 @@ internal class SessionEditor(
         )
         footer.addView(
             compose(context) {
+                val loading =
+                    "App-Logs werden gelesen.".takeIf { loadingLogAttachment && !ui.answering }
                 ComposerActions(
                     AndroidComposerPlatform,
-                    ui,
+                    ui.copy(
+                        blocked = ui.blocked ?: loading,
+                        attachBlocked = ui.attachBlocked ?: loading,
+                    ),
                     ::send,
                     attach = { if (ui.attachBlocked == null) attach() },
+                    attachmentMenu =
+                        if (attachLogs == null || ui.answering) emptyList()
+                        else
+                            listOf(
+                                "Anhang auswählen" to { attach() },
+                                "Logs anhängen" to { attachLogs.invoke(this) },
+                            ),
                     navigation = {
                         navigation?.let {
                             SessionNavigationContent(it, selectSession, openShell, moreSessions)
@@ -147,7 +161,19 @@ internal class SessionEditor(
 
     fun normalText(): String = textState.normalText()
 
-    fun sendEnabled(): Boolean = ui.blocked == null
+    fun sendEnabled(): Boolean = ui.blocked == null && (!loadingLogAttachment || ui.answering)
+
+    fun promptBody(text: String): JSONObject =
+        newRequest()
+            .put("prompt", text)
+            .put("images", JSONArray(images))
+            .put("files", JSONArray(files))
+
+    fun addFile(file: JSONObject) {
+        files.add(file)
+        refreshAttachments()
+        persist()
+    }
 
     fun navigation(
         state: SessionFamilyNavigation,

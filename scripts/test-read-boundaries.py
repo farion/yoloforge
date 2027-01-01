@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Database/service-free architecture contracts for Factory UI read paths."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import re
-import subprocess
-import sys
+import runpy
 import tempfile
 import unittest
 from read_boundary_support import (
@@ -181,29 +182,36 @@ class ReadBoundaries(BoundaryCase):
 
     def test_native_inventory_matches_open_message_metadata_without_opening_the_envelope(self):
         scratch = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
+        valid = (
+            "metadata|-|object|1\nmetadata.agent|-|text|1\n"
+            "metadata.plugin|-|object|1\nmetadata.plugin.values|-|array|1\n"
+            "metadata.plugin.values.[]|-|float|1\n"
+        )
+        invalid = [
+            "metadata|-|text|1",
+            "unknown_envelope|-|object|1",
+            "metadata.agent|-|unsupported-kind|1",
+        ]
+        contract = runpy.run_path(str(ROOT / "scripts/generate-native-archive.py"))
+        checker = runpy.run_path(str(ROOT / "scripts/check-native-archive-inventory.py"))
+        check = checker["check_inventory"]
         with tempfile.TemporaryDirectory(dir=scratch) as directory:
             inventory = Path(directory) / "inventory.txt"
-            command = [
-                sys.executable,
-                str(ROOT / "scripts/check-native-archive-inventory.py"),
-                str(inventory),
-            ]
-            inventory.write_text(
-                "metadata|-|object|1\nmetadata.agent|-|text|1\n"
-                "metadata.plugin|-|object|1\nmetadata.plugin.values|-|array|1\n"
-                "metadata.plugin.values.[]|-|float|1\n"
-            )
-            result = subprocess.run(command, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for invalid in (
-                "metadata|-|text|1\n",
-                "unknown_envelope|-|object|1\n",
-                "metadata.agent|-|unsupported-kind|1\n",
-            ):
-                inventory.write_text(invalid)
-                result = subprocess.run(command, capture_output=True, text=True)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("UNSUPPORTED", result.stdout)
+            inventory.write_text(valid, encoding="utf-8")
+            with redirect_stdout(StringIO()) as output:
+                check(inventory, contract)
+            self.assertIn("Observed nodes: 5;", output.getvalue())
+            self.assertNotIn("UNSUPPORTED", output.getvalue())
+            for content in invalid:
+                with self.subTest(inventory=content):
+                    inventory.write_text(content + "\n", encoding="utf-8")
+                    with (
+                        redirect_stdout(StringIO()) as output,
+                        self.assertRaises(SystemExit) as failure,
+                    ):
+                        check(inventory, contract)
+                    self.assertEqual("1 unsupported path/type combinations", failure.exception.code)
+                    self.assertIn("UNSUPPORTED " + content, output.getvalue().splitlines())
 
     def test_archive_cursors_never_scan_the_global_sequence_index(self):
         path = "crates/factoryd/src/store/desktop.rs"
