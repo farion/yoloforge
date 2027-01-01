@@ -1,6 +1,4 @@
 <resources>
-    <string name="worker_directory_open">Open working directory</string>
-    <string name="worker_directory_unavailable">The Worker working directory is not available locally on this device.</string>
     <string name="project_models_load_failed">Model and reasoning settings could not be loaded.</string>
     <string name="reasoning_inherit">Inherit</string>
     <string name="reasoning_model_default">Model default</string>
