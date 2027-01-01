@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
@@ -50,7 +52,9 @@ fun ComposerAttachments(
                 modifier = Modifier.padding(bottom = 6.dp),
             ) {
                 items(images, key = { it.id }) { image ->
-                    ComposerThumbnail(platform, image, transferring) { preview(image.id) }
+                    ComposerThumbnail(platform, image, transferring, Modifier.size(80.dp)) {
+                        preview(image.id)
+                    }
                 }
             }
         }
@@ -65,14 +69,54 @@ fun ComposerAttachments(
     }
 }
 
+private val TranscriptPreviewMaxWidth = 600.dp
+
+// Keep the preview slot stable while its pixels load, including during transcript rebuilds.
+fun Modifier.transcriptPreviewSize(): Modifier =
+    widthIn(max = TranscriptPreviewMaxWidth).fillMaxWidth().aspectRatio(1f)
+
+fun transcriptPreviewSampleTarget(contentWidthPx: Int): Int = contentWidthPx.coerceIn(1, 512)
+
+@Composable
+fun SubmittedImagePreviews(
+    platform: ComposerPlatform<*>,
+    images: List<ComposerAttachment>,
+    transferring: Boolean,
+    preview: (Int) -> Unit,
+) {
+    if (images.isEmpty()) return
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (image in images) {
+            ComposerThumbnail(
+                platform,
+                image,
+                transferring,
+                Modifier.transcriptPreviewSize(),
+                true,
+            ) {
+                preview(image.id)
+            }
+        }
+    }
+}
+
 @Composable
 private fun ComposerThumbnail(
     platform: ComposerPlatform<*>,
     image: ComposerAttachment,
     transferring: Boolean,
+    modifier: Modifier,
+    transcript: Boolean = false,
     open: () -> Unit,
 ) {
-    val size = with(LocalDensity.current) { 80.dp.roundToPx() }
+    val size =
+        with(LocalDensity.current) {
+            if (transcript) transcriptPreviewSampleTarget(TranscriptPreviewMaxWidth.roundToPx())
+            else 80.dp.roundToPx()
+        }
     val cached = remember(platform, image.data, size) { platform.cachedThumbnail(image.data, size) }
     val loaded by
         produceState<Pair<Boolean, ImageBitmap?>>(false to null, platform, image.data, size) {
@@ -88,16 +132,18 @@ private fun ComposerThumbnail(
                         })
         }
     val bitmap = cached ?: loaded.second
-    val modifier =
-        Modifier.size(80.dp)
-            .background(Color(FactoryColors.CELL))
-            .clickable(onClick = open)
-            .padding(4.dp)
     val description = "Bild vergrößern: ${image.name}"
     val loadingDescription = platform.loadingLabel(transferring)
-    Box(modifier) {
-        if (bitmap == null) Icon(platform.paperclip(), description, Modifier.fillMaxSize())
-        else Image(bitmap, description, Modifier.fillMaxSize())
+    Box(
+        modifier
+            .background(Color(FactoryColors.CELL))
+            .semantics { contentDescription = description }
+            .clickable(onClick = open)
+            .padding(4.dp)
+    ) {
+        if (bitmap == null)
+            Icon(platform.paperclip(), null, Modifier.size(72.dp).align(Alignment.Center))
+        else Image(bitmap, null, Modifier.fillMaxSize())
         if ((bitmap == null && !loaded.first) || transferring)
             LinearProgressIndicator(
                 Modifier.fillMaxWidth().align(Alignment.BottomCenter).semantics {

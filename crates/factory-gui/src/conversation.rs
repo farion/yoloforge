@@ -521,7 +521,6 @@ use attachments::open_file_preview;
 #[cfg(test)]
 use attachments::prepared_archive_attachments;
 pub(crate) use attachments::show_file_preview;
-use attachments::transcript_thumbnail;
 use factory_steps::activity_block;
 pub(crate) use factory_steps::factory_step;
 pub(crate) use factory_steps::factory_step_log;
