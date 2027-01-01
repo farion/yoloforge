@@ -354,6 +354,11 @@ pub(crate) fn preview_lines(
 }
 
 pub(super) fn reviewer_decision(parts: &[Part<'_>]) -> Option<(usize, ReviewerDecision)> {
+    let (first, text) = reviewer_text(parts)?;
+    Some((first, serde_json::from_str(text.trim()).ok()?))
+}
+
+pub(super) fn reviewer_text<'a>(parts: &[Part<'a>]) -> Option<(usize, std::borrow::Cow<'a, str>)> {
     let mut texts = parts
         .iter()
         .enumerate()
@@ -373,7 +378,7 @@ pub(super) fn reviewer_decision(parts: &[Part<'_>]) -> Option<(usize, ReviewerDe
     } else {
         std::borrow::Cow::Borrowed(text)
     };
-    Some((first, serde_json::from_str(text.trim()).ok()?))
+    Some((first, text))
 }
 
 pub(super) fn show_reviewer_decision(ui: &mut egui::Ui, decision: &ReviewerDecision) {

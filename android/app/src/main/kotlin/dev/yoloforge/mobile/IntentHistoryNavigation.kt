@@ -6,17 +6,17 @@ internal fun ActivityConversation.chooseIntentSection() {
     android.app.AlertDialog.Builder(owner)
         .setTitle(R.string.intent_jump_section)
         .setItems(labels.values.toTypedArray()) { _, which ->
-            scrollToLoadedIntentSection(labels.keys.elementAt(which))
+            scrollToLoadedIntentRow("intent-section/${labels.keys.elementAt(which)}")
         }
         .show()
 }
 
-private fun ActivityConversation.scrollToLoadedIntentSection(target: String) {
+internal fun ActivityConversation.scrollToLoadedIntentRow(target: String) {
     val state = unifiedHistory ?: return
     state.restoring = true
     scroll.pauseFollowing()
     scroll.restore(
-        TranscriptAnchors.Anchor("intent-section/$target", 0),
+        TranscriptAnchors.Anchor(target, 0),
         { owner.liveConversation === this },
         { state.restoring = false },
     )

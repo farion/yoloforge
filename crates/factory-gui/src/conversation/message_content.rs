@@ -227,14 +227,18 @@ pub(super) fn message_content(
                     })
                     .or_else(|| value["text"].as_str())
                     .unwrap_or("");
-                ui.label(
-                    RichText::new(factory_prompt::purpose(
-                        agent_spec.map_or("", |spec| spec.role.as_str()),
-                        text,
-                    ))
-                    .monospace()
-                    .color(PETROL),
-                );
+                if !agent_spec
+                    .is_some_and(|spec| factory_prompt::Rework::envelope(text, spec).is_some())
+                {
+                    ui.label(
+                        RichText::new(factory_prompt::purpose(
+                            agent_spec.map_or("", |spec| spec.role.as_str()),
+                            text,
+                        ))
+                        .monospace()
+                        .color(PETROL),
+                    );
+                }
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
@@ -302,7 +306,17 @@ pub(super) fn message_content(
                             );
                         } else if let Some((first, decision)) = &decision {
                             if index == *first {
-                                log_line(ui, LOG_INSET, |ui| show_reviewer_decision(ui, decision));
+                                log_line(ui, LOG_INSET, |ui| {
+                                    show_reviewer_decision(ui, decision);
+                                    if matches!(decision, ReviewerDecision::Rework { .. }) {
+                                        resized |= native_blocks::factory_details(
+                                            ui,
+                                            crate::tr!("Unveränderte Reviewer-Antwort"),
+                                            &previews::reviewer_text(&content).unwrap().1,
+                                            "",
+                                        );
+                                    }
+                                });
                             }
                         } else {
                             log_line(ui, LOG_INSET, |ui| {

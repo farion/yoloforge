@@ -492,10 +492,9 @@ pub(in crate::store) fn dispatch(
             super::super::desktop::require_intent_attention(tx, &ticket, reason)?;
             continue;
         }
-        let goal = format!(
-            "{}\nChronologische Nutzervorgaben (spätere Korrekturen haben Vorrang):\n{}",
-            embedded_prompt!("implementer/rework-current-goal.md"),
-            user_directions(tx, &previous)?
+        let goal = embedded_prompt!(
+            "implementer/rework-current-goal.md",
+            context = user_directions(tx, &previous)?
         );
         let (model, skills, mcps) =
             super::super::session_options::implementation_continuation(tx, &ticket, &previous)?;

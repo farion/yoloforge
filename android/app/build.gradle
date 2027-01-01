@@ -6,6 +6,9 @@ def cargoVersion = (rootProject.file('../Cargo.toml').text =~ /(?m)^version\s*=\
 def versionParts = (cargoVersion =~ /^(\d+)\.(\d+)\.(\d+)/)[0]
 def androidVersionCode = versionParts[1].toInteger() * 1000000 + versionParts[2].toInteger() * 10000 + versionParts[3].toInteger() * 100 + (cargoVersion.contains('-') ? 1 : 99)
 def signingPath = System.getenv('YOLOFORGE_ANDROID_KEYSTORE')
+// The archived rework prompt uses the same fixed boundaries as the Factory and Runner.
+def prompt = { name -> rootProject.file("../prompts/implementer/${name}.md").getText('UTF-8').replaceFirst(/\r?\n\z/, '') }
+def javaString = groovy.json.JsonOutput.&toJson
 // Compose 1.11 also dispatches pending layout-rect callbacks before AndroidView's
 // global-layout callbacks. 1.10 fixed the waiter list but still reentered the
 // ViewTreeObserver during first-layout scrolls ("Iteration already started").
@@ -23,6 +26,11 @@ android {
         versionName = cargoVersion
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'RELEASE_CERTIFICATE', '"' + rootProject.file('release-certificate.sha256').text.trim() + '"'
+        buildConfigField 'String', 'REWORK_CONTEXT_PREFIX', javaString(prompt('rework-current-goal').split(/\{context\}/, -1)[0])
+        buildConfigField 'String', 'REWORK_FOLLOWUP_SEPARATOR', javaString(prompt('review-rework').split(/\{goal\}|\{followup\}/, -1)[1])
+        buildConfigField 'String', 'REWORK_HANDOFF', javaString(prompt('factory-handoff') + '\n' + prompt('handoff-result'))
+        buildConfigField 'String', 'REWORK_WORKTREE', javaString(prompt('worktree').replace('{prompt}{profile}', '').replace('{git}', prompt('worktree-tag-policy')))
+        buildConfigField 'String', 'REWORK_TARGET_WORKTREE', javaString(prompt('worktree').replace('{prompt}{profile}', '').replace('{git}', prompt('target-git-handoff')))
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { buildConfig = true; compose = true }

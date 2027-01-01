@@ -134,6 +134,46 @@ pub(super) fn message_identity(entry: &ArchivedMessage) -> (Option<&str>, u64) {
 }
 
 impl DisplayRow<'_> {
+    /// Locate the first displayed answer text, not the preceding tool group.
+    pub(crate) fn review_answer(
+        &self,
+        owners: &BTreeMap<CommandId, Option<&str>>,
+    ) -> Option<(CommandId, u8)> {
+        let (command, entry, range) = match self {
+            Self::Original(TranscriptRow::Message(id, entry)) => (*id, entry, None),
+            Self::MessageSlice(id, entry, range, _) => (*id, *entry, Some(range)),
+            _ => return None,
+        };
+        let value = &entry.message;
+        let expected = owners.get(&command)?;
+        if value["type"].as_str().or(value["role"].as_str()) != Some("assistant")
+            || !value["error"].is_null()
+            || value["finish"]
+                .as_str()
+                .is_some_and(|finish| finish != "stop")
+        {
+            return None;
+        }
+        let parts = parts(value);
+        let (first, text) = previews::reviewer_text(&parts)?;
+        if text.trim().is_empty() || range.is_some_and(|range| !range.contains(&first)) {
+            return None;
+        }
+        let rank = if expected.is_some_and(|expected| expected.trim() == text.trim()) {
+            4
+        } else if matches!(
+            serde_json::from_str(text.trim()),
+            Ok(ReviewerDecision::Rework { .. })
+        ) {
+            3
+        } else if value["finish"] == "stop" {
+            2
+        } else {
+            1
+        };
+        Some((command, rank))
+    }
+
     fn same_measured_row(&self, other: &Self) -> bool {
         match (self, other) {
             (

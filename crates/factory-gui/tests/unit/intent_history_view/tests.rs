@@ -13,6 +13,7 @@ include!("tests/complete_document.rs");
 include!("tests/jump_end.rs");
 include!("tests/archive_delivery.rs");
 include!("tests/reviewer_lifecycle.rs");
+include!("tests/review_rework.rs");
 include!("tests/event_refresh.rs");
 include!("tests/continuation_order.rs");
 include!("tests/submitted_images.rs");

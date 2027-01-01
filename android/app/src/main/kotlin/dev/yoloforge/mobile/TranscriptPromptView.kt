@@ -61,17 +61,35 @@ internal class TranscriptPromptView(
 
     fun textBlocks(): List<String> = buildList {
         if (prompt.factoryOrder) add(purposeText())
-        if (prompt.instructions.isNotEmpty()) {
-            add(disclosureText())
-            if (open) addAll(TranscriptRichTextProjection.textBlocks(prompt.factoryCode))
-        }
+        if (prompt.rework == null) addAll(disclosureBlocks())
         if (prompt.markdown) addAll(TranscriptRichTextProjection.textBlocks(prompt.body))
         else if (prompt.text.isNotEmpty()) add(prompt.literal)
+        prompt.rework?.let {
+            if (it.context.isNotEmpty()) {
+                add(context.getString(R.string.rework_context))
+                addAll(
+                    it.context.map { line ->
+                        if (line.label == 0) line.text else context.getString(line.label)
+                    }
+                )
+            }
+            addAll(disclosureBlocks())
+        }
         prompt.submitted?.let {
             addAll(it.files)
             it.delivery?.let { status ->
                 if (status.actions.isNotEmpty()) add(context.getString(status.mode))
                 if (status.error.isNotEmpty()) add(status.error)
+            }
+        }
+    }
+
+    private fun disclosureBlocks(): List<String> = buildList {
+        if (prompt.instructions.isNotEmpty()) {
+            add(context.getString(prompt.disclosureLabel))
+            if (open) {
+                if (prompt.rework != null) add(prompt.instructions)
+                else addAll(TranscriptRichTextProjection.textBlocks(prompt.factoryCode))
             }
         }
     }
@@ -83,12 +101,6 @@ internal class TranscriptPromptView(
                 .lineSequence()
                 .firstOrNull { it.isNotBlank() }
                 .orEmpty()
-
-    private fun disclosureText(): String =
-        context.getString(
-            if (prompt.factoryOrder) R.string.factory_full_request
-            else R.string.prompt_additional_instructions
-        )
 
     @Composable
     override fun Content() {
@@ -128,7 +140,7 @@ internal class TranscriptPromptView(
         else blocks.prependPreview(prompt.text, FactoryStyle.TEXT)
         if (prompt.instructions.isNotEmpty()) {
             if (open) rich(prompt.factoryCode)
-            blocks.prependPreview(disclosureText(), FactoryStyle.PETROL)
+            blocks.prependPreview(context.getString(prompt.disclosureLabel), FactoryStyle.PETROL)
         }
         if (prompt.factoryOrder) blocks.prependPreview(purposeText(), FactoryStyle.PETROL)
         return blocks.toList()
@@ -161,36 +173,49 @@ internal fun TranscriptPromptScreen(
                         .orEmpty(),
                 FactoryStyle.PETROL,
             )
-        if (prompt.instructions.isNotEmpty()) {
-            val caption =
-                stringResource(
-                    if (prompt.factoryOrder) R.string.factory_full_request
-                    else R.string.prompt_additional_instructions
-                )
-            TranscriptDisclosureScreen(
-                AndroidTranscriptPlatform,
-                TranscriptDisclosureState(
-                    AnnotatedString(caption),
-                    open,
-                    true,
-                    false,
-                    null,
-                    caption,
-                ),
-                toggle,
-            )
-            if (open)
-                Column(Modifier.padding(start = 24.dp)) {
-                    TranscriptRichText(prompt.factoryCode, fileDialog)
-                }
-        }
+        if (prompt.rework == null) PromptFactoryDetails(prompt, open, toggle, fileDialog)
         if (prompt.text.isNotEmpty()) {
             if (prompt.markdown) {
                 TranscriptRichText(prompt.body, fileDialog)
             } else PromptLiteral(prompt.literal, FactoryStyle.TEXT)
         }
+        prompt.rework?.let { rework ->
+            if (rework.context.isNotEmpty()) {
+                PromptLiteral(stringResource(R.string.rework_context), FactoryStyle.TEXT)
+                for (line in rework.context) {
+                    Column(Modifier.padding(start = (line.depth.coerceAtMost(5) * 12).dp)) {
+                        PromptLiteral(
+                            if (line.label == 0) line.text else stringResource(line.label),
+                            if (line.heading) FactoryStyle.MUTED else FactoryStyle.TEXT,
+                        )
+                    }
+                }
+            }
+            PromptFactoryDetails(prompt, open, toggle, fileDialog)
+        }
         prompt.submitted?.let { SubmittedPromptScreen(it, preview, delivery) }
     }
+}
+
+@Composable
+private fun PromptFactoryDetails(
+    prompt: TranscriptPromptUi,
+    open: Boolean,
+    toggle: () -> Unit,
+    fileDialog: ((String) -> Unit)?,
+) {
+    if (prompt.instructions.isEmpty()) return
+    val caption = stringResource(prompt.disclosureLabel)
+    TranscriptDisclosureScreen(
+        AndroidTranscriptPlatform,
+        TranscriptDisclosureState(AnnotatedString(caption), open, true, false, null, caption),
+        toggle,
+    )
+    if (open)
+        Column(Modifier.padding(start = 24.dp)) {
+            if (prompt.rework != null) PromptLiteral(prompt.instructions, FactoryStyle.TEXT)
+            else TranscriptRichText(prompt.factoryCode, fileDialog)
+        }
 }
 
 @Composable

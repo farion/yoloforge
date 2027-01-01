@@ -89,12 +89,13 @@ fn factory_actions_are_plain_icon_rows_not_prompt_blocks() {
         log: Some("Original detail".into()),
         command_id: None,
         factory_order: None,
+        review_rework: false,
         command_state: None,
     };
     let ctx = app.backend.context().clone();
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            Row::Event(event.clone()).show(ui, &mut app, 0);
+            Row::Event(event.clone()).show(ui, &mut app, 0, None);
         });
     });
     let text = crate::tests::frame_text(&output);
@@ -708,6 +709,7 @@ fn full_history_keeps_factory_events_before_the_first_execution() {
             log: Some("Full original Factory detail".into()),
             command_id: None,
             factory_order: None,
+            review_rework: false,
             command_state: None,
         },
     );

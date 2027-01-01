@@ -279,24 +279,10 @@ impl Store {
                 "integrator" => integration_event_log(&mut row),
                 _ => None,
             };
-            if let Some((message, level)) = summarize(&row) {
-                let command_id = match row.kind.as_str() {
-                    "command.created"
-                    | "command.updated"
-                    | "supervisor.evaluation"
-                    | "memory.evaluation"
-                    | "validation.rework_queued"
-                    | "validation.approved"
-                    | "validation.failed"
-                    | "validation.uncertain"
-                    | "validation.limit"
-                    | "validation.retry_queued"
-                    | "publication.retry_queued"
-                    | "publication.recovery_failed" => row.command_id.as_deref(),
-                    _ => None,
-                }
-                .and_then(|id| id.parse().ok());
-                let dedup = command_id.map(|id| (id, message.clone(), level, log.clone()));
+            if let Some(mut entry) = history_entry(&row, log) {
+                let dedup = entry
+                    .command_id
+                    .map(|id| (id, entry.message.clone(), entry.level, entry.log.clone()));
                 if dedup.is_some()
                     && dedup == previous
                     && (row.kind == "command.updated"
@@ -305,16 +291,10 @@ impl Store {
                     continue;
                 }
                 previous = dedup;
-                entries.push(TaskHistoryEntry {
-                    sequence: row.sequence,
-                    created_unix_ms: row.created_unix_ms,
-                    message,
-                    level,
-                    log,
-                    command_id: if role.is_empty() { command_id } else { None },
-                    factory_order: factory_order(&row),
-                    command_state: command_event_state(&row),
-                });
+                if !role.is_empty() {
+                    entry.command_id = None;
+                }
+                entries.push(entry);
             }
         }
         Ok(TaskHistoryPage {
@@ -322,6 +302,37 @@ impl Store {
             next_before,
         })
     }
+}
+
+fn history_entry(row: &HistoryRow, log: Option<String>) -> Option<TaskHistoryEntry> {
+    let (message, level) = summarize(row)?;
+    let command_id = match row.kind.as_str() {
+        "command.created"
+        | "command.updated"
+        | "supervisor.evaluation"
+        | "memory.evaluation"
+        | "validation.rework_queued"
+        | "validation.approved"
+        | "validation.failed"
+        | "validation.uncertain"
+        | "validation.limit"
+        | "validation.retry_queued"
+        | "publication.retry_queued"
+        | "publication.recovery_failed" => row.command_id.as_deref(),
+        _ => None,
+    }
+    .and_then(|id| id.parse().ok());
+    Some(TaskHistoryEntry {
+        sequence: row.sequence,
+        created_unix_ms: row.created_unix_ms,
+        message,
+        level,
+        log,
+        command_id,
+        review_rework: row.kind == "validation.rework_queued",
+        factory_order: factory_order(row),
+        command_state: command_event_state(row),
+    })
 }
 
 struct HistoryRow {

@@ -326,21 +326,15 @@ internal class OpenCodeTranscript(
                 spec.optBoolean("manual_turn") == false &&
                 IntentFlow.orchestratorRole(string(spec, "role"))
         val content = string(message, "content")
-        val review =
-            if (
-                decisionReply &&
-                    string(spec, "role") == "reviewer" &&
-                    !message.optBoolean("truncated")
-            ) {
-                TranscriptReviewDecision.parse(text, content, parts)
-            } else null
+        val reviewer = decisionReply && string(spec, "role") == "reviewer"
+        val review = if (reviewer) TranscriptReviewDecision.fromMessage(message) else null
         val offers = if (followUp == null) emptyList() else DirectAction.offers(message, key)
         var offerIndex = 0
         fun reply(source: String, previous: Boolean) {
             val blocks = DirectAction.blocks(source)
             var prior = previous
             for (block in blocks.actions) {
-                renderReply(block.brief, orchestratorReply, review, prior)
+                renderReply(block.brief, orchestratorReply, review, prior, reviewer)
                 prior = true
                 if (block.kind == DirectAction.Kind.FOLLOW_UP) {
                     offers
@@ -352,7 +346,8 @@ internal class OpenCodeTranscript(
                         }
                 }
             }
-            if (blocks.tail.isNotBlank()) renderReply(blocks.tail, orchestratorReply, review, prior)
+            if (blocks.tail.isNotBlank())
+                renderReply(blocks.tail, orchestratorReply, review, prior, reviewer)
         }
         var answered = TextPolicy.trim(text).isNotEmpty()
         if (answered) reply(text, false)
@@ -488,11 +483,18 @@ internal class OpenCodeTranscript(
     ) {
         flushTools()
         fun project() = TranscriptPrompt.messageParts(message, text, parts, prompt, files)
-        val (body, instructions) = document?.prompt(message, prompt, ::project) ?: project()
+        val (body, instructions, rework) = document?.prompt(message, prompt, ::project) ?: project()
         if (feedback) {
             user(body.substringAfter("\n\n", ""), body.substringBefore("\n\n") + instructions, true)
         } else if (prompt == null && body.isNotEmpty()) userPrompt(body)
-        else user(body, instructions, prompt?.factoryOrder == true, role = prompt?.role.orEmpty())
+        else
+            user(
+                body,
+                instructions,
+                prompt?.factoryOrder == true,
+                role = prompt?.role.orEmpty(),
+                rework = rework,
+            )
     }
 
     private fun showRetry(message: JSONObject): Boolean {
@@ -633,12 +635,13 @@ internal class OpenCodeTranscript(
         preview: ((Int) -> Unit)? = null,
         delivery: ((String) -> Unit)? = null,
         role: String = "",
+        rework: TranscriptReworkPrompt? = null,
     ) {
         val rendered = bluePromptRendered
         bluePromptRendered = null
         if (text.isEmpty() && instructions.isEmpty() && attachments == null) return
         val key = blockKey()
-        block(listOf(text, instructions, factoryOrder, color, attachments, role), key) {
+        block(listOf(text, instructions, factoryOrder, color, attachments, role, rework), key) {
             TranscriptPromptView(
                 context,
                 TranscriptPromptUi.create(
@@ -648,6 +651,7 @@ internal class OpenCodeTranscript(
                     color,
                     attachments,
                     role,
+                    rework,
                 ),
                 key,
                 expanded,
@@ -664,20 +668,16 @@ internal class OpenCodeTranscript(
         orchestratorReply: Boolean,
         review: TranscriptReviewDecision?,
         answered: Boolean,
+        reviewer: Boolean,
     ) {
+        val anchor =
+            if (reviewer && !answered) TranscriptReviewNavigation.answerKey(messageKey) else null
         if (review != null) {
             if (answered) return
             flushTools()
-            block(review, log = true) {
-                TranscriptPanelView.review(
-                    context,
-                    review.status,
-                    review.color,
-                    review.reason,
-                    review.problem,
-                    review.evidence,
-                    review.followup,
-                )
+            val key = anchor ?: blockKey()
+            block(review, key, log = true) {
+                TranscriptPanelView.reviewResponse(context, review, key, expanded)
             }
             return
         }
@@ -690,7 +690,7 @@ internal class OpenCodeTranscript(
                 }
         }
         if (!orchestratorReply || !TranscriptJson.isDocument(body)) {
-            markdown(body)
+            markdown(body, anchor)
             return
         }
         block("json" to body, log = true) {
@@ -703,8 +703,10 @@ internal class OpenCodeTranscript(
         }
     }
 
-    private fun markdown(body: String) {
-        block("markdown" to body, log = true) { column().also { markdown(it, body) } }
+    private fun markdown(body: String, key: String? = null) {
+        block("markdown" to body, key ?: blockKey(), log = true) {
+            column().also { markdown(it, body) }
+        }
     }
 
     fun markdown(block: LinearLayout, body: String) {
@@ -758,10 +760,6 @@ internal class OpenCodeTranscript(
             ToolCardView.create(context, activity, background, toolDialog),
             LinearLayout.LayoutParams(-1, -2),
         )
-    }
-
-    fun scriptOutput(part: JSONObject) {
-        renderActivity(rows, toolActivity(part, "", 0), CELL)
     }
 
     private fun addLogBlock(view: View) {

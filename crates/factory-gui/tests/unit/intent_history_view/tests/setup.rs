@@ -58,6 +58,7 @@ fn event(sequence: u64, time: u64, command: CommandId) -> Row {
         log: None,
         command_id: Some(command),
         factory_order: None,
+        review_rework: false,
         command_state: None,
     })
 }
@@ -699,7 +700,7 @@ fn supplements_render_images_and_quiet_right_aligned_receipts_without_dates() {
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 right = ui.max_rect().right();
-                Row::Input(input.clone(), true).show(ui, &mut app, 0);
+                Row::Input(input.clone(), true).show(ui, &mut app, 0, None);
             });
         },
     );

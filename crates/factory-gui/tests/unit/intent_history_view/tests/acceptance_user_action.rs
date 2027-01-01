@@ -9,12 +9,13 @@ fn acceptance_history_is_a_purple_user_action_including_its_details() {
         log: Some("Acceptance details".into()),
         command_id: None,
         factory_order: None,
+        review_rework: false,
         command_state: None,
     };
     let ctx = app.backend.context().clone();
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            Row::Event(event.clone()).show(ui, &mut app, 0);
+            Row::Event(event.clone()).show(ui, &mut app, 0, None);
         });
     });
     let text = crate::tests::frame_text(&output);

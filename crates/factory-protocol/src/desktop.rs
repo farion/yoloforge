@@ -78,6 +78,9 @@ pub struct TaskHistoryEntry {
     pub log: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_id: Option<CommandId>,
+    /// For this event, command_id identifies the Reviewer who requested rework.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review_rework: bool,
     /// State of a command lifecycle event, not of a later validation decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_state: Option<factory_core::CommandState>,

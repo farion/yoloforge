@@ -12,6 +12,7 @@ fn workspace_error_requires_visible_matching_command_and_full_cause() {
         command_id: Some(command),
         message: "Fehler: disk full".into(),
         factory_order: None,
+        review_rework: false,
         command_state: None,
         log: None,
     }];
@@ -51,6 +52,7 @@ fn result_anchor_uses_the_first_terminal_event_not_dispatch_or_later_validation(
     use crate::{FactoryOrderKind, TaskHistoryEntry, TaskHistoryLevel};
     let command = CommandId::new();
     let event = |sequence, at, level, factory_order| TaskHistoryEntry {
+        review_rework: false,
         sequence,
         created_unix_ms: at,
         level,

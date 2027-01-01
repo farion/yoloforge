@@ -232,6 +232,11 @@ fn stateless_reviewer_start_is_a_transition_not_a_metadata_update() {
         ))
     );
     row.kind = "validation.rework_queued".into();
+    let reviewer = CommandId::new();
+    row.command_id = Some(reviewer.to_string());
+    let entry = serde_json::to_value(history_entry(&row, None).unwrap()).unwrap();
+    assert_eq!(entry["review_rework"], true);
+    assert_eq!(entry["command_id"], reviewer.to_string());
     assert_eq!(
         command_event_state(&row),
         None,
@@ -241,6 +246,10 @@ fn stateless_reviewer_start_is_a_transition_not_a_metadata_update() {
         summarize(&row).unwrap().0,
         "Reviewer hat Nacharbeit mit Vorrang eingereiht"
     );
+    row.kind = "validation.failed".into();
+    let failure = serde_json::to_value(history_entry(&row, None).unwrap()).unwrap();
+    assert!(failure.get("review_rework").is_none());
+    assert_eq!(failure["command_id"], reviewer.to_string());
 }
 
 #[test]

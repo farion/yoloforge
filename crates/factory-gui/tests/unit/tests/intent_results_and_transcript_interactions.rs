@@ -287,6 +287,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
                 level: TaskHistoryLevel::Error,
                 command_id: Some(merger),
                 factory_order: None,
+                review_rework: false,
                 log: None,
                 command_state: None,
             }],

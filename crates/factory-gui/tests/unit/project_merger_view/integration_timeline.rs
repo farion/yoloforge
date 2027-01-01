@@ -330,6 +330,7 @@ fn intent_git_history_row_expands_and_opens_unabridged_log() {
         level: factory_protocol::TaskHistoryLevel::Success,
         command_id: None,
         factory_order: None,
+        review_rework: false,
         command_state: None,
         log: Some(log.clone()),
     };

@@ -45992,6 +45992,9 @@
               }
             ]
           },
+          "review_rework": {
+            "type": "boolean"
+          },
           "command_state": {
             "anyOf": [
               {
