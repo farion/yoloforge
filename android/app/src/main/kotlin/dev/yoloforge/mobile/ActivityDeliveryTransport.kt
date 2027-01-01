@@ -294,6 +294,10 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                     .put("depends_on", submitted.opt("depends_on"))
                                     .put("implementer", submitted.opt("implementer"))
                                     .put("local_mcps", submitted.opt("local_mcps"))
+                            val clipboardDraft =
+                                if (submission.optBoolean("draft"))
+                                    ClipboardImages.retainedDraft(vault.get(key), result)
+                                else null
                             val cleared =
                                 clearSentDraft(
                                     key,
@@ -306,6 +310,11 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                     "requested_runner",
                                     "implementer",
                                     "local_mcps",
+                                )
+                            if (cleared && clipboardDraft != null)
+                                vault.put(
+                                    IntentDraftState.editKey(client.base, result!!.getString("id")),
+                                    clipboardDraft,
                                 )
                             toast(
                                 if (

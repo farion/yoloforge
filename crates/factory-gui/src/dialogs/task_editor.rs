@@ -164,6 +164,7 @@ impl TaskDialog {
         let submit_from_prompt = ui
             .add_enabled_ui(!locked, |ui| {
                 let mut remove_image = None;
+                let mut select_original = None;
                 let mut remove_file = None;
                 if !self.draft.images.is_empty()
                     || !self.draft.files.is_empty()
@@ -204,12 +205,27 @@ impl TaskDialog {
                                 &design::attachment_details(&image.mime, &image.data),
                                 design::pending(locked),
                                 |ui| {
-                                    app.image_thumbnail(
+                                    let response = app.image_thumbnail(
                                         ui,
                                         format!("draft/{}", self.image_keys[i]),
                                         image,
                                         design::ATTACHMENT_SIZE - egui::vec2(8.0, 8.0),
-                                    )
+                                    );
+                                    if let Some(alternative) = self
+                                        .draft
+                                        .clipboard_images
+                                        .iter()
+                                        .find(|alternative| alternative.index == i)
+                                    {
+                                        if let Some(original) = design::clipboard_image_menu(
+                                            &response,
+                                            alternative.original_selected,
+                                            !locked,
+                                        ) {
+                                            select_original = Some((i, original));
+                                        }
+                                    }
+                                    response
                                 },
                             ) {
                                 remove_image = Some(i);
@@ -229,9 +245,16 @@ impl TaskDialog {
                     });
                 }
                 if let Some(i) = remove_image {
-                    self.draft.images.remove(i);
+                    self.draft.remove_image(i);
                     self.image_keys.remove(i);
                     self.dirty = true;
+                }
+                if let Some((i, original)) = select_original {
+                    if self.draft.select_clipboard_original(i, original) {
+                        self.image_keys[i] =
+                            image_digest(std::slice::from_ref(&self.draft.images[i]));
+                        self.dirty = true;
+                    }
                 }
                 if let Some(i) = remove_file {
                     self.draft.files.remove(i);

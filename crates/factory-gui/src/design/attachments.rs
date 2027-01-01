@@ -1,5 +1,36 @@
 use super::*;
 
+pub(crate) fn clipboard_image_menu(
+    response: &egui::Response,
+    original_selected: bool,
+    enabled: bool,
+) -> Option<bool> {
+    let mut selection = None;
+    response.context_menu(|ui| {
+        for (original, label) in [
+            (false, crate::tr!("JPEG (komprimiert)")),
+            (true, crate::tr!("Original (PNG etc.)")),
+        ] {
+            let choice = ui.add_enabled(
+                enabled,
+                egui::Button::selectable(original_selected == original, label),
+            );
+            #[cfg(test)]
+            ui.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::new(("test-clipboard-variant", original)),
+                    choice.rect,
+                );
+            });
+            if choice.clicked() {
+                selection = Some(original);
+                ui.close();
+            }
+        }
+    });
+    selection
+}
+
 /// Overlay only: progress must never advance the surrounding image row.
 pub(crate) fn image_loading_bar(ui: &mut egui::Ui, rect: egui::Rect) -> egui::Rect {
     let bar = egui::Rect::from_min_size(

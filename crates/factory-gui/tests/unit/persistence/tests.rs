@@ -17,6 +17,7 @@ fn factory_claude_consent_is_opt_in_and_only_passes_an_absolute_path() {
 use super::*;
 mod bridge;
 mod cli_preferences;
+mod clipboard_images;
 mod workspace;
 #[cfg(windows)]
 #[test]

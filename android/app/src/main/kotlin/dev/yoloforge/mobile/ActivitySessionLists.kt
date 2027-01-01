@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile
 
 import android.widget.LinearLayout
+import androidx.core.view.isNotEmpty
 import dev.yoloforge.mobile.ImageAttachments.thumbnail
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -65,7 +66,7 @@ internal fun MainActivity.promptImageThumbnails(
                 },
             )
         val params = LinearLayout.LayoutParams(-1, -2)
-        if (tiles.childCount != 0) params.topMargin = dp(8)
+        if (tiles.isNotEmpty()) params.topMargin = dp(8)
         tiles.addView(tile, params)
     }
     if (inset) addControl(target, tiles, true)

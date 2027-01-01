@@ -119,6 +119,7 @@ pub enum Event {
     ),
     Attachment(RequestId, Result<InputAttachment, String>),
     QuestionImage(String, QuestionId, Result<PromptImage, String>),
+    QuestionClipboardImage(String, QuestionId, PromptImage, PromptImage),
     Preview(String, Result<egui::ColorImage, String>, Duration),
     Saved(Result<String, String>),
     Local(Result<crate::persistence::LocalConnection, String>),
@@ -251,20 +252,29 @@ impl AttachmentTarget {
     pub(crate) fn event(self, server: String, result: Result<InputAttachment, String>) -> Event {
         match self {
             Self::Prompt(target) => Event::Attachment(target, result),
-            Self::Question(question) => Event::QuestionImage(
-                server,
-                question,
-                result.and_then(|attachment| match attachment {
-                    InputAttachment::Image(image) => Ok(image),
-                    InputAttachment::File(_) => Err("PNG, JPEG, GIF oder WebP erforderlich".into()),
-                }),
-            ),
+            Self::Question(question) => match result {
+                Ok(InputAttachment::ClipboardImage { jpeg, original }) => {
+                    Event::QuestionClipboardImage(server, question, jpeg, original)
+                }
+                result => Event::QuestionImage(
+                    server,
+                    question,
+                    result.and_then(|attachment| match attachment {
+                        InputAttachment::Image(image) => Ok(image),
+                        _ => Err("PNG, JPEG, GIF oder WebP erforderlich".into()),
+                    }),
+                ),
+            },
         }
     }
 }
 
 pub enum InputAttachment {
     Image(PromptImage),
+    ClipboardImage {
+        jpeg: PromptImage,
+        original: PromptImage,
+    },
     File(PromptFile),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

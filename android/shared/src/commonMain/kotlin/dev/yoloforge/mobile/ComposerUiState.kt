@@ -1,6 +1,11 @@
 package dev.yoloforge.mobile
 
-data class ComposerAttachment(val id: Int, val name: String, val data: String = "")
+data class ComposerAttachment(
+    val id: Int,
+    val name: String,
+    val data: String = "",
+    val originalSelected: Boolean? = null,
+)
 
 data class ComposerUiState(
     val answering: Boolean = false,

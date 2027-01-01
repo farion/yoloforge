@@ -62,6 +62,7 @@ internal class SessionEditor(
     private var focusRequests by mutableIntStateOf(0)
     private var ui by mutableStateOf(ComposerUiState())
     var loadingLogAttachment by mutableStateOf(false)
+    private var preparingClipboard by mutableIntStateOf(0)
     private var attach: () -> Unit = { attachAction(this) }
     private var questionImages: MutableList<JSONObject> = ArrayList()
     private var questionImagesLocked = false
@@ -99,6 +100,7 @@ internal class SessionEditor(
                     ::openImage,
                     ::removeFile,
                     focusChanged = { focused = it },
+                    selectOriginal = ::selectOriginal,
                 )
             },
             LinearLayout.LayoutParams(-1, -2),
@@ -106,7 +108,9 @@ internal class SessionEditor(
         footer.addView(
             compose(context) {
                 val loading =
-                    "App-Logs werden gelesen.".takeIf { loadingLogAttachment && !ui.answering }
+                    if (preparingClipboard > 0)
+                        androidx.compose.ui.res.stringResource(R.string.clipboard_image_preparing)
+                    else "App-Logs werden gelesen.".takeIf { loadingLogAttachment && !ui.answering }
                 ComposerActions(
                     AndroidComposerPlatform,
                     ui.copy(
@@ -161,12 +165,17 @@ internal class SessionEditor(
 
     fun normalText(): String = textState.normalText()
 
-    fun sendEnabled(): Boolean = ui.blocked == null && (!loadingLogAttachment || ui.answering)
+    fun sendEnabled(): Boolean =
+        ui.blocked == null && (!loadingLogAttachment || ui.answering) && preparingClipboard == 0
+
+    fun preparingClipboard(active: Boolean) {
+        preparingClipboard += if (active) 1 else -1
+    }
 
     fun promptBody(text: String): JSONObject =
         newRequest()
             .put("prompt", text)
-            .put("images", JSONArray(images))
+            .put("images", ClipboardImages.wire(images))
             .put("files", JSONArray(files))
 
     fun addFile(file: JSONObject) {
@@ -325,6 +334,7 @@ internal class SessionEditor(
                             System.identityHashCode(it),
                             it.optString("name", "Bild"),
                             it.optString("data"),
+                            ClipboardImages.originalSelected(it),
                         )
                     },
                 files =
@@ -364,6 +374,15 @@ internal class SessionEditor(
         preview(image, changed)
     }
 
+    private fun selectOriginal(id: Int, original: Boolean) {
+        if (ui.answering && questionImagesLocked) return
+        val source = if (ui.answering) questionImages else images
+        val image = source.firstOrNull { System.identityHashCode(it) == id } ?: return
+        ClipboardImages.select(image, original)
+        refreshAttachments()
+        if (ui.answering) saveQuestionImages?.invoke() else persist()
+    }
+
     private fun removeFile(id: Int) {
         if (ui.answering) return
         val file = files.firstOrNull { System.identityHashCode(it) == id } ?: return
@@ -375,7 +394,8 @@ internal class SessionEditor(
     fun delivered(draftKey: String, sent: JSONObject) {
         if (key != draftKey) return
         val sameImages =
-            JSONArray(images).toString() == (sent.optJSONArray("images")?.toString() ?: "null")
+            ClipboardImages.wire(images).toString() ==
+                (sent.optJSONArray("images")?.toString() ?: "null")
         val sameFiles =
             JSONArray(files).toString() == (sent.optJSONArray("files")?.toString() ?: "null")
         if (sameImages && sameFiles && textState.acknowledge(sent.optString("prompt"))) {

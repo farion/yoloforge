@@ -75,6 +75,8 @@ pub(super) fn clipboard_files() -> Option<Vec<PathBuf>> {
 pub(super) fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
     use sdl3::sys::{clipboard::*, stdinc::SDL_free};
     let mut error = None;
+    // Prefer lossless source material. JPEG is prepared off the video thread,
+    // while these bytes remain available for the draft's Original selection.
     for (mime, name) in [
         (c"image/png", crate::tr!("Zwischenablage.png")),
         (c"image/jpeg", crate::tr!("Zwischenablage.jpg")),

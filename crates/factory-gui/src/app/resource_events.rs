@@ -99,6 +99,9 @@ impl App {
                 if let Some(task) = task {
                     match attachment {
                         InputAttachment::Image(v) => task.draft.images.push(v),
+                        InputAttachment::ClipboardImage { jpeg, original } => {
+                            task.draft.add_clipboard_image(jpeg, original);
+                        }
                         InputAttachment::File(v) => task.draft.files.push(v),
                     }
                     let error = validate_images(&task.draft.images)
@@ -119,6 +122,47 @@ impl App {
             }
             Err(e) => self.notice_error(e),
         }
+    }
+
+    pub(super) fn receive_question_clipboard(
+        &mut self,
+        server: String,
+        question: QuestionId,
+        jpeg: PromptImage,
+        original: PromptImage,
+    ) {
+        if self.settings.pending.iter().any(|request| {
+            request.server == server && request.path == format!("/v1/questions/{question}/answer")
+        }) || !self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .questions
+                .iter()
+                .any(|item| item.id == question && crate::model::needs_answer(item))
+        }) {
+            return;
+        }
+        let Some(draft) = self
+            .settings
+            .question_drafts
+            .iter_mut()
+            .find(|draft| draft.server == server && draft.question == question)
+        else {
+            return;
+        };
+        draft.images.push(jpeg);
+        if let Err(error) = validate_images(&draft.images) {
+            draft.images.pop();
+            self.notice_error(error);
+            return;
+        }
+        draft
+            .clipboard_images
+            .push(crate::persistence::ClipboardImageAlternative {
+                index: draft.images.len() - 1,
+                image: original,
+                original_selected: false,
+            });
+        self.settings_dirty = true;
     }
 
     pub(super) fn receive_preview(

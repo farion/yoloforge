@@ -19,7 +19,10 @@ internal object SentDraft {
             }
         }
         for (field in listOf("images", "files")) {
-            val saved = draft.optJSONArray(field)?.toString() ?: "[]"
+            val saved =
+                if (field == "images")
+                    ClipboardImages.selected(draft.optJSONArray(field)).toString()
+                else draft.optJSONArray(field)?.toString() ?: "[]"
             val sent = attachments.optJSONArray(field)?.toString() ?: "[]"
             if (saved != sent) return false
         }

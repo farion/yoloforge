@@ -123,7 +123,17 @@ internal fun MainActivity.compose(
                 }
 
                 override fun pasteImage(uri: Uri) {
-                    addImage(uri)
+                    val target = prompt ?: return
+                    pasteClipboardImage(
+                        uri,
+                        images,
+                        preparing = target::preparingClipboard,
+                        accept = { prompt === target },
+                    ) {
+                        updateIntentAttachments()
+                        saveDraft()
+                        prompt?.requestFocus()
+                    }
                 }
 
                 override fun deleteDraft() {
@@ -229,7 +239,7 @@ internal fun MainActivity.submitDraft(mode: IntentSubmitMode) {
                     if (editTicket == null) projectId else editTicket!!.getString("project_id"),
                 )
                 .put("prompt", value)
-                .put("images", JSONArray(images))
+                .put("images", ClipboardImages.wire(images))
         var body =
             JSONObject()
                 .put("request_id", task.getString("request_id"))

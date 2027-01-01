@@ -57,12 +57,13 @@ internal fun MainActivity.sessionComposer(
                 },
                 { editor -> this.pickSessionAttachment(editor) },
                 { target, uri ->
-                    try {
-                        appendAttachment(uri, target.images, target.files)
+                    pasteClipboardImage(
+                        uri,
+                        target.images,
+                        preparing = target::preparingClipboard,
+                    ) {
                         target.update()
                         target.persist()
-                    } catch (failure: Exception) {
-                        toast(failure.message)
                     }
                 },
                 { image, remove -> previewImage(image, true, remove) },

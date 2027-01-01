@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,14 +16,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,9 +36,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.yoloforge.mobile.resources.Res
+import dev.yoloforge.mobile.resources.clipboard_jpeg
+import dev.yoloforge.mobile.resources.clipboard_original
 import kotlin.io.encoding.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun ComposerAttachments(
@@ -44,6 +53,7 @@ fun ComposerAttachments(
     preview: (Int) -> Unit,
     removeFile: (Int) -> Unit,
     transferring: Boolean = false,
+    selectOriginal: (Int, Boolean) -> Unit = { _, _ -> },
 ) {
     Column(Modifier.fillMaxWidth()) {
         if (images.isNotEmpty()) {
@@ -52,8 +62,36 @@ fun ComposerAttachments(
                 modifier = Modifier.padding(bottom = 6.dp),
             ) {
                 items(images, key = { it.id }) { image ->
-                    ComposerThumbnail(platform, image, transferring, Modifier.size(80.dp)) {
-                        preview(image.id)
+                    var menu by remember(image.id) { mutableStateOf(false) }
+                    Box {
+                        ComposerThumbnail(
+                            platform,
+                            image,
+                            transferring,
+                            Modifier.size(80.dp),
+                            longPress =
+                                if (editable && image.originalSelected != null) {
+                                    { menu = true }
+                                } else null,
+                        ) {
+                            preview(image.id)
+                        }
+                        DropdownMenu(menu, { menu = false }) {
+                            for ((original, label) in
+                                listOf(
+                                    false to stringResource(Res.string.clipboard_jpeg),
+                                    true to stringResource(Res.string.clipboard_original),
+                                )) {
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    enabled = editable && image.originalSelected != original,
+                                    onClick = {
+                                        selectOriginal(image.id, original)
+                                        menu = false
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -110,6 +148,7 @@ private fun ComposerThumbnail(
     transferring: Boolean,
     modifier: Modifier,
     transcript: Boolean = false,
+    longPress: (() -> Unit)? = null,
     open: () -> Unit,
 ) {
     val size =
@@ -138,7 +177,10 @@ private fun ComposerThumbnail(
         modifier
             .background(Color(FactoryColors.CELL))
             .semantics { contentDescription = description }
-            .clickable(onClick = open)
+            .then(
+                if (longPress == null) Modifier.clickable(onClick = open)
+                else Modifier.combinedClickable(onClick = open, onLongClick = longPress)
+            )
             .padding(4.dp)
     ) {
         if (bitmap == null)

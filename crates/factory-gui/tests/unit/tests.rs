@@ -118,6 +118,7 @@ include!("tests/global_header_and_tabs.rs");
 include!("tests/header_status_is_flat_until_hover_and_opens_connection_overview.rs");
 include!("tests/agent_sessions_and_execution_tabs.rs");
 include!("tests/task_composer_has_attachments_above_prompt_and_fixed_footer_actions.rs");
+include!("tests/clipboard_image_composer.rs");
 include!("tests/task_list_actions.rs");
 include!("tests/intent_details_show_clickable_images_above_the_prompt_and_icons_in_settings.rs");
 include!("tests/intent_phase_tabs.rs");

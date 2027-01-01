@@ -10,6 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 mod bridge;
+mod clipboard_images;
+pub use clipboard_images::ClipboardImageAlternative;
 mod format;
 pub(crate) mod workspace;
 
@@ -165,6 +167,8 @@ pub struct QuestionDraft {
     pub decision: String,
     #[serde(default)]
     pub images: Vec<PromptImage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clipboard_images: Vec<ClipboardImageAlternative>,
 }
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomQuestionAnswer {
@@ -201,6 +205,8 @@ pub struct TaskDraft {
     pub prompt: String,
     pub images: Vec<PromptImage>,
     pub files: Vec<PromptFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clipboard_images: Vec<ClipboardImageAlternative>,
     pub requested_session: Option<CommandId>,
     #[serde(default)]
     pub requested_runner: Option<factory_core::RunnerId>,
@@ -268,7 +274,16 @@ impl TaskDraft {
                 })
         });
         if same || unchanged {
-            return Some(fresh.clone());
+            let mut rebased = fresh.clone();
+            rebased.clipboard_images = self
+                .clipboard_images
+                .iter()
+                .filter(|alternative| {
+                    self.images.get(alternative.index) == fresh.images.get(alternative.index)
+                })
+                .cloned()
+                .collect();
+            return Some(rebased);
         }
         if !server_unchanged {
             return None;

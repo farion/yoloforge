@@ -740,6 +740,7 @@ pub(crate) struct SyncTile<'a> {
 
 #[path = "design/attachments.rs"]
 mod attachments;
+pub(crate) use attachments::clipboard_image_menu;
 #[path = "design/dialogs.rs"]
 mod dialogs;
 #[path = "design/intent_cards.rs"]

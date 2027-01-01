@@ -1,4 +1,7 @@
 <resources>
+    <string name="clipboard_image_preparing">Preparing clipboard image …</string>
+    <string name="clipboard_image_dimensions">Invalid image size (maximum 8192 × 8192).</string>
+    <string name="clipboard_image_decode">The clipboard image could not be decoded.</string>
     <string name="administration_factory">Factory Settings</string>
     <string name="administration_project">Project Settings</string>
     <string name="administration_language">Language</string>

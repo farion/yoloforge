@@ -1,4 +1,7 @@
 <resources>
+    <string name="clipboard_image_preparing">Zwischenablagebild wird vorbereitet …</string>
+    <string name="clipboard_image_dimensions">Bildgröße ungültig (maximal 8192 × 8192).</string>
+    <string name="clipboard_image_decode">Das Bild in der Zwischenablage konnte nicht gelesen werden.</string>
     <string name="administration_factory">Factory-Einstellungen</string>
     <string name="administration_project">Projekt-Einstellungen</string>
     <string name="administration_language">Sprache</string>

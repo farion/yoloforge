@@ -79,6 +79,7 @@ impl QuestionAnswer {
             custom_answers: BTreeMap::new(),
             decision: String::new(),
             images: Vec::new(),
+            clipboard_images: Vec::new(),
         }
     }
 
@@ -93,6 +94,7 @@ impl QuestionAnswer {
             self.custom_answers.clone_from(&draft.custom_answers);
             self.decision.clone_from(&draft.decision);
             self.images.clone_from(&draft.images);
+            self.clipboard_images.clone_from(&draft.clipboard_images);
         }
     }
 
@@ -106,6 +108,7 @@ impl QuestionAnswer {
                 && draft.custom_answers == self.custom_answers
                 && draft.decision == self.decision
                 && draft.images == self.images
+                && draft.clipboard_images == self.clipboard_images
             {
                 return;
             }
@@ -113,6 +116,7 @@ impl QuestionAnswer {
             draft.custom_answers.clone_from(&self.custom_answers);
             draft.decision.clone_from(&self.decision);
             draft.images.clone_from(&self.images);
+            draft.clipboard_images.clone_from(&self.clipboard_images);
         } else {
             drafts.push(crate::persistence::QuestionDraft {
                 server: app.server.clone(),
@@ -121,6 +125,7 @@ impl QuestionAnswer {
                 custom_answers: self.custom_answers.clone(),
                 decision: self.decision.clone(),
                 images: self.images.clone(),
+                clipboard_images: self.clipboard_images.clone(),
             });
         }
         app.settings_dirty = true;
@@ -178,6 +183,7 @@ impl QuestionAnswer {
             return;
         }
         let mut remove = None;
+        let mut select = None;
         ui.horizontal_wrapped(|ui| {
             for (index, image) in self.images.iter().enumerate() {
                 if design::attachment_tile(
@@ -186,12 +192,26 @@ impl QuestionAnswer {
                     &design::attachment_details(&image.mime, &image.data),
                     blocked,
                     |ui| {
-                        app.image_thumbnail(
+                        let response = app.image_thumbnail(
                             ui,
                             format!("draft/{}", image_digest(std::slice::from_ref(image))),
                             image,
                             design::ATTACHMENT_SIZE - egui::vec2(8.0, 8.0),
-                        )
+                        );
+                        if let Some(alternative) = self
+                            .clipboard_images
+                            .iter()
+                            .find(|alternative| alternative.index == index)
+                        {
+                            if let Some(original) = design::clipboard_image_menu(
+                                &response,
+                                alternative.original_selected,
+                                blocked.is_none(),
+                            ) {
+                                select = Some((index, original));
+                            }
+                        }
+                        response
                     },
                 ) {
                     remove = Some(index);
@@ -200,7 +220,21 @@ impl QuestionAnswer {
         });
         if let Some(index) = remove {
             self.images.remove(index);
+            crate::persistence::ClipboardImageAlternative::remove(
+                &mut self.clipboard_images,
+                index,
+            );
             self.save_draft(app);
+        }
+        if let Some((index, original)) = select {
+            if crate::persistence::ClipboardImageAlternative::select(
+                &mut self.clipboard_images,
+                &mut self.images,
+                index,
+                original,
+            ) {
+                self.save_draft(app);
+            }
         }
     }
 
