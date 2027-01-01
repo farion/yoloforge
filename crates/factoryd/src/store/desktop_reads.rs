@@ -306,6 +306,8 @@ impl Store {
         // Archived list rows need no live execution/profile/question/history
         // context. Opening an entry uses the explicit intent-context endpoint.
         if archive_list_only(query) {
+            snapshot.intent_line_counts =
+                super::snapshot_reads::intent_lines(&db, &snapshot.tickets)?;
             db.commit()?;
             drop(db_lease);
             snapshot.token_totals = self
@@ -624,7 +626,7 @@ impl Store {
             )?;
             let ticket_ids = snapshot.tickets.iter().map(|t| t.id).collect::<Vec<_>>();
             snapshot.intent_line_counts =
-                super::snapshot_reads::acceptance_lines(&tx, &snapshot.tickets)?;
+                super::snapshot_reads::intent_lines(&tx, &snapshot.tickets)?;
             snapshot.intent_session_activity = excerpts::intent_activity(&tx, Some(&ticket_ids))?;
             if let Some(project) = query.navigation_project.or(project) {
                 snapshot.scheduler_policies = super::scheduler_policy::load(&tx, project)?

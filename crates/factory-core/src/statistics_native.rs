@@ -347,6 +347,19 @@ pub fn file_chain_complete(files: &[FileChainLink]) -> bool {
             .all(|p| p[1].final_boundary || p[0].after == p[1].before)
 }
 
+/// A runner summary measured the exact initial/final content identities.
+/// Missing intermediate tool captures affect editing volume, not that net diff.
+pub fn file_net_complete(files: &[FileChainLink], measured_endpoints: bool) -> bool {
+    if measured_endpoints {
+        return files.first().is_some_and(|file| {
+            !file.final_boundary
+                && file.before.is_some()
+                && files.last().is_some_and(|file| file.after.is_some())
+        });
+    }
+    file_chain_complete(files)
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/statistics_native/tests.rs"]
 mod tests;

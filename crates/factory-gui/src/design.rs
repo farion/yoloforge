@@ -404,6 +404,20 @@ pub(crate) fn acceptance_stats(
     ticket: &factory_core::Ticket,
     width: f32,
 ) -> Option<std::sync::Arc<egui::Galley>> {
+    Some(card_stats(
+        ui,
+        crate::model::task_tokens(snapshot, ticket),
+        snapshot.intent_line_counts.get(&ticket.id),
+        width,
+    ))
+}
+
+pub(crate) fn card_stats(
+    ui: &egui::Ui,
+    tokens: Option<u64>,
+    lines: Option<&factory_protocol::IntentLineCounts>,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
     let mut append = |text: &str, color| {
@@ -419,14 +433,14 @@ pub(crate) fn acceptance_stats(
         );
     };
     append(
-        &token_label(crate::model::task_tokens(snapshot, ticket)).unwrap_or_else(|| "— Tks".into()),
+        &token_label(tokens).unwrap_or_else(|| "— Tks".into()),
         crate::app::MUTED,
     );
-    if let Some(lines) = snapshot.intent_line_counts.get(&ticket.id) {
+    if let Some(lines) = lines {
         append(&format!("+{}", lines.added), crate::app::GREEN);
         append(&format!("-{}", lines.removed), crate::app::RED);
     }
-    (!job.text.is_empty()).then(|| ui.painter().layout_job(job))
+    ui.painter().layout_job(job)
 }
 
 pub fn token_pill(ui: &mut egui::Ui, label: Option<&str>) {

@@ -647,7 +647,13 @@ impl App {
                 .map(|ticket| crate::model::intent_status_description(snapshot, ticket))
                 .unwrap_or_else(|| status.to_owned());
             ui.colored_label(color, description);
-            design::card_token_line(ui, tokens);
+            let stats = design::card_stats(
+                ui,
+                tokens,
+                snapshot.intent_line_counts.get(&row.id),
+                ui.available_width(),
+            );
+            ui.label(stats);
             let command = row
                 .execution_command
                 .and_then(|id| snapshot.commands.iter().find(|run| run.id == id));
@@ -689,3 +695,6 @@ impl App {
         }
     }
 }
+#[cfg(test)]
+#[path = "../../tests/unit/views/archive_line_counts.rs"]
+mod line_count_tests;

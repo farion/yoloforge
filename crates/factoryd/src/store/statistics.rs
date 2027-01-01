@@ -410,24 +410,8 @@ fn summarize_file(tx: &Transaction<'_>, scope: &(String, String), path: &str) ->
     {
         observation.count("files", "volume_files", ty, 1);
     }
-    // Only the two required existing source records per file are decoded.
-    // Intervening observations already have prepared deltas and fingerprints.
     let first = &files[0];
     let last = &files[files.len() - 1];
-    if !factory_core::statistics_native::file_chain_complete(
-        &files
-            .iter()
-            .map(|file| factory_core::statistics_native::FileChainLink {
-                before: file.before.clone(),
-                after: file.after.clone(),
-                final_boundary: file.final_boundary,
-            })
-            .collect::<Vec<_>>(),
-    ) {
-        observation.count("coverage", "files_without_contiguous_baseline", "", 1);
-        replace(tx, scope, &format!("file/{path}"), 0, 0, &observation)?;
-        return Ok(());
-    }
     let local_summary: Option<(bool, u64, u64)> = tx
         .query_row(
             "SELECT \"binary\",added,removed FROM statistics_local_file_summaries
@@ -437,6 +421,21 @@ fn summarize_file(tx: &Transaction<'_>, scope: &(String, String), path: &str) ->
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
+    if !factory_core::statistics_native::file_net_complete(
+        &files
+            .iter()
+            .map(|file| factory_core::statistics_native::FileChainLink {
+                before: file.before.clone(),
+                after: file.after.clone(),
+                final_boundary: file.final_boundary,
+            })
+            .collect::<Vec<_>>(),
+        local_summary.is_some(),
+    ) {
+        observation.count("coverage", "files_without_contiguous_baseline", "", 1);
+        replace(tx, scope, &format!("file/{path}"), 0, 0, &observation)?;
+        return Ok(());
+    }
     let binary = local_summary
         .as_ref()
         .map_or(first.binary || last.binary, |summary| summary.0);
@@ -449,6 +448,16 @@ fn summarize_file(tx: &Transaction<'_>, scope: &(String, String), path: &str) ->
         replace(tx, scope, &format!("file/{path}"), 0, 0, &observation)?;
         return Ok(());
     }
+    if let Some((_, added, removed)) = local_summary {
+        for dimension in ["", ty.as_str()] {
+            observation.count("files", "net_added", dimension, added);
+            observation.count("files", "net_removed", dimension, removed);
+        }
+        replace(tx, scope, &format!("file/{path}"), 0, 0, &observation)?;
+        return Ok(());
+    }
+    // Legacy observations retain content. Native measurements already carry
+    // their runner-computed summary and need no archive decoding here.
     let load = |file: &File| -> Result<FileObservation> {
         if let Some(native) = file.native {
             return super::statistics_native::file(tx, native, file.position);
@@ -465,14 +474,7 @@ fn summarize_file(tx: &Transaction<'_>, scope: &(String, String), path: &str) ->
     let initial = load(first)?;
     let final_file = load(last)?;
     if initial.measurement.is_some() || final_file.measurement.is_some() {
-        if let Some((_, added, removed)) = local_summary {
-            for dimension in ["", ty.as_str()] {
-                observation.count("files", "net_added", dimension, added);
-                observation.count("files", "net_removed", dimension, removed);
-            }
-        } else {
-            observation.count("coverage", "files_without_contiguous_baseline", "", 1);
-        }
+        observation.count("coverage", "files_without_contiguous_baseline", "", 1);
         replace(tx, scope, &format!("file/{path}"), 0, 0, &observation)?;
         return Ok(());
     }

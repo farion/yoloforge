@@ -119,6 +119,7 @@ include_str!("../../../postgres/current/archived_intents.sql")])),
     (206, Step::Batches(&[TASK_MODEL_HISTORY])),
     (207, Step::Batches(&[include_str!("../../../postgres/208_intent_checks.sql")])),
     (208, Step::Batches(&[include_str!("../../../postgres/current/intent_order.sql"), HISTORY])),
+    (209, Step::Batches(&[include_str!("../../../postgres/210_statistics_net_endpoints.sql")])),
 ];
 
 const STEPS: &[(u32, &str)] = &[

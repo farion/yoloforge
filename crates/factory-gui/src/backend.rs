@@ -532,13 +532,12 @@ impl CommonReads {
                                     reader
                                         .sender
                                         .send(Event::StatisticsChanged(event.aggregate_id.clone()));
-                                } else if !matches!(
+                                }
+                                if !matches!(
                                     event.kind.as_str(),
                                     "archive.updated" | "archive.subagents"
-                                ) && desktop_event_relevant(
-                                    &reader.scope.borrow(),
-                                    &event,
-                                ) {
+                                ) && desktop_event_relevant(&reader.scope.borrow(), &event)
+                                {
                                     reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
                                 }
                             });

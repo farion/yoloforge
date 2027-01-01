@@ -232,3 +232,5 @@ CREATE TABLE statistics_local_file_summaries(
     added bigint NOT NULL CHECK(added>=0), removed bigint NOT NULL CHECK(removed>=0),
     PRIMARY KEY(scope_kind,scope_id,runner_id,path)
 );
+CREATE INDEX statistics_local_file_endpoints ON statistics_local_file_summaries
+    (scope_kind,scope_id,path,before_hash,after_hash,revision DESC,runner_id);

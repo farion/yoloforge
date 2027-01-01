@@ -1,11 +1,15 @@
 #[test]
-fn acceptance_cards_show_colored_net_lines_and_tokens_once() {
-    for page in [Page::Overview, Page::Tasks] {
+fn completed_intent_cards_show_colored_net_lines_and_tokens_once() {
+    for (page, status) in [
+        (Page::Overview, TicketState::WaitingAcceptance),
+        (Page::Overview, TicketState::TargetMainConfirmed),
+        (Page::Tasks, TicketState::WaitingAcceptance),
+    ] {
         let mut app = crate::tests::fixture();
         app.settings.page = page;
         app.factory_flow.motion = false;
         let s = app.fixture_without_questions();
-        s.tickets[0].status = TicketState::WaitingAcceptance;
+        s.tickets[0].status = status;
         let id = s.tickets[0].id;
         s.token_totals.by_intent.insert(id, 987654);
         s.intent_line_counts.insert(

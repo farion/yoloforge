@@ -16,17 +16,13 @@ class TokenTotalsTest {
             TokenTotals.acceptanceStats(snapshot, ticket),
         )
         snapshot.put("intent_line_counts", JSONObject("""{"a":{"added":"0","removed":"37"}}"""))
-        for (status in listOf("waiting_acceptance", "target_main_confirmed")) {
+        for (status in listOf("waiting_acceptance", "target_main_confirmed", "done", "accepted")) {
             ticket.put("status", status)
             assertEquals(
                 AcceptanceStats("+0", "-37", "1.234 Tks"),
                 TokenTotals.acceptanceStats(snapshot, ticket),
             )
         }
-        assertEquals(
-            AcceptanceStats("+0", "-37", "1.234 Tks"),
-            TokenTotals.acceptanceStats(snapshot, ticket.put("status", "accepted")),
-        )
     }
 
     @Test

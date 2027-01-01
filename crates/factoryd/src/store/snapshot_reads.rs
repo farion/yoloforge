@@ -1,15 +1,26 @@
 //! Store snapshot_reads.
 use super::*;
 
-pub(super) fn acceptance_lines(
+#[cfg(test)]
+#[path = "../../tests/unit/store/snapshot_reads.rs"]
+mod tests;
+
+fn line_count_ids(tickets: &[Ticket]) -> Vec<String> {
+    tickets
+        .iter()
+        .filter(|ticket| {
+            ticket.status.permits("accept")
+                || matches!(ticket.status, TicketState::Done | TicketState::Accepted)
+        })
+        .map(|ticket| ticket.id.to_string())
+        .collect()
+}
+
+pub(super) fn intent_lines(
     tx: &Transaction<'_>,
     tickets: &[Ticket],
 ) -> Result<std::collections::BTreeMap<TicketId, IntentLineCounts>> {
-    let ids = tickets
-        .iter()
-        .filter(|t| t.status.permits("accept"))
-        .map(|t| t.id.to_string())
-        .collect::<Vec<_>>();
+    let ids = line_count_ids(tickets);
     if ids.is_empty() {
         return Ok(Default::default());
     }
@@ -181,7 +192,7 @@ impl Store {
             failed
         };
         let intent_line_counts = if include_usage {
-            acceptance_lines(&tx, &tickets)?
+            intent_lines(&tx, &tickets)?
         } else {
             Default::default()
         };

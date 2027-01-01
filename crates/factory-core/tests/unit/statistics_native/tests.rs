@@ -268,6 +268,39 @@ fn statistics_final_snapshot_is_authoritative_but_cannot_supply_a_missing_initia
     ]));
 }
 #[test]
+fn measured_net_endpoints_do_not_require_intermediate_tool_captures() {
+    let files = [
+        FileChainLink {
+            before: Some("initial".into()),
+            after: Some("edited".into()),
+            final_boundary: false,
+        },
+        FileChainLink {
+            before: None,
+            after: None,
+            final_boundary: false,
+        },
+        FileChainLink {
+            before: Some("placeholder".into()),
+            after: Some("saved".into()),
+            final_boundary: true,
+        },
+    ];
+    assert!(!file_net_complete(&files, false));
+    assert!(file_net_complete(&files, true));
+
+    let mut missing_initial = files.clone();
+    missing_initial[0].before = None;
+    assert!(!file_net_complete(&missing_initial, true));
+    let mut missing_final = files.clone();
+    missing_final[2].after = None;
+    assert!(!file_net_complete(&missing_final, true));
+    assert!(!file_net_complete(&files[2..], true));
+    assert!(!file_net_complete(&[], true));
+    assert!(file_net_complete(&files[..1], false));
+}
+
+#[test]
 fn statistics_capture_replaces_only_the_corresponding_legacy_tool_measurement() {
     let message = json!({"type":"assistant","content":[
         {"type":"tool","id":"modern","name":"shell","state":{"status":"completed"}},
