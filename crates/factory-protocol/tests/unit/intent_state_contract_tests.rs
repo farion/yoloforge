@@ -103,6 +103,7 @@ fn intent_runner_selection_distinguishes_legacy_auto_and_fixed() {
 fn row(state: TicketState) -> IntentRow {
     IntentRow {
         keep_active: false,
+        depends_on: vec![],
         id: TicketId::new(),
         project_id: ProjectId::new(),
         revision: Revision(1),

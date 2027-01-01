@@ -657,7 +657,10 @@ impl Store {
                                 .collect::<Vec<_>>()
                         ],
                     )?;
-                    snapshot.tickets.extend(endpoints);
+                    snapshot.intent_archive_context = endpoints
+                        .iter()
+                        .map(|ticket| IntentRow::from_ticket(ticket).list_ticket())
+                        .collect();
                 }
             }
             tx.commit()?;

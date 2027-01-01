@@ -1,4 +1,22 @@
 use super::*;
+#[test]
+fn compact_intent_dependencies_roundtrip_and_older_rows_remain_readable() {
+    let dependencies = vec![TicketId::new(), TicketId::new()];
+    let ticket: factory_core::Ticket = serde_json::from_value(serde_json::json!({
+        "id":TicketId::new(),"project_id":ProjectId::new(),"revision":1,"key":"INT-1",
+        "title":"row","description":"","acceptance_criteria":"","priority":1,
+        "status":"backlog","created_unix_ms":1,"updated_unix_ms":1,
+        "depends_on":dependencies,
+    }))
+    .unwrap();
+    let mut wire = serde_json::to_value(IntentRow::from_ticket(&ticket)).unwrap();
+    let row: IntentRow = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(row.list_ticket().depends_on, dependencies);
+    wire.as_object_mut().unwrap().remove("depends_on");
+    let older: IntentRow = serde_json::from_value(wire).unwrap();
+    assert!(older.list_ticket().depends_on.is_empty());
+}
+
 #[path = "complete_overview.rs"]
 mod complete_overview;
 #[test]
@@ -131,7 +149,6 @@ fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large
         "images",
         "description",
         "acceptance_criteria",
-        "depends_on",
     ] {
         assert!(
             value["intent"].get(field).is_none(),
@@ -141,6 +158,7 @@ fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large
     assert_eq!(context.intent.preview.chars().count(), 320);
     assert!(context.intent.preview.ends_with('…'));
     assert_eq!(context.intent.attachment_count, 1);
+    assert_eq!(context.intent.depends_on, ticket.depends_on);
     assert!(serde_json::to_vec(&context).unwrap().len() < RESPONSE_LIMIT);
     assert_eq!(ticket.prompt.as_deref(), Some(prompt.as_str()));
     assert!(
@@ -168,6 +186,7 @@ fn maximum_list_page_has_no_detail_fields_and_fits_uncompressed_budget() {
     let rows = (0..PAGE_SIZE)
         .map(|i| IntentRow {
             keep_active: false,
+            depends_on: vec![],
             id: TicketId::new(),
             project_id: ProjectId::new(),
             revision: Revision(1),

@@ -159,6 +159,11 @@ pub(super) fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
             .unwrap_or_default()
             .into(),
         priority: row.get("priority")?,
+        depends_on: row
+            .get::<_, Vec<String>>("depends_on")?
+            .into_iter()
+            .map(|id| id.parse().map_err(|_| pg::Error::Conversion))
+            .collect::<pg::Result<Vec<_>>>()?,
         created_unix_ms: row.get("created_ms")?,
         updated_unix_ms: row.get("updated_ms")?,
         attachment_count: row.get("attachment_count")?,
@@ -187,9 +192,15 @@ pub(super) fn intent_rows(
 pub(super) fn intent_rows_sql(selected: &str) -> String {
     format!("WITH selected AS ({selected}),
         input_counts AS (SELECT a.ticket_id,count(*) AS attachment_count FROM ticket_attachments a
-            JOIN selected page ON page.id=a.ticket_id GROUP BY a.ticket_id)
-        SELECT {ROW_SQL} FROM selected page JOIN tickets t ON t.id=page.id
+            JOIN selected page ON page.id=a.ticket_id GROUP BY a.ticket_id),
+        dependencies AS (
+            SELECT d.ticket_id,array_agg(d.dependency_id ORDER BY d.position) AS depends_on
+            FROM ticket_dependencies d JOIN selected page ON page.id=d.ticket_id
+            GROUP BY d.ticket_id)
+        SELECT {ROW_SQL},COALESCE(dependencies.depends_on,ARRAY[]::text[]) AS depends_on
+        FROM selected page JOIN tickets t ON t.id=page.id
         LEFT JOIN input_counts inputs ON inputs.ticket_id=t.id
+        LEFT JOIN dependencies ON dependencies.ticket_id=t.id
         CROSS JOIN LATERAL (
             SELECT regexp_replace(COALESCE(t.prompt,t.description), '^[[:space:]]*(\\n|$)', '', 'gn') AS preview
         ) text ORDER BY t.created_ms DESC,t.id DESC")

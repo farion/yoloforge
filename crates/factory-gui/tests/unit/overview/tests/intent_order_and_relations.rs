@@ -164,3 +164,57 @@ fn keyboard_ordering_moves_only_a_waiting_card_and_keeps_running_slots() {
         .unwrap();
     assert_eq!(before, after);
 }
+#[test]
+fn compact_overview_preserves_two_prerequisites_and_paints_without_new_borders() {
+    use factory_protocol::desktop_reads::IntentRow;
+
+    let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+    let mut selected = s.tickets[0].clone();
+    let mut first = selected.clone();
+    first.id = TicketId::new();
+    first.depends_on.clear();
+    let mut second = first.clone();
+    second.id = TicketId::new();
+    selected.depends_on = vec![first.id, second.id];
+    // Exercise the actual compact wire projection used by the Overview, not
+    // full-ticket fixtures that would hide metadata lost in transit.
+    let rows = [selected.clone(), first.clone(), second.clone()]
+        .iter()
+        .map(IntentRow::from_ticket)
+        .collect::<Vec<_>>();
+    let rows: Vec<IntentRow> = serde_json::from_value(serde_json::to_value(rows).unwrap()).unwrap();
+    s.tickets = rows.iter().map(IntentRow::list_ticket).collect();
+    assert_eq!(
+        relationships::direct(&s, selected.id),
+        [(first.id, true), (second.id, true)]
+    );
+    let rects = BTreeMap::from([
+        (
+            selected.id,
+            Rect::from_min_size(egui::pos2(20.0, 100.0), egui::vec2(150.0, 70.0)),
+        ),
+        (
+            first.id,
+            Rect::from_min_size(egui::pos2(20.0, 200.0), egui::vec2(150.0, 70.0)),
+        ),
+        (
+            second.id,
+            Rect::from_min_size(egui::pos2(20.0, 300.0), egui::vec2(150.0, 70.0)),
+        ),
+    ]);
+    let ctx = egui::Context::default();
+    let output = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            relationships::paint(ui, &s, Some(selected.id), &rects, 80.0);
+        });
+    });
+    let mut arrows = 0;
+    for clipped in output.shapes {
+        match clipped.shape {
+            egui::Shape::Path(path) if path.closed && path.points.len() == 3 => arrows += 1,
+            egui::Shape::Rect(rect) => assert!(rect.stroke.is_empty()),
+            _ => {}
+        }
+    }
+    assert_eq!(arrows, 2);
+}

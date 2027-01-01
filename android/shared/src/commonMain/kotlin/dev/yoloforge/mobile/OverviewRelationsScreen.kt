@@ -10,10 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
 data class OverviewRelationsLabels(
@@ -78,12 +76,7 @@ fun OverviewRelationsCanvas(
     Canvas(Modifier.fillMaxSize()) {
         val source = bounds[selected] ?: return@Canvas
         val viewport = Rect(Offset.Zero, size)
-        drawRoundRect(
-            Color.White,
-            source.topLeft - Offset(3.dp.toPx(), 3.dp.toPx()),
-            Size(source.width + 6.dp.toPx(), source.height + 6.dp.toPx()),
-            style = Stroke(2.dp.toPx()),
-        )
+        drawRoundRect(Color.White.copy(alpha = 18f / 255f), source.topLeft, source.size)
         OverviewRelations.direct(intents, selected).forEach { relation ->
             val target = bounds[relation.intent.id]
             val color = if (relation.prerequisite) Color(0xff63d2dd) else Color(0xffe3b76f)
@@ -96,12 +89,7 @@ fun OverviewRelationsCanvas(
                         else size.height - 4.dp.toPx(),
                     )
             if (target != null && target.overlaps(viewport)) {
-                drawRoundRect(
-                    color.copy(alpha = 0.4f),
-                    target.topLeft,
-                    target.size,
-                    style = Stroke(2.dp.toPx()),
-                )
+                drawRoundRect(color.copy(alpha = 0.035f), target.topLeft, target.size)
             }
             // Same-lane and off-page edges stay in the lane's outside gutter.
             val gutter = source.right + 10.dp.toPx()

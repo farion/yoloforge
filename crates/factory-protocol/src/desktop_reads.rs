@@ -142,6 +142,8 @@ pub struct IntentRow {
     /// Display-only explanation; never a status, permission or routing signal.
     pub routing_note: String,
     pub priority: u8,
+    #[serde(default)]
+    pub depends_on: Vec<TicketId>,
     pub created_unix_ms: u64,
     pub updated_unix_ms: u64,
     /// Timestamp of the last canonical state transition, not a title/note edit.
@@ -178,6 +180,7 @@ impl IntentRow {
             requested_runner: ticket.requested_runner,
             routing_note: preview(&ticket.routing_note, 320),
             priority: ticket.priority,
+            depends_on: ticket.depends_on.clone(),
             created_unix_ms: ticket.created_unix_ms,
             updated_unix_ms: ticket.updated_unix_ms,
             state_changed_unix_ms: ticket.state_changed_unix_ms,
@@ -202,7 +205,7 @@ impl IntentRow {
             priority: self.priority,
             files: vec![],
             images: vec![],
-            depends_on: vec![],
+            depends_on: self.depends_on.clone(),
             execution_command: self.execution_command,
             requested_session: self.requested_session,
             requested_runner: self.requested_runner,

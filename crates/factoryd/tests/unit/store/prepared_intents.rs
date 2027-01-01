@@ -6,6 +6,7 @@ fn stateless_lease_changes_reuse_complete_archive_without_reloading_messages() {
     use factory_protocol::desktop_reads::{IntentContext, IntentRow};
     let intent = IntentRow {
         keep_active: false,
+        depends_on: vec![],
         id: TicketId::new(),
         project_id: ProjectId::new(),
         revision: Revision(1),

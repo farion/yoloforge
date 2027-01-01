@@ -1,6 +1,13 @@
 package dev.yoloforge.mobile
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -8,7 +15,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.core.view.drawToBitmap
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,21 +29,74 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class OverviewRelationsComposeTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun touchSelectionUsesDirectRelationsAndOffersAccessibleReordering() {
-        val selected = mutableStateOf<String?>(null)
+    fun relationHighlightUsesSubtleFillsWithoutBrightCardBorders() {
+        val background = Color(0xff141820)
+        var view: android.view.View? = null
         val intents =
             listOf(
-                OverviewRelationIntent("a", "Prerequisite", emptyList(), true, 1, 0),
-                OverviewRelationIntent("b", "Selected", listOf("a"), true, 1, 1),
-                OverviewRelationIntent("c", "Dependent", listOf("b"), true, 1, 2),
-                OverviewRelationIntent("d", "Transitive", listOf("c"), true, 1, 3),
+                OverviewRelationIntent("a", "Selected", listOf("b"), true, 1, 0),
+                OverviewRelationIntent("b", "Prerequisite", emptyList(), true, 1, 0),
             )
+        compose.setContent {
+            view = LocalView.current
+            Box(Modifier.size(240.dp).background(background)) {
+                OverviewRelationsCanvas(
+                    intents,
+                    "a",
+                    mapOf("a" to Rect(20f, 40f, 120f, 100f), "b" to Rect(20f, 140f, 120f, 200f)),
+                )
+            }
+        }
+        compose.runOnIdle {
+            val bitmap = requireNotNull(view).drawToBitmap()
+            assertEquals(background, Color(bitmap.getPixel(17, 70)))
+            assertEquals(background, Color(bitmap.getPixel(19, 170)))
+            assertTrue(Color(bitmap.getPixel(50, 70)).red > Color(bitmap.getPixel(50, 170)).red)
+            assertTrue(Color(bitmap.getPixel(50, 170)).red > background.red)
+        }
+    }
+
+    @Test
+    fun touchSelectionUsesDirectRelationsAndOffersAccessibleReordering() {
+        val selected = mutableStateOf<String?>(null)
+        fun row(id: String, title: String, parents: List<String> = emptyList()) =
+            JSONObject()
+                .put("id", id)
+                .put("project_id", "project")
+                .put("title", title)
+                .put("status", "backlog")
+                .put("depends_on", JSONArray(parents))
+        val view =
+            ApiView(
+                JSONObject()
+                    .put(
+                        "rows",
+                        JSONArray()
+                            .put(row("a", "Prerequisite"))
+                            .put(row("b", "Selected", listOf("a", "outside")))
+                            .put(row("c", "Dependent", listOf("b")))
+                            .put(row("d", "Transitive", listOf("c"))),
+                    )
+                    .put(
+                        "snapshot",
+                        JSONObject()
+                            .put(
+                                "intent_archive_context",
+                                JSONArray()
+                                    .put(
+                                        row("outside", "Second prerequisite").put("status", "done")
+                                    ),
+                            ),
+                    ),
+                JSONObject().put("view", "overview"),
+            )
+        val intents = overviewRelationIntents(view.flow(), "project")
         val moves = mutableListOf<Pair<String, String?>>()
         val labels =
             OverviewRelationsLabels(
@@ -72,6 +137,9 @@ class OverviewRelationsComposeTest {
         compose.onNodeWithText("Move up").assertDoesNotExist()
         compose.onNodeWithContentDescription("Card").performTouchInput { longClick() }
         compose.onNodeWithText("Prerequisite: Prerequisite · Outside viewport").assertExists()
+        compose
+            .onNodeWithText("Prerequisite: Second prerequisite · Outside viewport")
+            .assertExists()
         compose.onNodeWithText("Dependent: Dependent · Outside viewport").assertExists()
         compose.onNodeWithText("Transitive", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Move up").assertIsEnabled().performClick()
