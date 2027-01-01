@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn stateless_execution_workspace_preserves_native_windows_paths_without_container_binding() {
+    for path in [
+        r"C:\Users\worker\AppData\Local\yf\r\runner\intent",
+        "C:/Users/worker/AppData/Local/yf/r/runner/intent",
+        r"\\?\C:\Users\worker\Arbeitsordner mit Leerzeichen ü",
+        r"\\server\share\workspace",
+        r"\\?\UNC\server\share\workspace",
+    ] {
+        assert_eq!(
+            execution_workspace(None, None, Some(path.into())),
+            Some(path.into())
+        );
+        assert_eq!(
+            execution_workspace(Some(String::new()), Some(String::new()), Some(path.into())),
+            Some(path.into())
+        );
+    }
+    assert_eq!(execution_workspace(None, None, None), None);
+    assert_eq!(execution_workspace(None, None, Some(String::new())), None);
+    assert_eq!(
+        execution_workspace(
+            Some("/bound".into()),
+            Some("/merger".into()),
+            Some("/native".into())
+        ),
+        Some("/bound".into())
+    );
+    assert_eq!(
+        execution_workspace(None, Some("/merger".into()), Some("/native".into())),
+        Some("/merger".into())
+    );
+}
+
+#[test]
 fn stateless_intent_snapshot_invalidates_on_writer_commit_lease_and_projection_change() {
     let ticket = IntentRow {
         keep_active: false,

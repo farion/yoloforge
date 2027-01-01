@@ -38,6 +38,19 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     let sidebar = rect("test-sidebar-panel");
     let header = rect("test-page-header");
     let back = rect("test-session-back");
+    let workspace = ctx
+        .data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-workspace-button")))
+        .unwrap()
+        .0;
+    let title = rect("test-intent-title");
+    assert!(header.contains_rect(workspace));
+    assert!(workspace.left() > title.right());
+    assert!(workspace.center().x > header.center().x);
+    assert!(
+        (header.right() - workspace.right() - (back.left() - header.left())).abs() < 1.0,
+        "The folder and back controls must align with opposite content edges"
+    );
+    assert!((back.center().y - workspace.center().y).abs() < 1.0);
     assert!(global_header.contains_rect(session.0));
     assert!((session.0.left() - sidebar.right() - 10.0).abs() < 1.0);
     assert!((global_header.bottom() - sidebar.top()).abs() < 1.0);

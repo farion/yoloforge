@@ -71,16 +71,45 @@ pub(super) fn execution_workspaces(
     commands: &[RunnerCommand],
 ) -> Result<BTreeMap<CommandId, String>> {
     let ids = command_ids(commands);
-    let mut statement=tx.prepare("SELECT c.id,COALESCE(NULLIF(b.workspace,''),NULLIF(e.workspace_path,'')) AS path
+    // Native runners have no container binding. Reuse the actual directory
+    // reported by workspace preparation for the same Runner, stream and epoch.
+    // Never derive an execution path from a Runner root or a personal checkout.
+    let mut statement = tx.prepare(
+        "SELECT c.id,b.workspace,e.workspace_path,n.directory
         FROM commands c LEFT JOIN runtime_bindings b ON b.command_id=c.id
         LEFT JOIN factory_merger_executions e ON e.command_id=c.id
-        WHERE c.id=ANY($1::text[]) AND COALESCE(NULLIF(b.workspace,''),NULLIF(e.workspace_path,'')) IS NOT NULL")?;
+        LEFT JOIN LATERAL (
+            SELECT result.workspace_path AS directory
+            FROM commands prepared JOIN command_results result ON result.command_id=prepared.id
+            WHERE prepared.stream_id=c.stream_id AND prepared.runner_id=c.runner_id
+                AND prepared.ownership_epoch=c.ownership_epoch AND prepared.rowid<=c.rowid
+                AND prepared.kind='prepare_workspace' AND prepared.state='succeeded'
+                AND result.kind='workspace'
+                AND COALESCE(NULLIF(b.workspace,''),NULLIF(e.workspace_path,'')) IS NULL
+            ORDER BY prepared.rowid DESC LIMIT 1
+        ) n ON true
+        WHERE c.id=ANY($1::text[])",
+    )?;
     Ok(statement
         .query_map([ids], |row| {
             let id = relational::parsed(row, 0)?;
-            Ok((id, row.get(1)?))
+            Ok(execution_workspace(row.get(1)?, row.get(2)?, row.get(3)?).map(|path| (id, path)))
         })?
-        .collect::<pg::Result<_>>()?)
+        .collect::<pg::Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect())
+}
+
+fn execution_workspace(
+    binding: Option<String>,
+    merger: Option<String>,
+    native: Option<String>,
+) -> Option<String> {
+    [binding, merger, native]
+        .into_iter()
+        .flatten()
+        .find(|path| !path.is_empty())
 }
 
 impl Store {
