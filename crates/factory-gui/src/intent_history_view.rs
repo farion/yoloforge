@@ -72,7 +72,7 @@ pub(crate) struct State {
     event_before: Option<u64>,
     facts_current: bool,
     facts_changed_during_document: bool,
-    pub jump: Option<CommandId>,
+    jump: Option<egui::Id>,
     anchor: Option<(egui::Id, f32)>,
     revision: u64,
     layout: Vec<egui::Id>,
@@ -152,7 +152,14 @@ impl Row {
             Self::Result(id, _, _) => egui::Id::new(("intent-result", id)),
         }
     }
-    fn show(&self, ui: &mut egui::Ui, app: &mut App, index: usize) {
+    fn show(
+        &self,
+        ui: &mut egui::Ui,
+        app: &mut App,
+        index: usize,
+        review: Option<egui::Id>,
+    ) -> Option<egui::Id> {
+        let mut jump = None;
         ui.push_id(self.key(), |ui| {
             match self {
                 Self::Order(t) => {
@@ -187,12 +194,15 @@ impl Row {
                         factory_protocol::TaskHistoryLevel::UserAction => crate::app::PURPLE,
                         _ => crate::app::PETROL,
                     };
-                    conversation::factory_action_colored(
+                    if conversation::factory_event_row(
                         ui,
                         crate::i18n::label(&e.message),
                         e.log.as_deref(),
                         color,
-                    );
+                        review.map(|_| crate::tr!("Zur Reviewer-Antwort")),
+                    ) {
+                        jump = review;
+                    }
                 }
                 Self::Input(i, show_body) => {
                     if *show_body {
@@ -231,6 +241,7 @@ impl Row {
             let height = conversation::line_height(ui);
             ui.add_space(height);
         });
+        jump
     }
 }
 
@@ -283,7 +294,7 @@ fn native_key(m: &ArchivedMessage) -> egui::Id {
 }
 
 enum DocumentRow<'a> {
-    Fact(&'a Row),
+    Fact(&'a Row, Option<egui::Id>),
     Native(conversation::DisplayRow<'a>),
 }
 impl DocumentRow<'_> {
@@ -293,27 +304,28 @@ impl DocumentRow<'_> {
     fn anchor(&self, ui: &egui::Ui, top: f32, visible: egui::Rect) -> (egui::Id, f32) {
         match self {
             Self::Native(row) => conversation::history_row_anchor(ui, row, false, top, visible),
-            Self::Fact(_) => (self.key(), top - visible.top()),
+            Self::Fact(..) => (self.key(), top - visible.top()),
         }
     }
     fn key(&self) -> egui::Id {
         match self {
-            Self::Fact(row) => row.key(),
+            Self::Fact(row, _) => row.key(),
             Self::Native(conversation::DisplayRow::Original(
                 conversation::TranscriptRow::Message(_, m),
             )) => native_key(m),
             Self::Native(row) => row.anchor_key(false),
         }
     }
-    fn show(&self, ui: &mut egui::Ui, app: &mut App, index: usize) {
+    fn show(&self, ui: &mut egui::Ui, app: &mut App, index: usize) -> Option<egui::Id> {
         match self {
-            Self::Fact(row) => row.show(ui, app, index),
+            Self::Fact(row, review) => row.show(ui, app, index, *review),
             Self::Native(row) => {
                 ui.push_id(self.key(), |ui| {
                     conversation::show_display_row(ui, app, row, false, false);
                     let height = conversation::line_height(ui);
                     ui.add_space(height);
                 });
+                None
             }
         }
     }
@@ -339,7 +351,7 @@ fn document_rows<'a>(
             count += 1;
         } else {
             boundaries.insert(count);
-            result.push((index, DocumentRow::Fact(row)));
+            result.push((index, DocumentRow::Fact(row, None)));
         }
     }
     result.extend(
@@ -353,6 +365,43 @@ fn document_rows<'a>(
         .map(|row| (positions[&row.source_key()], DocumentRow::Native(row))),
     );
     result.sort_by_key(|(index, _)| *index);
+    let mut owners = rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Event(e) if e.review_rework => e.command_id.map(|id| (id, None)),
+            _ => None,
+        })
+        .collect::<BTreeMap<_, _>>();
+    if owners.is_empty() {
+        return result.into_iter().map(|(_, row)| row).collect();
+    }
+    for command in &snapshot.commands {
+        if let (Some(expected), Some(CommandOutput::Agent { agent })) =
+            (owners.get_mut(&command.id), &command.result)
+        {
+            *expected = Some(agent.summary.as_str());
+        }
+    }
+    let mut answers = BTreeMap::new();
+    for (_, row) in &result {
+        if let DocumentRow::Native(native) = row {
+            if let Some((owner, rank)) = native.review_answer(&owners) {
+                if answers.get(&owner).is_none_or(|(best, _)| rank >= *best) {
+                    answers.insert(owner, (rank, row.key()));
+                }
+            }
+        }
+    }
+    for (_, row) in &mut result {
+        if let DocumentRow::Fact(Row::Event(e), target) = row {
+            if e.review_rework {
+                *target = e
+                    .command_id
+                    .and_then(|id| answers.get(&id))
+                    .map(|(_, key)| *key);
+            }
+        }
+    }
     result.into_iter().map(|(_, row)| row).collect()
 }
 
@@ -595,7 +644,7 @@ pub(crate) fn navigation(app: &mut App, index: usize, menu: &egui::Response, ope
         d.insert_temp(egui::Id::new("test-intent-jump-menu"), menu.rect);
     });
     if let Some(jump) = jump {
-        app.tabs[index].intent_history.jump = Some(jump);
+        app.tabs[index].intent_history.jump = Some(egui::Id::new(("intent-section", jump)));
     }
 }
 

@@ -108,6 +108,23 @@ pub(super) fn prompt(
         prompt_text_with_links(ui, cache, text, local);
         return false;
     };
+    if let Some(rework) = factory_prompt::Rework::parse(text, spec) {
+        ui.label(
+            RichText::new(crate::tr!("Nacharbeitsauftrag"))
+                .monospace()
+                .color(PETROL),
+        );
+        prompt_text_with_links(ui, cache, rework.followup, local);
+        let height = line_height(ui);
+        ui.add_space(height);
+        rework.show_context(ui);
+        return factory_details(
+            ui,
+            crate::tr!("Vollständiger Factory-Auftrag und Steueranweisungen"),
+            text,
+            "",
+        );
+    }
     let mut resized = false;
     let mut before = "";
     let mut after = "";
@@ -233,56 +250,60 @@ pub(super) fn prompt(
         } else {
             crate::tr!("Zusätzliche Anweisungen")
         };
-        let panel = egui::CollapsingHeader::new(RichText::new(caption).monospace().color(PETROL))
-            .default_open(false)
-            .icon(|ui, open, response| {
-                let glyph = if open > 0.5 {
-                    egui_phosphor::regular::MINUS
-                } else {
-                    egui_phosphor::regular::PLUS
-                };
-                ui.painter().text(
-                    response.rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    glyph,
-                    FontId::proportional(14.0),
-                    PETROL,
-                );
-            })
-            .show(ui, |ui| {
-                if !before.is_empty() {
-                    read_text(ui, before, true);
-                }
-                if !after.is_empty() {
-                    read_text(ui, after, true);
-                }
-            });
-        #[cfg(test)]
-        ui.data_mut(|data| {
-            data.insert_temp(
-                egui::Id::new("test-native-factory-prompt"),
-                panel.header_response.rect,
-            )
-        });
-        // The transcript virtualizes whole messages. Invalidate its cached row
-        // positions throughout the disclosure animation, not just on the click.
-        let height = panel
-            .body_response
-            .as_ref()
-            .map_or(0.0, |body| body.rect.height());
-        let previous = ui.data_mut(|data| {
-            let id = panel.header_response.id.with("body-height");
-            let previous = data.get_temp::<f32>(id);
-            data.insert_temp(id, height);
-            previous
-        });
-        resized = panel.header_response.clicked()
-            || previous.is_some_and(|previous| (previous - height).abs() > 0.5);
+        resized = factory_details(ui, caption, before, after);
     }
     if !user.is_empty() {
         prompt_text_with_links(ui, cache, user, local);
     }
     resized
+}
+
+pub(super) fn factory_details(ui: &mut egui::Ui, caption: &str, before: &str, after: &str) -> bool {
+    let panel = egui::CollapsingHeader::new(RichText::new(caption).monospace().color(PETROL))
+        .default_open(false)
+        .icon(|ui, open, response| {
+            let glyph = if open > 0.5 {
+                egui_phosphor::regular::MINUS
+            } else {
+                egui_phosphor::regular::PLUS
+            };
+            ui.painter().text(
+                response.rect.center(),
+                egui::Align2::CENTER_CENTER,
+                glyph,
+                FontId::proportional(14.0),
+                PETROL,
+            );
+        })
+        .show(ui, |ui| {
+            if !before.is_empty() {
+                read_text(ui, before, true);
+            }
+            if !after.is_empty() {
+                read_text(ui, after, true);
+            }
+        });
+    #[cfg(test)]
+    ui.data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new("test-native-factory-prompt"),
+            panel.header_response.rect,
+        )
+    });
+    // The transcript virtualizes whole messages. Invalidate its cached row
+    // positions throughout the disclosure animation, not just on the click.
+    let height = panel
+        .body_response
+        .as_ref()
+        .map_or(0.0, |body| body.rect.height());
+    let previous = ui.data_mut(|data| {
+        let id = panel.header_response.id.with("body-height");
+        let previous = data.get_temp::<f32>(id);
+        data.insert_temp(id, height);
+        previous
+    });
+    panel.header_response.clicked()
+        || previous.is_some_and(|previous| (previous - height).abs() > 0.5)
 }
 
 pub(super) fn turn_outcome(value: &Value) -> Option<&str> {

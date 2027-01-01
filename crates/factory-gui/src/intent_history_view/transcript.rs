@@ -437,7 +437,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
     state.layout = layout;
     state.observed_revision = state.revision;
     state.native_revision = native_revision;
-    let target = state.jump.map(|c| egui::Id::new(("intent-section", c)));
+    let target = state.jump;
+    let mut requested_jump = None;
     let mut next_anchor = None;
     let mut jumped = false;
     let mut measured_to_end = false;
@@ -515,7 +516,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
                         });
                     });
                 }
-                let restoration = prior.or_else(|| target.map(|key| (key, 0.)));
+                let restoration = target.map(|key| (key, 0.)).or(prior);
                 if let Some((key, y)) = restoration {
                     if let Some(position) = rows.iter().position(|row| row.contains_anchor(key)) {
                         let start = ui.next_widget_position().y;
@@ -553,7 +554,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
                         list.list.ui_custom_layout(ui, rows.len(), |ui, row_index| {
                             let row = &rows[row_index];
                             let top = ui.next_widget_position().y;
-                            row.show(ui, app, index);
+                            if let Some(target) = row.show(ui, app, index) {
+                                requested_jump = Some(target);
+                            }
                             let bottom = ui.next_widget_position().y;
                             if next_anchor.is_none()
                                 && bottom > visible.top()
@@ -596,6 +599,10 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
         });
     if jumped {
         state.jump = None;
+    }
+    if let Some(key) = requested_jump {
+        state.jump = Some(key);
+        ui.ctx().request_repaint();
     }
     conversation::settle_transcript_end(ui.ctx(), &scroll, follow, passive || jump_to_end);
     state.anchor = next_anchor.map(|(key, y)| (key, y - (scroll.state.offset.y - scroll.inner)));

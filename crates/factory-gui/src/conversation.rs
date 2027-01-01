@@ -189,6 +189,16 @@ pub(crate) fn factory_action_colored(
     log: Option<&str>,
     color: Color32,
 ) {
+    factory_event_row(ui, message, log, color, None);
+}
+
+pub(crate) fn factory_event_row(
+    ui: &mut egui::Ui,
+    message: &str,
+    log: Option<&str>,
+    color: Color32,
+    link: Option<&str>,
+) -> bool {
     ui.horizontal_top(|ui| {
         let (icon, hint) = if color == PURPLE {
             (
@@ -200,11 +210,13 @@ pub(crate) fn factory_action_colored(
         };
         ui.colored_label(color, icon).on_hover_text(hint);
         ui.vertical(|ui| {
-            ui.add(
-                egui::Label::new(RichText::new(message).monospace().color(color))
-                    .wrap()
-                    .selectable(true),
-            );
+            let title = RichText::new(message).monospace().color(color);
+            let clicked = if let Some(hint) = link {
+                ui.link(title).on_hover_text(hint).clicked()
+            } else {
+                ui.add(egui::Label::new(title).wrap().selectable(true));
+                false
+            };
             if let Some(log) = log {
                 ui.add(
                     egui::Label::new(RichText::new(log).monospace().color(color))
@@ -212,8 +224,11 @@ pub(crate) fn factory_action_colored(
                         .selectable(true),
                 );
             }
-        });
-    });
+            clicked
+        })
+        .inner
+    })
+    .inner
 }
 const QUESTION_BACKGROUND: Color32 = Color32::from_rgb(17, 20, 25);
 const QUESTION_MARKER: Color32 = Color32::from_gray(47);

@@ -26,7 +26,7 @@ fn order_header_keeps_its_gap_and_prompt_has_only_one_leading_blank_line() {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         conversation::transcript_style(ui);
                         line_height = conversation::line_height(ui);
-                        Row::Order(ticket.clone()).show(ui, &mut app, 0);
+                        Row::Order(ticket.clone()).show(ui, &mut app, 0, None);
                     });
                 },
             );
@@ -81,7 +81,7 @@ fn order_thumbnail_is_not_requested_again_on_a_status_revision() {
             crate::tests::frame_input(egui::vec2(1000.0, 900.0), vec![]),
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    Row::Order(ticket.clone()).show(ui, app, 0);
+                    Row::Order(ticket.clone()).show(ui, app, 0, None);
                 });
             },
         )

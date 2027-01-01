@@ -94,7 +94,8 @@ internal class NativeScriptOutputDialog(context: Context, entry: ProjectAutomati
             status,
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = FactoryStyle.dp(context, 6) },
         )
-        OpenCodeTranscript(content).scriptOutput(part)
+        OpenCodeTranscript(content)
+            .renderActivity(content, toolActivity(part, "", 0), FactoryStyle.CELL)
         replaceContent(content, follow)
     }
 }

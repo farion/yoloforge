@@ -90,12 +90,21 @@ internal data class TranscriptPromptUi(
     val literal: String,
     val factoryCode: List<RichTranscriptBlock>,
     val purpose: Int,
+    val rework: TranscriptReworkPrompt? = null,
 ) {
     val background: Int
         get() = if (factoryOrder) FactoryStyle.FACTORY_BACKGROUND else FactoryStyle.CELL
 
     val empty: Boolean
         get() = text.isEmpty() && instructions.isEmpty() && submitted == null
+
+    val disclosureLabel: Int
+        get() =
+            when {
+                rework != null -> R.string.rework_full_order
+                factoryOrder -> R.string.factory_full_request
+                else -> R.string.prompt_additional_instructions
+            }
 
     companion object {
         fun create(
@@ -105,6 +114,7 @@ internal data class TranscriptPromptUi(
             marker: Int,
             submitted: SubmittedPromptContent?,
             role: String = "",
+            rework: TranscriptReworkPrompt? = null,
         ): TranscriptPromptUi {
             val markdown = TranscriptMarkdown.isPromptMarkdown(text)
             return TranscriptPromptUi(
@@ -116,7 +126,7 @@ internal data class TranscriptPromptUi(
                 if (markdown) TranscriptRichTextProjection.markdown(text) else emptyList(),
                 markdown,
                 text,
-                if (instructions.isEmpty()) emptyList()
+                if (instructions.isEmpty() || rework != null) emptyList()
                 else
                     listOf(
                         RichTranscriptBlock.Code(
@@ -125,7 +135,9 @@ internal data class TranscriptPromptUi(
                             false,
                         )
                     ),
-                purpose(role, instructions.ifEmpty { text }),
+                if (rework == null) purpose(role, instructions.ifEmpty { text })
+                else R.string.rework_order,
+                rework,
             )
         }
 

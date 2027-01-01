@@ -384,7 +384,13 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         }
         val owned = IntentHistoryProjection.ownedMessages(state.commands, page.messages)
         toolOutput?.refresh(owned)
-        fun factory(key: String, text: String, receipt: Boolean = false, level: String = "") {
+        fun factory(
+            key: String,
+            text: String,
+            receipt: Boolean = false,
+            level: String = "",
+            target: String? = null,
+        ) {
             val color =
                 when (level) {
                     "error" -> FactoryStyle.RED
@@ -392,8 +398,15 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     "user_action" -> FactoryStyle.PURPLE
                     else -> if (receipt) FactoryStyle.MUTED else FactoryStyle.PETROL
                 }
-            messages.defer(key, Triple(text, receipt, color)) {
-                IntentHistoryActivityView(this, text, receipt, color).apply { tag = key }
+            messages.defer(key, listOf(text, receipt, color, target)) {
+                IntentHistoryActivityView(
+                        this,
+                        text,
+                        receipt,
+                        color,
+                        open = target?.let { { scrollToLoadedIntentRow(it) } },
+                    )
+                    .apply { tag = key }
             }
         }
         val commands = state.commands.values.toList()
@@ -441,6 +454,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         val nativeIds = page.messages.map { it.value.optString("id") }.toSet()
         val blocks = IntentHistoryProjection.sections(commands).toMutableList()
         val visibleEvents = state.events.values
+        val reviewTargets = TranscriptReviewNavigation.targets(visibleEvents, owned, state.commands)
         commands.forEachIndexed { n, c ->
             if (
                 c.optString("kind") != "run_agent" &&
@@ -562,6 +576,8 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                         .filter(String::isNotBlank)
                         .joinToString("\n"),
                     level = block.entry.optString("level"),
+                    target =
+                        TranscriptReviewNavigation.command(block.entry)?.let(reviewTargets::get),
                 )
             } else if (block.order == 3) {
                 factory(block.key, requireNotNull(block.entry).toString(2))

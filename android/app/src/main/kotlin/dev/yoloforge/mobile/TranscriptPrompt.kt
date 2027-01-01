@@ -6,7 +6,11 @@ import org.json.JSONObject
 
 /** Display-only prompt separation; unfamiliar native content remains visible in full. */
 internal object TranscriptPrompt {
-    data class Parts(val user: String, val factory: String)
+    data class Parts(
+        val user: String,
+        val factory: String,
+        val rework: TranscriptReworkPrompt? = null,
+    )
 
     data class Metadata(
         val prompt: String,
@@ -15,6 +19,7 @@ internal object TranscriptPrompt {
         val factoryOrder: Boolean,
         val engineer: Boolean,
         val role: String = "",
+        val executionProfile: String = "",
     ) {
 
         fun split(text: String): Parts {
@@ -92,6 +97,7 @@ internal object TranscriptPrompt {
                     factoryOrder,
                     role == "release-agent",
                     role,
+                    TranscriptReworkPrompt.profile(spec.optJSONObject("profile")),
                 )
             }
         }
@@ -120,21 +126,37 @@ internal object TranscriptPrompt {
     ): Parts {
         val body = StringBuilder()
         val instructions = StringBuilder()
-        appendPromptText(body, instructions, text, prompt)
+        var rework: TranscriptReworkPrompt? = null
+        fun appendText(raw: String) {
+            val projected =
+                if (
+                    rework == null &&
+                        prompt?.factoryOrder == true &&
+                        prompt.role in listOf("", "implementer")
+                ) {
+                    TranscriptReworkPrompt.parse(raw, prompt.executionProfile)
+                } else null
+            if (projected == null) appendPromptText(body, instructions, raw, prompt)
+            else {
+                rework = projected
+                appendLine(body, projected.followup)
+                appendLine(instructions, raw)
+            }
+        }
+        appendText(text)
         if (parts != null)
             for (index in 0 until parts.length()) {
                 val part = parts.optJSONObject(index)
                 if (part != null && part.optString("type") == "text") {
-                    if (text != string(part, "text"))
-                        appendPromptText(body, instructions, string(part, "text"), prompt)
+                    if (text != string(part, "text")) appendText(string(part, "text"))
                 } else if (part != null) appendLine(body, ArchiveContent.literal(part, files))
                 else if (parts.opt(index) != null) appendLine(body, parts.opt(index).toString())
             }
         val content = string(message, "content")
-        if (content != text) appendPromptText(body, instructions, content, prompt)
+        if (content != text) appendText(content)
         val last = if (instructions.isNotEmpty()) instructions else body
         if (message.optBoolean("truncated") && !last.toString().endsWith("…")) last.append('…')
-        return Parts(body.toString(), instructions.toString())
+        return Parts(body.toString(), instructions.toString(), rework)
     }
 
     private fun appendPromptText(

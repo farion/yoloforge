@@ -1,6 +1,8 @@
 package dev.yoloforge.mobile
 
 import android.content.Context
+import android.view.View
+import android.widget.LinearLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -238,6 +240,43 @@ internal class TranscriptPanelView(
                 }
             }
             return TranscriptPanelView(context, parts, null)
+        }
+
+        fun reviewResponse(
+            context: Context,
+            decision: TranscriptReviewDecision,
+            key: String,
+            expanded: MutableSet<String>,
+        ): View {
+            val panel =
+                review(
+                    context,
+                    decision.status,
+                    decision.color,
+                    decision.reason,
+                    decision.problem,
+                    decision.evidence,
+                    decision.followup,
+                )
+            if (decision.status != R.string.open_code_review_rework) return panel
+            return LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(panel)
+                addView(
+                    TranscriptDisclosure(
+                        context,
+                        context.getString(R.string.review_original_answer),
+                        true,
+                        "$key/original",
+                        null,
+                        expanded,
+                        null,
+                        false,
+                    ) {
+                        it.addView(plain(context, decision.original, FactoryStyle.TEXT, true))
+                    }
+                )
+            }
         }
     }
 }

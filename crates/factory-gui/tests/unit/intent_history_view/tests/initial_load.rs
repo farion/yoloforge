@@ -139,6 +139,7 @@ fn repeated_reader_responses_keep_the_document_layout_revision() {
         log: None,
         command_id: Some(root),
         factory_order: None,
+        review_rework: false,
         command_state: None,
     };
     let input = Input {

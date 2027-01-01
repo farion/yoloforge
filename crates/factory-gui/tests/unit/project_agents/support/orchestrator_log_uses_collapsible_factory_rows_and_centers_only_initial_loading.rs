@@ -55,6 +55,7 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
                 level: TaskHistoryLevel::Info,
                 command_id: None,
                 factory_order: None,
+                review_rework: false,
                 log: Some(details.into()),
                 command_state: None,
             }],

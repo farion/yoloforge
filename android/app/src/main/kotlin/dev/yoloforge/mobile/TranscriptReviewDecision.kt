@@ -5,6 +5,7 @@ import android.util.JsonToken
 import java.io.IOException
 import java.io.StringReader
 import org.json.JSONArray
+import org.json.JSONObject
 
 internal data class TranscriptReviewDecision(
     val status: Int,
@@ -13,25 +14,28 @@ internal data class TranscriptReviewDecision(
     val problem: String?,
     val evidence: String?,
     val followup: String?,
+    val original: String = "",
 ) {
 
     companion object {
-        fun parse(text: String, content: String, parts: JSONArray?): TranscriptReviewDecision? {
-            val texts = ArrayList<String>()
-            if (TextPolicy.trim(text).isNotEmpty()) texts.add(text)
-            if (TextPolicy.trim(content).isNotEmpty() && content != text) texts.add(content)
-            if (parts != null)
-                for (index in 0 until parts.length()) {
-                    val part = parts.optJSONObject(index)
-                    if (TranscriptNativeProjection.string(part, "type") != "text") continue
-                    val body = TranscriptNativeProjection.string(part, "text")
-                    if (TextPolicy.trim(body).isNotEmpty() && body != text) texts.add(body)
-                }
-            if (texts.isEmpty()) return null
+        fun fromMessage(message: JSONObject): TranscriptReviewDecision? {
+            if (message.optBoolean("truncated")) return null
+            return parse(
+                TranscriptNativeProjection.string(message, "text"),
+                TranscriptNativeProjection.string(message, "content"),
+                TranscriptNativeProjection.nativeParts(message),
+            )
+        }
+
+        fun parse(text: String, content: String, parts: JSONArray?): TranscriptReviewDecision? =
+            parse(answerText(text, content, parts))
+
+        fun parse(original: String): TranscriptReviewDecision? {
+            if (original.isBlank()) return null
             // Same strict streaming parser as the Java implementation. JSONObject would
             // erase duplicate keys on Android, including a duplicate whose first value is null.
             try {
-                JsonReader(StringReader(texts.joinToString("\n"))).use { reader ->
+                JsonReader(StringReader(original)).use { reader ->
                     val fields = HashMap<String, String?>()
                     reader.beginObject()
                     while (reader.hasNext()) {
@@ -48,13 +52,27 @@ internal data class TranscriptReviewDecision(
                     }
                     reader.endObject()
                     if (reader.peek() != JsonToken.END_DOCUMENT) return null
-                    return fromFields(fields)
+                    return fromFields(fields)?.copy(original = original)
                 }
             } catch (_: IOException) {
                 return null
             } catch (_: IllegalStateException) {
                 return null
             }
+        }
+
+        fun answerText(text: String, content: String, parts: JSONArray?): String {
+            val texts = ArrayList<String>()
+            if (TextPolicy.trim(text).isNotEmpty()) texts.add(text)
+            if (TextPolicy.trim(content).isNotEmpty() && content != text) texts.add(content)
+            if (parts != null)
+                for (index in 0 until parts.length()) {
+                    val part = parts.optJSONObject(index)
+                    if (TranscriptNativeProjection.string(part, "type") != "text") continue
+                    val body = TranscriptNativeProjection.string(part, "text")
+                    if (TextPolicy.trim(body).isNotEmpty() && body != text) texts.add(body)
+                }
+            return texts.joinToString("\n")
         }
 
         /** Match the shared Rust decision schema; unrecognized fields retain the literal reply. */
