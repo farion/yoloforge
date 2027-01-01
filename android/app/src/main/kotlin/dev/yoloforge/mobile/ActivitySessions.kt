@@ -347,6 +347,7 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
         }
         menu.action("MCPs ändern", 0, optionsBlocked) { openSessionOptions(live, false) }
         menu.action("Aktualisieren") { live.request(true) }
+        live.ticket?.let { intentDependencyMenu(menu, intentFlow(), it) }
         val editor = live.editor
         if (editor != null && editor.canAttach()) {
             menu.action("Anhang auswählen") { pickSessionAttachment(editor) }

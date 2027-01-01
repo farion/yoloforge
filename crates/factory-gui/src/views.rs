@@ -10,6 +10,7 @@ use factory_protocol::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 mod card_previews;
+mod intent_dependencies;
 pub(crate) mod workspace;
 
 const HEADER_PADDING: i8 = 10;

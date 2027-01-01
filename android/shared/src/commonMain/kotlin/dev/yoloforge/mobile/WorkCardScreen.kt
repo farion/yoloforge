@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -132,14 +133,16 @@ fun WorkCardScreen(
                             Modifier.fillMaxWidth().padding(top = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                footer,
-                                Modifier.weight(1f),
-                                color = Color(FactoryColors.MUTED),
-                                fontSize = 12.sp,
-                                maxLines = if (card.wrapFooter) Int.MAX_VALUE else 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (footer.isNotEmpty())
+                                Text(
+                                    footer,
+                                    Modifier.weight(1f),
+                                    color = Color(FactoryColors.MUTED),
+                                    fontSize = 12.sp,
+                                    maxLines = if (card.wrapFooter) Int.MAX_VALUE else 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            else Spacer(Modifier.weight(1f))
                             for (milestone in card.milestones) Icon(
                                 resources.milestoneIcon(milestone.icon),
                                 milestone.description,

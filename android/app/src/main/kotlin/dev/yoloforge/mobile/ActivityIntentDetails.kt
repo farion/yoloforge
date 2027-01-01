@@ -279,6 +279,7 @@ internal fun MainActivity.intentDetailActions(
         actions.put("OpenCode anzeigen", { session(run, ticket, back = { intentDetails(ticket) }) })
     val more = iconButton(header, R.drawable.ic_dots_three, "Weitere Intent-Aktionen", null)
     OverflowMenu.bind(more) { menu ->
+        intentDependencyMenu(menu, flow, ticket)
         statisticsMenu(menu, "intent", IntentFlow.field(ticket, "id"))
         actions.forEach { (title: String, run: () -> Unit) -> menu.action(title, run) }
         if (draft) {
