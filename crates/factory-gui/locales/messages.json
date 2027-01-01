@@ -50,6 +50,7 @@
   "Warte auf erste Git-Meldung": ["Warte auf erste Git-Meldung", "Waiting for the first Git report"],
   "Zuletzt gemeldeter Fehler: {}": ["Zuletzt gemeldeter Fehler: {}", "Last reported error: {}"],
   "Live-CLI": ["Live-CLI", "Live CLI"],
+  "Git-Ausgabe anzeigen": ["Git-Ausgabe anzeigen", "Show Git output"],
   "CLI-Ausgabe konnte nicht geladen werden: {}": ["CLI-Ausgabe konnte nicht geladen werden: {}", "Could not load CLI output: {}"],
   "Offline · Ausgabe wird nach Wiederverbindung fortgesetzt.": ["Offline · Ausgabe wird nach Wiederverbindung fortgesetzt.", "Offline · Output will resume after reconnecting."],
   "Protokollgrenze erreicht; ältere Ausgabe wurde verworfen.": ["Protokollgrenze erreicht; ältere Ausgabe wurde verworfen.", "Log limit reached; older output was discarded."],

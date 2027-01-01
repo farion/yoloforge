@@ -256,7 +256,7 @@ fn show_details(
                 if let Some((reason, _)) = submitting {
                     ui.label(RichText::new(reason).size(design::LIST_CARD_DETAIL_SIZE));
                 } else if row.connected && !super::delays::contains(current_view(app, project), &format!("personal/{}", row.id)) {
-                    ui.label(RichText::new(&description).size(design::LIST_CARD_DETAIL_SIZE));
+                    ui.label(RichText::new(&description).size(design::LIST_CARD_DETAIL_SIZE).color(status.color()));
                 }
                 super::delays::target(ui, current_view(app, project), &format!("personal/{}", row.id), row.connected);
                 if let Some(checkout) = checkout.filter(|_|row.connected) {

@@ -644,6 +644,20 @@ pub fn paint_gear(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32, 
 }
 
 pub(crate) fn opencode_activity_toggle(ui: &mut egui::Ui, selected: bool) -> egui::Response {
+    cli_toggle(
+        ui,
+        selected,
+        crate::tr!("CLI-Vorschau"),
+        crate::tr!("Aktuellen Session-Text in den Kacheln anzeigen"),
+    )
+}
+
+pub(crate) fn cli_toggle(
+    ui: &mut egui::Ui,
+    selected: bool,
+    label: &str,
+    hint: &str,
+) -> egui::Response {
     let response = ui.add(
         egui::Button::new(())
             .min_size(egui::Vec2::splat(ICON_BUTTON_SIZE))
@@ -661,15 +675,11 @@ pub(crate) fn opencode_activity_toggle(ui: &mut egui::Ui, selected: bool) -> egu
             egui::WidgetType::Button,
             response.enabled(),
             selected,
-            crate::tr!("CLI-Vorschau"),
+            label,
         )
     });
     response
-        .on_hover_text(format!(
-            "{}\n{}",
-            crate::tr!("CLI-Vorschau"),
-            crate::tr!("Aktuellen Session-Text in den Kacheln anzeigen")
-        ))
+        .on_hover_text(format!("{label}\n{hint}"))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

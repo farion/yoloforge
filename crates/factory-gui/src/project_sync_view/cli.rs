@@ -131,15 +131,26 @@ pub(crate) fn poll(app: &mut App) {
     }
 }
 
-pub(super) fn show(ui: &mut egui::Ui, app: &mut App) {
-    poll(app);
-    if ui
-        .checkbox(&mut app.settings.sync_live_cli, crate::tr!("Live-CLI"))
-        .changed()
-    {
+pub(crate) fn header_toggle(ui: &mut egui::Ui, app: &mut App) {
+    let response = design::cli_toggle(
+        ui,
+        app.settings.sync_live_cli,
+        crate::tr!("Live-CLI"),
+        crate::tr!("Git-Ausgabe anzeigen"),
+    );
+    #[cfg(test)]
+    ui.data_mut(|data| {
+        data.insert_temp(egui::Id::new("test-sync-cli-toggle"), response.rect);
+    });
+    if response.clicked() {
+        app.settings.sync_live_cli = !app.settings.sync_live_cli;
         app.settings_dirty = true;
         poll(app);
     }
+}
+
+pub(super) fn show(ui: &mut egui::Ui, app: &mut App) {
+    poll(app);
     if !app.settings.sync_live_cli {
         return;
     }

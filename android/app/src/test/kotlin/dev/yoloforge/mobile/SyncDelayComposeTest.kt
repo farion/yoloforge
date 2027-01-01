@@ -60,7 +60,7 @@ class SyncDelayComposeTest {
             YoloTheme {
                 Column {
                     for (detail in details.value) SyncDelayContent(detail)
-                    SyncCliContent(false, {}, SyncCliFeed(), "")
+                    SyncCliContent(false, SyncCliFeed(), "")
                 }
             }
         }

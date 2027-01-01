@@ -119,7 +119,14 @@ fn render(app: &mut App, events: Vec<egui::Event>) -> egui::FullOutput {
     let mut input = crate::tests::frame_input(egui::vec2(900.0, 700.0), events);
     input.time = Some(ctx.input(|input| input.time) + 0.1);
     ctx.run(input, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| show(ui, app));
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    header_toggle(ui, app);
+                });
+            });
+            show(ui, app);
+        });
     })
 }
 
@@ -166,7 +173,11 @@ fn cli_renders_three_lines_then_expands_and_copies_filtered_output() {
             if text == &copied("Linux", "one\ntwo\nthree\nfour"))
     }));
     let cursor = app.sync_cli.cursor;
-    let toggle = label_center(&output, crate::tr!("Live-CLI"));
+    let toggle = app.backend.context().data(|data| {
+        data.get_temp::<egui::Rect>(egui::Id::new("test-sync-cli-toggle"))
+            .unwrap()
+            .center()
+    });
     render(&mut app, crate::tests::click_events(toggle));
     assert!(!app.settings.sync_live_cli);
     assert_eq!(app.sync_cli.cursor, cursor);
