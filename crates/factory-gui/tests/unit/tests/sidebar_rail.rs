@@ -147,23 +147,23 @@ fn sidebar_creation_icons_and_project_menu_surface_match_their_actions() {
         app.settings.sidebar_collapsed = collapsed;
         frame(&mut app, egui::vec2(1360.0, 1100.0), vec![]);
         let output = frame(&mut app, egui::vec2(1360.0, 1100.0), vec![]);
-        let (selector, menu) = app
-            .backend
-            .context()
-            .data(|d| {
-                d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"))
-            })
-            .unwrap();
-        let mut menu_fills = vec![];
-        let mut selector_fills = vec![];
-        for shape in &output.shapes {
-            fills(&shape.shape, menu, &mut menu_fills);
-            fills(&shape.shape, selector, &mut selector_fills);
-        }
-        assert!(menu_fills
-            .iter()
-            .any(|color| *color != egui::Color32::TRANSPARENT));
         if !collapsed {
+            let (selector, menu) = app
+                .backend
+                .context()
+                .data(|d| {
+                    d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"))
+                })
+                .unwrap();
+            let mut menu_fills = vec![];
+            let mut selector_fills = vec![];
+            for shape in &output.shapes {
+                fills(&shape.shape, menu, &mut menu_fills);
+                fills(&shape.shape, selector, &mut selector_fills);
+            }
+            assert!(menu_fills
+                .iter()
+                .any(|color| *color != egui::Color32::TRANSPARENT));
             assert_eq!(
                 menu_fills, selector_fills,
                 "Project controls share the neutral button surface"
@@ -281,13 +281,11 @@ fn sidebar_rail_navigation_and_creation_have_separate_targets() {
         ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-rail-add", page))))
             .unwrap()
     };
-    let (_, menu) = ctx
-        .data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls")))
-        .unwrap();
+    let selector = rect(&app, "test-project-selector");
     let chat_add = action(Page::Sessions).0;
     let intent_add = action(Page::Tasks).0;
     let chats = rect(&app, ("test-project-navigation", Page::Sessions));
-    assert!(menu.bottom() <= chat_add.top());
+    assert!(selector.bottom() <= chat_add.top());
     assert!(chat_add.bottom() <= intent_add.top());
     assert!(intent_add.bottom() <= chats.top());
     for page in [Page::Sessions, Page::Tasks] {
@@ -375,23 +373,19 @@ fn sidebar_rail_project_switch_menu_and_empty_list() {
     second.name = "Zweites Projekt ohne Logo".into();
     let second_id = second.id;
     snapshot.projects.push(second);
-    let size = egui::vec2(760.0, 420.0);
+    let size = egui::vec2(760.0, 800.0);
     let output = frame(&mut app, size, vec![]);
     let text = crate::tests::frame_text(&output);
     assert!(
         text.iter().any(|text| text == "P"),
         "Neutral initial tile without logo"
     );
-    let controls = || {
-        app.backend
-            .context()
-            .data(|d| {
-                d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"))
-            })
-            .unwrap()
-    };
-    let (selector, menu) = controls();
-    assert!(menu.top() >= selector.bottom());
+    let selector = rect(&app, "test-project-selector");
+    assert!(app
+        .backend
+        .context()
+        .data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls")))
+        .is_none());
     frame(&mut app, size, click_events(selector.center()));
     frame(&mut app, size, vec![]);
     let popup = rect(&app, "test-rail-project-popup");
@@ -412,12 +406,8 @@ fn sidebar_rail_project_switch_menu_and_empty_list() {
     assert_eq!(app.settings.project, Some(second_id));
     assert_ne!(app.settings.project, Some(first));
     frame(&mut app, size, vec![]);
-    let (_, menu) = app
-        .backend
-        .context()
-        .data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls")))
-        .unwrap();
-    frame(&mut app, size, click_events(menu.center()));
+    let selector = rect(&app, "test-project-selector");
+    frame(&mut app, size, click_events(selector.center()));
     frame(&mut app, size, vec![]);
     let rows = app
         .backend
@@ -427,6 +417,23 @@ fn sidebar_rail_project_switch_menu_and_empty_list() {
     assert!(rows
         .iter()
         .all(|row| egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(*row)));
+    let separator = rect(&app, "test-project-menu-separator");
+    let (last_project, _) = app
+        .backend
+        .context()
+        .data(|d| {
+            d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new((
+                "test-project-picker-option",
+                second_id,
+            )))
+        })
+        .unwrap();
+    assert!(separator.top() >= last_project.bottom());
+    assert!(rows[0].top() >= separator.bottom());
+    assert_eq!(rows[0].x_range(), last_project.x_range());
+    assert!(rows
+        .iter()
+        .all(|row| rect(&app, "test-rail-project-popup").contains_rect(*row)));
     frame(&mut app, size, click_events(rows[1].center()));
     assert!(app.dialog.is_some(), "Project settings remain reachable");
     app.dialog = None;
@@ -447,6 +454,9 @@ fn sidebar_rail_project_switch_menu_and_empty_list() {
         "Project creation opens setup or the project editor"
     );
 }
+
+#[path = "sidebar_rail_project_menu.rs"]
+mod project_menu;
 
 #[test]
 fn sidebar_rail_project_logo_and_wrapped_names_stay_inside_short_popover() {
@@ -473,8 +483,26 @@ fn sidebar_rail_project_logo_and_wrapped_names_stay_inside_short_popover() {
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.add_space(220.0);
-                    let picker =
-                        crate::project_logo::rail_picker(ui, &projects, selected, |_| None, false);
+                    let picker = crate::project_logo::rail_picker(
+                        ui,
+                        projects.iter().find(|p| Some(p.id) == *selected),
+                    );
+                    design::rail_popup(&picker).show(|ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.ctx().content_rect().height() - 32.0).max(0.0))
+                            .show(ui, |ui| {
+                                crate::project_logo::rail_picker_options(
+                                    ui,
+                                    &projects,
+                                    selected,
+                                    |_| None,
+                                    false,
+                                )
+                            });
+                        ui.data_mut(|d| {
+                            d.insert_temp(egui::Id::new("test-rail-project-popup"), ui.min_rect())
+                        });
+                    });
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("picker"), picker.rect));
                 });
             },
@@ -664,15 +692,17 @@ fn sidebar_icons_and_creation_actions_have_centered_visible_glyphs() {
     for collapsed in [false, true] {
         app.settings.sidebar_collapsed = collapsed;
         let output = frame(&mut app, size, vec![]);
-        let controls = app
-            .backend
-            .context()
-            .data(|d| {
-                d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"))
-            })
-            .unwrap();
-        assert_eq!(controls.0.height(), controls.1.height());
-        assert_eq!(controls.1.size(), design::RAIL_BUTTON_SIZE);
+        if !collapsed {
+            let controls = app
+                .backend
+                .context()
+                .data(|d| {
+                    d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"))
+                })
+                .unwrap();
+            assert_eq!(controls.0.height(), controls.1.height());
+            assert_eq!(controls.1.size(), design::RAIL_BUTTON_SIZE);
+        }
         if collapsed {
             for page in [
                 Page::Sessions,
