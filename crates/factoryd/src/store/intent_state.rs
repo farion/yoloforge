@@ -658,7 +658,13 @@ pub(super) fn candidate_note(
 ) -> String {
     let short = oid.chars().take(12).collect::<String>();
     let mut detail = format!("{} Prüfstand: {short}.", state.explanation(true));
-    if let Some(name) = runner.filter(|_| check != Some("queued")) {
+    if let Some(name) = runner.filter(|_| {
+        check != Some("queued")
+            && !matches!(
+                state,
+                TicketState::IntegrationCheckPreparing | TicketState::IntegrationCheckRunning
+            )
+    }) {
         detail.push_str(&format!(" Runner: {name}."));
     }
     match (check, exit) {

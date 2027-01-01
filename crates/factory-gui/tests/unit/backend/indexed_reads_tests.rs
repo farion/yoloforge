@@ -28,6 +28,7 @@ async fn overview_reads_one_complete_response_and_refresh_replaces_membership() 
     let activity = desktop_reads::IntegrationPreview {
         command: Some(older),
         git_commands: vec!["$ git merge-tree base source".into()],
+        runner: None,
     };
     complete
         .snapshot

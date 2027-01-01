@@ -78,7 +78,7 @@ ExecutionControlFailure,ValidationControlFailure	Der angeforderte Steuerungsschr
 ImplementationNeedsApproval,DiscussionNeedsApproval,ValidationNeedsApproval	Ein Tool benötigt deine Freigabe für die angeforderte Aktion.	A tool needs your approval for the requested action.
 ExecutionWaitingCapacity	Die Nachricht ist gespeichert und wird automatisch in derselben Session zugestellt, sobald ein Ausführungsplatz frei wird.	The message is saved and will automatically be delivered to the same session when an execution slot becomes available.
 IntegrationCheckQueued	Der Merge mit main ist vorbereitet. Die Factory wartet auf einen verfügbaren Validierungs-Runner.	The merge with main is prepared. The Factory is waiting for an available validation runner.
-IntegrationCheckPreparing	Der Runner stellt den zusammengeführten Projektstand für die einmalige Validierung bereit.	The runner is preparing the merged project for its single validation attempt.
-IntegrationCheckRunning	Der Runner prüft den zusammengeführten Stand vor der Übernahme in main.	The runner is checking the merged candidate before integration into main.
+IntegrationCheckPreparing	Der zusammengeführte Projektstand wird für die einmalige Validierung bereitgestellt.	The merged project is being prepared for its single validation attempt.
+IntegrationCheckRunning	Der zusammengeführte Stand wird vor der Übernahme in main geprüft.	The merged candidate is being checked before integration into main.
 IntegrationRepairQueued	Die Validierung war nicht erfolgreich. Die Factory plant die automatische Reparatur ohne zweiten Prüflauf.	Validation did not succeed. The Factory is scheduling automatic repair without a second check.
 IntegrationRepairRunning	Der Integrator bearbeitet den Fehler aus der Validierung. Die Factory übernimmt die Reparatur ohne zweiten Prüflauf.	The integrator is fixing the validation failure. The Factory will integrate the repair without a second check.

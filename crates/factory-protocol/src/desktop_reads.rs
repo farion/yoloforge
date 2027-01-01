@@ -16,6 +16,8 @@ pub const SHARED_UNCHANGED: &str = "shared-desktop-metadata-unchanged-v1";
 pub struct IntegrationPreview {
     pub command: Option<CommandId>,
     pub git_commands: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<RunnerId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
