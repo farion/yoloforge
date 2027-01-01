@@ -187,10 +187,28 @@ fn each_card_view_toggles_only_its_own_cli_preview() {
     }
 }
 #[test]
-fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings() {
+fn tile_tooltip_shows_only_prompt_dependencies_and_ten_clipped_log_rows() {
+    fn surrounding_rect(shape: &egui::Shape, panel: Rect) -> Option<Rect> {
+        match shape {
+            egui::Shape::Rect(r)
+                if r.rect.contains_rect(panel) && r.rect.width() > panel.width() =>
+            {
+                Some(r.rect)
+            }
+            egui::Shape::Vec(shapes) => shapes
+                .iter()
+                .filter_map(|shape| surrounding_rect(shape, panel))
+                .min_by(|a, b| a.area().total_cmp(&b.area())),
+            _ => None,
+        }
+    }
     let routing_note =
         "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen.";
-    for size in [egui::vec2(1100.0, 720.0), egui::vec2(1800.0, 1000.0)] {
+    for (size, with_dependencies) in [
+        (egui::vec2(1100.0, 720.0), true),
+        (egui::vec2(1800.0, 1000.0), true),
+        (egui::vec2(1100.0, 720.0), false),
+    ] {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
         app.settings.hide_overview_session_activity = true;
@@ -210,7 +228,20 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
         s.token_totals.by_intent.insert(id, 987654);
         let root = s.commands[0].id;
         s.commands[0].agent_spec.as_mut().unwrap().profile.model_id = "test-model".into();
-        let status = card(s, &s.tickets[0]).status(s).into_owned();
+        let mut dependency = s.tickets[0].clone();
+        dependency.id = TicketId::new();
+        dependency.key = "WOAI-6".into();
+        dependency.title = "Required integration".into();
+        dependency.intent_title = Some("Required integration".into());
+        dependency.prompt = Some("Required integration".into());
+        dependency.depends_on.clear();
+        let missing = TicketId::new();
+        s.tickets[0].depends_on = if with_dependencies {
+            vec![dependency.id, missing]
+        } else {
+            vec![]
+        };
+        s.tickets.push(dependency);
         let milestones = intent_milestones(&s.tickets[0], card(s, &s.tickets[0]).offline).summary();
         let long = format!("Log 10 {}", "long line ".repeat(100));
         let log_text = (0..10)
@@ -255,7 +286,17 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
             vec![egui::Event::PointerMoved(tile.center())],
         );
         let output = (0..7)
-            .map(|_| frame(&mut app, size, vec![]))
+            .map(|_| {
+                let current = ctx.data(|d| {
+                    d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id)))
+                        .unwrap()
+                });
+                frame(
+                    &mut app,
+                    size,
+                    vec![egui::Event::PointerMoved(current.center())],
+                )
+            })
             .last()
             .unwrap();
         let panel = output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -266,9 +307,19 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
             panic!("hover should show logs even with inline activity disabled; tile={tile:?}, activity={:?}, text={text:?}", app.factory_flow.activity_lines(Some(root)));
         });
         assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(panel));
+        let (tooltip_background, _) = output
+            .shapes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shape)| {
+                surrounding_rect(&shape.shape, panel).map(|rect| (index, rect))
+            })
+            .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))
+            .expect("tooltip background surrounds its CLI panel");
         let text: Vec<_> = output
             .shapes
             .iter()
+            .skip(tooltip_background + 1)
             .filter_map(|shape| match &shape.shape {
                 egui::Shape::Text(t) => Some((t, shape.clip_rect)),
                 _ => None,
@@ -293,14 +344,20 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
 
         let tooltip_text = |label: &str| {
             text.iter()
-                .find(|(t, _)| t.galley.job.text.starts_with(label) && !tile.contains(t.pos))
+                .find(|(t, _)| t.galley.job.text.starts_with(label))
                 .unwrap_or_else(|| panic!("Missing tooltip text: {label}"))
                 .0
         };
         assert!(!text
             .iter()
             .any(|(t, _)| t.galley.job.text.contains(routing_note)));
-        for omitted in [&milestones] {
+        for omitted in [
+            milestones.as_str(),
+            "WOAI-7",
+            "987.654 Tks",
+            "Runner: Test-Runner",
+            "test-model",
+        ] {
             assert!(
                 text.iter()
                     .all(|(t, _)| !t.galley.job.text.contains(omitted)),
@@ -314,21 +371,25 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
             crate::tr!("Letzte Aktivität"),
         ] {
             assert!(
-                text.iter()
-                    .all(|(t, _)| tile.contains(t.pos) || t.galley.job.text != heading),
+                text.iter().all(|(t, _)| t.galley.job.text != heading),
                 "Unexpected tooltip heading: {heading}"
             );
         }
-        let status = tooltip_text(&format!("WOAI-7: {}", design::flow_status_text(&status)));
-        tooltip_text("987.654 Tks");
         let prompt = tooltip_text(&prompt);
         assert_eq!(prompt.galley.rows.len(), 5);
         assert!(prompt.galley.elided);
-        let runner = tooltip_text("Runner: Test-Runner");
-        let model = tooltip_text(&crate::tr!("Modell: {}", "test-model"));
-        assert!((runner.pos.y - model.pos.y).abs() < 1.0 && runner.pos.x < model.pos.x);
-        assert!(status.pos.y < prompt.pos.y);
-        assert!(prompt.pos.y + prompt.galley.size().y < runner.pos.y && runner.pos.y < panel.top());
+        let heading = tooltip_text(crate::tr!("Abhängigkeiten"));
+        assert!(prompt.pos.y + prompt.galley.size().y < heading.pos.y);
+        if with_dependencies {
+            let dependency = tooltip_text("WOAI-6 · Required integration · ");
+            let fallback = tooltip_text(&missing.to_string());
+            assert!(heading.pos.y < dependency.pos.y && dependency.pos.y < fallback.pos.y);
+            assert!(fallback.pos.y < panel.top());
+        } else {
+            let empty = tooltip_text(crate::tr!("Keine"));
+            assert!(heading.pos.y < empty.pos.y && empty.pos.y < panel.top());
+        }
+        assert!(panel.width() >= 630.0);
     }
 }
 

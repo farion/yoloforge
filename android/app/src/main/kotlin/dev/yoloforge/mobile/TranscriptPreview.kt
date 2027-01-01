@@ -12,16 +12,19 @@ import android.text.style.TypefaceSpan
 
 /** Bridges the same rich-text projection into the still native overview, without losing spans. */
 internal object TranscriptPreview {
-    fun lines(blocks: List<RichTranscriptBlock>): List<OpenCodeTranscript.PreviewLine> {
+    fun lines(
+        blocks: List<RichTranscriptBlock>,
+        limit: Int = 3,
+    ): List<OpenCodeTranscript.PreviewLine> {
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
         for (block in blocks.asReversed()) {
-            if (result.size >= 3) break
+            if (result.size >= limit) break
             when (block) {
                 is RichTranscriptBlock.Prose ->
-                    result.prependPreview(prose(block.runs), FactoryStyle.TEXT)
+                    result.prependPreview(prose(block.runs), FactoryStyle.TEXT, limit = limit)
                 is RichTranscriptBlock.Code ->
                     for (line in block.lines.asReversed()) {
-                        if (result.size >= 3) break
+                        if (result.size >= limit) break
                         val styled = SpannableString(line.text)
                         for (token in line.tokens) styled.setSpan(
                             ForegroundColorSpan(codeColor(token.tone, block.base)),
@@ -29,16 +32,20 @@ internal object TranscriptPreview {
                             token.end,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                         )
-                        result.prependPreview(styled, codeColor(line.tone, block.base))
+                        result.prependPreview(
+                            styled,
+                            codeColor(line.tone, block.base),
+                            limit = limit,
+                        )
                     }
                 is RichTranscriptBlock.TableRow ->
                     for ((label, value) in block.cells.asReversed()) {
-                        if (result.size >= 3) break
+                        if (result.size >= limit) break
                         val styled =
                             SpannableStringBuilder(prose(label.map { it.copy(strong = true) }))
                                 .append(": ")
                                 .append(prose(value))
-                        result.prependPreview(styled, FactoryStyle.TEXT)
+                        result.prependPreview(styled, FactoryStyle.TEXT, limit = limit)
                     }
             }
         }
@@ -101,8 +108,9 @@ internal fun ArrayDeque<OpenCodeTranscript.PreviewLine>.prependPreview(
     text: CharSequence,
     color: Int,
     active: Boolean = false,
+    limit: Int = 3,
 ) {
-    prependTranscriptLines(text) { line, first ->
+    prependTranscriptLines(text, limit) { line, first ->
         OpenCodeTranscript.PreviewLine(line, color, first && active)
     }
 }

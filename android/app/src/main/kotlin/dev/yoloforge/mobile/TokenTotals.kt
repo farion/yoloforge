@@ -4,7 +4,7 @@ import java.math.BigInteger
 import java.util.Locale
 import org.json.JSONObject
 
-/** Both list pills and Overview tooltips read the server's deduplicated totals. */
+/** Cards read the server's deduplicated totals. */
 internal object TokenTotals {
     fun acceptanceStats(snapshot: JSONObject?, ticket: JSONObject): AcceptanceStats? {
         val lines =
@@ -31,9 +31,4 @@ internal object TokenTotals {
 
     fun intent(snapshot: JSONObject?, ticket: JSONObject?): String =
         label(snapshot, "by_intent", IntentFlow.field(ticket, "id"))
-
-    fun intentTooltip(snapshot: JSONObject?, ticket: JSONObject?, status: String): String {
-        val tokens = intent(snapshot, ticket)
-        return status + if (tokens.isEmpty()) "" else "\n$tokens"
-    }
 }

@@ -66,7 +66,12 @@ fun WorkCardScreen(
     ) {
         // Keep Row parent data on a direct layout child, not TooltipBox's internal anchor.
         Box(Modifier.weight(1f)) {
-            ActionHelp(runner.details(card.description), null) {
+            ActionHelp(
+                runner.details(card.description),
+                null,
+                tooltipContent =
+                    card.tooltipPrompt?.let { { WorkCardTooltip(card, lines, motionEnabled) } },
+            ) {
                 Column(
                     Modifier.fillMaxWidth()
                         .workCardSurface(runner.color(color))
@@ -131,8 +136,10 @@ fun WorkCardScreen(
                         color = Color(FactoryColors.MUTED),
                         fontSize = WorkCardFontSize,
                     )
-                    if (lines.isNotEmpty())
-                        Box(Modifier.padding(top = 8.dp)) { WorkCardPreview(lines, motionEnabled) }
+                    if (card.showInlineActivity && lines.isNotEmpty())
+                        Box(Modifier.padding(top = 8.dp)) {
+                            WorkCardPreview(lines.takeLast(3), motionEnabled)
+                        }
                     if (footer.isNotEmpty() || card.milestones.isNotEmpty())
                         Row(
                             Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -183,21 +190,37 @@ fun WorkCardScreen(
 }
 
 @Composable
-private fun WorkCardPreview(lines: List<WorkPreviewLine>, motionEnabled: Boolean) {
+internal fun WorkCardTooltip(card: WorkCard, lines: List<WorkPreviewLine>, motionEnabled: Boolean) {
+    Column(Modifier.width(640.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            card.tooltipPrompt.orEmpty(),
+            color = Color(FactoryColors.TEXT),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 14.sp,
+            maxLines = 5,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(card.tooltipDependencies, color = Color(FactoryColors.TEXT))
+        if (lines.isNotEmpty()) WorkCardPreview(lines.takeLast(10), motionEnabled, 10)
+    }
+}
+
+@Composable
+private fun WorkCardPreview(lines: List<WorkPreviewLine>, motionEnabled: Boolean, rows: Int = 3) {
     Column(
         Modifier.fillMaxWidth()
             .padding(top = 6.dp)
             .background(Color.Black, RoundedCornerShape(5.dp))
             .padding(6.dp)
     ) {
-        for (index in 0..2) {
+        for (index in 0 until rows) {
             val line = lines.getOrNull(index)
             Text(
                 line?.text ?: AnnotatedString(""),
                 Modifier.alpha(workAlpha(line?.active == true, motionEnabled)),
                 color = Color(line?.color ?: FactoryColors.TEXT),
-                fontSize = WorkCardFontSize,
-                lineHeight = 15.sp,
+                fontSize = if (rows == 3) WorkCardFontSize else 14.sp,
+                lineHeight = if (rows == 3) 15.sp else 18.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 softWrap = false,

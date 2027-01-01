@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /** Disabled actions explain themselves on a short tap as well as native hover/long press. */
@@ -25,6 +26,7 @@ fun ActionHelp(
     label: String,
     blocked: String?,
     modifier: Modifier = Modifier,
+    tooltipContent: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val state = rememberTooltipState()
@@ -34,7 +36,11 @@ fun ActionHelp(
         TooltipBox(
             positionProvider =
                 TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(blocked ?: label) } },
+            tooltip = {
+                PlainTooltip(maxWidth = if (tooltipContent != null) 664.dp else 200.dp) {
+                    if (tooltipContent != null) tooltipContent() else Text(blocked ?: label)
+                }
+            },
             state = state,
             modifier =
                 if (blocked == null) Modifier

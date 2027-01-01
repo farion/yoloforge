@@ -56,15 +56,16 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
         lazy(LazyThreadSafetyMode.NONE) {
             val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
             for (line in state.lines.asReversed()) {
-                if (result.size >= 3) break
+                if (result.size >= 10) break
                 val code = line.code
                 if (code != null) {
                     for (entry in
                         TranscriptPreview.lines(
-                                listOf(RichTranscriptBlock.Code(code, line.color, false))
+                                listOf(RichTranscriptBlock.Code(code, line.color, false)),
+                                10,
                             )
                             .asReversed()) {
-                        if (result.size >= 3) break
+                        if (result.size >= 10) break
                         result.addFirst(entry)
                     }
                 } else {
@@ -76,13 +77,13 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
                             styled.length,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                         )
-                    result.prependPreview(styled, line.color, line.active)
+                    result.prependPreview(styled, line.color, line.active, 10)
                 }
             }
             result.toList()
         }
 
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> =
+    fun previewLines(limit: Int = 3): List<OpenCodeTranscript.PreviewLine> =
         compact?.let {
             listOf(
                 OpenCodeTranscript.PreviewLine(
@@ -92,7 +93,7 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
                 )
             )
         }
-            ?: preview.map {
+            ?: preview.takeLast(limit).map {
                 OpenCodeTranscript.PreviewLine(
                     it.text,
                     it.color,

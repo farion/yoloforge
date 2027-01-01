@@ -230,7 +230,7 @@ internal fun MainActivity.intentCard(
     val model = intentModel(profile, "provider_id")
     val activityRun = flow.overviewActivityRun(ticket)
     val gitCommands = flow.overviewGitCommands(ticket)
-    val inlinePreview = preview && (activityRun != null || gitCommands.isNotEmpty())
+    val hasActivity = activityRun != null || gitCommands.isNotEmpty()
     val metadata =
         flow.integrationActor(ticket) ?: (actor + (if (model.isEmpty()) "" else " · " + model))
     val card = WorkCardView(this)
@@ -251,7 +251,10 @@ internal fun MainActivity.intentCard(
             intentState = presentation.state,
             stateSince = presentation.since,
             explanation = explanation,
-            description = TokenTotals.intentTooltip(snapshot, ticket, explanation),
+            description = explanation,
+            tooltipPrompt = IntentText.preview(ticket).ifBlank { IntentText.title(ticket) },
+            tooltipDependencies = intentTooltipDependencies(flow, ticket),
+            showInlineActivity = preview,
             tokens = TokenTotals.intent(snapshot, ticket),
             acceptanceStats = TokenTotals.acceptanceStats(snapshot, ticket),
             metadata = "",
@@ -285,7 +288,7 @@ internal fun MainActivity.intentCard(
         sendIntentAction(ticket, IntentAction.Accept)
     }
     list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-    if (inlinePreview) {
+    if (hasActivity) {
         val target = OverviewTarget(card::preview)
         if (activityRun != null) loadOverviewText(flow, activityRun, target)
         else

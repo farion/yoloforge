@@ -12,6 +12,22 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class TranscriptPreviewTest {
     @Test
+    fun tooltipKeepsTenLinesWhileInlinePreviewStillKeepsThree() {
+        val blocks =
+            listOf(
+                RichTranscriptBlock.Prose(
+                    TranscriptMarkdown.styled((0..11).joinToString("\n") { "Line $it" })
+                )
+            )
+        val preview = TranscriptPreview.lines(blocks, 10)
+        assertEquals((2..11).map { "Line $it" }, preview.map { it.text.toString() })
+        assertEquals(
+            (9..11).map { "Line $it" },
+            TranscriptPreview.lines(blocks).map { it.text.toString() },
+        )
+    }
+
+    @Test
     fun lastThreeVisibleLinesKeepTheirSpansAcrossBlocks() {
         val blocks =
             listOf(

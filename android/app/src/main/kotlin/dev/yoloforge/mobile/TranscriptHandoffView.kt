@@ -45,12 +45,12 @@ internal class TranscriptHandoffView(
         YoloTheme { TranscriptHandoffScreen(receipt, note) }
     }
 
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
+    fun previewLines(limit: Int = 3): List<OpenCodeTranscript.PreviewLine> {
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
         val blocks = textBlocks()
         for (index in blocks.indices.reversed()) {
             val text = blocks[index]
-            result.prependTranscriptLines(text) { content, _ ->
+            result.prependTranscriptLines(text, limit) { content, _ ->
                 val line = SpannableString(content)
                 if (index == 0)
                     line.setSpan(

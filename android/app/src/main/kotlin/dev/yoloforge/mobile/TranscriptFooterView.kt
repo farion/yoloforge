@@ -113,10 +113,10 @@ internal class TranscriptFooterView @JvmOverloads constructor(context: Context, 
             }
         }
 
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
+    fun previewLines(limit: Int = 3): List<OpenCodeTranscript.PreviewLine> {
         val text = previewText()
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
-        result.prependPreview(text, FactoryStyle.MUTED)
+        result.prependPreview(text, FactoryStyle.MUTED, limit = limit)
         return result.toList()
     }
 }
