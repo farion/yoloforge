@@ -45,10 +45,10 @@ internal class TranscriptNoticeView(context: Context) : AbstractComposeView(cont
     fun resolvedByModelOutput(): Boolean =
         (notice?.payload as? org.json.JSONObject)?.optString("message") != "Step interrupted"
 
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
+    fun previewLines(limit: Int = 3): List<OpenCodeTranscript.PreviewLine> {
         val state = notice ?: return emptyList()
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
-        result.prependPreview(state.content(resources).summary, state.color)
+        result.prependPreview(state.content(resources).summary, state.color, limit = limit)
         return result.toList()
     }
 

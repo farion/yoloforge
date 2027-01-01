@@ -1,4 +1,6 @@
 <resources>
+    <string name="intent_tooltip_dependencies">Dependencies</string>
+    <string name="intent_tooltip_no_dependencies">None</string>
     <string name="overview_relations_select">Select dependencies</string>
     <string name="overview_relations_prerequisite">Prerequisite</string>
     <string name="overview_relations_dependent">Dependent</string>

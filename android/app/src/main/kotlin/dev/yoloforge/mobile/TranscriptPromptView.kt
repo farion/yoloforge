@@ -116,33 +116,42 @@ internal class TranscriptPromptView(
         }
     }
 
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
+    fun previewLines(limit: Int = 3): List<OpenCodeTranscript.PreviewLine> {
         val blocks = ArrayDeque<OpenCodeTranscript.PreviewLine>()
         fun rich(content: List<RichTranscriptBlock>) {
-            if (blocks.size >= 3) return
-            for (line in TranscriptPreview.lines(content).asReversed()) {
-                if (blocks.size >= 3) break
+            if (blocks.size >= limit) return
+            for (line in TranscriptPreview.lines(content, limit).asReversed()) {
+                if (blocks.size >= limit) break
                 blocks.addFirst(line)
             }
         }
         prompt.submitted?.let { content ->
             content.delivery?.let { state ->
-                blocks.prependPreview(state.error, FactoryStyle.RED)
+                blocks.prependPreview(state.error, FactoryStyle.RED, limit = limit)
                 if (state.actions.isNotEmpty())
-                    blocks.prependPreview(context.getString(state.mode), FactoryStyle.MUTED)
+                    blocks.prependPreview(
+                        context.getString(state.mode),
+                        FactoryStyle.MUTED,
+                        limit = limit,
+                    )
             }
             for (file in content.files.asReversed()) {
-                if (blocks.size >= 3) break
-                blocks.prependPreview(file, FactoryStyle.MUTED)
+                if (blocks.size >= limit) break
+                blocks.prependPreview(file, FactoryStyle.MUTED, limit = limit)
             }
         }
         if (prompt.markdown) rich(prompt.body)
-        else blocks.prependPreview(prompt.text, FactoryStyle.TEXT)
+        else blocks.prependPreview(prompt.text, FactoryStyle.TEXT, limit = limit)
         if (prompt.instructions.isNotEmpty()) {
             if (open) rich(prompt.factoryCode)
-            blocks.prependPreview(context.getString(prompt.disclosureLabel), FactoryStyle.PETROL)
+            blocks.prependPreview(
+                context.getString(prompt.disclosureLabel),
+                FactoryStyle.PETROL,
+                limit = limit,
+            )
         }
-        if (prompt.factoryOrder) blocks.prependPreview(purposeText(), FactoryStyle.PETROL)
+        if (prompt.factoryOrder)
+            blocks.prependPreview(purposeText(), FactoryStyle.PETROL, limit = limit)
         return blocks.toList()
     }
 }

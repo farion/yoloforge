@@ -23,10 +23,10 @@ internal class TranscriptRichTextView(context: Context) : AbstractComposeView(co
         YoloTheme { TranscriptRichText(blocks, fileDialog) }
     }
 
-    private val preview by lazy(LazyThreadSafetyMode.NONE) { TranscriptPreview.lines(blocks) }
+    private val preview by lazy(LazyThreadSafetyMode.NONE) { TranscriptPreview.lines(blocks, 10) }
 
     /** Overview previews do not depend on composition, attachment or implementation Views. */
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> = preview
+    fun previewLines(limit: Int = 3): List<OpenCodeTranscript.PreviewLine> = preview.takeLast(limit)
 
     /**
      * Text of the immutable rendered blocks, for native anchor lookup during the host migration.

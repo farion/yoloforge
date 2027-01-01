@@ -52,7 +52,7 @@ internal class TranscriptDisclosureView(
         state = next
     }
 
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
+    fun previewLines(limit: Int = 3): List<OpenCodeTranscript.PreviewLine> {
         val text = SpannableString(state.caption.text)
         for (span in state.caption.spanStyles) {
             if (span.item.color != Color.Unspecified) {
@@ -65,7 +65,7 @@ internal class TranscriptDisclosureView(
             }
         }
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
-        result.prependPreview(text, state.color, state.working)
+        result.prependPreview(text, state.color, state.working, limit)
         return result.toList()
     }
 

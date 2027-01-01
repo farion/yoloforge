@@ -28,20 +28,21 @@ internal class TranscriptPanelView(
 
     fun textBlocks(): List<String> = parts.panelTextBlocks()
 
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
+    fun previewLines(limit: Int = 3): List<OpenCodeTranscript.PreviewLine> {
         val result = ArrayDeque<OpenCodeTranscript.PreviewLine>()
         for (part in parts.asReversed()) {
-            if (result.size >= 3) break
+            if (result.size >= limit) break
             when (part) {
                 is TranscriptPanelPart.Rich ->
-                    for (line in TranscriptPreview.lines(part.blocks).asReversed()) {
-                        if (result.size >= 3) break
+                    for (line in TranscriptPreview.lines(part.blocks, limit).asReversed()) {
+                        if (result.size >= limit) break
                         result.addFirst(line)
                     }
                 is TranscriptPanelPart.Text -> {
                     result.prependPreview(
                         part.text,
                         if (part.badge) android.graphics.Color.WHITE else part.color,
+                        limit = limit,
                     )
                 }
             }

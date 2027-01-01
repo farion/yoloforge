@@ -380,32 +380,8 @@ pub(super) fn draw_card(
     }
     milestones.paint(ui, milestone_rect, animate && c.runner_wait.is_none());
     let response = response.on_hover_ui(|ui| {
-        let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
+        let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 640.0);
         ui.set_width(width);
-        design::tooltip_title(
-            ui,
-            if reference.is_empty() {
-                crate::tr!("Intent")
-            } else {
-                reference
-            },
-        );
-        design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width)
-            .with_runner(offline)
-            .show(ui);
-        design::token_pill(
-            ui,
-            design::token_label(crate::model::task_tokens(s, c.ticket)).as_deref(),
-        );
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(&c.explanation).color(offline.color(status_pill_color)),
-            )
-            .wrap(),
-        );
-        if let Some(activity) = c.merge_activity() {
-            ui.label(activity);
-        }
         let prompt = task_intent_source(c.ticket);
         let prompt = if prompt.trim().is_empty() {
             c.ticket.title.as_str()
@@ -413,25 +389,28 @@ pub(super) fn draw_card(
             prompt
         };
         design::task_prompt_preview(ui, prompt, TOOLTIP_ROWS);
-        ui.horizontal(|ui| {
-            let runner_width = ui.available_width() * 0.5;
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let runner = ui.painter().layout_job(design::elided_text_job(
-                crate::tr!("Runner: {}", actor),
-                font.clone(),
-                MUTED,
-                runner_width,
-                1,
-            ));
-            ui.add(egui::Label::new(runner));
-            ui.add(egui::Label::new(design::elided_text_job(
-                crate::tr!("Modell: {}", model.as_deref().unwrap_or("—")),
-                font,
-                MUTED,
-                ui.available_width(),
-                1,
-            )));
-        });
+        design::tooltip_section(ui, crate::tr!("Abhängigkeiten"));
+        if c.ticket.depends_on.is_empty() {
+            ui.label(crate::tr!("Keine"));
+        }
+        for id in &c.ticket.depends_on {
+            let label = s
+                .tickets
+                .iter()
+                .find(|ticket| ticket.id == *id)
+                .map_or_else(
+                    || id.to_string(),
+                    |ticket| {
+                        format!(
+                            "{} · {} · {}",
+                            ticket.key,
+                            task_intent_text(ticket),
+                            intent_status_label(s, ticket)
+                        )
+                    },
+                );
+            ui.add(egui::Label::new(label).wrap());
+        }
         if let Some(activity) = tooltip_activity {
             tooltip_log(ui, activity);
         }

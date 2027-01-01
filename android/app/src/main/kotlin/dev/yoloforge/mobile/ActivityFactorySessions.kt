@@ -72,7 +72,7 @@ internal fun MainActivity.loadOverviewText(
                     )
                 }
                 if (renderer != null) renderer.finish()
-                val lines: List<PreviewLine> = TranscriptPreviewCollector.lines(transcript)
+                val lines: List<PreviewLine> = TranscriptPreviewCollector.lines(transcript, 10)
                 overviewText.put(id, lines)
                 for (waiting in targets) waiting.show(lines)
             }

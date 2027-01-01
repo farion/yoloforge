@@ -7,7 +7,7 @@ pub use action_state::{
     action_scope, action_tooltip, action_widget, button, disabled_tooltip, incompatible,
     no_project, offline, pending, picking, saving,
 };
-pub(crate) use info_tooltip::{tooltip_heading, tooltip_section, tooltip_title, InfoTooltip};
+pub(crate) use info_tooltip::{tooltip_heading, tooltip_section, InfoTooltip};
 
 pub const INPUT_MARGIN: egui::Margin = egui::Margin::symmetric(13, 11);
 /// Chat and Intent composers share the transcript surface, without a panel divider.

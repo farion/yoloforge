@@ -45,6 +45,9 @@ data class WorkCard(
     val runner: RunnerPresentation = RunnerPresentation(),
     val explanation: String = "",
     val wrapTitle: Boolean = false,
+    val tooltipPrompt: String? = null,
+    val tooltipDependencies: String = "",
+    val showInlineActivity: Boolean = true,
 ) {
     internal fun footerText() =
         runner.details(

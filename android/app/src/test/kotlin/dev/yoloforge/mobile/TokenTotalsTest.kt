@@ -38,10 +38,6 @@ class TokenTotalsTest {
                     .put("execution_command", "latest")
                     .put("status", status)
             assertEquals("123.456 Tks", TokenTotals.intent(snapshot, ticket))
-            assertEquals(
-                status + "\n" + TokenTotals.intent(snapshot, ticket),
-                TokenTotals.intentTooltip(snapshot, ticket, status),
-            )
             ticket.remove("execution_command")
             assertEquals("123.456 Tks", TokenTotals.intent(snapshot, ticket))
         }
