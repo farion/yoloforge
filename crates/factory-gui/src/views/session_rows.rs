@@ -60,7 +60,7 @@ impl App {
         if indexed && detail.is_none() {
             return None;
         }
-        let shown = detail.unwrap_or(shown);
+        let shown = detail.map_or(shown, |detail| detail.as_ref());
         if matches!(shown.state, CommandState::Pending | CommandState::Accepted) {
             return None;
         }

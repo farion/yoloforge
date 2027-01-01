@@ -173,7 +173,8 @@ impl App {
                             tab.execution_details.remove(&old);
                         }
                     }
-                    tab.execution_details.insert(id, command);
+                    tab.execution_details
+                        .insert(id, std::sync::Arc::new(command));
                 }
                 Ok(_) => {}
                 Err(error) => {

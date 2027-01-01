@@ -322,7 +322,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, index: usize) {
         // window. Older status events must retain their section before its
         // native messages have been opened.
         rows.push(Row::Section(c.clone(), 0));
-        let detail = tab.execution_details.get(&c.id);
+        let detail = tab.execution_details.get(&c.id).map(AsRef::as_ref);
         let result = if c.kind == CommandKind::RunAgent {
             detail
                 .and_then(intent_merge_receipt)
