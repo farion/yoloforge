@@ -44,6 +44,15 @@ internal class ApiView(val response: JSONObject, query: JSONObject) {
 
     fun flow() = IntentFlow(snapshot, this)
 
+    fun retainNewerIntents(previous: ApiView) {
+        if (snapshot.opt("boot_id") != previous.snapshot.opt("boot_id")) return
+        val known = IntentFlow.records(previous.rows).associateBy { it.optString("id") }
+        for (row in IntentFlow.records(rows)) {
+            val newer = known[row.optString("id")] ?: continue
+            if (newer.optLong("revision") > row.optLong("revision")) observeIntent(newer)
+        }
+    }
+
     /** A context refresh supplies another native IntentRow, not a reconstructed ticket. */
     fun observeIntent(row: JSONObject) {
         val entries = rows ?: return

@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -52,6 +53,54 @@ class SnapshotEventsTest {
             { statistics.add(it) },
             dispatcher = dispatcher,
         )
+
+    @Test
+    fun liveReviewSurvivesOlderViewResponsesUntilRework() {
+        val statuses =
+            listOf(
+                "in_progress",
+                "implementation_saving",
+                "handoff_pending",
+                "validation_queued",
+                "validation_starting",
+                "validating",
+                "validating",
+                "validation_finalizing",
+                "rework_queued",
+                "in_progress",
+            )
+        val frames =
+            statuses.mapIndexed { index, status ->
+                val sequence = index + 6
+                """{"sequence":$sequence,"kind":"ticket.updated","aggregate_id":"t","payload":{"intent":{"id":"t","revision":$sequence,"status":"$status"}}}"""
+            }
+        reply(*frames.toTypedArray())
+        fun stale() =
+            ApiView(
+                JSONObject(
+                    """{"snapshot":{"boot_id":"b"},"rows":[{"id":"t","revision":1,"status":"handoff_pending"}]}"""
+                ),
+                JSONObject(),
+            )
+        val view = stale()
+        val received = mutableListOf<String>()
+        SnapshotEvents(
+                http.client,
+                5,
+                {},
+                intentChanged = { row ->
+                    view.observeIntent(row)
+                    val delayed = stale()
+                    delayed.retainNewerIntents(view)
+                    received.add(IntentFlow.state(delayed.intents().single()).code)
+                },
+                dispatcher = dispatcher,
+            )
+            .use { events ->
+                await { events.cursor() == 5L + statuses.size && !events.connected() }
+                assertEquals(statuses, received)
+            }
+    }
 
     @Test
     fun releaseFramesDeliverStatusBeforeAnySnapshotOrNavigation() {

@@ -11,12 +11,25 @@ impl App {
         {
             return;
         }
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|old| old.boot_id != s.boot_id)
-        {
-            self.header_presence = None;
+        if let Some(old) = &self.snapshot {
+            if old.boot_id != s.boot_id {
+                self.header_presence = None;
+            } else {
+                // A live row may have overtaken the view request or a cached scroll page.
+                let known = old
+                    .tickets
+                    .iter()
+                    .map(|t| (t.id, t))
+                    .collect::<std::collections::HashMap<_, _>>();
+                for ticket in &mut s.tickets {
+                    if let Some(newer) = known
+                        .get(&ticket.id)
+                        .filter(|t| t.revision.0 > ticket.revision.0)
+                    {
+                        ticket.clone_from(newer);
+                    }
+                }
+            }
         }
         // Question receipts can update the current snapshot before
         // the next compact poll drops all answered-question rows.

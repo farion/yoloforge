@@ -38580,6 +38580,7 @@
           "execution_waiting_prompt_receipt",
           "execution_waiting_runtime",
           "manual_held",
+          "implementation_saving",
           "handoff_pending",
           "handoff_blocked",
           "snapshot_retry",
@@ -39211,11 +39212,24 @@
             ]
           },
           {
+            "code": "implementation_saving",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Snapshot und Verlauf werden gesichert",
+              "en": "Saving snapshot and history"
+            },
+            "actions": [
+              "prompt",
+              "manual",
+              "cancel"
+            ]
+          },
+          {
             "code": "handoff_pending",
             "overview": "Implementer",
             "labels": {
-              "de": "Übergabe läuft",
-              "en": "Handoff running"
+              "de": "Wartet auf Runner-Bestätigung",
+              "en": "Waiting for Runner confirmation"
             },
             "actions": [
               "prompt",

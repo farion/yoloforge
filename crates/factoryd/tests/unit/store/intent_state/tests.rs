@@ -546,6 +546,32 @@ fn stateless_execution_recovery_reports_the_operation_not_diagnostic_prose() {
     );
 }
 #[test]
+fn stateless_handoff_tracks_native_work_snapshot_and_receipt_before_review() {
+    use agent_handoff::pending_status as handoff_state;
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+        "agent_progress":{"session_id":"s","message_id":"m","phase":"running","summary":""}
+    }))
+    .unwrap();
+    for confirmed in [false, true] {
+        assert_eq!(handoff_state(&command, confirmed), TicketState::InProgress);
+    }
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Finalizing;
+    assert_eq!(
+        handoff_state(&command, true),
+        TicketState::ImplementationSaving
+    );
+    let mut agent = command.agent_progress.take().unwrap();
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = PUBLICATION_PREPARED_PREFIX.into();
+    command.result = Some(CommandOutput::Agent { agent });
+    command.state = CommandState::Succeeded;
+    assert_eq!(handoff_state(&command, false), TicketState::HandoffPending);
+    assert_eq!(handoff_state(&command, true), TicketState::ValidationQueued);
+}
+
+#[test]
 fn stateless_review_status_requires_a_running_reviewer_not_just_a_validation_request() {
     let no_questions = ReplyStatus::default();
     assert_eq!(

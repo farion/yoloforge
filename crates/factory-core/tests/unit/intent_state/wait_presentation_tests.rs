@@ -10,6 +10,7 @@ fn every_wait_uses_the_requested_boundary_without_changing_work_semantics() {
                 WaitingRunner,
                 DiscussionWaitingRunner,
                 ImplementationWaitingRunner,
+                HandoffPending,
                 ExecutionReconnecting,
                 IntegrationReconnecting,
                 ExecutionWaitingPromptReceipt,

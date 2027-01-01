@@ -204,6 +204,7 @@ fn refine_in(
                 | TicketState::ImplementationWaitingRunner
                 | TicketState::ManualHeld
                 | TicketState::HandoffPending
+                | TicketState::ImplementationSaving
                 | TicketState::ExecutionWaitingCapacity
         );
     if !eligible {
@@ -243,8 +244,11 @@ fn refine_in(
         ],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let followup_queued = manually_held
-        && command.state == CommandState::Succeeded
+    let followup_queued = (manually_held || handoff_pending)
+        && matches!(
+            command.state,
+            CommandState::Succeeded | CommandState::Failed
+        )
         && manual_sessions::has_deferred(tx, command.session_root())?;
     let compaction = compaction_activity(tx, command, false)?;
     ticket.status = if questions.needs_reply {
@@ -274,14 +278,17 @@ fn refine_in(
         } else {
             TicketState::ImplementationWaitingRunner
         }
-    } else if handoff_pending {
-        TicketState::HandoffPending
-    } else if manually_held
-        && !matches!(
-            command.state,
-            CommandState::Pending | CommandState::Accepted
-        )
-        && manual_sessions::has_deferred(tx, command.session_root())?
+    } else if handoff_pending && !followup_queued {
+        let confirmed = command.state == CommandState::Succeeded
+            && agent_handoff::handoff_answered(tx, command.id)?;
+        let next = agent_handoff::pending_status(command, confirmed);
+        ticket.routing_note = if next == TicketState::SnapshotRetry {
+            SNAPSHOT_RETRY_NOTE.into()
+        } else {
+            String::new()
+        };
+        next
+    } else if followup_queued
         && !scheduler::capacity_available(tx, ticket.project_id, Some(command.stream_id))?
     {
         ticket.routing_note = TicketState::ExecutionWaitingCapacity

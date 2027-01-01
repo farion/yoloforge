@@ -112,7 +112,8 @@ den aktuellen Schritt; sie bestimmt weder Spalte noch Farbe.
 | `execution_waiting_prompt_receipt` | InProgress | Wartet auf OpenCode | Waiting for OpenCode | Implementer | technical | 1 min | OpenCode hat die übermittelte Nachricht noch nicht angenommen. |
 | `execution_waiting_runtime` | InProgress | Wartet auf OpenCode | Waiting for OpenCode | Implementer | technical | 1 min | Die OpenCode-Laufzeitumgebung wird bereitgestellt. |
 | `manual_held` | InProgress | Eingabe benötigt | Input needed | Implementer | user | — | Die manuell übernommene Session wartet auf deinen nächsten Prompt oder die Übergabe an die Factory. |
-| `handoff_pending` | InProgress | Übergabe läuft | Handoff running | Implementer | working | — | Die Factory übernimmt den gespeicherten Arbeitsstand für den Review. |
+| `implementation_saving` | InProgress | Snapshot und Verlauf werden gesichert | Saving snapshot and history | Implementer | working | — | Der Runner sichert den Review-Snapshot und den Sessionverlauf lokal. |
+| `handoff_pending` | InProgress | Wartet auf Runner-Bestätigung | Waiting for Runner confirmation | Implementer | technical | 1 min | Der Runner gleicht die gespeicherte Freigabe mit OpenCode ab. |
 | `handoff_blocked` | RecoveryQueued | Interner Fehler | Internal error | Orchestrator | error | — | Die Factory konnte den Arbeitsstand des Implementers nicht an den Reviewer übergeben. |
 | `snapshot_retry` | InProgress | Ergebnis wird gespeichert | Saving result | Validierung | working | — | Verlauf und Arbeitsstand werden für die weitere Verarbeitung gespeichert. |
 | `validation_manual_queued` | Validating | Wartet auf Review | Waiting for review | Validierung | technical | 15 min | Der Intent wartet auf einen freien Reviewer. |

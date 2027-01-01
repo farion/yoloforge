@@ -321,6 +321,32 @@ class MainActivity : ComponentActivity() {
                     observeReleaseStatus(release)
                 }
 
+                override fun intentChanged(intent: JSONObject) {
+                    if (projectId != intent.optString("project_id")) return
+                    val id = intent.optString("id")
+                    val live = liveConversation
+                    val current = live?.ticket?.takeIf { it.optString("id") == id }
+                    val known = intentFlow().find("tickets", id) ?: current ?: return
+                    if (known.optLong("revision") >= intent.optLong("revision")) return
+                    if (IntentState.entries.none { it.code == intent.optString("status") }) return
+                    loadedView?.observeIntent(intent)
+                    if (live != null) {
+                        if (
+                            current != null &&
+                                current.optLong("revision") < intent.optLong("revision") &&
+                                live.unifiedHistory != null &&
+                                live.historyReady
+                        ) {
+                            live.updateUnifiedHistory(intentFlow(), live.run, intent)
+                        }
+                    } else if (!view().blocked && !view().moving) {
+                        when (screenTitle) {
+                            "Overview" -> overview()
+                            "Intents" -> project()
+                        }
+                    }
+                }
+
                 override fun statisticsChanged(id: String) {
                     statisticsDialog?.changed(id)
                 }
