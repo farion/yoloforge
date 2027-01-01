@@ -2,6 +2,7 @@ package dev.yoloforge.mobile
 
 import android.content.res.Configuration
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
@@ -29,6 +30,7 @@ class ReleaseCardLayoutTest {
     private fun checkCards(fontScale: Float) {
         var opens = 0
         var fixes = 0
+        lateinit var scroll: ScrollView
         compose.setContent {
             AndroidView(
                 modifier = Modifier.width(320.dp),
@@ -39,65 +41,70 @@ class ReleaseCardLayoutTest {
                                 this.fontScale = fontScale
                             }
                         )
-                    LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        fun addCard(card: WorkCard) {
-                            addView(
-                                WorkCardView(context).apply { show(card, { opens++ }) },
-                                LinearLayout.LayoutParams(-1, -2),
+                    val cards =
+                        LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL
+                            fun addCard(card: WorkCard) {
+                                addView(
+                                    WorkCardView(context).apply { show(card, { opens++ }) },
+                                    LinearLayout.LayoutParams(-1, -2),
+                                )
+                            }
+                            for ((title, status, color) in
+                                listOf(
+                                    Triple("Laufend", "Läuft", FactoryStyle.BLUE),
+                                    Triple("Fehler", "Fehlgeschlagen", FactoryStyle.RED),
+                                    Triple("Fertig", "Abgeschlossen", FactoryStyle.GREEN),
+                                )) {
+                                addView(
+                                    CollectionContent(context).apply {
+                                        show(listOf(title, status, "$title Datum")) {
+                                            ReleaseCard(
+                                                title,
+                                                status,
+                                                color,
+                                                "$title Datum",
+                                                canFix = title == "Fehler",
+                                                fixBlocked = null,
+                                                open = { opens++ },
+                                                fix = { fixes++ },
+                                            )
+                                        }
+                                    },
+                                    LinearLayout.LayoutParams(-1, -2),
+                                )
+                            }
+                            addCard(
+                                WorkCard(
+                                    "Mit Footer",
+                                    "",
+                                    "Bereit",
+                                    FactoryStyle.GREEN,
+                                    metadata = "Footer Datum",
+                                    footer = "Runner · Modell",
+                                )
+                            )
+                            addCard(
+                                WorkCard(
+                                    "Mit Meilenstein",
+                                    "",
+                                    "Bereit",
+                                    FactoryStyle.GREEN,
+                                    milestones =
+                                        listOf(
+                                            WorkMilestone(
+                                                WorkMilestone.Icon.ACCEPTED,
+                                                "Schritt",
+                                                FactoryStyle.GREEN,
+                                                false,
+                                            )
+                                        ),
+                                )
                             )
                         }
-                        for ((title, status, color) in
-                            listOf(
-                                Triple("Laufend", "Läuft", FactoryStyle.BLUE),
-                                Triple("Fehler", "Fehlgeschlagen", FactoryStyle.RED),
-                                Triple("Fertig", "Abgeschlossen", FactoryStyle.GREEN),
-                            )) {
-                            addView(
-                                CollectionContent(context).apply {
-                                    show(listOf(title, status, "$title Datum")) {
-                                        ReleaseCard(
-                                            title,
-                                            status,
-                                            color,
-                                            "$title Datum",
-                                            canFix = title == "Fehler",
-                                            fixBlocked = null,
-                                            open = { opens++ },
-                                            fix = { fixes++ },
-                                        )
-                                    }
-                                },
-                                LinearLayout.LayoutParams(-1, -2),
-                            )
-                        }
-                        addCard(
-                            WorkCard(
-                                "Mit Footer",
-                                "",
-                                "Bereit",
-                                FactoryStyle.GREEN,
-                                metadata = "Footer Datum",
-                                footer = "Runner · Modell",
-                            )
-                        )
-                        addCard(
-                            WorkCard(
-                                "Mit Meilenstein",
-                                "",
-                                "Bereit",
-                                FactoryStyle.GREEN,
-                                milestones =
-                                    listOf(
-                                        WorkMilestone(
-                                            WorkMilestone.Icon.ACCEPTED,
-                                            "Schritt",
-                                            FactoryStyle.GREEN,
-                                            false,
-                                        )
-                                    ),
-                            )
-                        )
+                    ScrollView(context).apply {
+                        addView(cards)
+                        scroll = this
                     }
                 },
             )
@@ -115,8 +122,49 @@ class ReleaseCardLayoutTest {
                 bounds.bottom - metadata.bottom <= with(compose.density) { 14.dp.toPx() },
             )
         }
-        compose.onNodeWithText("Runner · Modell", useUnmergedTree = true).assertExists()
-        compose.onNodeWithContentDescription("Schritt", useUnmergedTree = true).assertExists()
+        compose.runOnIdle { scroll.scrollTo(0, scroll.getChildAt(0).height) }
+        compose.waitForIdle()
+        val footer =
+            compose
+                .onNodeWithText("Footer Datum · Runner · Modell", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        compose.onNodeWithText("Footer Datum", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Runner · Modell", useUnmergedTree = true).assertDoesNotExist()
+        val footerCard =
+            compose.onNodeWithContentDescription("Mit Footer").fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "The combined metadata/footer must remain inside the card",
+            footer,
+            footer.intersect(footerCard),
+        )
+        assertTrue(
+            "The footer must not leave an empty trailing row",
+            footerCard.bottom - footer.bottom <= with(compose.density) { 14.dp.toPx() },
+        )
+        val milestone =
+            compose
+                .onNodeWithContentDescription("Schritt", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val milestoneCard =
+            compose
+                .onNodeWithContentDescription("Mit Meilenstein")
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertEquals(
+            "Milestones must remain inside their card",
+            milestone,
+            milestone.intersect(milestoneCard),
+        )
+        assertTrue(
+            "A milestone-only footer must not leave an empty trailing row",
+            milestoneCard.bottom - milestone.bottom <= with(compose.density) { 14.dp.toPx() },
+        )
+        compose.runOnIdle { scroll.scrollTo(0, 0) }
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Fertig").performClick()
         compose.onNodeWithContentDescription("Release im Chat reparieren").performClick()
         compose.runOnIdle {

@@ -158,11 +158,7 @@ fn overview_header_has_no_integrator_action() {
 
 #[test]
 fn draft_cards_open_the_prefilled_editor_without_optional_editable_task_metadata() {
-    for target in [
-        "test-task-row-title",
-        "test-task-row-prompt",
-        "test-task-card",
-    ] {
+    for target in ["test-task-row-title", "status", "test-task-card"] {
         assert_draft_card_opens_editor(target);
     }
 }
@@ -194,12 +190,31 @@ fn assert_draft_card_opens_editor(target: &str) {
             app.draw_dialog(ctx);
         })
     };
-    for _ in 0..4 {
+    for _ in 0..3 {
         let _ = draw(&mut app, vec![]);
     }
-    let rect: egui::Rect = ctx
-        .data(|d| d.get_temp(egui::Id::new((target, id))))
-        .unwrap();
+    let output = draw(&mut app, vec![]);
+    assert!(
+        !frame_text(&output)
+            .iter()
+            .any(|text| text == "This is the draft prompt"),
+        "The compact card must not duplicate the prompt; the editor below must load it in full"
+    );
+    let rect: egui::Rect = if target == "status" {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) if text.galley.text() == crate::tr!("Entwurf") => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .expect("The draft status must be visible and clickable")
+    } else {
+        ctx.data(|d| d.get_temp(egui::Id::new((target, id))))
+            .unwrap()
+    };
     let pos = if target == "test-task-card" {
         rect.left_center() + egui::vec2(6.0, 0.0)
     } else {

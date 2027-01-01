@@ -56,23 +56,27 @@ fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt(
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", original.id))))
         .unwrap();
     assert!(
-        number.pos.x < title.left(),
-        "Ticket pill must precede task text"
+        title.bottom() <= ticket_rect.top(),
+        "The title must be above the reference/status row: {title:?}, {ticket_rect:?}"
+    );
+    assert!(
+        (title.left() - ticket_rect.left()).abs() <= 1.0,
+        "Title and status pill must share the card's left content edge: {title:?}, {ticket_rect:?}"
     );
     let summary = task_text(app.snapshot.as_ref().unwrap(), &original);
-    let title_center = output
+    let painted_title = output
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text) if text.galley.job.text == summary => {
-                Some(text.pos.y + text.galley.size().y / 2.0)
+                Some(text.visual_bounding_rect())
             }
             _ => None,
         })
         .expect("Expected a visible task title");
     assert!(
-        (title_center - ticket_rect.center().y).abs() <= 1.0,
-        "Title and reference must be vertically centered: {title_center}, {ticket_rect:?}"
+        title.expand(1.0).contains_rect(painted_title),
+        "The complete title must remain inside its own row: {painted_title:?}, {title:?}"
     );
     assert_eq!(
         app.snapshot.as_ref().unwrap().tickets[0].prompt,

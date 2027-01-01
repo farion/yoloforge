@@ -3621,6 +3621,22 @@
     "Abhängigkeiten",
     "Dependencies"
   ],
+  "Suchen …": [
+    "Suchen …",
+    "Search …"
+  ],
+  "Selbstbezug": [
+    "Selbstbezug",
+    "Self-dependency"
+  ],
+  "Zyklische Abhängigkeit": [
+    "Zyklische Abhängigkeit",
+    "Cyclic dependency"
+  ],
+  "Abhängigkeiten können nur vor Implementierungsbeginn und ohne laufende Bearbeitung geändert werden.": [
+    "Abhängigkeiten können nur vor Implementierungsbeginn und ohne laufende Bearbeitung geändert werden.",
+    "Dependencies can only be changed before implementation starts and while no edit is in progress."
+  ],
   "Alle vorausgesetzten Aufgaben müssen abgeschlossen sein. IDs gelten innerhalb desselben Projekts.": [
     "Alle vorausgesetzten Intents müssen abgeschlossen sein. IDs gelten innerhalb desselben Projekts.",
     "All prerequisite Intents must be completed. IDs are scoped to this project."

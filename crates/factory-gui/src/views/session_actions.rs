@@ -393,6 +393,7 @@ impl App {
             }
         }
         if let Some((s, ticket)) = intent {
+            self.intent_dependency_menu(ui, s, ticket);
             if ticket.status != TicketState::Draft {
                 let button = session_menu_item(ui, crate::tr!("Verlauf"), None);
                 #[cfg(test)]
