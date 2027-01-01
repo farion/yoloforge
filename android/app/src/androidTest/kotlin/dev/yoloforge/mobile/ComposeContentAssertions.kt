@@ -72,6 +72,13 @@ class ComposeContentAssertions : TestRule {
         compose.onNodeWithText(text).performClick()
     }
 
+    fun confirmationBounds() =
+        compose
+            .onNodeWithTag("confirmation-dialog")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInWindow
+
     fun waitForTextContaining(fragment: String): IntArray {
         compose.waitUntil(5_000) {
             compose

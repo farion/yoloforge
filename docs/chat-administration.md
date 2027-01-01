@@ -5,10 +5,26 @@ die bestehende Factory-Verbindung, **kein MCP**. MCP-Ausfälle ändern weder
 Werkzeugzugriff noch Chat-Zustellung. Die Werkzeuge sind nur in direkten Chats
 verfügbar, nicht in Unteragenten oder Factory-Rollen.
 
+## Intent-Erstellung und Voraussetzungen
+
+Nur auf ausdrücklichen Nutzerauftrag im laufenden Chat. Vorschläge weiterhin über das bearbeitbare Folgeformular. Ein Sammelauftrag genügt: in Abhängigkeitsreihenfolge je Intent einen Aufruf mit eigener stabiler `request_id` ausführen. Bei erneuter Zustellung identisch wiederholen. Die UUID aus `result.id` als Voraussetzung der nächsten Aufrufe verwenden. `factory_list_intents` liefert bestehende UUIDs, `factory_list_runners` die Runner, `factory_admin_context` liefert `project`, `model_accesses` mit `details[model_id].variants` und `project_mcps`. Bei gesetztem Grant braucht die Anlage `intents` für `*`.
+
+`factory_admin_manage` erhält `request: {reason, operation}`. Beispiel für `operation` (UUIDs ersetzen):
+
+```json
+{"action":"create_intent","body":{"title":"Titel","description":"Aufgabe","acceptance_criteria":"Kriterien","settings":{
+  "depends_on":[],"implementer":{"access_id":"Zugang","model_id":"Modell"},"reasoning":{"mode":"variant","id":"Variante"},"local_mcps":[],
+  "submission":{"draft":false,"runner_selection":{"runner_id":null},"include_project_knowledge":true,"grill_me":false,"files":[],
+    "task":{"project_id":"Projekt-UUID","request_id":"neue UUID","expected_revision":0,"id":null,"prompt":"","images":[]}}}}}
+```
+
+`draft:true` speichert einen Entwurf. Auto Runner = null, sonst Runner-UUID. Modellstandard: `implementer:null`, `reasoning:{"mode":"inherit"}`. `prompt` leer lassen, er wird aus den drei Pflichttexten gebildet.
+`factory_admin_context(intent)` liefert `intent.dependencies` und `intent.revision`. Zum Hinzufügen/Entfernen vollständige neue Liste mit `operation: {action:"set_dependencies",resource:Intent-UUID,body:{request_id,expected_revision,depends_on:[UUID,...]}}` speichern. Keine fremden Projekte, Selbstbezüge oder Zyklen.
+
 ## Freigabe
 
 Bestehende und neue Chats dürfen auf ausdrücklichen Nutzerauftrag im eigenen Projekt
-`message_intent`, `control_intent`, `edit_intent`, `cancel_intent`, `retry_intent`
+`create_intent`, `set_dependencies`, `message_intent`, `control_intent`, `edit_intent`, `cancel_intent`, `retry_intent`
 und `intent_action` mit `requeue` oder `implement` verwenden (`default_intent_access`).
 Ein explizit konfigurierter Grant ersetzt diesen Standard, auch bei Widerruf.
 Für zusätzliche Rechte oder Einschränkungen gilt: Ein Factory-Admin

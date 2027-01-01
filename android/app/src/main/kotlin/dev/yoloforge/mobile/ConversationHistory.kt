@@ -92,6 +92,5 @@ internal object ConversationHistory {
     fun ordered(batches: List<List<Message>>): MutableList<Message> =
         ConversationOrdering.ordered(batches)
 
-    fun orderedWindow(batches: List<List<Message>>): List<Message> =
-        ordered(batches).sortedBy { it.position }
+    fun orderedWindow(batches: List<List<Message>>): List<Message> = ordered(batches)
 }

@@ -1,4 +1,5 @@
 use super::*;
+include!("single_check_completion.rs");
 #[test]
 fn stateless_integration_receipt_waits_for_active_git_merge_only() {
     use TicketState::{TargetMainConfirmed, TargetMainPending};
@@ -326,6 +327,97 @@ fn stateless_integration_failure_is_red_and_clears_after_factory_integration() {
 }
 
 #[test]
+fn stateless_candidate_reports_the_check_then_repair_until_main_receipt() {
+    use factory_protocol::project_sync::{Integration, IntegrationStatus};
+    use TicketState::*;
+    let mut row: Integration = serde_json::from_value(serde_json::json!({
+        "sequence":14,"source":"intent","oid":"a".repeat(40),"status":"proposed"
+    }))
+    .unwrap();
+    for (check, started, merger, expected) in [
+        ("queued", false, None, IntegrationCheckQueued),
+        ("running", false, None, IntegrationCheckPreparing),
+        ("running", true, None, IntegrationCheckRunning),
+        ("failed", true, Some("pending"), IntegrationRepairQueued),
+        ("interrupted", true, None, IntegrationRepairQueued),
+        (
+            "script_error",
+            true,
+            Some("accepted"),
+            IntegrationRepairRunning,
+        ),
+        ("succeeded", true, None, IntegrationQueued),
+    ] {
+        let state = candidate_state(&row, Some(check), started, merger);
+        assert_eq!(state, expected);
+        assert_eq!(
+            state.visible_overview_column(),
+            Some(factory_core::IntentOverviewColumn::Validation)
+        );
+        assert!(!state.permits("accept"));
+    }
+    let note = candidate_note(
+        IntegrationRepairQueued,
+        Some("failed"),
+        "abcdef0123456890",
+        Some("Linux"),
+        Some(17),
+    );
+    for fact in ["abcdef012345", "Linux", "17", "Reparatur"] {
+        assert!(note.contains(fact));
+    }
+    row.blocker = Some("model_missing".into());
+    assert_eq!(
+        candidate_state(&row, Some("failed"), true, Some("accepted")),
+        IntegrationModelProblem
+    );
+    row.status = IntegrationStatus::Integrated;
+    row.result = Some("c".repeat(40));
+    assert_eq!(
+        candidate_state(&row, Some("failed"), true, Some("accepted")),
+        TargetMainConfirmed
+    );
+}
+
+#[test]
+fn stateless_database_bug_overrides_queue_wait_and_successful_admission_clears_it() {
+    use factory_protocol::project_sync::{Integration, IntegrationStatus};
+    use TicketState::*;
+    let mut row: Integration = serde_json::from_value(serde_json::json!({
+        "sequence":14,"source":"intent","oid":"a".repeat(40),"status":"proposed",
+        "blocker":"database_bug",
+        "delivery_reason":"PostgreSQL 42P08: inconsistent types deduced for parameter $4"
+    }))
+    .unwrap();
+    assert_eq!(
+        candidate_state(&row, Some("queued"), false, None),
+        IntegrationBug
+    );
+    assert_eq!(
+        integration_note(&row, IntegrationBug),
+        "PostgreSQL 42P08: inconsistent types deduced for parameter $4"
+    );
+    row.blocker = None;
+    row.delivery_reason = None;
+    assert_eq!(
+        candidate_state(&row, Some("running"), false, None),
+        IntegrationCheckPreparing
+    );
+    assert_eq!(
+        candidate_state(&row, Some("running"), true, None),
+        IntegrationCheckRunning
+    );
+    row.status = IntegrationStatus::Integrated;
+    row.result = Some("b".repeat(40));
+    row.blocker = Some("database_bug".into());
+    assert_eq!(
+        candidate_state(&row, Some("queued"), false, None),
+        TargetMainConfirmed,
+        "late error observations must never downgrade a completed integration"
+    );
+}
+
+#[test]
 fn stateless_integration_recovery_replaces_current_error_but_never_claims_early_success() {
     use factory_protocol::project_sync::{Integration, IntegrationStatus};
     for blocker in [
@@ -492,6 +584,32 @@ fn stateless_execution_recovery_reports_the_operation_not_diagnostic_prose() {
     );
 }
 #[test]
+fn stateless_handoff_tracks_native_work_snapshot_and_receipt_before_review() {
+    use agent_handoff::pending_status as handoff_state;
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+        "agent_progress":{"session_id":"s","message_id":"m","phase":"running","summary":""}
+    }))
+    .unwrap();
+    for confirmed in [false, true] {
+        assert_eq!(handoff_state(&command, confirmed), TicketState::InProgress);
+    }
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Finalizing;
+    assert_eq!(
+        handoff_state(&command, true),
+        TicketState::ImplementationSaving
+    );
+    let mut agent = command.agent_progress.take().unwrap();
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = PUBLICATION_PREPARED_PREFIX.into();
+    command.result = Some(CommandOutput::Agent { agent });
+    command.state = CommandState::Succeeded;
+    assert_eq!(handoff_state(&command, false), TicketState::HandoffPending);
+    assert_eq!(handoff_state(&command, true), TicketState::ValidationQueued);
+}
+
+#[test]
 fn stateless_review_status_requires_a_running_reviewer_not_just_a_validation_request() {
     let no_questions = ReplyStatus::default();
     assert_eq!(
@@ -556,20 +674,29 @@ fn stateless_review_status_requires_a_running_reviewer_not_just_a_validation_req
     assert_eq!(failure, TicketState::ValidationReviewFailed);
     assert_eq!(failure.pill_status(), "error");
     assert_eq!(failure.lifecycle(), TicketState::Validating);
-    for next in [
-        TicketState::ValidationQueued,
-        TicketState::ValidationStarting,
-    ] {
-        assert!(retain_review_failure(failure, next));
-        assert!(!retain_review_failure(TicketState::Validating, next));
-    }
-    for next in [
-        TicketState::Validating,
-        TicketState::ValidationFinalizing,
-        TicketState::ValidationNeedsReply,
-    ] {
-        assert!(!retain_review_failure(failure, next));
-    }
+    let mut retry = command.clone();
+    retry.id = CommandId::new();
+    retry.state = CommandState::Pending;
+    retry.agent_progress = None;
+    assert_eq!(
+        review_state(Some(&retry), no_questions),
+        TicketState::ValidationQueued
+    );
+    retry.state = CommandState::Accepted;
+    assert_eq!(
+        review_state(Some(&retry), no_questions),
+        TicketState::ValidationStarting
+    );
+    assert_eq!(
+        review_state(
+            Some(&retry),
+            ReplyStatus {
+                needs_reply: true,
+                ..Default::default()
+            }
+        ),
+        TicketState::ValidationNeedsReply
+    );
     let mut result = command.agent_progress.clone().unwrap();
     result.phase = AgentPhase::Failed;
     result.summary = "Git rev-parse failed (exit 128): required Git revision missing".into();

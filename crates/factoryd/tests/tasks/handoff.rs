@@ -116,6 +116,11 @@ pub(super) fn between_prompt_does_not_deadlock_the_handoff_or_create_a_human_que
         &command,
         &format!("{PUBLICATION_PREPARED_PREFIX}\nInitial work"),
     );
+    assert_eq!(
+        s.task_payload(ticket.id).unwrap().status,
+        TicketState::ImplementationStarting,
+        "The queued follow-up takes precedence over review"
+    );
     final_archive(&s, &command);
     s.scheduler_tick().unwrap();
     assert_eq!(
@@ -152,7 +157,7 @@ pub(super) fn between_prompt_does_not_deadlock_the_handoff_or_create_a_human_que
 }
 
 #[test]
-pub(super) fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archived_snapshot() {
+pub(super) fn agent_handoff_releases_the_secured_snapshot_without_waiting_for_archive_upload() {
     for manual in [false, true] {
         let (dir, s, ticket, first) = handoff_fixture();
         let command = if manual {
@@ -217,7 +222,7 @@ pub(super) fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archi
         s.scheduler_tick().unwrap();
         assert_eq!(
             s.task_payload(ticket.id).unwrap().status,
-            TicketState::HandoffPending
+            TicketState::InProgress
         );
         handoff_ack(&s, &command, &question);
         drop(s);
@@ -231,16 +236,10 @@ pub(super) fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archi
         s.scheduler_tick().unwrap();
         assert_eq!(
             s.task_payload(ticket.id).unwrap().status,
-            TicketState::HandoffPending,
-            "Archive must finish first"
+            TicketState::ValidationQueued,
+            "The secured snapshot releases Review before remote archive delivery"
         );
-        final_archive(&s, &command);
-        s.scheduler_tick().unwrap();
         assert!(s.snapshot().unwrap().manual_sessions.is_empty());
-        assert_eq!(
-            s.task_payload(ticket.id).unwrap().status,
-            TicketState::ValidationQueued
-        );
         for prep in s
             .pending(command.runner_id)
             .unwrap()
@@ -260,6 +259,18 @@ pub(super) fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archi
             })
             .collect();
         assert_eq!(reviews.len(), 1);
+        let reviewer = reviews[0];
+        handoff_start(&s, reviewer);
+        assert_eq!(
+            s.task_payload(ticket.id).unwrap().status,
+            TicketState::Validating
+        );
+        final_archive(&s, &command);
+        s.scheduler_tick().unwrap();
+        assert_eq!(
+            s.task_payload(ticket.id).unwrap().status,
+            TicketState::Validating
+        );
         assert!(pending.iter().all(|c| c
             .agent_spec
             .as_ref()
@@ -269,6 +280,24 @@ pub(super) fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archi
                 .is_err(),
             "Completed calls cannot replay a handoff"
         );
+        agent_reply(
+            &s,
+            reviewer,
+            r#"{"action":"rework","problem":"Required step missing.","evidence":"Only the initial change is present.","followup":"Implement the remaining step."}"#,
+        );
+        assert_eq!(
+            s.task_payload(ticket.id).unwrap().status,
+            TicketState::ValidationFinalizing
+        );
+        final_archive(&s, reviewer);
+        s.scheduler_tick().unwrap();
+        assert!(s
+            .events(0, 500)
+            .unwrap()
+            .events
+            .iter()
+            .any(|event| event.kind == "validation.rework_queued"
+                && event.aggregate_id == ticket.id.to_string()));
     }
 }
 
@@ -356,6 +385,8 @@ pub(super) fn newer_input_supersedes_a_handoff_and_missing_snapshot_or_receipt_i
         if outcome == "new_input" {
             assert_eq!(current.status, TicketState::ManualHeld);
             assert!(!current.routing_note.contains("Übergabe angefordert"));
+        } else if outcome == "missing_receipt" {
+            assert_eq!(current.status, TicketState::HandoffPending);
         } else {
             assert_eq!(current.status, TicketState::HandoffBlocked);
             assert!(

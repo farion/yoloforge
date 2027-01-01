@@ -89,7 +89,7 @@ fn stateless_scheduler_candidate_query_is_bounded_and_metadata_only() {
             "Candidates must not read {forbidden}"
         );
     }
-    assert!(sql.contains(DEPENDENCIES_READY_SQL));
+    assert!(sql.contains(&ready_predicate()));
     assert!(sql.contains("ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7"));
     assert!(sql.contains(">($3::boolean,$4::smallint,$5::bigint,$6::text)"));
     assert!(sql.contains("$8::boolean AND NOT EXISTS(SELECT 1 FROM stream_tickets"));

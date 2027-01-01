@@ -3,6 +3,11 @@ use super::*;
 use factory_protocol::project_sync as wire;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod blockers;
+mod delays;
+pub(super) use blockers::{apply_integration_blocker, integration_blockers};
+pub(super) use delays::sync_delays;
+
 pub(super) fn query(
     db: &Connection,
     suffix: &str,
@@ -86,26 +91,9 @@ pub(super) fn query_base(
 }
 
 pub(super) fn requires_input(db: &Connection, project: ProjectId) -> Result<bool> {
-    let mut statement = db.prepare(
-        "SELECT DISTINCT COALESCE(e.blocker,CASE WHEN c.state='failed' THEN 'agent_failed' END)
-         FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
-         WHERE e.project_id=$1 AND (
-             EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated'
-                  AND (i.merger_command=c.id OR i.merger_prepare=c.id)))
-         UNION SELECT 'paused' WHERE EXISTS(SELECT 1 FROM projects p WHERE p.id=$1 AND p.paused
-              AND EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated'))
-         UNION SELECT 'question' FROM questions q JOIN project_integrations i
-              ON q.command_id=i.merger_command OR q.command_id=i.merger_prepare
-              WHERE i.project_id=$1 AND i.status<>'integrated'
-                  AND q.state IN ('pending','rejected') AND q.orchestration_note<>$2")?;
-    let blockers = statement
-        .query_map(
-            params![project.to_string(), QUESTION_AUTOMATION_PENDING],
-            |row| row.get::<_, Option<String>>(0),
-        )?
-        .collect::<pg::Result<Vec<_>>>()?;
+    let blockers = integration_blockers(db, project)?;
     if blockers
-        .iter()
+        .values()
         .flatten()
         .any(|code| super::factory_merger::blocker_requires_input(code))
     {
@@ -146,12 +134,14 @@ fn activity(db: &Connection, states: &mut BTreeMap<ProjectId, wire::State>) -> R
                 OR (p.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)),
             bool_or(i.processing_failed OR ce.blocker IS NOT NULL OR pe.blocker IS NOT NULL
                 OR (i.status='conflict' AND (c.state IS NOT DISTINCT FROM 'failed' OR p.state IS NOT DISTINCT FROM 'failed'))
-                OR (i.status<>'integrated' AND c.id IS NOT NULL AND ce.command_id IS NULL))
+                OR (i.status<>'integrated' AND c.id IS NOT NULL AND ce.command_id IS NULL)),
+            i.source LIKE 'intent/%'
             FROM project_integrations i LEFT JOIN commands c ON c.id=i.merger_command
             LEFT JOIN commands p ON p.id=i.merger_prepare
             LEFT JOIN factory_merger_executions ce ON ce.command_id=c.id
             LEFT JOIN factory_merger_executions pe ON pe.command_id=p.id
-            WHERE i.project_id=ANY($1::text[]) AND i.status<>'integrated' GROUP BY i.project_id")?;
+            WHERE i.project_id=ANY($1::text[]) AND i.status<>'integrated'
+            GROUP BY i.project_id,(i.source LIKE 'intent/%')")?;
     for row in statement.query_map(params![keys.clone(), now], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -161,51 +151,11 @@ fn activity(db: &Connection, states: &mut BTreeMap<ProjectId, wire::State>) -> R
                 blocked: r.get(3)?,
                 ..Default::default()
             },
+            r.get::<_, bool>(4)?,
         ))
     })? {
-        let (id, activity) = row?;
-        selected(states, &id)?.integration = activity;
-    }
-    // A validation or its automatic repair is real integration work too.
-    // Read only the newest candidate's scalar state, never its potentially large log.
-    let mut statement = db.prepare(
-        "SELECT DISTINCT ON (i.project_id) i.project_id,i.sequence,v.state,v.exit_code,
-             c.id,CASE WHEN ce.blocker IS NOT NULL THEN 'blocked' ELSE c.state END,
-             CASE WHEN c.id IS NOT NULL THEN 'merger' END
-            FROM project_integrations i
-              JOIN LATERAL (SELECT v.state,v.exit_code,v.sequence FROM project_validation_runs v
-                  JOIN project_integrations checked ON checked.sequence=v.integration
-                  WHERE checked.project_id=i.project_id AND v.commit_oid=i.resolution_oid
-                  ORDER BY v.sequence DESC LIMIT 1) v ON true
-              LEFT JOIN commands c ON c.id=i.merger_command AND i.status IN ('conflict','proposed')
-              LEFT JOIN factory_merger_executions ce ON ce.command_id=c.id
-            WHERE i.project_id=ANY($1::text[]) AND i.status IN ('proposed','conflict')
-             ORDER BY i.project_id,COALESCE(v.state='running' OR
-                 (c.state IN ('pending','accepted') AND ce.blocker IS NULL),false) DESC,
-                 i.sequence DESC,v.sequence DESC",
-    )?;
-    for row in statement.query_map([keys.clone()], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            wire::IntegrationCheck {
-                integration: r.get(1)?,
-                state: r.get(2)?,
-                exit_code: r.get(3)?,
-                repair_command: r
-                    .get::<_, Option<String>>(4)?
-                    .map(|s| s.parse().map_err(|_| pg::Error::Conversion))
-                    .transpose()?,
-                repair_state: r.get(5)?,
-                repair_role: r.get(6)?,
-            },
-        ))
-    })? {
-        let (id, check) = row?;
-        let activity = &mut selected(states, &id)?.integration;
-        activity.working |=
-            check.state == "running" || check.repair_state.as_deref() == Some("accepted");
-        activity.blocked |= matches!(check.state.as_str(), "failed" | "script_error");
-        activity.check = Some(check);
+        let (id, activity, intent) = row?;
+        add_sync_integration_activity(selected(states, &id)?, intent, activity);
     }
     let mut statement=db.prepare("SELECT m.project_id,
             ((c.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)
@@ -260,6 +210,22 @@ fn activity(db: &Connection, states: &mut BTreeMap<ProjectId, wire::State>) -> R
         selected(states, &id)?.local_targets = activity;
     }
     Ok(())
+}
+
+// Intent validation and repair are not checkout synchronization. Any shared
+// resource dependency must be reported for the affected sync, not inferred from
+// simultaneous Intent work or a validation outcome.
+fn add_sync_integration_activity(
+    state: &mut wire::State,
+    intent: bool,
+    activity: wire::IntegrationActivity,
+) {
+    if intent {
+        return;
+    }
+    state.integration.waiting += activity.waiting;
+    state.integration.working |= activity.working;
+    state.integration.blocked |= activity.blocked;
 }
 
 // General jobs and free prompts have no candidate adoption to confirm.

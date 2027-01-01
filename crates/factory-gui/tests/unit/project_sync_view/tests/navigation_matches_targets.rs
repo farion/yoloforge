@@ -170,6 +170,7 @@ fn transport_presence_keeps_unchanged_remote_copy_online_and_updates_both_projec
     let snapshot = status_snapshot(&mut app);
     let desktop = RequestId::new();
     let mut view = wire::StatusView {
+        delays: vec![],
         boot_id: snapshot.boot_id,
         state: snapshot.project_sync.get(&project).cloned(),
         runners: snapshot.runners.clone(),

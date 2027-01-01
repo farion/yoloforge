@@ -303,6 +303,14 @@ test("Chat administration uses native scoped transport, concrete errors and iden
   response = () => Response.json({ request_id: message, result: { command_id: command, state: "queued" } })
   assert.equal(JSON.parse((await tools.factory_admin_manage.execute(change, { sessionID: root })).content).result.state, "queued")
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "admin_manage", ...change })
+  for (const action of ["create_intent", "set_dependencies"]) {
+    const request = { reason: "Plan anlegen", operation: { action, body: { request_id: message, depends_on: [intent] } } }
+    await tools.factory_admin_manage.execute({ request }, { sessionID: root })
+    assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "intent_write", request })
+    const before = calls.length
+    await tools.factory_admin_manage.execute({ request }, { sessionID: "child" })
+    assert.equal(calls.length, before)
+  }
   response = () => Response.json({ intent: { delivery: { delivered_ms: 42, processed_ms: null } } })
   const receipt = await tools.factory_admin_context.execute({ intent, message }, { sessionID: root })
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "admin_context", intent, message })

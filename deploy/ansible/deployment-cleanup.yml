@@ -1,10 +1,38 @@
 ---
 # Included by the rs9tm YoloForge role after a successful deployment.
+- name: Remove installed incoming packages immediately
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ [yoloforge_incoming_server, yoloforge_incoming_runner,
+        yoloforge_incoming_server ~ '.sha256', yoloforge_incoming_runner ~ '.sha256'] }}
+  when:
+    - yoloforge_incoming_server is defined
+    - yoloforge_incoming_runner is defined
+
+- name: Remove installed incoming staging directory
+  file:
+    path: "{{ yoloforge_incoming_server | dirname }}"
+    state: absent
+  when:
+    - yoloforge_incoming_server is defined
+    - yoloforge_incoming_runner is defined
+    - (yoloforge_incoming_server | dirname) == (yoloforge_incoming_runner | dirname)
+    - (yoloforge_incoming_server | dirname | dirname) == yoloforge_incoming_dir
+    - (yoloforge_incoming_server | dirname | basename) is match('^local-build-')
+
 - name: Install bounded deployment-cache cleanup
+  vars:
+    cleanup_controller_source: >-
+      {{ yoloforge_cleanup_source | default(
+         lookup('first_found', {'files': ['cleanup-deployment-cache.py'],
+                                'paths': [(role_path | default(playbook_dir)) ~ '/files'], 'skip': true},
+                errors='ignore') | default('', true)) }}
   copy:
-    src: "{{ yoloforge_release_dir }}/cleanup-deployment-cache.py"
+    src: "{{ cleanup_controller_source or (yoloforge_release_dir ~ '/cleanup-deployment-cache.py') }}"
     dest: "{{ yoloforge_service_dir }}/cleanup-deployment-cache.py"
-    remote_src: true
+    remote_src: "{{ not cleanup_controller_source }}"
     owner: root
     group: root
     mode: '0755'
@@ -29,17 +57,17 @@
       NoNewPrivileges=true
       PrivateTmp=true
 
-- name: Install daily deployment-cache cleanup timer
+- name: Install hourly deployment-cache cleanup timer
   copy:
     dest: /etc/systemd/system/yoloforge-deployment-cleanup.timer
     mode: '0644'
     content: |
       [Unit]
-      Description=Daily bounded YoloForge deployment-cache cleanup
+      Description=Hourly bounded YoloForge deployment-cache cleanup
 
       [Timer]
-      OnCalendar=*-*-* 04:15:00
-      RandomizedDelaySec=30min
+      OnCalendar=hourly
+      RandomizedDelaySec=5min
       Persistent=true
 
       [Install]
@@ -51,3 +79,17 @@
     daemon_reload: true
     enabled: true
     state: started
+
+- name: Clean deployment caches immediately after rollout
+  command:
+    argv: >-
+      {{ ['/usr/bin/python3', yoloforge_service_dir ~ '/cleanup-deployment-cache.py',
+          '--apply', '--after-rollout', '--active-release', yoloforge_release_dir]
+         + (['--active-release', yoloforge_runner_release_dir]
+            if yoloforge_runner_release_dir is defined else []) }}
+  register: yoloforge_cleanup
+  when: not ansible_check_mode
+  changed_when: >-
+    (yoloforge_cleanup.stdout_lines[0] | from_json).archive_count > 0 or
+    (yoloforge_cleanup.stdout_lines[0] | from_json).obsolete_releases | length > 0 or
+    (yoloforge_cleanup.stdout_lines[0] | from_json).obsolete_images | length > 0

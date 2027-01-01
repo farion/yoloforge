@@ -60,8 +60,7 @@ internal object ConversationArchiveTransport {
                     next,
                     previous.before,
                     complete(page) && next >= page.optLong("latest_sequence"),
-                    if (changes.isEmpty()) previous.messages
-                    else ConversationHistory.orderedWindow(listOf(previous.messages, changes)),
+                    ConversationOrdering.applyChanges(previous.messages, changes),
                 )
             }
             cursor = next
@@ -81,7 +80,9 @@ internal object ConversationArchiveTransport {
     fun messages(id: String, page: JSONObject): List<Message> {
         val all = ArrayList<Message>()
         val positions = page.optJSONObject("positions")
-        for (entry in IntentFlow.records(page.optJSONArray("entries"))) {
+        val entries = page.optJSONArray("entries") ?: return emptyList()
+        for (index in 0 until entries.length()) {
+            val entry = entries.optJSONObject(index) ?: continue
             val value = entry.optJSONObject("message") ?: continue
             val sequence = entry.optLong("sequence")
             value.remove(ArchiveContent.KEY)

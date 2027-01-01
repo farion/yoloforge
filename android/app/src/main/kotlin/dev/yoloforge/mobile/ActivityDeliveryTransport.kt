@@ -233,24 +233,12 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                 }
                 val followUpChat = DirectAction.followUpChat(path)
                 val converting = followUpChat != null
-                if (
-                    "DELETE" == method && path.startsWith("/v1/tasks/") && pending.has("draft_path")
-                ) {
-                    val key = pending.getString("draft_path")
+                val deletedIntent = route.deletedIntent
+                if (deletedIntent != null) {
                     ui {
-                        try {
-                            if (client.base != api().base) return@ui
-                            if (composing && key == draftKey()) composing = false
-                            vault.put(key, null)
-                            toast("Entwurf gelöscht.")
-                            if (!composing && generation == started) refresh()
-                            else markSnapshotDirty()
-                        } catch (failure: Exception) {
-                            loading(false)
-                            toast(
-                                "Entwurf gelöscht. Die lokale Kopie konnte nicht entfernt werden."
-                            )
-                        }
+                        if (runCatching { api().base }.getOrNull() != client.base) return@ui
+                        if (generation == started && reason != null) loading(false)
+                        applyIntentDeletion(deletedIntent, pending, client.base)
                     }
                     return@background
                 }
@@ -303,6 +291,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                             "runner_id",
                                         ),
                                     )
+                                    .put("depends_on", submitted.opt("depends_on"))
                                     .put("implementer", submitted.opt("implementer"))
                                     .put("local_mcps", submitted.opt("local_mcps"))
                             val cleared =
@@ -313,6 +302,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                     "prompt",
                                     "include_project_knowledge",
                                     "grill_me",
+                                    "depends_on",
                                     "requested_runner",
                                     "implementer",
                                     "local_mcps",

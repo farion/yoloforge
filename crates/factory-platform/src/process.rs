@@ -1,9 +1,32 @@
 //! Shared bounded child execution, using the Runner's file-backed output pattern.
 use std::{
+    fs::File,
     io::{self, Read, Seek},
     process::{Child, Command, ExitStatus, Output, Stdio},
     time::{Duration, Instant},
 };
+
+/// Bind child output before launch. Windows seek_read changes the handle's
+/// position, so its reader must not share a file pointer with the child.
+pub fn capture(command: &mut Command) -> io::Result<(File, File)> {
+    fn stream() -> io::Result<(File, File)> {
+        #[cfg(windows)]
+        {
+            let file = tempfile::NamedTempFile::new()?;
+            let reader = file.reopen()?;
+            Ok((file.into_file(), reader))
+        }
+        #[cfg(unix)]
+        {
+            let file = tempfile::tempfile()?;
+            Ok((file.try_clone()?, file))
+        }
+    }
+    let (writer_out, out) = stream()?;
+    let (writer_err, err) = stream()?;
+    command.stdout(writer_out).stderr(writer_err);
+    Ok((out, err))
+}
 
 pub fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
@@ -53,20 +76,52 @@ pub fn parent_lifetime(command: &mut Command) {
 
 /// Keep the spawning thread alive until Git exits, while cancellation owns a
 /// process-group guard. Cancellation before spawn also kills/reaps the child.
-pub async fn status(mut command: Command, timeout: Duration) -> io::Result<ExitStatus> {
+pub async fn status(command: Command, timeout: Duration) -> io::Result<ExitStatus> {
+    status_inner(command, timeout, None).await
+}
+
+/// Observe already file-backed output without changing the caller's capture.
+pub async fn status_observed(
+    command: Command,
+    timeout: Duration,
+    project: &str,
+    stdout: std::fs::File,
+    stderr: std::fs::File,
+) -> io::Result<ExitStatus> {
+    status_inner(command, timeout, Some((project.into(), stdout, stderr))).await
+}
+
+async fn status_inner(
+    mut command: Command,
+    timeout: Duration,
+    observation: Option<(String, std::fs::File, std::fs::File)>,
+) -> io::Result<ExitStatus> {
     let (send, receive) = tokio::sync::oneshot::channel();
     let job = tokio::task::spawn_blocking(move || {
+        let mut log = observation
+            .as_ref()
+            .map(|(project, _, _)| crate::sync_cli::CommandLog::new(project, &command));
         isolate(&mut command);
         parent_lifetime(&mut command);
-        let mut child = command.spawn()?;
-        if send.send(Group::new(Some(child.id()))).is_err() {
-            kill_tree(&mut child);
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Git operation cancelled",
-            ));
+        let result = (|| {
+            let mut child = command.spawn()?;
+            if send.send(Group::new(Some(child.id()))).is_err() {
+                kill_tree(&mut child);
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Git operation cancelled",
+                ));
+            }
+            wait_poll(&mut child, timeout, || {
+                if let (Some(log), Some((_, stdout, stderr))) = (&mut log, &observation) {
+                    log.poll(stdout, stderr);
+                }
+            })
+        })();
+        if let (Some(log), Some((_, stdout, stderr))) = (&mut log, &observation) {
+            log.finish(&result, stdout, stderr);
         }
-        wait(&mut child, timeout)
+        result
     });
     let mut group = receive.await.ok();
     let result = job.await.map_err(io::Error::other)?;
@@ -107,8 +162,17 @@ impl Drop for Group {
 }
 
 pub fn wait(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> {
+    wait_poll(child, timeout, || {})
+}
+
+fn wait_poll(
+    child: &mut Child,
+    timeout: Duration,
+    mut poll: impl FnMut(),
+) -> io::Result<ExitStatus> {
     let deadline = Instant::now() + timeout;
     loop {
+        poll();
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
@@ -128,16 +192,34 @@ pub fn wait(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> {
 }
 
 pub fn output(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    let mut stdout = tempfile::tempfile()?;
-    let mut stderr = tempfile::tempfile()?;
+    output_observed(
+        command,
+        timeout,
+        crate::sync_cli::current_project().as_deref(),
+    )
+}
+
+pub fn output_observed(
+    command: &mut Command,
+    timeout: Duration,
+    project: Option<&str>,
+) -> io::Result<Output> {
+    let (mut stdout, mut stderr) = capture(command)?;
+    let mut log = project.map(|project| crate::sync_cli::CommandLog::new(project, command));
     isolate(command);
     parent_lifetime(command);
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(stdout.try_clone()?)
-        .stderr(stderr.try_clone()?)
-        .spawn()?;
-    let status = wait(&mut child, timeout)?;
+    let result = (|| {
+        let mut child = command.stdin(Stdio::null()).spawn()?;
+        wait_poll(&mut child, timeout, || {
+            if let Some(log) = &mut log {
+                log.poll(&stdout, &stderr);
+            }
+        })
+    })();
+    if let Some(log) = &mut log {
+        log.finish(&result, &stdout, &stderr);
+    }
+    let status = result?;
     stdout.rewind()?;
     stderr.rewind()?;
     let mut output = Output {

@@ -189,7 +189,7 @@ fn bridge_preserves_drafts_settings_and_delivery_history_without_replaying() {
 }
 
 #[test]
-fn v1_session_prompt_without_reasoning_restores_factory_and_survives_exit() {
+fn v1_session_prompt_without_dependencies_or_reasoning_restores_factory_and_survives_exit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("desktop.json");
     let profile = RememberedFactory {
@@ -212,12 +212,19 @@ fn v1_session_prompt_without_reasoning_restores_factory_and_survives_exit() {
     format::save_settings_in(dir.path(), &settings).unwrap();
     let expected: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let mut old = expected.clone();
-    let draft = &mut old["data"]["session_prompts"][0]["draft"];
-    draft.as_object_mut().unwrap().remove("reasoning");
-    draft["base"].as_object_mut().unwrap().remove("reasoning");
+    // Keep the historical shape fixed so future fields cannot silently enter the fixture.
+    old["data"]["session_prompts"][0]["draft"] = json!({
+        "server": profile.server, "project": settings.session_prompts[0].draft.project,
+        "ticket": null, "revision": 7, "prompt": "Keep this draft", "images": [], "files": [],
+        "base": {"content":"original","model_known":false,"implementer":null},
+        "queue_resolution": null, "edit_token": null, "requested_session": null,
+        "requested_runner": null, "include_project_knowledge": false, "grill_me": null,
+        "implementer": null, "local_mcps": null, "model_loaded": false
+    });
     fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
 
     let restored = format::load_settings_in(dir.path()).unwrap();
+    assert_eq!(restored.session_prompts[0].draft.depends_on, None);
     assert_eq!(restored.startup_server(String::new()), profile.server);
     assert_eq!(
         restored.credential_for(&profile.server),

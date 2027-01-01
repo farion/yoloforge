@@ -2,8 +2,6 @@ package dev.yoloforge.mobile
 
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ScrollView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.viewpager.widget.ViewPager
@@ -563,18 +561,14 @@ class AppIntentOverviewTest : AppFlowFixture() {
                 factory.reply(SNAPSHOT, 200, fixture.toString())
                 vault.put("project-choice:" + factory.endpoint(), JSONObject().put("id", "demo"))
                 click("Anmelden")
+                waitLabel("Overview")
                 click("Navigation öffnen")
                 click("Intents")
-                click("Entwurf")
-                val card = waitView("Testintent", false) as ViewGroup
-                val title = arrayOf<View?>(null)
-                instrument.runOnMainSync({
-                    title[0] = findLabel(card.getChildAt(1), "Testintent")
-                    assertFalse(hasLabel(card, "Entwurf verwalten"))
-                })
-                assertNotNull(title[0])
+                click("Entwurf (1)")
+                compose.waitForAction("Testintent")
+                assertFalse(controlExists("Entwurf verwalten"))
                 factory.hold("POST /v1/tasks/intent/edit", 500, "{}").use { request ->
-                    tap(center(requireNotNull(title[0])))
+                    compose.clickAction("Testintent")
                     request.await()
                     val body = JSONObject(requireNotNull(request.body))
                     assertEquals(ticket.getLong("revision"), body.getLong("expected_revision"))
@@ -598,7 +592,19 @@ class AppIntentOverviewTest : AppFlowFixture() {
                 })
                 fill("Was soll bearbeitet werden?", "Nicht gespeicherte Änderung")
                 assertEquals(0, factory.count("POST /v1/tasks/submit").toLong())
-                openAndDismissCompactIntentDeleteDialog()
+                click("Intent löschen")
+                compose.waitForText("Löschen")
+                val bounds = compose.confirmationBounds()
+                val display = activity.resources.displayMetrics
+                assertTrue(
+                    "Confirmation must remain compact: $bounds",
+                    bounds.height < display.heightPixels / 2,
+                )
+                assertTrue(
+                    "Confirmation must have side margins: $bounds",
+                    bounds.width < display.widthPixels,
+                )
+                compose.clickText("Abbrechen")
                 assertEquals("Nicht gespeicherte Änderung", compose.intentText())
                 assertEquals(0, factory.count("DELETE /v1/tasks/intent/intent").toLong())
                 val deleted =
@@ -606,9 +612,7 @@ class AppIntentOverviewTest : AppFlowFixture() {
                 factory.hold("DELETE /v1/tasks/intent/intent", 200, deleted.toString()).use {
                     request ->
                     click("Intent löschen")
-                    assertTrue(
-                        dialogNode("Löschen").performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    )
+                    compose.clickText("Löschen")
                     request.await()
                     request.assertSingleRequest()
                     factory.reply(SNAPSHOT, 200, fixture.put("tickets", JSONArray()).toString())

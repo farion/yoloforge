@@ -229,8 +229,12 @@ fn discussion_decision_permissions_are_identical_for_all_callers() {
             IntentAction::Accept.permitted_by(state),
             matches!(
                 state,
-                TicketState::TargetMainConfirmed | TicketState::WaitingAcceptance
-            )
+                TicketState::TargetMainConfirmed
+                    | TicketState::WaitingAcceptance
+                    // The Factory separately verifies the failed Merger before accepting.
+                    | TicketState::MergerExhausted
+            ),
+            "{state:?}"
         );
         for action in [IntentAction::Archive, IntentAction::Unarchive] {
             assert_eq!(

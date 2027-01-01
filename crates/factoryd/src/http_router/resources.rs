@@ -298,6 +298,14 @@ pub(super) fn routes() -> Router<App> {
             post(project_sync_routes::repair),
         )
         .route(
+            "/v1/projects/{id}/sync-cli",
+            get(sync_cli::read).post(sync_cli::desktop),
+        )
+        .route(
+            "/v1/runners/{runner}/sync/{project}/cli",
+            post(sync_cli::runner),
+        )
+        .route(
             "/v1/projects/{id}/sync-status",
             get(project_sync_routes::status),
         )

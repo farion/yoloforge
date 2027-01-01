@@ -15,25 +15,24 @@ CI. It automatically creates missing `.factory/release.sh` and
 It can install tools into the runner-owned `FACTORY_PROJECT_CACHE`, shared by
 Engineer work, validation and releases. System-wide installations need user
 permission. Setup does not start PostgreSQL, Docker or other test services.
-Committed Engineer changes enter the integration candidate without a separate
-review, but never bypass the integration validation.
+Committed Engineer changes enter integration without a separate review.
 
 ## Integration validation
 
-The Merger first creates a candidate; the shared project base is unchanged.
+Only Intent integration requests project validation. Ordinary synchronization,
+including Git conflict resolution, never starts the script. The Merger creates
+the first merged Intent candidate without holding up other updates to `main`.
 A project Runner with `project-checks-v1` receives the pinned commit and executes
 `bash .factory/validate.sh` in a separate checkout. Neither the personal checkout
-nor its index is modified. An explicitly assigned project Runner and the
-Engineer's selected Runner are respected; unavailable runners cause automatic
-waiting and resumption rather than an unvalidated base update.
+nor its index is modified.
 
 The script receives `FACTORY_VALIDATION_COMMIT`, `FACTORY_VALIDATION_ID`,
-`FACTORY_VALIDATION_RUNNER_ID` and `FACTORY_PROJECT_CACHE`. Exit 0 authorizes only
-that exact candidate, provided the validator left the commit and tracked source
+`FACTORY_VALIDATION_RUNNER_ID` and `FACTORY_PROJECT_CACHE`. Exit 0 records success
+for that exact candidate, provided the validator left the commit and tracked source
 unchanged. Exit 2 identifies tooling/setup failure; other nonzero exits require
 diagnosis. Output is streamed with retry-safe byte offsets. Registrations and
-leases fence delayed results; interrupted attempts remain in history and are
-retried automatically. The Runner has a 75-minute outer limit for the full job;
+leases fence delayed results; interrupted attempts remain in history.
+The Runner has a 75-minute outer limit for the full job;
 losing its lease stops its process group instead of continuing silently.
 
 YoloForge's `.factory/validate.sh` checks generated OpenAPI and intent-state
@@ -49,9 +48,9 @@ additionally checks platform builds and release packages.
 Failures automatically reach the Engineer. It repairs tooling and scripts, never
 weakens tests to obtain a green result. Product defects go back to the Merger.
 Conflicting script repairs also reach the Merger, with both commits retained and
-mandatory ancestry checks. Every resulting candidate must pass validation before
-the base is advanced. A cache-only tooling repair can request a new attempt of
-the same commit without deleting the failed attempt.
+mandatory ancestry checks. There is at most one validation per Intent. A repair
+or a merge onto a newer `main` does not start another run. The recorded result
+always identifies the tested commit, even if a different commit lands in `main`.
 
 Merger timelines show validation as petrol deterministic blocks: command, exact
 commit, Runner, elapsed time, exit code, output and the next automatic action.
@@ -67,6 +66,11 @@ Database migration 100 adds typed execution and request relations; it does not
 recreate or delete existing sessions.
 
 ## Releases
+
+YoloForge stages temporary release files and credentials in a private,
+per-run directory under `FACTORY_PROJECT_CACHE`, not in the host's shared
+temporary filesystem. Release tooling uses that directory as its temporary
+root, and the release script removes it on exit.
 
 YoloForge also offers **Push release commit and tag to GitHub** (`PUSH_GITHUB`,
 off by default), usable alone or alongside deployment targets. It atomically

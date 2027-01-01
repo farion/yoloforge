@@ -26,6 +26,7 @@ async fn client_registry_is_bounded_expires_and_excludes_runner_credentials() {
         bundle_uploads: Arc::new(tokio::sync::Semaphore::new(1)),
         file_previews: Default::default(),
         runner_diagnostics: Default::default(),
+        sync_cli: Default::default(),
         registry: Arc::default(),
         token_hash: None,
         boot_id: BootId::new(),

@@ -1,6 +1,7 @@
 <resources>
-    <string name="worker_directory_open">Arbeitsverzeichnis öffnen</string>
-    <string name="worker_directory_unavailable">Das Worker-Arbeitsverzeichnis ist auf diesem Gerät nicht lokal verfügbar.</string>
+    <string name="administration_factory">Factory-Einstellungen</string>
+    <string name="administration_project">Projekt-Einstellungen</string>
+    <string name="administration_language">Sprache</string>
     <string name="project_models_load_failed">Die Models- und Reasoning-Einstellungen konnten nicht geladen werden.</string>
     <string name="reasoning_inherit">Erben</string>
     <string name="reasoning_model_default">Modellstandard</string>

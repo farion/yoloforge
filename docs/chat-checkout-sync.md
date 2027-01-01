@@ -17,10 +17,12 @@
   Turn mit Änderungen überspringt die fünfminütige Ruhefrist. Ohne Änderungen
   wird kein Sofortauftrag erzeugt.
 - Solange ein anderer Chat im selben Checkout aktiv ist, verschiebt die unter
-  `CheckoutLock` ausgewertete Ausführungssperre jede Übernahme, auch manuelle
-  Aufträge und die Ruhefrist-Automatik. Ein neuer Prompt kann nicht zwischen
-  dieser Prüfung und der Git-Transaktion starten. Bereits laufende Sessions
-  ohne neue Baseline sperren den Checkout ebenfalls.
+  `CheckoutLock` ausgewertete Ausführungssperre das Staging lokaler Änderungen
+  durch manuelle Aufträge und die Ruhefrist-Automatik. Eingehende Factory-Stände
+  dürfen konfliktfrei übernommen werden. Überlappen sie mit lokalen Änderungen,
+  wartet der Sync, ohne Änderungen zu stagen oder zu stashen. Ein neuer Prompt
+  kann nicht zwischen dieser Prüfung und der Git-Transaktion starten. Bereits
+  laufende Sessions ohne neue Baseline schützen lokale Änderungen ebenfalls.
 - Die bestehende Sperre umfasst eine dauerhaft gespeicherte Ressourcenbelegung
   durch Runner-Journale. Damit respektiert auch ein Desktop-Sync desselben
   registrierten Pfades aktive Chats. Ein Runner-Neustart gibt fremde bzw.
@@ -53,6 +55,9 @@ Runner und Desktop verwenden ihre vorhandenen Worker mit gezielten
 Wiederholungsfristen für technische Fehler. Auch fehlgeschlagene Desktop-
 Übernahmeberichte werden ohne weiteres GUI-Ereignis erneut zugestellt.
 Gesunde, untätige Worker bleiben ereignisgesteuert.
+Auch die Git-Vorabprüfung eingehender Änderungen (`read-tree --dry-run`) benötigt
+die Indexsperre. Sie nutzt dieselbe sichere Wiederherstellung verwaister
+Sperrdateien wie der anschließende Fast-forward; aktive Sperren bleiben erhalten.
 
 ## Status und tatsächliche lokale Übernahme
 

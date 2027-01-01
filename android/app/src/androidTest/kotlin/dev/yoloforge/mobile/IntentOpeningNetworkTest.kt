@@ -13,6 +13,17 @@ import org.junit.Test
 
 /** Exercises the actual card action, HTTP reader, UI delivery and first layout. */
 class IntentOpeningNetworkTest : AppFlowFixture() {
+    private fun reveal(key: String) {
+        val restored = CompletableFuture<Boolean>()
+        instrument.runOnMainSync {
+            val live = requireNotNull((activity as MainActivity).liveConversation)
+            live.scroll.restore(TranscriptAnchors.Anchor(key, 0), { true }) {
+                restored.complete(it)
+            }
+        }
+        assertTrue("Missing history row $key", restored.get(5, TimeUnit.SECONDS))
+    }
+
     private fun showIntentList(factory: DelayedFactory, vault: Vault) {
         vault.put("project-choice:" + factory.endpoint(), JSONObject().put("id", "demo"))
         click("Anmelden")
@@ -96,6 +107,28 @@ class IntentOpeningNetworkTest : AppFlowFixture() {
                     JSONObject(completedHistory("Vollständiger Verlauf geladen"))
                         .put("next_before", JSONObject.NULL)
                         .put("more_newer", false)
+                val output = "build: test passed\n".repeat(200)
+                val png =
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                repeat(1000) { i ->
+                    val entry = conversationEntry("history-$i", i + 2L, i + 2L, "Schritt $i")
+                    val message = entry.getJSONObject("message")
+                    when (i % 4) {
+                        0 -> message.put("type", "user")
+                        1 ->
+                            message
+                                .put("type", "shell")
+                                .put("command", "test $i")
+                                .put("output", output)
+                        2 ->
+                            message.put(
+                                "attachment",
+                                JSONObject().put("mime", "image/png").put("data", png),
+                            )
+                    }
+                    archive.getJSONArray("entries").put(entry)
+                }
+                archive.put("next_after", 1001).put("latest_sequence", 1001)
                 val document =
                     JSONObject()
                         .put("context", context)
@@ -139,20 +172,26 @@ class IntentOpeningNetworkTest : AppFlowFixture() {
                 showIntentList(factory, vault)
                 val frame = CompletableFuture<Long>()
                 val observer =
-                    ViewTreeObserver.OnDrawListener {
+                    ViewTreeObserver.OnPreDrawListener {
                         val live = (activity as MainActivity).liveConversation
-                        if (live?.historyReady == true && live.scroll.isShown && !frame.isDone) {
+                        if (
+                            live?.historyReady == true &&
+                                live.scroll.childCount > 0 &&
+                                !frame.isDone
+                        ) {
                             live.scroll.viewTreeObserver.registerFrameCommitCallback {
-                                frame.complete(SystemClock.uptimeMillis())
+                                if (live.scroll.isShown) frame.complete(SystemClock.uptimeMillis())
                             }
                         }
+                        true
                     }
                 instrument.runOnMainSync {
-                    activity.window.decorView.viewTreeObserver.addOnDrawListener(observer)
+                    activity.window.decorView.viewTreeObserver.addOnPreDrawListener(observer)
                 }
                 navigation.use {
+                    val response = document.toString()
                     val start = SystemClock.uptimeMillis()
-                    factory.hold(route, 200, document.toString()).use { history ->
+                    factory.hold(route, 200, response).use { history ->
                         compose.clickAction("Testintent")
                         history.await()
                         instrument.runOnMainSync {
@@ -164,10 +203,12 @@ class IntentOpeningNetworkTest : AppFlowFixture() {
                     navigation.await()
                     val elapsed = frame.get(8, TimeUnit.SECONDS) - start
                     instrument.runOnMainSync {
-                        activity.window.decorView.viewTreeObserver.removeOnDrawListener(observer)
+                        activity.window.decorView.viewTreeObserver.removeOnPreDrawListener(observer)
                     }
                     android.util.Log.i("IntentOpeningTest", "Card to committed frame: $elapsed ms")
+                    reveal("message/result/0")
                     waitLabel("Vollständiger Verlauf geladen")
+                    reveal("intent-event/1")
                     compose.awaitComposeIdle()
                     assertTrue(compose.hasText("Merge bestätigt"))
                     assertHistoryReadKeepsActivityOpen()
@@ -178,14 +219,33 @@ class IntentOpeningNetworkTest : AppFlowFixture() {
                             live.displayedQuestions!!.map { it.getString("id") },
                         )
                         assertEquals(View.VISIBLE, live.scroll.visibility)
-                        val rendered =
-                            live.messages.descendants
+                        val keys = live.scroll.keys()
+                        assertEquals(1002, live.unifiedHistory!!.page!!.messages.size)
+                        assertTrue("message/history-999/0" in keys)
+                        repeat(65) { index -> assertTrue("message/question/q$index/0" in keys) }
+                        assertTrue(live.scroll.childCount < keys.size)
+                    }
+                    for (index in listOf(0, 32, 64)) {
+                        reveal("message/question/q$index/0")
+                        instrument.runOnMainSync {
+                            val live = requireNotNull((activity as MainActivity).liveConversation)
+                            val rendered =
+                                live.scroll.descendants
+                                    .filterIsInstance<TranscriptPanelView>()
+                                    .flatMap { it.textBlocks() }
+                                    .joinToString("\n")
+                            assertTrue(rendered.contains("Frage $index\""))
+                        }
+                    }
+                    reveal("message/review-result/0")
+                    instrument.runOnMainSync {
+                        val live = requireNotNull((activity as MainActivity).liveConversation)
+                        assertTrue(
+                            live.scroll.descendants
                                 .filterIsInstance<TranscriptPanelView>()
                                 .flatMap { it.textBlocks() }
-                                .joinToString("\n")
-                        repeat(65) { index -> assertTrue(rendered.contains("Frage $index\"")) }
-                        assertTrue(rendered.contains("Prüfung abgeschlossen"))
-                        live.scroll.scrollTo(0, 0)
+                                .any { it.contains("Prüfung abgeschlossen") }
+                        )
                         live.chooseIntentSection()
                     }
                     val bounds = android.graphics.Rect()
@@ -220,6 +280,18 @@ class IntentOpeningNetworkTest : AppFlowFixture() {
                 )
                 assertEquals(0, factory.count("GET /v1/tasks/intent/inputs"))
                 assertEquals(0, factory.count("GET /v1/tasks/intent/history"))
+                factory.reply("GET /v1/tasks/intent/inputs", 503, "{}")
+                instrument.runOnMainSync {
+                    requireNotNull((activity as MainActivity).liveConversation)
+                        .requestUnifiedHistory(true)
+                }
+                assertHistoryReadKeepsActivityOpen()
+                instrument.runOnMainSync {
+                    val live = requireNotNull((activity as MainActivity).liveConversation)
+                    assertTrue(live.intentReadError.contains("503"))
+                    assertTrue("message/history-999/0" in live.scroll.keys())
+                }
+                reveal("message/question/q0/0")
             }
         )
     }

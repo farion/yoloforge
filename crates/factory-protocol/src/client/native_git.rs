@@ -5,6 +5,8 @@ use super::*;
 use factory_platform::checkout_recovery as recovery;
 use std::{path::Path, process::Stdio};
 
+mod lfs_upload;
+
 pub(super) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug)]
@@ -214,37 +216,50 @@ impl FactoryClient {
             .arg(operation);
         match operation {
             "fetch" => {
-                command.args(["--atomic", "--no-tags", "--no-write-fetch-head"]);
+                // Git suppresses transfer progress when stderr is not a TTY.
+                command.args([
+                    "--progress",
+                    "--atomic",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                ]);
                 if refetch {
                     command.arg("--refetch");
                 }
             }
             "push" => {
-                command.args(["--atomic", "--porcelain"]);
+                command.args(["--progress", "--atomic", "--porcelain"]);
             }
             _ => anyhow::bail!("Unsupported Factory Git operation"),
         }
-        let errors = tempfile::tempfile()?;
+        let (display_stdout, errors) = factory_platform::process::capture(&mut command)?;
         command
             .arg("--")
             .arg(&remote)
             .args(specs)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(errors.try_clone()?);
-        let status = factory_platform::process::status(command, TRANSFER_TIMEOUT)
-            .await
-            .map_err(|error| {
-                if error.kind() == std::io::ErrorKind::TimedOut {
-                    anyhow::Error::new(ClientError::RequestTimeout)
-                } else {
-                    error.into()
-                }
-            })?;
+            .stdin(Stdio::null());
+        let status = factory_platform::process::status_observed(
+            command,
+            TRANSFER_TIMEOUT,
+            &project.to_string(),
+            display_stdout,
+            errors.try_clone()?,
+        )
+        .await
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                anyhow::Error::new(ClientError::RequestTimeout)
+            } else {
+                error.into()
+            }
+        })?;
         if !status.success() {
             use std::io::{Read, Seek, SeekFrom};
             let mut errors = errors;
-            errors.seek(SeekFrom::Start(0))?;
+            // Progress may exceed the diagnostic budget before the final
+            // error is printed. Keep the end of stderr for classification.
+            let start = errors.metadata()?.len().saturating_sub(8192);
+            errors.seek(SeekFrom::Start(start))?;
             let mut diagnostic = Vec::new();
             errors.take(8192).read_to_end(&mut diagnostic)?;
             return Err(transfer_failure(
@@ -320,6 +335,11 @@ impl FactoryClient {
         if objects.is_empty() {
             return Ok(());
         }
+        factory_platform::sync_cli::scope(
+            project,
+            lfs_upload::before_submission(repository, objects),
+        )
+        .await?;
         self.git_transfer(
             project,
             runner,

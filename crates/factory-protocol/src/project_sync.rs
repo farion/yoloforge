@@ -165,8 +165,23 @@ pub struct StatusView {
     /// Derived from current Merger blockers, not from historical failures.
     #[serde(default)]
     pub requires_input: bool,
+    /// Current, evidenced delays of sync submissions, grouped by source.
+    /// Human-readable causes, not status codes. Intent validation alone is not
+    /// a synchronization delay; command identifies the actual causing job.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delays: Vec<SyncDelay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<CommitComparison>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncDelay {
+    pub source: String,
+    pub integration: u64,
+    pub command: Option<CommandId>,
+    pub blocker: String,
+    /// Persisted processing deadline, never a client-side estimate.
+    pub retry_at_ms: Option<u64>,
 }
 
 /// Distances are valid only for this exact Factory head and reported copy OID.
@@ -559,6 +574,8 @@ pub struct Integration {
     pub merger_retry_available: bool,
     #[serde(default)]
     pub working: bool,
+    /// Cause attached to this submission's current commands (not a general
+    /// project Merger job). Cleared once the submission is integrated.
     #[serde(default)]
     pub blocker: Option<String>,
 }
@@ -675,8 +692,9 @@ pub struct State {
     /// Explicit operator authorization, durable until the exact job is acknowledged.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repairs: BTreeMap<String, RequestId>,
-    /// Bounded live metadata, computed from typed integration rows, never stored
-    /// as a duplicate state or reconstructed from execution bodies.
+    /// Sync submissions only. Intent validation/repair and general Integrator
+    /// jobs do not imply sync work or a sync blocker. Computed from typed rows,
+    /// never stored as duplicate state or reconstructed from execution bodies.
     #[serde(default, skip_serializing_if = "IntegrationActivity::is_empty")]
     pub integration: IntegrationActivity,
     /// General Integrator jobs/prompts, independent of Git candidate adoption.

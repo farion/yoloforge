@@ -56,12 +56,14 @@ fn settings_data(settings: &Settings) -> Result<Value> {
     Ok(value)
 }
 
-// Early v1 drafts predate independent reasoning selection. Only upgrade typed
+// Early v1 drafts predate reasoning selection and dependency editing. Only upgrade typed
 // draft locations so request bodies and archived JSON remain intact.
 fn upgrade_v1_drafts(data: &mut Value) -> Result<()> {
     let inherited = serde_json::to_value(Reasoning::default())?;
     let upgrade = |draft: &mut Value| {
         if let Some(fields) = draft.as_object_mut() {
+            // None leaves dependencies untouched; an empty list explicitly clears them.
+            fields.entry("depends_on").or_insert(Value::Null);
             fields
                 .entry("reasoning")
                 .or_insert_with(|| inherited.clone());

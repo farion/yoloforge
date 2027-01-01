@@ -380,10 +380,18 @@ pub(super) fn replace_ticket_dependencies(tx: &Transaction<'_>, ticket: &Ticket)
         "DELETE FROM ticket_dependencies WHERE ticket_id=$1",
         [ticket.id.to_string()],
     )?;
-    for (position, dependency) in ticket.depends_on.iter().enumerate() {
+    if !ticket.depends_on.is_empty() {
         tx.execute(
-            "INSERT INTO ticket_dependencies(ticket_id,position,dependency_id) VALUES($1,$2,$3)",
-            params![ticket.id.to_string(), position, dependency.to_string()],
+            "INSERT INTO ticket_dependencies(ticket_id,position,dependency_id)
+             SELECT $1,ordinal-1,id FROM unnest($2::text[]) WITH ORDINALITY AS d(id,ordinal)",
+            params![
+                ticket.id.to_string(),
+                ticket
+                    .depends_on
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            ],
         )?;
     }
     Ok(())

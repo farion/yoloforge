@@ -20,6 +20,7 @@ internal enum class SettingsAction {
     NOTIFICATIONS,
     UPDATES,
     LOGIN,
+    LANGUAGE,
     ENABLE_NOTIFICATIONS,
     DISABLE_NOTIFICATIONS,
     PUSH,
@@ -28,20 +29,26 @@ internal enum class SettingsAction {
 internal enum class SettingsPage {
     APP,
     NOTIFICATIONS,
+    LANGUAGE,
 }
 
 @Composable
 internal fun AppSettingsScreen(version: String, onAction: (SettingsAction) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        SettingsRow(R.drawable.ic_bell, "Android-Benachrichtigungen") {
+        SettingsRow(R.drawable.ic_globe, settingsLabel("Sprache")) {
+            onAction(SettingsAction.LANGUAGE)
+        }
+        SettingsRow(R.drawable.ic_bell, settingsLabel("Android-Benachrichtigungen")) {
             onAction(SettingsAction.NOTIFICATIONS)
         }
-        SettingsRow(R.drawable.ic_download_simple, "App-Updates") {
+        SettingsRow(R.drawable.ic_download_simple, settingsLabel("App-Updates")) {
             onAction(SettingsAction.UPDATES)
         }
-        SettingsRow(R.drawable.ic_sign_out, "Anmeldung wechseln") { onAction(SettingsAction.LOGIN) }
+        SettingsRow(R.drawable.ic_sign_out, settingsLabel("Anmeldung wechseln")) {
+            onAction(SettingsAction.LOGIN)
+        }
         Text(
-            "Installierte Version: $version",
+            settingsMessage(SettingsMessage.InstalledVersion, version),
             Modifier.padding(vertical = 12.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

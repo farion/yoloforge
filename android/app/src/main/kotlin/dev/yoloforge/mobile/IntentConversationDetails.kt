@@ -63,6 +63,25 @@ internal fun MainActivity.renderIntentSettings(
         TranscriptDetailText(runner.assignment(assignment), FactoryStyle.MUTED)
     }
     if (settings != null) {
+        if ((settings.optJSONArray("dependencies")?.length() ?: 0) > 0) {
+            intentIntegrationLabel(target, "Abhängigkeiten", FactoryStyle.TEXT)
+        }
+        for (row in records(settings.optJSONArray("dependencies"))) {
+            val state =
+                if (row.optBoolean("integrated")) "Integriert"
+                else IntentFlow.state(row).label(true)
+            val label = "${row.optString("key")} · ${row.optString("title")} · $state"
+            collectionContent(target, listOf(label)) {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val id = row.getString("id")
+                        openIntentCard(find("tickets", id) ?: row)
+                    }
+                ) {
+                    androidx.compose.material3.Text(label)
+                }
+            }
+        }
         val models = IntentFlow.child(settings, "models")
         val override = intentModel(IntentFlow.child(models, "implementer_override"), "access_id")
         val resolved = intentModel(IntentFlow.child(models, "implementer"), "access_id")

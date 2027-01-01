@@ -21,6 +21,7 @@ fn query_limits_and_masking() {
         "ghp_012345678901234567890123456789012345",
         "-----BEGIN PRIVATE KEY-----",
         "0123456789abcdef0123456789abcdef",
+        "0123456789abcdef0123456789abcdef01234567",
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/==",
     ] {
         assert!(redact(secret).starts_with("[REDACTED"));

@@ -179,9 +179,9 @@ internal class ActivityAutomationRows(
                             when (step) {
                                 "handoff" ->
                                     if (compact)
-                                        "Integrator · Merge-Kandidat zur Validierung übergeben"
+                                        "Integrator · Merge-Kandidat zur Übernahme übergeben"
                                     else
-                                        "Integrator → Factory · Merge-Kandidat zur Validierung übergeben"
+                                        "Integrator → Factory · Merge-Kandidat zur Übernahme übergeben"
                                 "conflict" ->
                                     if (compact) "Integrator · Git-Konflikt auflösen"
                                     else "Factory → Integrator · Git-Konflikt auflösen"

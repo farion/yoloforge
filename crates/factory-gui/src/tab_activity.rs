@@ -267,7 +267,9 @@ pub(crate) fn offline<'a>(
                 .get(&target(app, tab, Some(server)))
         });
     if let Some(summary) = summary {
-        if summary.intent_status.is_some_and(|state| !active(state))
+        if summary
+            .intent_status
+            .is_some_and(|state| !active(state) || state.is_candidate_phase())
             || summary.intent_status.is_none()
                 && (matches!(
                     summary.session,
@@ -357,7 +359,7 @@ pub(crate) fn direct_turn_status(
 pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
     use TabSessionStatus::*;
 
-    if app.session_prompt_transferring(index) {
+    if app.tabs[index].intent.is_none() && app.session_prompt_transferring(index) {
         return Some(crate::directs::activity(
             crate::tr!("Nachricht wird übertragen …"),
             BLUE,
@@ -384,27 +386,18 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
         } else {
             crate::model::intent_status_label(intent)
         };
-        if intent.pill_status() == "working" {
-            // Session completion ends one agent turn, not the owning workflow.
-            // Between phases the Intent remains active even without a live turn.
-            let mut activity = session_status(
-                if pending || matches!(session, Done | Idle) {
-                    Working
-                } else {
-                    session
-                },
-                app.online,
-            );
-            if activity.working {
-                activity.label = Some(label.into());
-            }
-            return Some(activity);
-        }
+        // The session may belong to a previous phase. Its glyph belongs on
+        // the phase tab; the Intent tab follows the same contract as the pill.
+        let working = app.online && intent.pill_status() == "working";
         return Some(SessionTabStatus {
             label: Some(label.into()),
-            glyph: crate::design::labeled_status_icon(label, color),
+            glyph: if working {
+                crate::design::status_icon(color)
+            } else {
+                crate::design::labeled_status_icon(label, color)
+            },
             color,
-            working: false,
+            working,
         });
     }
     if pending {

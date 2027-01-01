@@ -45,6 +45,7 @@ internal fun MainActivity.disconnect(endpoint: String?) {
         return
     }
     connectionModel.clear()
+    administration.clear()
     setSnapshot(null)
     selectProject(null)
     section = Section.OVERVIEW
@@ -73,6 +74,7 @@ internal fun MainActivity.appSettings(close: () -> Unit = { this.showSection() }
         { this.notificationSettings() },
         { this.updates() },
         { this.login() },
+        { this.localLanguageSettings() },
     )
 }
 

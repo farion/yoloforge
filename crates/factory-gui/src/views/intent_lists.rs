@@ -242,7 +242,7 @@ impl App {
                         .scope(|ui| {
                             ui.set_width(width);
                             design::intent_list_card(ui, border, true, |ui| {
-                                let status = task_display_status(&s, t);
+                                let status = crate::overview::intent_status_label(&s, t);
                                 let tokens = if has_accept { None } else { task_tokens(&s, t) };
                                 let (_title, _pills) = design::intent_list_header(
                                     ui,
@@ -251,7 +251,7 @@ impl App {
                                     None,
                                     |ui, width| {
                                         design::IntentCardPill::status(
-                                            ui, &t.key, status, color, gear_angle, width,
+                                            ui, &t.key, &status, color, gear_angle, width,
                                         )
                                         .with_runner(offline)
                                     },
@@ -270,6 +270,10 @@ impl App {
                                         );
                                     }
                                 });
+                                ui.colored_label(
+                                    MUTED,
+                                    crate::model::intent_status_description(&s, t),
+                                );
                                 let _preview =
                                     design::intent_list_preview(ui, task_intent_source(t), 3);
                                 if let Some(stats) =

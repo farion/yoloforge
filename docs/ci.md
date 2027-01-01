@@ -159,8 +159,9 @@ Der Vorabcheck ist keine Freigabe der anderen Zielplattformen oder der
 Release-Pakete. Factory-Pushes mit `--no-verify` umgehen Git-Hooks;
 sie benötigen einen zusätzlichen festen Prüfschritt im Integrationsablauf.
 
-Die Factory-Integration nutzt `bash .factory/validate.sh` für den isolierten
-Kandidaten. Parallel zu OpenAPI-Generierung, API-Vertragstests und generierten
+Die Intent-Integration nutzt `bash .factory/validate.sh` höchstens einmal pro
+Intent für das isolierte Merge-Ergebnis. Der normale Git-Sync startet dieses
+Skript nicht. Parallel zu OpenAPI-Generierung, API-Vertragstests und generierten
 Statusdateien werden Python-/TOML-Syntax, Factory-JSON und Workspace-Versionen
 gegen Cargo.lock geprüft. Die Prüfung kompiliert nicht, benötigt keine
 Dependency-Caches und startet keine Downloads.

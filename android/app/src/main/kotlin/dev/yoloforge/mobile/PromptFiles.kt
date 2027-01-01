@@ -10,26 +10,42 @@ import org.json.JSONObject
 /** Document intake preserves the shared 4 MiB budget and the wire representation. */
 internal object PromptFiles {
     private const val MAX_BYTES = 4 * 1024 * 1024
+    private const val MAX_FILES = 16
 
     fun read(resolver: ContentResolver, uri: Uri, files: List<JSONObject>): JSONObject {
-        require(files.size < 16) { "Maximal 16 Dateien" }
+        val remaining = remainingBytes(files)
         val name =
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
         validateName(name)
-        var remaining = MAX_BYTES
-        for (file in files) remaining -= Base64.decode(file.getString("data"), Base64.NO_WRAP).size
         val bytes =
             resolver.openInputStream(uri).use {
-                require(it != null && remaining >= 0) { "Datei nicht lesbar" }
+                requireNotNull(it) { "Datei nicht lesbar" }
                 Api.read(it, remaining)
             }
-        return JSONObject()
-            .put("name", name)
-            .put("mime", mime(requireNotNull(name)))
-            .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+        return encode(requireNotNull(name), bytes)
     }
+
+    fun fromBytes(name: String, bytes: ByteArray, files: List<JSONObject>): JSONObject {
+        validateName(name)
+        require(bytes.size <= remainingBytes(files)) { "Dateien zusammen maximal 4 MiB" }
+        return encode(name, bytes)
+    }
+
+    private fun remainingBytes(files: List<JSONObject>): Int {
+        require(files.size < MAX_FILES) { "Maximal $MAX_FILES Dateien" }
+        var remaining = MAX_BYTES
+        for (file in files) remaining -= Base64.decode(file.getString("data"), Base64.NO_WRAP).size
+        require(remaining >= 0) { "Dateien zusammen maximal 4 MiB" }
+        return remaining
+    }
+
+    private fun encode(name: String, bytes: ByteArray): JSONObject =
+        JSONObject()
+            .put("name", name)
+            .put("mime", mime(name))
+            .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
 
     internal fun validateName(name: String?) {
         require(

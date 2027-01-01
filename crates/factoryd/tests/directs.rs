@@ -607,6 +607,7 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
         })
         .unwrap();
     let submit = |prompt: &str, draft| SubmitTaskWithModel {
+        depends_on: None,
         message_id: Some("answer".into()),
         reasoning: Default::default(),
         implementer: None,

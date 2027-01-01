@@ -325,7 +325,17 @@ fn git_output(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<std::p
         .envs(env.iter().copied())
         .args(flags)
         .args(args);
-    let output = factory_platform::process::output(&mut command, Duration::from_secs(120));
+    // Factory repositories are keyed by project UUID, not a local-copy path.
+    let project = repo
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.parse::<factory_core::ProjectId>().ok())
+        .map(|project| project.to_string());
+    let output = factory_platform::process::output_observed(
+        &mut command,
+        Duration::from_secs(120),
+        project.as_deref(),
+    );
     super::git_journal::record(
         repo,
         &flags

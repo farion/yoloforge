@@ -64,6 +64,7 @@ fn stateless_lease_changes_reuse_complete_archive_without_reloading_messages() {
             next_before: None,
         },
         settings: factory_protocol::IntentSettings {
+            dependencies: vec![],
             revision: Revision(1),
             include_project_knowledge: true,
             grill_me: false,

@@ -27,6 +27,7 @@ pub mod releases;
 pub mod runner_diagnostics;
 pub mod settings_values;
 pub mod statistics;
+pub mod sync_cli;
 
 pub const DELETE_TASK_CAPABILITY: &str = "delete-intent-v2";
 

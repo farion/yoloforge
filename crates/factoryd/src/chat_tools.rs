@@ -1,6 +1,33 @@
-//! Read-only project analysis for native Chats. No admin credentials enter the workspace.
+//! Project analysis and scoped mutations for native Chats.
 use super::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct IntentWrite {
+    pub(crate) reason: String,
+    pub(crate) operation: Write,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Write {
+    CreateIntent {
+        body: Creation,
+    },
+    SetDependencies {
+        resource: TicketId,
+        body: SetDependencies,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Creation {
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) acceptance_criteria: String,
+    pub(crate) settings: factory_protocol::models::SubmitTaskWithModel,
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -13,6 +40,9 @@ pub(crate) enum Tool {
     },
     AdminManage {
         request: factory_protocol::chat_admin::Manage,
+    },
+    IntentWrite {
+        request: IntentWrite,
     },
     Project {},
     ListIntents {
@@ -125,6 +155,13 @@ pub(super) async fn agent(
                     intent,
                     message,
                 )
+            })
+            .await
+        }
+        Tool::IntentWrite { request } => {
+            db_call(request.id(), move || {
+                app.store
+                    .chat_intent_write(runner, registration, command, &token, request)
             })
             .await
         }

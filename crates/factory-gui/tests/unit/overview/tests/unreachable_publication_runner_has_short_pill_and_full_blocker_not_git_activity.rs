@@ -23,7 +23,7 @@ fn unreachable_publication_runner_has_short_pill_and_full_blocker_not_git_activi
     assert_eq!(current_intent_run(&s, &s.tickets[0]).unwrap().id, source);
     let tile = card(&s, &s.tickets[0]);
     let detail = "Wartet auf Runner „Windows (offline)“ – nicht erreichbar. Review freigegeben; Integration ausstehend.";
-    assert_eq!(tile.status_label(&s), "Wartet auf Runner");
+    assert_eq!(tile.status(&s), "Wartet auf Runner");
     assert_eq!(intent_status_description(&s, &s.tickets[0]), detail);
     assert_eq!(tile.stage, Stage::Validation);
     assert!(!tile.active && !tile.working);
@@ -105,7 +105,7 @@ fn publication_and_snapshot_recovery_stay_in_validation() {
     let tile = card(&snapshot, &snapshot.tickets[0]);
     assert_eq!(tile.stage, Stage::Validation);
     assert_eq!(
-        tile.status_label(&snapshot),
+        tile.status(&snapshot),
         TicketState::IntegrationQueued.label_de()
     );
 
@@ -131,7 +131,7 @@ fn publication_and_snapshot_recovery_stay_in_validation() {
     assert_eq!(tile.stage, Stage::Validation);
     assert!(tile.failure.is_none());
     assert_eq!(
-        tile.status_label(&snapshot),
+        tile.status(&snapshot),
         TicketState::IntegrationRetry.label_de()
     );
 
@@ -327,10 +327,7 @@ fn pending_merger_stays_in_validation_and_names_the_missing_runner_capability() 
     drop(lane);
     s.runners[0].capabilities.push(MERGER_CAPABILITY.into());
     let queued = card(&s, &s.tickets[0]);
-    assert_eq!(
-        queued.status_label(&s),
-        TicketState::IntegrationQueued.label_de()
-    );
+    assert_eq!(queued.status(&s), TicketState::IntegrationQueued.label_de());
     assert_eq!(queued.color(&s), AMBER);
     let project = s.tickets[0].project_id;
     // The Intents navigation counts drafts only, not queued integrations.

@@ -141,6 +141,9 @@ pub(crate) fn intent_runner(
     t: &Ticket,
     current: Option<&RunnerCommand>,
 ) -> Option<RunnerId> {
+    if t.status.is_candidate_phase() {
+        return None;
+    }
     if t.status.overview() == IntentOverviewColumn::Orchestrator && t.requested_runner.is_some() {
         return t.requested_runner;
     }

@@ -23,40 +23,22 @@ impl Store {
         id: TicketId,
         body: &factory_protocol::chat_admin::RevisionRequest,
     ) -> Result<Ticket> {
-        let mut ticket = super::super::relational::load_ticket(tx, id)?;
+        let mut ticket = super::super::relational::load_visible_ticket(tx, id)?;
         if ticket.revision != body.expected_revision {
             return Err(StoreError::RevisionConflict(ticket.revision));
         }
         super::super::draft_resets::require_not_resetting(tx, id)?;
         require_no_publication_recovery(tx, ticket.project_id)?;
-        if ticket.status.lifecycle() == TicketState::Done {
-            return Err(StoreError::Invalid("Completed Intents cannot be cancelled"));
+        if !ticket.status.permits("cancel") {
+            return Err(StoreError::WorkState(
+                "Der Intent kann im aktuellen Zustand nicht abgebrochen werden.",
+            ));
         }
-        // Stop every exclusive current owner, including a queued review or
-        // preparation command, not only the last execution_command pointer.
-        let commands = super::super::command_storage::select(
-            tx,
-            "SELECT c.id FROM commands c
-            JOIN stream_tickets st ON st.stream_id=c.stream_id
-            WHERE st.ticket_id=$1 AND c.state IN ('pending','accepted')
-            AND NOT EXISTS(SELECT 1 FROM stream_tickets other JOIN tickets t ON t.id=other.ticket_id
-                WHERE other.stream_id=c.stream_id AND t.id<>$1
-                AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))",
-            [id.to_string()],
-        )?;
         ticket.status = TicketState::Cancelled;
         ticket.draft = false;
-        ticket.routing_note = "Intent abgebrochen; laufende Arbeit wird am Runner beendet".into();
+        ticket.routing_note = "Intent abgebrochen".into();
         super::super::scheduler::save_ticket(tx, &mut ticket)?;
-        for command in commands {
-            event(
-                tx,
-                "task.delete_stop_requested",
-                command.id.to_string(),
-                &ticket,
-            )?;
-            stop_closed_command(tx, command)?;
-        }
+        stop_deleted_intent(tx, &ticket)?;
         event(tx, "intent.cancelled", id.to_string(), &ticket)?;
         Ok(ticket)
     }
@@ -143,7 +125,11 @@ impl Store {
             )? {
                 return Err(StoreError::WorkConflict);
             }
-            delete_intent_in(tx, &mut ticket)?;
+            if ticket.draft && ticket.status == TicketState::Draft {
+                tombstone_intent(tx, &mut ticket)?;
+            } else {
+                delete_intent_in(tx, &mut ticket)?;
+            }
             Ok(ticket)
         });
         if result.is_ok() {
@@ -243,6 +229,7 @@ impl Store {
             .optional()?
             .ok_or(StoreError::NotFound)?;
         Ok(IntentSettings {
+            dependencies: super::super::scheduler::choices(tx, None, Some(id))?,
             revision,
             include_project_knowledge,
             grill_me,
@@ -253,9 +240,9 @@ impl Store {
 
     pub fn begin_task_edit(&self, id: TicketId, body: BeginTaskEdit) -> Result<TaskEdit> {
         self.mutate(body.request_id,&format!("task.edit/{id}"),&body,|tx| {
-            let mut ticket=super::super::relational::load_ticket(tx,id)?;
+            let mut ticket=super::super::relational::load_visible_ticket(tx,id)?;
             if ticket.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(ticket.revision));}
-            if !editable(tx,&ticket)? {return Err(StoreError::Invalid("Die Factory hat diese Aufgabe bereits übernommen. Bearbeiten ist nicht mehr möglich"));}
+            if !editable(tx,&ticket)? {return Err(StoreError::WorkState("Der Intent ist nicht mehr zur Bearbeitung verfügbar. Änderungen an einer laufenden Umsetzung als Folgeanweisung senden."));}
             if body.keep_queued {
                 let local_mcps = super::super::mcp::task_optional(tx, ticket.id)?;
                 let include_project_knowledge = super::super::intent_knowledge::enabled(tx, ticket.id)?;
@@ -271,6 +258,7 @@ impl Store {
             } else {
                 let token=body.edit_token.unwrap_or(body.request_id);
                 tx.execute("INSERT INTO task_edits(ticket_id,token,expires_ms) VALUES($1,$2,$3)",params![id.to_string(),token.to_string(),now.saturating_add(60_000)])?;
+                invalidate_assignment_for_edit(tx, &mut ticket)?;
                 ticket.draft=true;
                 ticket.status=TicketState::Draft;
                 ticket.revision.0=ticket.revision.0.checked_add(1).ok_or(StoreError::Internal)?;

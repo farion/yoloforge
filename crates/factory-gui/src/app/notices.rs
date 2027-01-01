@@ -43,8 +43,18 @@ impl App {
         logo: Option<(Option<ProjectLogo>, String)>,
         message: String,
     ) -> RequestId {
+        self.push_scoped_toast(kind, logo, message, None)
+    }
+
+    pub(super) fn push_scoped_toast(
+        &mut self,
+        kind: ToastKind,
+        logo: Option<(Option<ProjectLogo>, String)>,
+        message: String,
+        project: Option<ProjectId>,
+    ) -> RequestId {
         self.record_gui_log(kind.severity(), message.clone());
-        let toast = Toast::new(message, kind, logo);
+        let toast = Toast::new(message, kind, logo, project);
         let id = toast.4;
         self.notices.push(toast);
         id
@@ -104,6 +114,8 @@ impl App {
     }
 
     pub(crate) fn draw_toasts(&mut self, ctx: &egui::Context) {
+        self.notices
+            .retain(|toast| toast.5.is_none() || toast.5 == self.settings.project);
         if self.notices.is_empty() {
             return;
         }
@@ -115,7 +127,7 @@ impl App {
             .order(egui::Order::Foreground)
             .sense(egui::Sense::hover())
             .show(ctx, |ui| {
-                for Toast(message, _, kind, logo, id) in self.notices.iter().rev().take(3) {
+                for Toast(message, _, kind, logo, id, _) in self.notices.iter().rev().take(3) {
                     let color = kind.color();
                     ui.push_id(id, |ui| {
                         egui::Frame::popup(ui.style())

@@ -32,19 +32,11 @@ class IntentWorkflowHeaderTest {
                 "target_main_pending",
             )) {
             ticket.put("status", status)
-            assertEquals(
-                status,
-                IntentFlow.PhaseStatus.WORKING,
-                flow.headerActivity(ticket, true, { false }),
-            )
-            assertEquals(
-                status,
-                IntentFlow.PhaseStatus.IDLE,
-                flow.headerActivity(ticket, false, { false }),
-            )
+            assertEquals(status, "working", flow.presentation(ticket).state.pillStatus)
+            assertEquals(status, FactoryStyle.BLUE, flow.presentation(ticket).color)
         }
         snapshot.put("commands", JSONArray())
-        assertEquals(IntentFlow.PhaseStatus.WORKING, flow.headerActivity(ticket, true, { false }))
+        assertEquals("Git Merge", flow.presentation(ticket).label)
     }
 
     @Test
@@ -70,6 +62,6 @@ class IntentWorkflowHeaderTest {
             IntentFlow.PhaseStatus.APPROVED,
             flow.phaseStatus(ticket, tab, review, true, { false }),
         )
-        assertEquals(IntentFlow.PhaseStatus.WORKING, flow.headerActivity(ticket, true, { false }))
+        assertEquals("Agent Merge", flow.presentation(ticket).label)
     }
 }

@@ -595,12 +595,19 @@ pub fn advance_runner(path: &str, head: &str) -> Result<(Option<String>, TargetP
 /// reject overlaps. Never stash or stage files belonging to another writer.
 pub fn advance_during_edits(path: &str, head: &str, detached: bool) -> Result<bool> {
     ensure!(valid_git_oid(head), "Ungültiger Factory-Stand");
+    let root = Path::new(path);
+    let Some(old) = current(path)? else {
+        return Ok(false);
+    };
+    if old == head || !is_ancestor(root, &old, head)? {
+        return Ok(false);
+    }
+    // Even --dry-run takes the index lock. Use the same safe recovery as merge.
+    super::checkout_lock::recover(root)
+        .context("Git-Schreibzugriff blockiert (git read-tree --dry-run)")?;
     // Let Git's own two-tree checkout check the index, untracked files and
     // worktree. Overlap leaves the existing submission deadline in charge.
-    let check = git_output(
-        Path::new(path),
-        &["read-tree", "--dry-run", "-m", "-u", "HEAD", head],
-    )?;
+    let check = git_output(root, &["read-tree", "--dry-run", "-m", "-u", "HEAD", head])?;
     if !check.status.success() {
         let detail = String::from_utf8_lossy(&check.stderr);
         if detail.contains("not uptodate")

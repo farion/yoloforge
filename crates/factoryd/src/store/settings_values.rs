@@ -583,6 +583,48 @@ fn workflow_script_inputs(
 }
 
 impl Store {
+    /// Internal Git consumer. Credentials are project-local and this lookup
+    /// does not grant access to any agent.
+    pub fn project_lfs_credentials(&self, project: ProjectId) -> Result<Option<(String, String)>> {
+        let username_key = "GIT_LFS_USERNAME";
+        let token_key = "GIT_LFS_TOKEN";
+        let connection = self.0.read().map_err(|_| StoreError::Internal)?;
+        let read = |key| -> Result<_> {
+            Ok(load(&connection, Some(project), true, Some(key), true)?
+                .into_iter()
+                .find(|row| row.project == Some(project)))
+        };
+        let (username, token) = match (read(username_key)?, read(token_key)?) {
+            (None, None) => return Ok(None),
+            (Some(username), Some(token))
+                if username.metadata.input.kind == Kind::Value
+                    && token.metadata.input.kind == Kind::Secret =>
+            {
+                (username, token)
+            }
+            _ => {
+                return Err(StoreError::ValueInput(
+                    "Git LFS needs the project value GIT_LFS_USERNAME and project secret GIT_LFS_TOKEN."
+                        .into(),
+                ));
+            }
+        };
+        let username = resolved_value(&username)?;
+        let token = self.value_vault()?.decrypt(
+            &aad(Some(project), token_key),
+            token.ciphertext.ok_or(StoreError::Internal)?,
+        )?;
+        if [&username, &token]
+            .into_iter()
+            .any(|value| value.is_empty() || value.chars().any(char::is_control))
+        {
+            return Err(StoreError::ValueInput(
+                "Git LFS credentials must be nonempty and contain no control characters.".into(),
+            ));
+        }
+        Ok(Some((username, token)))
+    }
+
     pub fn factory_merger_value_grant(&self, command: CommandId) -> Result<Option<RunGrant>> {
         self.issue_value_grant(super::factory_merger::actor(), None, command)
     }

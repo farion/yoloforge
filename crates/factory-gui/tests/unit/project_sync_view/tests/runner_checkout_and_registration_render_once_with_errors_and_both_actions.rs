@@ -12,6 +12,7 @@ fn runner_checkout_and_registration_render_once_with_errors_and_both_actions() {
         .blocked
         .insert(runner.to_string(), "cache repair failed".into());
     let view = wire::StatusView {
+        delays: vec![],
         copies: None,
         boot_id: snapshot.boot_id,
         state: Some(state),
@@ -70,8 +71,15 @@ fn runner_checkout_and_registration_render_once_with_errors_and_both_actions() {
 #[test]
 fn local_changes_are_named_even_when_commit_differs_from_factory() {
     assert_eq!(
-        target_label(wire::TargetPhase::LocalChanges, false, true),
-        crate::tr!("Lokale Änderungen vorhanden")
+        evidence::description(
+            "/checkout",
+            wire::TargetPhase::LocalChanges,
+            Some("local"),
+            Some("factory"),
+            1,
+            true
+        ),
+        crate::tr!("Lokale Änderungen in {}", "/checkout")
     );
     assert_eq!(local_countdown(301_000,1_000),crate::tr!(
         "Lokale Änderungen – automatische Übernahme in {}, sofern keine weiteren Änderungen erfolgen.", "5:00"));
@@ -163,8 +171,8 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
             },
         };
         let available = connected && checkout_takeover_available(&checkout);
-        let reason = checkout_wait_reason(&checkout, connected, Some("head"));
         let view = wire::StatusView {
+            delays: vec![],
             copies: None,
             boot_id: snapshot.boot_id,
             state: snapshot.project_sync.get(&project).cloned(),
@@ -194,8 +202,11 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
         assert_eq!(enabled, available);
         assert_eq!(button == egui::Rect::NOTHING, !available);
         if connected {
-            if let Some(reason) = reason {
-                assert_detail_text(&output, reason);
+            if phase == wire::TargetPhase::Waiting && error.is_none() {
+                assert_detail_text(
+                    &output,
+                    &crate::tr!("Commit {} lokal und bei der Factory", "a".repeat(40)),
+                );
             }
             if let Some(error) = error {
                 assert_detail_text(&output, error);
@@ -233,6 +244,7 @@ fn online_remote_runner_checkout_action_does_not_depend_on_a_local_runner() {
         remote.name = "Remote Runner".into();
         remote.connection = ConnectionState::Online;
         let view = wire::StatusView {
+            delays: vec![],
             copies: None,
             boot_id: snapshot.boot_id,
             state: snapshot.project_sync.get(&project).cloned(),
@@ -323,9 +335,12 @@ fn online_remote_runner_checkout_action_does_not_depend_on_a_local_runner() {
         app.settings.pending.retain(|write| write.id != pending.id);
         receive_status(&mut app, project, old_read, Some(stale));
         let output = frame(&mut app, size, vec![]);
+        let request = app.sync_status.view.as_ref().unwrap().runner_checkouts[0]
+            .request
+            .unwrap();
         assert_detail_text(
             &output,
-            crate::tr!("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."),
+            &crate::tr!("Übernahmeauftrag {} bei der Factory gespeichert", request),
         );
         assert!(!shows(&output, crate::tr!("Jetzt direkt übernehmen")));
         assert!(app.sync_status.view.as_ref().unwrap().runner_checkouts[0]
@@ -392,13 +407,13 @@ fn integrator_header_distinguishes_automatic_repair_from_user_input() {
     activity.blocked = true;
     assert_eq!(
         integrator_activity_status(&activity, false),
-        (crate::tr!("Warte auf Integration"), AMBER)
+        (crate::tr!("Einreichung bei der Factory"), AMBER)
     );
     activity.blocked = false;
     activity.waiting = 1;
     assert_eq!(
         integrator_activity_status(&activity, false),
-        (crate::tr!("Warte auf Integration"), AMBER)
+        (crate::tr!("Einreichung bei der Factory"), AMBER)
     );
     activity.waiting = 0;
     assert_eq!(
@@ -412,6 +427,7 @@ fn sync_skeleton_stops_on_failure_and_preserves_a_matching_background_view() {
     let (mut app, project) = project_fixture();
     let snapshot = status_snapshot(&mut app);
     let view = wire::StatusView {
+        delays: vec![],
         copies: None,
         boot_id: snapshot.boot_id,
         state: snapshot.project_sync.get(&project).cloned(),
@@ -448,6 +464,7 @@ fn integrator_header_uses_authoritative_input_requirement() {
     state.integration.working = true;
     state.integration.blocked = true;
     let mut view = wire::StatusView {
+        delays: vec![],
         copies: None,
         boot_id: snapshot.boot_id,
         state: Some(state),

@@ -6,6 +6,26 @@ import org.junit.Test
 
 class RunnerSyncTileTest {
     @Test
+    fun disconnectedTargetKeepsLastReportedErrorWithoutClaimingOngoingWork() {
+        val checkout =
+            JSONObject()
+                .put("phase", "syncing")
+                .put("error", "git fetch: connection reset")
+                .put("seen_ms", 123456L)
+        val tile = runnerCheckoutTile(null, checkout, false, "", null)
+        assertEquals(SyncStatus.CHECKOUT_OFFLINE, tile.status)
+        assertEquals(
+            listOf(
+                "Letzte Git-Meldung: ${IntentHistoryProjection.time(123456L)}",
+                "Zuletzt gemeldeter Git-Fehler: git fetch: connection reset",
+            ),
+            tile.messages,
+        )
+        assertNull(tile.action)
+        assertNull(tile.secondaryAction)
+    }
+
+    @Test
     fun checkoutRetainsRunnerIdentityErrorsDetailsAndBothActions() {
         var opened = false
         val repair = SyncAction("Factory-Stand übernehmen") {}
@@ -75,7 +95,7 @@ class RunnerSyncTileTest {
         assertNull(queued.secondaryAction)
         assertNull(queued.autoSubmitAtMs)
         assertEquals(
-            listOf("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."),
+            listOf("Übernahmeauftrag queued für diesen Checkout eingereiht."),
             queued.messages,
         )
         checkout.put("phase", "syncing")
@@ -89,12 +109,15 @@ class RunnerSyncTileTest {
         val checkout = JSONObject().put("phase", "waiting")
         val action = SyncAction("Integrate") {}
         val waiting = runnerCheckoutTile(null, checkout, true, "", action)
-        assertEquals(listOf("Warte auf Git-Rückmeldung des Runners."), waiting.messages)
-        assertEquals("Warte auf Git-Rückmeldung", waiting.status.runnerLabel())
+        assertTrue(waiting.messages.isEmpty())
+        assertEquals(
+            "Kein lokaler Commit für diesen Checkout gemeldet · noch kein Factory-Commit gespeichert",
+            waiting.runnerStatus,
+        )
         assertNull(waiting.secondaryAction)
         assertEquals(
-            listOf("Wartet auf den ersten Factory-Referenzstand."),
-            runnerCheckoutTile(null, checkout, true, "", action, false).messages,
+            "Kein lokaler Commit für diesen Checkout gemeldet · Factory-Commit factory-head",
+            runnerCheckoutTile(null, checkout, true, "", action, "factory-head").runnerStatus,
         )
         checkout.put("request", "queued")
         val offline = runnerCheckoutTile(null, checkout, false, "", action)
@@ -126,8 +149,11 @@ class RunnerSyncTileTest {
         assertEquals(SyncStatus.CHECKOUT_OFFLINE, disconnected.status)
         assertEquals(FactoryStyle.MUTED, disconnected.status.color())
         assertEquals("Offline", disconnected.runnerStatus)
-        assertEquals(last, disconnected.commit)
-        assertTrue(disconnected.messages.isEmpty())
+        assertEquals("", disconnected.commit)
+        assertEquals(
+            listOf("Zuletzt gemeldeter Git-Fehler: fatal: index.lock"),
+            disconnected.messages,
+        )
         assertEquals("", disconnected.distance)
         assertNull(disconnected.action)
         assertNull(disconnected.secondaryAction)

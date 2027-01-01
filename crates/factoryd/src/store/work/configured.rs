@@ -45,6 +45,9 @@ impl Store {
                 .is_some_and(|prompt| prompt.starts_with(DIRECT_MERGE_PREFIX));
         let supervised = !role.is_empty() && !direct && role != MERGER_ROLE && !publication;
         let mut owner = stream(tx, id)?;
+        if body.kind == CommandKind::RunAgent && matches!(role, "" | "implementer") {
+            super::scheduler::required_base(tx, &owner)?;
+        }
         if owner.runner_id == super::factory_merger::actor() && !project_merger {
             return Err(StoreError::Invalid(
                 "Factory-Merger über den Projekt-Merger-Tab verwenden",
@@ -141,12 +144,27 @@ impl Store {
                 | CommandKind::TargetGit
         ) {
             let project = super::relational::load_project(tx, owner.project_id)?;
+            let required = if body.kind == CommandKind::PrepareWorkspace {
+                super::scheduler::required_base(tx, &owner)?
+            } else {
+                None
+            };
+            if required.is_some() && owner.checkpoint.is_some() {
+                return Err(StoreError::Invalid(
+                    "Arbeitsbereich mit Abhängigkeiten benötigt den integrierten Projektstand",
+                ));
+            }
             let synced = if body.kind == CommandKind::PrepareWorkspace && owner.checkpoint.is_none()
             {
                 super::project_sync::state(tx, project.id)?
             } else {
                 None
             };
+            if required.is_some()
+                && synced.as_ref().and_then(|s| s.head.as_ref()) != required.as_ref()
+            {
+                return Err(StoreError::WorkConflict);
+            }
             let setup = if let Some(sync) = synced {
                 let head = sync.head.ok_or(StoreError::Invalid(
                     "Git-Projektstand fehlt; Quelle und Projektsynchronisierung prüfen",

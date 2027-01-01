@@ -5,6 +5,7 @@ use factory_protocol::chat_admin::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+mod intents;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct ChatAdminGrantEvent {
@@ -77,7 +78,8 @@ fn intent_context(
             "actual":r.get::<_,Option<String>>(4)?,"pending":r.get::<_,Option<bool>>(5)?,"error":r.get::<_,Option<String>>(6)?})))
         .optional()?.ok_or(StoreError::NotFound)).transpose()?;
     Ok(
-        json!({"id":id,"key":ticket.key,"revision":ticket.revision,"status":ticket.status,"execution":execution,"delivery":delivery}),
+        json!({"id":id,"key":ticket.key,"revision":ticket.revision,"status":ticket.status,"execution":execution,"delivery":delivery,
+        "dependencies":scheduler::choices(db,None,Some(id))?}),
     )
 }
 
@@ -578,6 +580,8 @@ impl Store {
             "project_settings":{"revision":project_state.revision,"paused":project_state.paused,
                 "max_sessions":project_state.max_sessions},
             "scheduler":scheduler::policy(&db,project)?,
+            "model_accesses":models::factory(&db)?.map(|settings|settings.accesses),
+            "project_mcps":mcp::project(&db,project)?,
             "factory_models":if allows(&own.permissions,&Permission {capability:Capability::FactoryModels,resource:"*".into()}) {
                 serde_json::to_value(models::factory(&db)?)?
             } else {Value::Null},

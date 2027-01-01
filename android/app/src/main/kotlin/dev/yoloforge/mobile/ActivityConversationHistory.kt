@@ -604,7 +604,7 @@ internal fun ActivityConversation.mergeIntegrationLog(page: JSONObject, before: 
 internal fun ActivityConversation.transcriptAnchor(): TranscriptAnchors.Anchor? {
     with(this@transcriptAnchor.owner) {
         with(this@transcriptAnchor) {
-            return capture(messages, scroll)
+            return scroll.capture()
         }
     }
 }

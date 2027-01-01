@@ -42,10 +42,21 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     })).unwrap()).unwrap();
     let files = &record.command.agent_spec.as_ref().unwrap().files;
     let prompt = prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap();
+    let manifest = prompt
+        .lines()
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .unwrap();
+    let attachment = Path::new(manifest["path"].as_str().unwrap());
+    let owner = attachment.parent().unwrap().parent().unwrap();
+    let root = owner.parent().unwrap();
     let canonical = checkout.canonicalize().unwrap();
+    // The execution journal and restoration both use the Workspace path,
+    // while attachment I/O resolves that path to its filesystem identity.
+    let workspace_path = crate::workspace::git_path(&canonical).unwrap();
+    let workspace = Path::new(workspace_path.as_ref());
     record.agent = Some(
         serde_json::from_value(json!({
-            "workspace":{"path":crate::workspace::git_path(&canonical).unwrap(),
+            "workspace":{"path":workspace_path,
                 "branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
             "endpoint":"http://127.0.0.1:1","session_attempted":true,"prompt_attempted":true
         }))
@@ -53,41 +64,76 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     );
     journal.save(&record).unwrap();
     cleanup(&canonical, record.command.id).unwrap();
-    restore_for_command(&journal, &canonical, &record.command).unwrap();
+    assert!(!attachment.exists());
+    restore_for_command(&journal, workspace, &record.command).unwrap();
+    assert_eq!(fs::read(attachment).unwrap(), b"original attachment");
     let files = &record.command.agent_spec.as_ref().unwrap().files;
     assert_eq!(
         prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap(),
         prompt
     );
-    let attachment = canonical
-        .join(ROOT)
-        .join(record.command.id.to_string())
-        .join(files_digest(files))
-        .join("00.txt");
-    assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
-    fs::remove_file(&attachment).unwrap();
-    restore_for_command(&journal, &canonical, &record.command).unwrap();
-    assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
-    fs::write(&attachment, "edited").unwrap();
-    restore_for_command(&journal, &canonical, &record.command).unwrap();
-    assert_eq!(fs::read(&attachment).unwrap(), b"edited");
+    fs::remove_file(attachment).unwrap();
+    restore_for_command(&journal, workspace, &record.command).unwrap();
+    assert_eq!(fs::read(attachment).unwrap(), b"original attachment");
+    fs::write(attachment, "edited").unwrap();
+    restore_for_command(&journal, workspace, &record.command).unwrap();
+    assert_eq!(fs::read(attachment).unwrap(), b"edited");
     assert!(prepare_for_command(&checkout, &record.command, "Read notes", files).is_err());
 
     // Synced short paths without the local runner's root marker.
-    let root = canonical.join(ROOT);
     fs::remove_file(root.join(".owner")).unwrap();
-    let short = &record.command.id.to_string()[..8];
-    fs::rename(root.join(record.command.id.to_string()), root.join(short)).unwrap();
-    restore_for_command(&journal, &canonical, &record.command).unwrap();
-    assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
+    let prefix = &record.command.id.to_string()[..8];
+    let foreign = root.join(if owner.ends_with(prefix) {
+        format!("{prefix}-1")
+    } else {
+        prefix.to_owned()
+    });
+    fs::rename(owner, &foreign).unwrap();
+    restore_for_command(&journal, workspace, &record.command).unwrap();
+    assert_eq!(fs::read(attachment).unwrap(), b"original attachment");
     assert!(!root.join(".owner").exists());
     cleanup(&canonical, record.command.id).unwrap();
-    assert!(root.join(short).exists());
+    let foreign_file = foreign.join(attachment.strip_prefix(owner).unwrap());
+    assert_eq!(fs::read(foreign_file).unwrap(), b"edited");
     assert!(!attachment.exists());
     assert_eq!(
         fs::read_to_string(checkout.join(".git")).unwrap(),
         "No Git access allowed"
     );
+}
+
+#[test]
+fn android_chat_log_is_readable_at_the_path_given_to_the_agent() {
+    use factory_core::{ExecutionProfile, RunnerCommand, RunnerId, StreamId};
+    use serde_json::{json, Value};
+    let checkout = tempfile::tempdir().unwrap();
+    let log = "[Android] Verbindung fehlgeschlagen\n";
+    let mut command: RunnerCommand = serde_json::from_value(json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
+        "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"Bitte Logs prüfen",
+            "profile":ExecutionProfile::default(),
+            "files":[{"name":"yoloforge-android.log","mime":"text/plain","data":STANDARD.encode(log)}]}
+    }))
+    .unwrap();
+    let spec = command.agent_spec.as_ref().unwrap();
+    let input = prepare_for_command(checkout.path(), &command, &spec.prompt, &spec.files).unwrap();
+    let manifest: Value = input
+        .lines()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap();
+    assert_eq!(manifest["name"], "yoloforge-android.log");
+    assert_eq!(manifest["mime"], "text/plain");
+    assert_eq!(
+        fs::read_to_string(manifest["path"].as_str().unwrap()).unwrap(),
+        log
+    );
+
+    command.id = CommandId::new();
+    command.agent_spec.as_mut().unwrap().files.clear();
+    let spec = command.agent_spec.as_ref().unwrap();
+    let input = prepare_for_command(checkout.path(), &command, &spec.prompt, &spec.files).unwrap();
+    assert_eq!(input, "Bitte Logs prüfen");
 }
 
 fn workspace() -> tempfile::TempDir {

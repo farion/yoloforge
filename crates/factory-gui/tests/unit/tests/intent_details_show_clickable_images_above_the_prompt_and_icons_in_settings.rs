@@ -20,6 +20,7 @@ fn intent_details_show_clickable_images_above_the_prompt_and_icons_in_settings()
     app.view_intent(id);
     app.tabs[0].phase_log = Some("intent");
     app.tabs[0].intent_settings.value = Some(Some(factory_protocol::IntentSettings {
+        dependencies: vec![],
         revision,
         include_project_knowledge: true,
         grill_me: false,
@@ -176,6 +177,7 @@ fn assert_waiting_intent_reuses_assigned_session(focus: &str) {
     );
 
     app.tabs[0].intent_settings.value = Some(Some(factory_protocol::IntentSettings {
+        dependencies: vec![],
         revision,
         include_project_knowledge: true,
         grill_me: false,

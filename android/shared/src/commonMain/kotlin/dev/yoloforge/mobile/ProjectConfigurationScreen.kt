@@ -32,15 +32,18 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 private fun ProjectInput(caption: String, hint: String, field: TextFieldState, error: String?) {
+    val localizedHint = settingsLabel(hint)
     OutlinedTextField(
         state = field,
         lineLimits = TextFieldLineLimits.SingleLine,
-        label = { Text(caption) },
-        placeholder = { Text(hint) },
+        label = { SettingsText(caption) },
+        placeholder = { Text(localizedHint) },
         isError = error != null,
-        supportingText = error?.let { { Text(it) } },
+        supportingText = error?.let { { SettingsText(it) } },
         modifier =
-            Modifier.fillMaxWidth().padding(bottom = 14.dp).semantics { contentDescription = hint },
+            Modifier.fillMaxWidth().padding(bottom = 14.dp).semantics {
+                contentDescription = localizedHint
+            },
     )
 }
 
@@ -77,7 +80,7 @@ fun ProjectEditorScreen(state: ProjectEditorState, actions: @Composable () -> Un
             state.error(ProjectConfigurationField.Branch),
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Logs anderer Projekte und der Factory lesen", Modifier.weight(1f))
+            Text(settingsLabel("Logs anderer Projekte und der Factory lesen"), Modifier.weight(1f))
             Switch(
                 checked = state.crossProjectLogs,
                 onCheckedChange = { state.crossProjectLogs = it },

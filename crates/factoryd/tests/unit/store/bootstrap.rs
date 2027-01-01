@@ -2,18 +2,18 @@ use super::*;
 
 #[test]
 fn stateless_postgres_bridge_accepts_only_inclusive_supported_versions() {
-    for version in 0..=207 {
+    for version in 0..=209 {
         assert_eq!(
             validate_existing(version).is_ok(),
-            (166..=206).contains(&version),
+            (166..=208).contains(&version),
             "{version}"
         );
     }
     assert!(validate_existing(-1).is_err());
-    for version in [i64::MIN, 0, 60, 165, 207, i64::MAX] {
+    for version in [i64::MIN, 0, 60, 165, 209, i64::MAX] {
         let error = validate_existing(version).unwrap_err().to_string();
         assert!(error.contains(&version.to_string()));
-        assert!(error.contains("166..=206"));
+        assert!(error.contains("166..=208"));
     }
     assert_eq!(CURRENT_SCHEMA, super::super::SCHEMA_VERSION);
 }
@@ -46,7 +46,7 @@ fn stateless_postgres_fresh_schema_is_direct_and_relational() {
             "{relation}"
         );
     }
-    assert!(sql.contains("INSERT INTO factory_schema VALUES(206)"));
+    assert!(sql.contains("INSERT INTO factory_schema VALUES(208)"));
     for retired in [
         " IS JSON",
         "::jsonb",
@@ -135,11 +135,11 @@ fn stateless_postgres_version_fence_rejects_missing_ambiguous_and_invalid_marker
         (2, Some(166)),
         (1, None),
         (1, Some(-1)),
-        (1, Some(207)),
+        (1, Some(209)),
     ] {
         assert!(existing_version(count, value).is_err());
     }
-    for version in [166, 193, 206] {
+    for version in [166, 193, 206, 207, 208] {
         assert_eq!(existing_version(1, Some(version)).unwrap(), version as u32);
     }
 }

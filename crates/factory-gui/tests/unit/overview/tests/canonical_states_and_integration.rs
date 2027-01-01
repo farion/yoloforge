@@ -34,7 +34,6 @@ fn canonical_contract_controls_every_label_lane_and_archive() {
                     };
                     let tile = card(&s, &s.tickets[0]);
                     assert_eq!(tile.status(&s), label, "{}", status.code());
-                    assert_eq!(tile.status_label(&s), label);
                     assert_eq!(intent_status_label(&s, &s.tickets[0]), label);
                     let tone_color = match status.pill_status() {
                         "inactive" => MUTED,
@@ -116,27 +115,22 @@ fn canonical_state_cards_fit_small_and_large_windows_in_both_languages() {
                     },
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
+                            let tile = card(&s, &s.tickets[0]);
                             let rect = Rect::from_min_size(
                                 ui.cursor().min,
-                                egui::vec2(360.0, design::FLOW_CARD_SIZE.y),
+                                egui::vec2(360.0, card_height(ui, &tile, 360.0)),
                             );
                             assert!(screen.contains_rect(rect));
-                            draw_card(
-                                ui,
-                                &s,
-                                &card(&s, &s.tickets[0]),
-                                &[],
-                                rect,
-                                rect.width(),
-                                None,
-                                None,
-                                false,
-                                0,
-                            );
+                            draw_card(ui, &s, &tile, &[], rect, rect.width(), None, None, false, 0);
                         });
                     },
                 );
                 let ticket = &s.tickets[0];
+                let explanation = intent_status_description(&s, ticket);
+                assert!(!explanation.is_empty());
+                assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
+                    egui::Shape::Text(text) if text.galley.job.text == explanation && !text.galley.elided
+                )), "Missing explanation for {}",status.code());
                 let status_label = design::flow_status_text(task_display_status(&s, ticket));
                 let expected = if ticket.key.is_empty() {
                     status_label.to_owned()

@@ -6,6 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IntentDraftStateTest {
+    @Test
+    fun dependenciesPreserveOrderAndExplicitRemovalAcrossLocalSaves() {
+        assertFalse(draft().toJson().has("depends_on"))
+        val selected = draft().copy(dependencies = listOf("c", "d"))
+        val saved = selected.toJson().getJSONArray("depends_on")
+        assertEquals("c", saved.getString(0))
+        assertEquals("d", saved.getString(1))
+        val cleared = selected.copy(dependencies = emptyList()).toJson()
+        assertEquals(0, cleared.getJSONArray("depends_on").length())
+    }
+
     private fun draft() =
         IntentDraftState(
             " \r\nlast edit\tä ",

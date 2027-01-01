@@ -4,10 +4,13 @@ use factory_protocol::project_checks as wire;
 const LEASE: u64 = 30_000;
 
 // Any connected, capable Runner may pull the pinned candidate.
-const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,p.base_branch FROM project_validation_runs v
-    JOIN project_integrations i ON i.sequence=v.integration JOIN active_projects p ON p.id=i.project_id
-    WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
-    ORDER BY v.started_ms,v.sequence LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
+const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,
+    p.base_branch,i.sequence FROM project_validation_runs v
+    JOIN project_integration_check_runs owned ON owned.id=v.id
+    JOIN project_integrations i ON i.sequence=owned.owner_integration JOIN active_projects p ON p.id=i.project_id
+    WHERE v.state='queued' AND i.source LIKE 'intent/%' AND NOT p.paused AND i.status='proposed'
+    ORDER BY v.started_ms,v.sequence,(i.sequence=v.integration) DESC,i.sequence
+    LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
 
 fn check_readiness_sql() -> String {
     let candidate = CLAIM_CHECK
@@ -152,28 +155,52 @@ fn expired_lease_scope(project: Option<ProjectId>) -> String {
 }
 
 pub(super) fn interrupt_runner(db: &Transaction<'_>, runner: RunnerId) -> Result<()> {
-    interrupt_checks(
-        db,
-        "v.runner_id=$2",
-        params![crate::unix_ms(), runner.to_string()],
-    )
+    interrupt_checks(db, "v.runner_id=$1", [runner.to_string()])
 }
 
 fn interrupt_checks(db: &Transaction<'_>, scope: &str, values: impl pg::Params) -> Result<()> {
     let expired = db
         .prepare(&format!(
-            "UPDATE project_validation_runs v SET state='interrupted',finished_ms=$1
-        FROM project_integrations i WHERE i.sequence=v.integration AND {scope}
-        AND v.state='running' RETURNING v.integration,v.commit_oid"
+            "SELECT v.id,v.integration,i.project_id,v.start_protocol,v.script_started_ms
+        FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
+        WHERE {scope} AND v.state='running' FOR UPDATE OF v"
         ))?
         .query_map(values, |r| {
-            Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, u64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, bool>(3)?,
+                r.get::<_, Option<u64>>(4)?,
+            ))
         })?
         .collect::<pg::Result<Vec<_>>>()?;
-    for (integration, commit) in expired {
-        queue(db, integration, &commit)?;
+    for (run, integration, project, protocol, started) in expired {
+        let retry = interruption_requeues(protocol, started);
+        db.execute(
+            "UPDATE project_validation_runs SET state=$1,finished_ms=$2,
+            log_utf8=CASE WHEN $3 THEN ''::bytea ELSE log_utf8 END,
+            exit_code=CASE WHEN $3 THEN NULL ELSE exit_code END WHERE id=$4",
+            params![
+                if retry { "queued" } else { "interrupted" },
+                (!retry).then(crate::unix_ms),
+                retry,
+                run
+            ],
+        )?;
+        let project = project.parse().map_err(|_| StoreError::Internal)?;
+        super::intent_state::integration_transition(db, project, integration)?;
+        super::sync_targets::changed(db, project)?;
     }
     Ok(())
+}
+
+fn interruption_requeues(start_protocol: bool, script_started_ms: Option<u64>) -> bool {
+    start_protocol && script_started_ms.is_none()
+}
+
+pub(super) fn check_allows_integration(state: &str, repaired: bool) -> bool {
+    state == "succeeded" || repaired && matches!(state, "failed" | "script_error" | "interrupted")
 }
 
 pub(super) fn recover_lease_interruptions(
@@ -222,7 +249,7 @@ pub(super) fn recover_lease_interruptions(
                 continue;
             }
             let progress=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
-                phase:AgentPhase::Failed,summary:"Reparatur vor dem Start beendet: Die Runner-Verbindung brach ab, nicht das Projektskript. Die Factory wiederholt die Prüfung automatisch.".into()};
+                phase:AgentPhase::Failed,summary:"Reparatur vor dem Start beendet: Die Runner-Verbindung brach ab. Die Factory übernimmt die automatische Reparatur ohne weiteren Prüflauf.".into()};
             command.state = CommandState::Failed;
             command.agent_progress = Some(progress.clone());
             command.result = Some(CommandOutput::Agent { agent: progress });
@@ -245,73 +272,10 @@ pub(super) fn recover_lease_interruptions(
     Ok(())
 }
 
-fn validation_required(current: bool, validated: bool, latest: Option<&str>) -> bool {
-    current && !validated && matches!(latest, None | Some("interrupted"))
-}
-
-pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Result<()> {
-    let (current,latest)=db.query_row("SELECT
-        EXISTS(SELECT 1 FROM project_integrations WHERE sequence=$1 AND status='proposed' AND resolution_oid=$2),
-        (SELECT v.state FROM project_validation_runs v
-            JOIN project_integrations checked ON checked.sequence=v.integration
-            JOIN project_integrations owner ON owner.project_id=checked.project_id
-            WHERE owner.sequence=$1 AND v.commit_oid=$2 ORDER BY v.sequence DESC LIMIT 1)",
-        params![integration,commit],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,Option<String>>(1)?)))?;
-    if !validation_required(
-        current,
-        succeeded(db, integration, commit)?,
-        latest.as_deref(),
-    ) {
-        return Ok(());
-    }
-    let inserted=db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
-        VALUES($1,$2,$3,'queued',$4,$4)
-        ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
-        params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
-    if inserted > 0 {
-        // Existing committed invalidation transport; no synthetic workflow
-        // event and no timer are needed to admit a newly queued validation.
-        db.query_row(
-            "SELECT pg_notify('factory_events',
-            (current_schemas(false))[array_length(current_schemas(false),1)])",
-            [],
-            |_| Ok(()),
-        )?;
-    }
-    Ok(())
-}
+include!("project_checks/budget.rs");
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_checks/support/stateless_shared_candidate_validation_has_one_run_and_only_interruptions_are_repeated.rs"));
-
-// Validation belongs to the immutable candidate, not to the submission that
-// happened to introduce it. Reuse its latest completed result within this
-// project; a later failure invalidates an earlier success. Keep the original
-// run and log rather than manufacturing duplicate successful runs.
-pub(super) const CANDIDATE_SUCCEEDED: &str = "SELECT COALESCE((SELECT v.state='succeeded'
-    FROM project_integrations candidate
-    JOIN project_integrations checked ON checked.project_id=candidate.project_id
-    JOIN project_validation_runs v ON v.integration=checked.sequence
-    WHERE candidate.sequence=$1 AND v.commit_oid=$2
-        AND v.state IN ('succeeded','failed','script_error')
-    ORDER BY v.sequence DESC LIMIT 1),false)";
-
-// A proposal without a validation must be executable too. Otherwise the
-// scheduler waits forever for a success from a run it never queued.
-pub(super) const CANDIDATE_NEEDS_VALIDATION: &str = "SELECT COALESCE((SELECT v.state='interrupted'
-    FROM project_integrations candidate
-    JOIN project_integrations checked ON checked.project_id=candidate.project_id
-    JOIN project_validation_runs v ON v.integration=checked.sequence
-    WHERE candidate.sequence=$1 AND v.commit_oid=$2
-    ORDER BY v.sequence DESC LIMIT 1),true)";
-
-pub(super) fn succeeded(db: &Connection, integration: u64, commit: &str) -> Result<bool> {
-    Ok(
-        db.query_row(CANDIDATE_SUCCEEDED, params![integration, commit], |r| {
-            r.get(0)
-        })?,
-    )
-}
 
 pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>> {
     runs_matching(db, project, None, true, None, None, None)
@@ -331,6 +295,29 @@ pub(super) fn integration_runs_metadata(
     ids: &[String],
 ) -> Result<Vec<wire::Run>> {
     runs_matching(db, project, None, false, None, None, Some(ids))
+}
+
+fn run_next_action(
+    state: &str,
+    superseded: bool,
+    integrated: bool,
+    repair: bool,
+    script_repair: bool,
+) -> &'static str {
+    match state {
+        "failed" | "script_error" | "interrupted" if superseded => "rechecked",
+        "failed" | "script_error" | "interrupted" if integrated => "integrated_without_retry",
+        "queued" => "waiting_runner",
+        "running" => "running",
+        "succeeded" => "validated",
+        "failed" | "script_error" | "interrupted" if repair && script_repair => {
+            "repair_integration"
+        }
+        "failed" | "script_error" | "interrupted" if repair => "repair_product",
+        "failed" | "script_error" => "validation_failed",
+        "interrupted" => "automatic_repair",
+        _ => "diagnosing",
+    }
 }
 
 fn runs_matching(
@@ -363,8 +350,9 @@ fn runs_matching(
     };
     let rows=db.prepare(&format!("{outer} SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
         v.finished_ms,v.exit_code,CASE WHEN $3 THEN v.log_utf8 ELSE ''::bytea END,d.direct_id,v.repair_command,v.engineer_command,
-        (i.status='integrated' OR EXISTS(SELECT 1 FROM project_validation_runs newer
-            WHERE newer.integration=v.integration AND newer.sequence>v.sequence)),v.queued_ms,v.sequence
+        EXISTS(SELECT 1 FROM project_validation_runs newer
+            WHERE newer.integration=v.integration AND newer.sequence>v.sequence
+                AND newer.script_started_ms IS NOT NULL),v.queued_ms,v.sequence,i.status='integrated'
         FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
         LEFT JOIN release_agents d ON d.project_id=i.project_id AND v.engineer_command IS NOT NULL
           WHERE i.project_id=$1 AND ($2::text IS NULL OR v.id=$2)
@@ -377,18 +365,9 @@ fn runs_matching(
             let engineer:Option<String>=r.get(9)?;
             let repair:Option<String>=r.get(10)?;
             let script_repair:Option<String>=r.get(11)?;
-            let superseded:bool=r.get(12)?;
-            let next_action=match state.as_str() {
-                "failed"|"script_error"|"interrupted" if superseded=>"rechecked",
-                "queued"=>"waiting_runner",
-                "running"=>"running",
-                "succeeded"=>"validated",
-                "failed"|"script_error" if repair.is_some() && script_repair.is_some()=>"repair_integration",
-                "failed"|"script_error" if repair.is_some()=>"repair_product",
-                 "failed"|"script_error"=>"validation_failed",
-                "interrupted"=>"runner_reconnect",
-                _=>"diagnosing",
-            }.to_owned();
+             let superseded:bool=r.get(12)?;
+             let integrated:bool=r.get(15)?;
+             let next_action=run_next_action(&state,superseded,integrated,repair.is_some(),script_repair.is_some()).to_owned();
             Ok(wire::Run {id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 integration:r.get(1)?,project,commit:r.get(2)?,state,
                 runner:r.get::<_,Option<String>>(4)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
@@ -536,46 +515,6 @@ pub(super) fn excerpt(bytes: &[u8]) -> String {
 }
 
 impl Store {
-    pub(crate) fn claim_project_check(
-        &self,
-        runner: RunnerId,
-        registration: RegistrationId,
-    ) -> Result<Option<wire::Job>> {
-        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = connection.transaction()?;
-        if !super::runner_identities::accepts_intents(&db, runner)? {
-            return Ok(None);
-        }
-        // Restart/disconnect retries get a new run identity. A delayed result
-        // from the old attempt can never authorize the new attempt.
-        expire_leases(&db, None)?;
-        let row = db
-            .query_row(CLAIM_CHECK, [], |r| {
-                Ok(wire::Job {
-                    id: r
-                        .get::<_, String>(0)?
-                        .parse()
-                        .map_err(|_| pg::Error::Conversion)?,
-                    project: r
-                        .get::<_, String>(1)?
-                        .parse()
-                        .map_err(|_| pg::Error::Conversion)?,
-                    commit: r.get(2)?,
-                    branch: r.get(3)?,
-                })
-            })
-            .optional()?;
-        if let Some(job) = &row {
-            let integration:u64=db.query_row("UPDATE project_validation_runs SET state='running',runner_id=$1,registration=$2,
-                 lease_until=$3,queued_ms=COALESCE(queued_ms,started_ms),started_ms=$4 WHERE id=$5 RETURNING integration",
-                params![runner.to_string(),registration.to_string(),crate::unix_ms()+LEASE,crate::unix_ms(),job.id.to_string()],|r|r.get(0))?;
-            super::intent_state::integration_transition(&db, job.project, integration)?;
-            super::sync_targets::changed(&db, job.project)?;
-        }
-        db.commit()?;
-        Ok(row)
-    }
-
     pub(crate) fn update_project_check(
         &self,
         runner: RunnerId,
@@ -587,11 +526,17 @@ impl Store {
         if input.log.len() > 64 * 1024 {
             return Err(StoreError::Invalid("Invalid validation output"));
         }
-        if state == "running" && input.log.is_empty() {
-            return self.renew_project_check(runner, registration, id, input.offset);
+        if state == "running" && input.log.is_empty() && !input.preparing && !input.script_started {
+            return self.renew_project_check(
+                runner,
+                registration,
+                id,
+                input.offset,
+                input.lease_token,
+            );
         }
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = if state == "running" {
+        let db = if state == "running" && !input.script_started {
             connection.observation_transaction()?
         } else {
             connection.transaction()?
@@ -603,7 +548,8 @@ impl Store {
                 "SELECT EXISTS(SELECT 1 FROM project_validation_runs
                 WHERE id=$1 AND runner_id=$2 AND registration=$3 AND state=$8
                 AND exit_code IS NOT DISTINCT FROM $4::integer AND octet_length(log_utf8)=$5
-                AND substring(log_utf8 FROM $6::integer)=$7::bytea)",
+                AND substring(log_utf8 FROM $6::integer)=$7::bytea
+                AND (($9::text IS NULL AND NOT start_protocol) OR lease_token=$9))",
                 params![
                     id.to_string(),
                     runner.to_string(),
@@ -612,7 +558,8 @@ impl Store {
                     input.offset.saturating_add(input.log.len() as u64),
                     input.offset.saturating_add(1),
                     input.log.as_bytes(),
-                    state
+                    state,
+                    input.lease_token.map(|id| id.to_string())
                 ],
                 |r| r.get(0),
             )?;
@@ -620,15 +567,47 @@ impl Store {
                 return Ok(true);
             }
         }
-        let row=db.query_row("SELECT v.integration,i.project_id,v.commit_oid,v.log_utf8
+        let row = db
+            .query_row(
+                "SELECT v.integration,i.project_id,v.commit_oid,v.log_utf8
             FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
             WHERE v.id=$1 AND v.runner_id=$2 AND v.registration=$3 AND v.state='running'
-            AND v.lease_until>=$4 AND i.status='proposed' AND i.resolution_oid=v.commit_oid FOR UPDATE OF v",
-            params![id.to_string(),runner.to_string(),registration.to_string(),crate::unix_ms()],
-            |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Vec<u8>>(3)?))).optional()?;
-        let Some((integration, project, commit, mut log)) = row else {
+            AND v.lease_until>=$4 AND i.status='proposed'
+            AND (($5::text IS NULL AND NOT v.start_protocol) OR v.lease_token=$5)
+            FOR UPDATE OF v",
+                params![
+                    id.to_string(),
+                    runner.to_string(),
+                    registration.to_string(),
+                    crate::unix_ms(),
+                    input.lease_token.map(|id| id.to_string())
+                ],
+                |r| {
+                    Ok((
+                        r.get::<_, u64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Vec<u8>>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((integration, project, _commit, mut log)) = row else {
             return Ok(false);
         };
+        if input.preparing || input.script_started {
+            let changed = db.execute("UPDATE project_validation_runs SET start_protocol=true,
+                script_started_ms=CASE WHEN $1 THEN COALESCE(script_started_ms,$2) ELSE script_started_ms END
+                WHERE id=$3 AND script_started_ms IS NULL",
+                params![input.script_started,crate::unix_ms(),id.to_string()])?;
+            if changed > 0 && input.script_started {
+                super::intent_state::integration_transition(
+                    &db,
+                    project.parse().map_err(|_| StoreError::Internal)?,
+                    integration,
+                )?;
+            }
+        }
         if !append_output(&mut log, &input)? {
             db.execute(
                 "UPDATE project_validation_runs SET lease_until=$1 WHERE id=$2",
@@ -650,7 +629,12 @@ impl Store {
             ],
         )?;
         if state == "interrupted" {
-            queue(&db, integration, &commit)?;
+            db.execute(
+                "UPDATE project_validation_runs SET state='queued',finished_ms=NULL,
+                log_utf8=''::bytea,exit_code=NULL
+                WHERE id=$1 AND start_protocol AND script_started_ms IS NULL",
+                [id.to_string()],
+            )?;
         }
         let project: ProjectId = project.parse().map_err(|_| StoreError::Internal)?;
         if state != "running" {
@@ -670,6 +654,7 @@ impl Store {
         registration: RegistrationId,
         id: RequestId,
         offset: u64,
+        lease_token: Option<RequestId>,
     ) -> Result<bool> {
         let mut connection = self.0.observation().map_err(|_| StoreError::Internal)?;
         let db = connection.observation_transaction()?;
@@ -679,13 +664,15 @@ impl Store {
                 "SELECT octet_length(v.log_utf8) FROM project_validation_runs v
             JOIN project_integrations i ON i.sequence=v.integration
             WHERE v.id=$1 AND v.runner_id=$2 AND v.registration=$3 AND v.state='running'
-              AND v.lease_until>=$4 AND i.status='proposed' AND i.resolution_oid=v.commit_oid
+              AND v.lease_until>=$4 AND i.status='proposed'
+              AND (($5::text IS NULL AND NOT v.start_protocol) OR v.lease_token=$5)
             FOR UPDATE OF v",
                 params![
                     id.to_string(),
                     runner.to_string(),
                     registration.to_string(),
-                    now
+                    now,
+                    lease_token.map(|id| id.to_string())
                 ],
                 |r| r.get::<_, u64>(0),
             )
@@ -799,23 +786,9 @@ impl Store {
     }
 }
 
-pub(super) fn retry_failed_candidate(
-    db: &Transaction<'_>,
-    integration: u64,
-    commit: &str,
-) -> Result<()> {
-    db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
-        SELECT $1,$2,$3,'queued',$4,$4 WHERE EXISTS(SELECT 1 FROM project_validation_runs v
-            JOIN project_integrations checked ON checked.sequence=v.integration
-            JOIN project_integrations candidate ON candidate.project_id=checked.project_id
-            WHERE candidate.sequence=$2 AND v.commit_oid=$3 AND v.state IN ('failed','script_error'))
-        ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
-        params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
-    Ok(())
-}
-
 #[cfg(test)]
 #[path = "../../tests/unit/store/project_checks/tests.rs"]
 mod tests;
 
+mod claims;
 mod reads;

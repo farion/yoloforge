@@ -8,8 +8,8 @@ impl Store {
         let (row, head, tips, reviewed) = {
             let mut conn = self.0.background("orchestration")?;
             let db = conn.transaction()?;
-            // A running project Merger owns the next merge. Its completion
-            // wakes orchestration; uploads can still enter the queue.
+            // Bare-repository merges do not write the agent's shared worktree.
+            // A running repair or validation therefore cannot reserve main.
             lock_integration_tickets(&db, project, [sequence])?;
             db.query_row(
                 "SELECT sequence FROM project_integrations
@@ -28,23 +28,16 @@ impl Store {
             if row.status != Status::Queued || busy {
                 return Ok(row);
             }
-            if db.query_row(
-                super::super::project_merger::MERGER_WORKTREE_BUSY,
-                [project.to_string()],
-                |r| r.get::<_, bool>(0),
-            )? {
-                return Ok(row);
-            }
             let head = base(&db, project)?;
             // A reviewed intent must never carry an unrelated submission past validation.
             let reviewed = reviewed_tip(&row.source, row.command, row.resolution.as_deref());
-            let tips = if reviewed {
-                vec![(sequence, row.oid.clone())]
+            let tips = if row.source.starts_with("intent/") {
+                vec![(sequence, repair_source(&row).to_owned())]
             } else {
                 db.prepare(
                     "SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations i
                 WHERE project_id=$1 AND sequence>=$2 AND status='queued'
-                AND (sequence=$2 OR source NOT LIKE 'intent/%' OR resolution_oid IS NOT NULL)
+                AND source NOT LIKE 'intent/%'
                 AND processing_until_ms<=$3 AND retry_after_ms<=$3
                 ORDER BY sequence LIMIT 64",
                 )?
@@ -165,8 +158,8 @@ impl Store {
             .as_deref()
             .filter(|_| row.status == Status::Proposed)
         {
-            // Every included submission references the same immutable candidate.
-            // Its one validation is shared, not re-enqueued by each queue row.
+            // Only Sync submissions can share this candidate. Intent candidates
+            // stay separate; Sync never queues or waits for project validation.
             // A conflicting or technically failed tip was never included.
             for (id, tip) in included.into_iter().filter(|(id, _)| *id != sequence) {
                 if db.execute("UPDATE project_integrations SET status='proposed',base_oid=$1,resolution_oid=$2,
@@ -243,9 +236,9 @@ impl Store {
             let db = db_lease
                 .read_transaction()
                 .map_err(|_| StoreError::Internal)?;
-            // Waiting/failed validations own no queue slot. Missing/interrupted
-            // validations do have an executable next step: queue the candidate.
-            let validated = super::super::project_checks::CANDIDATE_SUCCEEDED
+            // Pending Intent checks own no main slot. A missing first check is
+            // queued; consumed failures/interruption go to automatic repair.
+            let validated = super::super::project_checks::INTEGRATION_READY
                 .replace("$1", "i.sequence")
                 .replace("$2", "i.resolution_oid");
             let needs_validation = super::super::project_checks::CANDIDATE_NEEDS_VALIDATION
@@ -257,7 +250,7 @@ impl Store {
                 JOIN project_sync s ON s.project_id=i.project_id
                 WHERE {scope} AND i.status='proposed' AND NOT p.paused
                 AND i.retry_after_ms<=$1
-                AND s.head IS NOT NULL AND (i.base_oid IS DISTINCT FROM s.head OR ({validated}) OR ({needs_validation}))
+                AND s.head IS NOT NULL AND (({validated}) OR ({needs_validation}))
                 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id)
                 ORDER BY i.sequence LIMIT 16"))?
                 .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?
@@ -301,7 +294,7 @@ impl Store {
         // While validation runs, do not repeatedly walk the entire backlog's
         // Git history on every scheduler tick. Recheck the gate below before
         // advancing main, including when a result arrives concurrently.
-        {
+        let intent = {
             let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
             let db = connection.transaction()?;
             let row = entry(&db, project, sequence)?;
@@ -317,16 +310,21 @@ impl Store {
                 && proposal_action(
                     &input.base,
                     &base(&db, project)?,
-                    super::super::project_checks::succeeded(&db, sequence, &input.resolution)?,
+                    super::super::project_checks::integration_ready(
+                        &db,
+                        sequence,
+                        &input.resolution,
+                    )?,
                 ) == ProposalAction::Validate
             {
                 super::super::project_checks::queue(&db, sequence, &input.resolution)?;
                 db.commit()?;
                 return Ok(row);
             }
-        }
-        // Git ancestry determines which submissions the validated candidate
-        // contains, including an earlier candidate repaired by this result.
+            row.source.starts_with("intent/")
+        };
+        // Git ancestry determines which Sync submissions the final candidate
+        // contains. Never complete another Intent merely through ancestry.
         // Do expensive Git reads outside the writer; recheck rows when applying.
         let queued = {
             let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -336,7 +334,8 @@ impl Store {
             let rows = db
                 .prepare(
                     "SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations
-                WHERE project_id=$1 AND status IN ('queued','proposed') ORDER BY sequence",
+                WHERE project_id=$1 AND source NOT LIKE 'intent/%'
+                    AND status IN ('queued','proposed') ORDER BY sequence",
                 )?
                 .query_map([project.to_string()], |r| {
                     Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?))
@@ -359,7 +358,11 @@ impl Store {
         }
         // Script repair merges must retain both the original candidate and the
         // Engineer's commit. Run ancestry checks before acquiring a DB writer.
-        let repair_commits = self.engineer_repair_commits(project, sequence)?;
+        let repair_commits = if intent {
+            self.engineer_repair_commits(project, sequence)?
+        } else {
+            Vec::new()
+        };
         if !repair_commits.is_empty() {
             let repo = self.sync_repo(project, &input.resolution)?;
             for commit in repair_commits {
@@ -400,7 +403,7 @@ impl Store {
         let action = proposal_action(
             &input.base,
             &base(&db, project)?,
-            super::super::project_checks::succeeded(&db, sequence, &input.resolution)?,
+            super::super::project_checks::integration_ready(&db, sequence, &input.resolution)?,
         );
         if action == ProposalAction::Validate {
             super::super::project_checks::queue(&db, sequence, &input.resolution)?;
@@ -438,14 +441,20 @@ impl Store {
                 }
             }
         } else {
-            // The original candidate is still pinned. Do not silently use a
-            // different tree than the one the operator has just approved.
+            // Main advanced while the check/repair ran. Retain the candidate as
+            // the next source and merge again, without renewing its budget.
             db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,merger_command=NULL,retry_after_ms=0
                 WHERE sequence=$1", [sequence])?;
         }
         let row = entry(&db, project, sequence)?;
         super::super::intent_state::integration_transition(&db, project, sequence)?;
+        if action != ProposalAction::Advance || input.base == input.resolution {
+            super::super::sync_targets::changed(&db, project)?;
+        }
         db.commit()?;
+        if action == ProposalAction::Advance {
+            self.wake_scheduler();
+        }
         Ok(row)
     }
 
@@ -563,9 +572,12 @@ impl Store {
             let failure = db
                 .query_row(
                     "SELECT v.state,v.log_utf8 FROM project_validation_runs v
-                JOIN project_integrations checked ON checked.sequence=v.integration
-                JOIN project_integrations i ON i.project_id=checked.project_id
-                WHERE i.sequence=$1 AND i.status='proposed' AND v.commit_oid=i.resolution_oid
+                 JOIN project_integration_check_runs owned ON owned.id=v.id
+                 JOIN project_integrations i ON i.sequence=owned.owner_integration
+                 LEFT JOIN commands repair ON repair.id=v.repair_command
+                  WHERE i.sequence=$1 AND i.status='proposed'
+                      AND v.state IN ('failed','script_error','interrupted')
+                      AND NOT (v.repair_applied AND COALESCE(repair.state='succeeded',false))
                 ORDER BY v.sequence DESC LIMIT 1",
                     [sequence],
                     |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
@@ -584,8 +596,9 @@ impl Store {
             let repairs = db
                 .prepare(
                     "SELECT DISTINCT p.commit_oid FROM project_validation_runs v
-                JOIN project_engineer_publications p ON p.command_id=v.engineer_command
-                WHERE v.integration=$1",
+                 JOIN project_engineer_publications p ON p.command_id=v.engineer_command
+                 JOIN project_integrations i ON i.sequence=v.integration
+                 WHERE v.integration=$1 AND i.source LIKE 'intent/%'",
                 )?
                 .query_map([sequence], |r| r.get::<_, String>(0))?
                 .collect::<pg::Result<Vec<_>>>()?;
@@ -633,12 +646,15 @@ impl Store {
                     if let Some(command)=&command {
                         super::super::agent_policy::claim(&db,cause,command.id)?;
                         if failure.is_some() {
-                            db.execute("UPDATE project_validation_runs SET repair_command=$1
-                                WHERE id=(SELECT v.id FROM project_validation_runs v
-                                    JOIN project_integrations checked ON checked.sequence=v.integration
-                                    WHERE checked.project_id=$2 AND v.commit_oid=$3
+                            db.execute("UPDATE project_validation_runs SET repair_command=$1,repair_applied=false
+                                 WHERE id=(SELECT v.id FROM project_validation_runs v
+                                      JOIN project_integration_check_runs owned ON owned.id=v.id
+                                      LEFT JOIN commands repair ON repair.id=v.repair_command
+                                      WHERE owned.owner_integration=$2 AND $3::text IS NOT NULL
+                                          AND v.state IN ('failed','script_error','interrupted')
+                                          AND NOT (v.repair_applied AND COALESCE(repair.state='succeeded',false))
                                     ORDER BY v.sequence DESC LIMIT 1)",
-                                params![command.id.to_string(),project,oid])?;
+                                 params![command.id.to_string(),sequence,oid])?;
                         }
                     }
                     db.execute(ASSIGN_REPAIR,

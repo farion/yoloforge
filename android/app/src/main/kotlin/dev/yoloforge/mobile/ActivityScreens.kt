@@ -70,7 +70,9 @@ internal fun MainActivity.screen(
     conversation: Boolean = false,
     dialog: Boolean = false,
     nextDirect: String? = null,
+    administrationRoute: Boolean = false,
 ): LinearLayout {
+    administration.active = administrationRoute
     cancelNavigationLoad()
     projectValuesModel.close()
     intentDetailsModel.close()

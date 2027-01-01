@@ -2,6 +2,7 @@ use crate::*;
 use anyhow::{ensure, Context, Result};
 use reqwest::{header, Client, StatusCode, Url};
 use std::{fmt, time::Duration};
+mod cli_transport;
 mod command_changes;
 mod live;
 mod native_git;
