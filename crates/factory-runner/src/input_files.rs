@@ -21,12 +21,76 @@ pub fn verify_untracked(workspace: &Path) -> Result<()> {
 /// Build only the publication index. Never alter the agent's index, commits
 /// or attachment files, including when a previous run tracked the cache.
 pub(crate) fn stage_snapshot(workspace: &Path, env: &[(&str, &str)]) -> Result<()> {
+    use crate::workspace::{git, git_bytes_env, git_env, git_input_env};
+    let snapshot_index = env
+        .iter()
+        .rev()
+        .find_map(|(key, value)| (*key == "GIT_INDEX_FILE").then_some(*value))
+        .filter(|value| !value.is_empty())
+        .context("Snapshot benötigt einen eigenen Git-Index")?;
+    let snapshot_index = workspace.join(snapshot_index);
+    let original_index = std::path::PathBuf::from(git(
+        workspace,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?);
     ensure!(
-        env.iter()
-            .any(|(key, value)| *key == "GIT_INDEX_FILE" && !value.is_empty()),
+        snapshot_index != original_index,
         "Snapshot benötigt einen eigenen Git-Index"
     );
-    crate::workspace::git_env(workspace, &["read-tree", "HEAD"], env)?;
+    if original_index.try_exists()? {
+        ensure!(
+            !snapshot_index.try_exists()?
+                || snapshot_index.canonicalize()? != original_index.canonicalize()?,
+            "Snapshot benötigt einen eigenen Git-Index"
+        );
+        // Keep Git's stat cache: a tree-only index rehashes every unchanged
+        // asset and reruns clean filters (including LFS) on every retry.
+        let modified = fs::metadata(&original_index)?.modified()?;
+        fs::copy(&original_index, &snapshot_index)?;
+        // Git uses the index timestamp to detect same-size edits in the same
+        // filesystem clock tick. A newer copy timestamp would hide those edits.
+        fs::File::options()
+            .write(true)
+            .open(&snapshot_index)?
+            .set_times(fs::FileTimes::new().set_modified(modified))?;
+        // Reset only the private index, not working files. A one-tree merge
+        // would reject files with both staged and unstaged edits.
+        git_env(workspace, &["read-tree", "--reset", "HEAD"], env)?;
+        let files = git_bytes_env(workspace, &["ls-files", "-v", "-z"], env)?;
+        let mut assumed = Vec::new();
+        let mut skipped = Vec::new();
+        for file in files
+            .split(|byte| *byte == 0)
+            .filter(|file| !file.is_empty())
+        {
+            if file[0].is_ascii_lowercase() {
+                assumed.extend_from_slice(&file[2..]);
+                assumed.push(0);
+            }
+            if file[0].to_ascii_uppercase() == b'S' {
+                skipped.extend_from_slice(&file[2..]);
+                skipped.push(0);
+            }
+        }
+        for (flag, files) in [
+            ("--no-assume-unchanged", &assumed),
+            ("--no-skip-worktree", &skipped),
+        ] {
+            if files.is_empty() {
+                continue;
+            }
+            // Agent-local flags must not hide working-file changes from review.
+            // Git applies only one of these flags per update-index invocation.
+            git_input_env(
+                workspace,
+                &["update-index", flag, "-z", "--stdin"],
+                files,
+                env,
+            )?;
+        }
+    } else {
+        git_env(workspace, &["read-tree", "HEAD"], env)?;
+    }
     crate::workspace::git_env(workspace, &["add", "--all", "--", "."], env)?;
     crate::workspace::git_env(
         workspace,

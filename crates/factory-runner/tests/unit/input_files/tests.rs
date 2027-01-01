@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "snapshots.rs"]
+mod snapshots;
+
 #[test]
 fn terminal_workspace_cleanup_removes_all_owned_inputs_and_recovers_empty_container() {
     let directory = tempfile::tempdir().unwrap();

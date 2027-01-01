@@ -66,6 +66,23 @@ pub(crate) fn git_env(repository: &Path, args: &[&str], env: &[(&str, &str)]) ->
     git_with_timeout(repository, args, env, local_git_budget(args))
 }
 
+pub(crate) fn git_bytes_env(
+    repository: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> Result<Vec<u8>> {
+    Ok(git_bytes_with_input(
+        repository,
+        args,
+        env,
+        local_git_budget(args),
+        false,
+        Stdio::null(),
+        None,
+    )?
+    .1)
+}
+
 fn local_git_budget(args: &[&str]) -> Duration {
     // Index construction hashes the complete worktree; tree/object writes can
     // wait on a busy disk. Ref/config probes should still fail promptly.
@@ -135,6 +152,15 @@ pub(crate) fn git_bulk(repository: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub(crate) fn git_input(repository: &Path, args: &[&str], input: &[u8]) -> Result<String> {
+    git_input_env(repository, args, input, &[])
+}
+
+pub(crate) fn git_input_env(
+    repository: &Path,
+    args: &[&str],
+    input: &[u8],
+    env: &[(&str, &str)],
+) -> Result<String> {
     use std::io::{Seek, Write};
     let mut file = tempfile::tempfile()?;
     file.write_all(input)?;
@@ -142,8 +168,8 @@ pub(crate) fn git_input(repository: &Path, args: &[&str], input: &[u8]) -> Resul
     Ok(git_status_with_input(
         repository,
         args,
-        &[],
-        Duration::from_secs(5),
+        env,
+        local_git_budget(args),
         false,
         file.into(),
     )?
