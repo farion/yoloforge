@@ -204,17 +204,31 @@ fn tile_tooltip_shows_only_prompt_dependencies_and_ten_clipped_log_rows() {
     }
     let routing_note =
         "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen.";
-    for (size, with_dependencies) in [
-        (egui::vec2(1100.0, 720.0), true),
-        (egui::vec2(1800.0, 1000.0), true),
-        (egui::vec2(1100.0, 720.0), false),
+    for (size, with_dependencies, animation_time) in [
+        (egui::vec2(1100.0, 720.0), true, 0.15),
+        (egui::vec2(1800.0, 1000.0), true, 0.5),
+        (egui::vec2(1100.0, 720.0), false, 0.15),
     ] {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
         app.settings.hide_overview_session_activity = true;
         app.factory_flow.motion = false;
         let ctx = app.backend.context().clone();
-        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        ctx.style_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.animation_time = animation_time;
+        });
+        // Inspect settled tooltip geometry and exact colors, not an intermediate
+        // fade-in frame. Advance egui's clock explicitly without wall-clock sleeps.
+        let frame = |app: &mut crate::app::App, size, events| {
+            let mut input = crate::tests::frame_input(size, events);
+            input.time = Some(
+                ctx.input(|input| input.time)
+                    + f64::from(animation_time)
+                    + f64::from(input.predicted_dt),
+            );
+            ctx.run(input, |ctx| app.draw_shell(ctx))
+        };
         let s = app.fixture_without_questions();
         let ticket = &mut s.tickets[0];
         ticket.key = "WOAI-7".into();

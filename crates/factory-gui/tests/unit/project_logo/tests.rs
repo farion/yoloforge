@@ -55,6 +55,65 @@ fn missing_logos_paint_initials_in_selected_and_unselected_rows_and_previews() {
 }
 
 #[test]
+fn rail_logo_fills_the_adjacent_button_with_matching_corners() {
+    for uploaded in [false, true] {
+        let mut app = fixture();
+        app.settings.sidebar_collapsed = true;
+        app.fixture_snapshot_mut().projects[0].logo = uploaded.then(logo);
+        let ctx = app.backend.context().clone();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let output = crate::tests::shell_frame(&mut app, egui::vec2(820.0, 560.0), vec![]);
+            let (selector, menu): (Rect, Rect) = ctx
+                .data(|d| d.get_temp(egui::Id::new("test-project-controls")))
+                .unwrap();
+            assert_eq!(selector.size(), egui::vec2(44.0, 44.0));
+            assert_eq!(selector.size(), menu.size());
+            assert_eq!(selector.x_range(), menu.x_range());
+            let logo_shape = output.shapes.iter().find_map(|item| match &item.shape {
+                egui::Shape::Rect(shape)
+                    if shape.rect == selector
+                        && shape.brush.is_some() == uploaded
+                        && (uploaded || shape.fill == design::SEPARATOR_COLOR) =>
+                {
+                    Some(shape)
+                }
+                _ => None,
+            });
+            if let Some(logo_shape) = logo_shape {
+                let button_shape = output
+                    .shapes
+                    .iter()
+                    .find_map(|item| match &item.shape {
+                        egui::Shape::Rect(shape) if shape.rect == menu => Some(shape),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(logo_shape.corner_radius, button_shape.corner_radius);
+                assert!(logo_shape.corner_radius.nw > 0);
+                if !uploaded {
+                    let initial = app.available_projects()[0]
+                        .name
+                        .trim()
+                        .chars()
+                        .next()
+                        .unwrap()
+                        .to_uppercase()
+                        .collect::<String>();
+                    assert!(crate::tests::frame_text(&output).contains(&initial));
+                }
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "The full-size project logo was not painted"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
 fn raster_upload_is_center_cropped_without_stretching_and_preserves_transparency() {
     let logo = logo();
     let image = image::load_from_memory(&logo.png_bytes().unwrap())

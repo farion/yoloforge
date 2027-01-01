@@ -270,10 +270,12 @@ pub(crate) fn show_logo(ui: &mut Ui, logo: Option<&ProjectLogo>, name: &str, sid
 }
 
 pub(crate) fn paint_logo(ui: &Ui, rect: Rect, logo: Option<&ProjectLogo>, name: &str) {
+    let corner_radius = ui.visuals().widgets.inactive.corner_radius;
     if let Some(image) = logo.and_then(|logo| image_widget(ui.ctx(), logo, rect.width())) {
-        image.paint_at(ui, rect);
+        image.corner_radius(corner_radius).paint_at(ui, rect);
     } else {
-        ui.painter().rect_filled(rect, 4, design::SEPARATOR_COLOR);
+        ui.painter()
+            .rect_filled(rect, corner_radius, design::SEPARATOR_COLOR);
         let initial = name
             .trim()
             .chars()
@@ -306,11 +308,7 @@ pub(crate) fn rail_picker(
     if trigger.hovered() || trigger.has_focus() {
         ui.painter().rect_filled(rect, 5, design::HOVER_FILL);
     }
-    paint_tile(
-        ui,
-        Rect::from_center_size(rect.center(), egui::vec2(28.0, 28.0)),
-        project,
-    );
+    paint_tile(ui, rect, project);
     trigger.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &title));
     let trigger = trigger
         .on_hover_text(title)

@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.contentDescription
@@ -28,7 +29,7 @@ fun projectInitial(name: String): String {
 fun ProjectLogoScreen(bitmap: ImageBitmap?, name: String, side: Dp) {
     val description = "Projektlogo: $name"
     if (bitmap != null) {
-        Image(bitmap, description, Modifier.size(side))
+        Image(bitmap, description, Modifier.size(side).clip(RoundedCornerShape(4.dp)))
     } else {
         Box(
             Modifier.size(side)
