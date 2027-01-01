@@ -649,21 +649,25 @@ pub(crate) fn opencode_activity_toggle(ui: &mut egui::Ui, selected: bool) -> egu
             .min_size(egui::Vec2::splat(ICON_BUTTON_SIZE))
             .selected(selected),
     );
-    if ui.is_rect_visible(response.rect) {
-        paint_opencode_mark(ui, response.rect.center());
-    }
+    paint_centered_icon(
+        ui,
+        response.rect.center(),
+        egui_phosphor::regular::TERMINAL_WINDOW,
+        20.0,
+        ui.style().interact(&response).text_color(),
+    );
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::Button,
             response.enabled(),
             selected,
-            crate::tr!("OpenCode-Aktivität"),
+            crate::tr!("CLI-Vorschau"),
         )
     });
     response
         .on_hover_text(format!(
             "{}\n{}",
-            crate::tr!("OpenCode-Aktivität"),
+            crate::tr!("CLI-Vorschau"),
             crate::tr!("Aktuellen Session-Text in den Kacheln anzeigen")
         ))
         .on_hover_cursor(egui::CursorIcon::PointingHand)

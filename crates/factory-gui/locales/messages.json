@@ -2980,6 +2980,7 @@
   ],
   "Bearbeitung": ["Bearbeitung", "Working"],
   "OpenCode-Aktivität": ["OpenCode-Aktivität", "OpenCode activity"],
+  "CLI-Vorschau": ["CLI-Vorschau", "CLI preview"],
   "Aktuellen Session-Text in den Kacheln anzeigen": ["Aktuellen Session-Text in den Kacheln anzeigen", "Show current session text on cards"],
   "Noch kein Session-Text": ["Noch kein Session-Text", "No session text yet"],
   "In Bearbeitung": [

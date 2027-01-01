@@ -625,22 +625,18 @@ impl App {
                             _title.rect,
                         )
                     });
-                    if let Some(prompt) = direct
+                    ui.colored_label(offline.color(color), label);
+                    let command = direct
                         .current_command_id
-                        .and_then(|id| session_index.command(id))
-                        .and_then(|command| command.agent_spec.as_ref())
-                        .map(|spec| spec.user_prompt.as_deref().unwrap_or(&spec.prompt))
-                    {
-                        design::intent_list_preview(ui, prompt, 3);
-                    }
-                    let metadata = format!(
-                        "{} · {}",
-                        crate::tr!("Manuell"),
-                        crate::tr!(
-                            "Zuletzt aktiv {}",
-                            timestamp(session_index.direct_activity(direct))
-                        )
+                        .and_then(|id| session_index.command(id));
+                    self.card_cli_preview(
+                        ui,
+                        s,
+                        command,
+                        &[],
+                        self.settings.hide_chat_session_activity,
                     );
+                    let metadata = self.card_runner_model(s, command, direct.project_id);
                     design::intent_list_metadata(
                         ui,
                         if shown == label {
@@ -648,7 +644,11 @@ impl App {
                         } else {
                             metadata
                         },
-                    );
+                    )
+                    .on_hover_text(crate::tr!(
+                        "Zuletzt aktiv {}",
+                        timestamp(session_index.direct_activity(direct))
+                    ));
                 },
             );
             #[cfg(test)]

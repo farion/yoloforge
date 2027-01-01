@@ -722,6 +722,9 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 || settings.sync_live_cli != data.settings.sync_live_cli
                 || settings.hide_overview_session_activity
                     != data.settings.hide_overview_session_activity
+                || settings.hide_intent_session_activity
+                    != data.settings.hide_intent_session_activity
+                || settings.hide_chat_session_activity != data.settings.hide_chat_session_activity
             {
                 state.repaint.request(now);
             }

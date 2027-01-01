@@ -310,7 +310,7 @@ impl FlowState {
         self.activity.clear();
     }
 
-    fn activity_lines(&self, execution: Option<CommandId>) -> Option<&[PreviewLine]> {
+    pub(crate) fn activity_lines(&self, execution: Option<CommandId>) -> Option<&[PreviewLine]> {
         self.activity
             .get(&execution?)
             .map(|preview| preview.lines.as_slice())
@@ -628,7 +628,7 @@ fn activity_sources(s: &Snapshot, run: &RunnerCommand) -> Vec<CommandId> {
     sources
 }
 
-fn poll_activity(ui: &egui::Ui, app: &mut App, s: &Snapshot, runs: BTreeSet<CommandId>) {
+pub(crate) fn poll_activity(ui: &egui::Ui, app: &mut App, s: &Snapshot, runs: BTreeSet<CommandId>) {
     if !app.online || runs.is_empty() {
         return;
     }
@@ -722,15 +722,11 @@ const CANVAS_TOP: f32 = 12.0;
 const CANVAS_SIDE_INSET: f32 = 12.0;
 
 const CARD_INSET: f32 = design::FLOW_CARD_INSET as f32;
-const CARD_PILL_TOP: f32 = 8.0;
-const CARD_TITLE_TOP: f32 = CARD_PILL_TOP + design::FLOW_PILL_HEIGHT + 4.0;
 
 const ACTIVITY_ROWS: usize = 3;
 const TOOLTIP_ROWS: usize = 5;
 const TOOLTIP_ACTIVITY_ROWS: usize = 10;
 const ACTIVITY_PADDING: f32 = 6.0;
-const ACTIVITY_HEADER_HEIGHT: f32 = 16.0;
-const ACTIVITY_BOTTOM_MARGIN: f32 = 28.0;
 
 #[cfg(test)]
 #[path = "../tests/unit/overview/tests.rs"]
@@ -760,8 +756,9 @@ use cards::card_title;
 use cards::close_error_height;
 use cards::draw_card;
 use cards::edge;
+pub(crate) use cards::inline_activity;
 use cards::last_lines;
-use cards::overview_activity_run;
+pub(crate) use cards::overview_activity_run;
 use cards::overview_git_commands;
 use cards::overview_question_command;
 use cards::text;

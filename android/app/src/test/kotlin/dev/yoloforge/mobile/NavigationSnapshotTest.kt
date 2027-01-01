@@ -7,6 +7,24 @@ import org.junit.Test
 
 class NavigationSnapshotTest {
     @Test
+    fun cliPreviewTogglesAreIndependentAndOldStateDefaultsToVisible() {
+        val old = NavigationSnapshot.fromLegacyJson(JSONObject("""{"overviewPreview":false}"""))
+        assertFalse(old.overviewPreview)
+        assertTrue(old.intentPreview)
+        assertTrue(old.chatPreview)
+        for (overview in listOf(false, true)) for (intent in listOf(false, true)) for (chat in
+            listOf(false, true)) {
+            val state =
+                NavigationSnapshot(
+                    overviewPreview = overview,
+                    intentPreview = intent,
+                    chatPreview = chat,
+                )
+            assertEquals(state, NavigationSnapshot.fromLegacyJson(state.toLegacyJson()))
+        }
+    }
+
+    @Test
     fun activeIntentPaneAndIntegratorSelectionSurviveProcessRoundtrip() {
         for (pane in IntentPane.entries) {
             val saved =

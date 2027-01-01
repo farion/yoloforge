@@ -13,13 +13,50 @@ from preflight_plan_tests import PreflightPlanTests
 
 
 class PreflightTests(PreflightPlanTests, unittest.TestCase):
+    def test_posix_source_fixtures_use_wsl_with_separate_arguments(self):
+        source = Path("checkout with spaces")
+        for script in (
+            "scripts/test-cleanup-deployment-cache.py",
+            "scripts/test-play-release.py",
+            "scripts/test-push-github-release.py",
+            "scripts/test-release-runner-local.py",
+            "scripts/test-release-native.py",
+            "scripts/test-android-signing.py",
+        ):
+            command = [preflight.sys.executable, script]
+            with self.subTest(script=script):
+                result = preflight.source_command(command, source, windows=True)
+                self.assertEqual(
+                    result,
+                    [
+                        "wsl.exe",
+                        "--cd",
+                        preflight.command_directory(source),
+                        "--exec",
+                        "env",
+                        "-u",
+                        "TMPDIR",
+                        "-u",
+                        "TMP",
+                        "-u",
+                        "TEMP",
+                        "PYTHONUTF8=1",
+                        "PYTHONDONTWRITEBYTECODE=1",
+                        "python3",
+                        script,
+                    ],
+                )
+                self.assertNotEqual(
+                    preflight.source_command(command, source, windows=False)[0], "wsl.exe"
+                )
+
     @unittest.skipUnless(preflight.os.name == "nt", "Win32 filesystem path boundary")
     def test_python_checks_and_discovery_read_long_checkout_paths(self):
         import subprocess
 
         with tempfile.TemporaryDirectory(dir=preflight.io_path(tempfile.gettempdir())) as raw:
             root = Path(raw)
-            checks = root / ("checks-" * 20)
+            checks = root / ("checks-" * 35)
             checks.mkdir(parents=True)
             (root / "expected.txt").write_text("long checkout data", encoding="utf-8")
             (checks / "probe.py").write_text(
@@ -354,7 +391,7 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
             },
             clear=True,
         ):
-            self.assertEqual(preflight.check_environment(), {"PATH": "/tools"})
+            self.assertEqual(preflight.check_environment(), {"PATH": "/tools", "PYTHONUTF8": "1"})
 
     def test_native_release_receipt_does_not_authorize_android(self):
         spec = importlib.util.spec_from_file_location(
@@ -545,7 +582,7 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
             def verify(source, scopes, target, env):
                 self.assertEqual((source / "tracked").read_text(), "committed")
                 self.assertNotEqual(source, root)
-                self.assertEqual(source.parent.parent, scratch)
+                self.assertEqual(source.parent.parent, Path(preflight.io_path(scratch)))
                 return 0
 
             def release(command, cwd, env):

@@ -427,7 +427,7 @@ fn acceptance_checkmark_submits_once_from_overview_and_list_without_opening_the_
                 })
                 .unwrap();
             assert_eq!(explanation.pos.y - pill.bottom(), 4.0);
-            assert!(title.y > explanation.pos.y + explanation.galley.size().y);
+            assert!(title.y < pill.top());
         } else {
             let title: Rect = ctx
                 .data(|d| d.get_temp(egui::Id::new(("test-task-row-title", id))))

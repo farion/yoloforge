@@ -290,7 +290,7 @@ fn overview_tile_renders_git_commands_then_the_integrator_transcript() {
     .into()];
     let output = frame(&mut app, size, vec![]);
     let lines = text(&output);
-    assert!(lines.iter().any(|line| line == "Integrator"), "{lines:?}");
+    assert!(!lines.iter().any(|line| line == "Integrator"), "{lines:?}");
     assert!(
         lines.iter().any(|line| line == "Resolving merge conflict"),
         "{lines:?}"

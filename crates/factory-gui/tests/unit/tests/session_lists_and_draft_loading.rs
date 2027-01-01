@@ -290,9 +290,13 @@ fn direct_row_opens_its_session_without_legacy_intent_actions() {
         assert!(text.iter().any(|t| t == "Titel aus OpenCode"));
         assert!(text.iter().any(|t| t.starts_with("DEMO-17: ")));
         assert!(!text.iter().any(|t| t.starts_with("Letzter Intent:")));
-        assert!(text
+        assert!(
+            text.iter().any(|t| t.starts_with("Test-Runner")),
+            "{text:?}"
+        );
+        assert!(!text
             .iter()
-            .any(|t| t == &format!("Manuell · Zuletzt aktiv {}", timestamp(activity))));
+            .any(|t| t.starts_with("Manuell · Zuletzt aktiv")));
         for removed in [
             "Verwaltung …",
             "Rolle:",
@@ -310,7 +314,7 @@ fn direct_row_opens_its_session_without_legacy_intent_actions() {
         let title = rect("test-manual-session-title");
         assert!(
             card.contains_rect(title)
-                && title.left() > card.left() + f32::from(design::FLOW_CARD_INSET)
+                && (title.left() - card.left() - f32::from(design::FLOW_CARD_INSET)).abs() < 1.0
         );
         assert!(ctx
             .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-row-close", root))))

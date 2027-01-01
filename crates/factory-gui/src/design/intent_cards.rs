@@ -169,13 +169,13 @@ pub(crate) fn intent_list_header(
     action: impl FnOnce(&mut egui::Ui),
 ) -> (egui::Response, Option<egui::Response>) {
     let tokens = IntentCardPill::tokens(ui, tokens);
+    let title = intent_list_title(ui, title, ui.available_width());
     ui.horizontal_top(|ui| {
         let spacing = ui.spacing().item_spacing.x;
         let trailing_width = tokens.as_ref().map_or(0.0, |pill| pill.width() + spacing)
             + action_width.map_or(0.0, |width| width + spacing);
-        let max_width = ((ui.available_width() - trailing_width) * 0.5).max(0.0);
+        let max_width = (ui.available_width() - trailing_width).max(0.0);
         status(ui, max_width).show(ui);
-        let title = intent_list_title(ui, title, ui.available_width() - trailing_width);
         let trailing = (tokens.is_some() || action_width.is_some()).then(|| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 if action_width.is_some() {

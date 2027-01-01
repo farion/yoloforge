@@ -13,10 +13,13 @@ werden ausgelassen. Identische Dateien werden jeweils einzeln gezählt.
 
 import argparse
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 import cloc_tool
 from preflight import command_directory
@@ -44,14 +47,16 @@ def positive_width(value):
     return width
 
 
-def file_report(root, cloc=None, languages=()):
+def file_report(root, cloc=None, languages=(), *, file_list=None):
     """Delegate language detection and comment/string handling to cloc."""
     cloc = cloc_tool.resolve(cloc)
     executable = ["perl", cloc] if Path(cloc).suffix.lower() == ".pl" else [cloc]
     result = subprocess.run(
         [
             *executable,
-            command_directory(root),
+            "--list-file=" + command_directory(file_list)
+            if file_list is not None
+            else command_directory(root),
             "--by-file",
             "--json",
             "--quiet",
@@ -65,6 +70,31 @@ def file_report(root, cloc=None, languages=()):
         encoding="utf-8",
     )
     return json.loads(result.stdout)
+
+
+def parallel_file_report(root, cloc=None, languages=()):
+    """Use cloc's list-file input; its built-in multiprocessing excludes Windows."""
+    cloc = cloc_tool.resolve(cloc)
+    files = []
+    for directory, children, names in os.walk(root):
+        children[:] = [name for name in children if name not in EXCLUDED_DIRS]
+        files.extend(Path(command_directory(Path(directory) / name)).as_posix() for name in names)
+    with tempfile.TemporaryDirectory(prefix="yoloforge-cloc-") as raw:
+        lists = []
+        for index in range(min(4, len(files))):
+            path = Path(raw) / f"{index}.txt"
+            path.write_text("\n".join(files[index::4]) + "\n", encoding="utf-8")
+            lists.append(path)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            reports = pool.map(
+                lambda path: file_report(root, cloc, languages, file_list=path), lists
+            )
+            return {
+                path: entry
+                for report in reports
+                for path, entry in report.items()
+                if path not in ("header", "SUM")
+            }
 
 
 def count_files(root, cloc=None):
@@ -183,7 +213,8 @@ def main(argv=None):
     if not args.root.is_dir():
         parser.error(f"Kein Projektverzeichnis: {args.root}")
     try:
-        report = file_report(
+        counter = parallel_file_report if os.name == "nt" else file_report
+        report = counter(
             args.root.resolve(), args.cloc, () if args.all_languages else args.languages
         )
         languages = group_files(report)

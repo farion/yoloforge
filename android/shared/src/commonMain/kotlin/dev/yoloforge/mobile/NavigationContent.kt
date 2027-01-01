@@ -18,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -39,20 +40,37 @@ import androidx.compose.ui.unit.sp
 const val NAVIGATION_COUNT_FILL: Int = 0xff2a2f38.toInt()
 
 @Composable
-fun NavigationActionScreen(label: String, icon: Painter, reason: String?, action: () -> Unit) {
+fun NavigationActionScreen(
+    label: String,
+    icon: Painter,
+    reason: String?,
+    checked: Boolean? = null,
+    action: () -> Unit,
+) {
     ActionHelp(label, reason) {
-        IconButton(
-            onClick = action,
-            enabled = reason == null,
-            modifier = Modifier.semantics { stateDescription = reason.orEmpty() },
-        ) {
+        val content: @Composable () -> Unit = {
             Icon(
                 icon,
                 label,
                 Modifier.size(20.dp).alpha(if (reason == null) 1f else .5f),
-                tint = Color(FactoryColors.TEXT),
+                tint = Color(if (checked == true) FactoryColors.BLUE else FactoryColors.TEXT),
             )
         }
+        if (checked != null)
+            IconToggleButton(
+                checked = checked,
+                onCheckedChange = { action() },
+                enabled = reason == null,
+                content = content,
+            )
+        else
+            IconButton(
+                onClick = action,
+                enabled = reason == null,
+                modifier = Modifier.semantics { stateDescription = reason.orEmpty() },
+            ) {
+                content()
+            }
     }
 }
 

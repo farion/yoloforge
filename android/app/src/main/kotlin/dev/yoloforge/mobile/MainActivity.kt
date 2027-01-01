@@ -168,6 +168,8 @@ class MainActivity : ComponentActivity() {
     internal var agentsPage: ProjectAgentsPage? = null
 
     internal var overviewPreview = true
+    internal var intentPreview = true
+    internal var chatPreview = true
 
     internal var overviewSession = false
 
@@ -477,6 +479,8 @@ class MainActivity : ComponentActivity() {
             state.putString("openDirect", openDirect)
             state.putString("releaseDetail", releaseDetail)
             state.putBoolean("overviewPreview", overviewPreview)
+            state.putBoolean("intentPreview", intentPreview)
+            state.putBoolean("chatPreview", chatPreview)
             state.putBoolean("overviewSession", overviewSession)
             state.putInt("overviewStage", overviewStage)
             rememberOverviewScroll()
@@ -585,6 +589,8 @@ class MainActivity : ComponentActivity() {
             openTicket = saved.getString("openTicket")
             openRun = saved.getString("openRun")
             overviewPreview = saved.getBoolean("overviewPreview", true)
+            intentPreview = saved.getBoolean("intentPreview", true)
+            chatPreview = saved.getBoolean("chatPreview", true)
         }
         if (saved != null) {
             overviewSession = saved.getBoolean("overviewSession")

@@ -103,6 +103,59 @@ class ClocProvisioningTests(unittest.TestCase):
 
 
 class LocHistogramTests(unittest.TestCase):
+    def test_parallel_cloc_matches_directory_count_without_losing_files(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            for name in (
+                "src/main.rs",
+                "tests/identical.rs",
+                "vendor/identical.rs",
+                "space dir/script.py",
+                "other/config.toml",
+                "build/ignored.rs",
+                "nested/target/ignored.py",
+            ):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    "# comment\nprint('fixture')\n" if path.suffix == ".py" else "fn item() {}\n",
+                    encoding="utf-8",
+                )
+            sequential = hist.file_report(root, languages=("Rust", "Python"))
+            parallel = hist.parallel_file_report(root, languages=("Rust", "Python"))
+
+            def entries(report):
+                return {
+                    Path(path): (language, code)
+                    for path, language, code in hist.file_counts(report)
+                }
+
+            expected = {
+                root / "src/main.rs": ("Rust", 1),
+                root / "tests/identical.rs": ("Rust", 1),
+                root / "vendor/identical.rs": ("Rust", 1),
+                root / "space dir/script.py": ("Python", 1),
+            }
+            self.assertEqual(entries(sequential), expected)
+            self.assertEqual(entries(parallel), expected)
+
+    def test_parallel_cloc_propagates_each_partition_failure(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            for index in range(4):
+                (root / f"{index}.rs").write_text("fn item() {}\n")
+            for failed_index in range(4):
+                with self.subTest(failed_index=failed_index):
+
+                    def report(root, cloc, languages, *, file_list):
+                        if file_list.stem == str(failed_index):
+                            raise subprocess.CalledProcessError(7, ["cloc"])
+                        return {}
+
+                    with patch.object(hist, "file_report", side_effect=report):
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            hist.parallel_file_report(root)
+
     def test_bins_cover_boundaries_and_separate_the_800_line_limit(self):
         values = [
             0,

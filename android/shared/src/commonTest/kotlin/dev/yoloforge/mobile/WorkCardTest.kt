@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 class WorkCardTest {
     @Test
-    fun runnerIsMarkedInMetadataOrFooterWithoutRepeatingTheOfflineLabel() {
+    fun runnerAndMetadataShareTheFooterWithoutRepeatingTheOfflineLabel() {
         val runner = RunnerPresentation(savedName = "Laptop", snapshotOffline = true)
         val card =
             WorkCard(
@@ -16,21 +16,18 @@ class WorkCardTest {
                 status = "Wartet",
                 color = FactoryColors.BLUE,
                 metadata = "Laptop · Modell",
-                footer = "Laptop",
+                footer = "Zuletzt aktiv heute",
                 runner = runner,
             )
         assertEquals("DEMO-1: Wartet", card.statusLabel())
-        assertEquals("Laptop (offline) · Modell", card.metadataText())
-        assertEquals("Laptop", card.footerText())
-        val compact = card.copy(compact = true, metadata = "")
-        assertEquals("", compact.metadataText())
+        assertEquals("Laptop (offline) · Modell · Zuletzt aktiv heute", card.footerText())
+        val compact = card.copy(compact = true, metadata = "", footer = "Laptop")
         assertEquals("Laptop (offline)", compact.footerText())
         val wrapped = card.copy(wrapFooter = true)
-        assertEquals("Laptop · Modell", wrapped.metadataText())
-        assertEquals("Laptop (offline)", wrapped.footerText())
+        assertEquals("Laptop (offline) · Modell · Zuletzt aktiv heute", wrapped.footerText())
         val runnerStatus = card.copy(reference = "", status = "Wartet: Laptop")
         assertEquals("Wartet: Laptop (offline)", runnerStatus.statusLabel())
-        assertEquals("Laptop · Modell", runnerStatus.metadataText())
+        assertEquals("Laptop · Modell · Zuletzt aktiv heute", runnerStatus.footerText())
         assertEquals(FactoryColors.MUTED, runner.color(FactoryColors.AMBER))
     }
 

@@ -36,6 +36,16 @@ PREFLIGHT = Path(io_path(__file__)).resolve()
 ROOT = PREFLIGHT.parents[1]
 SCOPES = ("source", "native", "android")
 QUICK_TIMEOUT = 9
+# These fixtures exercise Linux deployment tools, Unix permissions and shell
+# executables. Run them in WSL on Windows, not with a partial POSIX emulation.
+POSIX_SOURCE_TESTS = (
+    "scripts/test-cleanup-deployment-cache.py",
+    "scripts/test-play-release.py",
+    "scripts/test-push-github-release.py",
+    "scripts/test-release-runner-local.py",
+    "scripts/test-release-native.py",
+    "scripts/test-android-signing.py",
+)
 CORE_RUST_CHECK = ["cargo", "check", "--locked", "-p", "factory-core", "--all-targets"]
 NATIVE_RELEASE_BUILD = [
     "cargo",
@@ -293,12 +303,30 @@ def python_tool(command):
     )
 
 
-def source_command(command, source):
+def source_command(command, source, *, windows=os.name == "nt"):
     """Give Python explicit filesystem paths; native tools keep native argv.
 
     Relative Python entrypoints lose the verbatim prefix when __file__ is
     resolved. The same applies to unittest's discovery/import directory.
     """
+    if windows and len(command) > 1 and command[1] in POSIX_SOURCE_TESTS:
+        return [
+            "wsl.exe",
+            "--cd",
+            command_directory(source),
+            "--exec",
+            "env",
+            "-u",
+            "TMPDIR",
+            "-u",
+            "TMP",
+            "-u",
+            "TEMP",
+            "PYTHONUTF8=1",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "python3",
+            *command[1:],
+        ]
     if not python_tool(command):
         return command
     result = list(command)

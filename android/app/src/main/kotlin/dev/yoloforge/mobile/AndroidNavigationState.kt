@@ -66,6 +66,8 @@ internal object AndroidNavigationState {
             "compose",
             "sessionArchive",
             "overviewPreview",
+            "intentPreview",
+            "chatPreview",
             "overviewSession",
             "restoreConversation",
             "sessionIntegrator",

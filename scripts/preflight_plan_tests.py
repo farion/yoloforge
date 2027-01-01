@@ -25,7 +25,7 @@ class PreflightPlanTests:
                 "scripts/test-loc-histogram.py",
                 "scripts/loc-histogram.py",
                 "scripts/test-event-replay-rust.py",
-                "scripts/generate-event-replay-storage.py",
+                "scripts/generate-native-archive.py",
                 "scripts/test-read-boundaries.py",
                 "docs/api/generate.py",
                 "-m",
@@ -60,7 +60,10 @@ class PreflightPlanTests:
             run.return_value.returncode = 0
             with patch("sys.stdout", new_callable=io.StringIO):
                 self.assertEqual(preflight.integration_source(Path("."), {}), 0)
-            self.assertIn(gate, [call.args[0] for call in run.call_args_list])
+            self.assertIn(
+                preflight.source_command(gate, Path(".")),
+                [call.args[0] for call in run.call_args_list],
+            )
 
     def test_integration_requires_both_branches_to_pass(self):
         for source, contracts in [(0, 0), (1, 0), (0, 1), (1, 2)]:
@@ -200,15 +203,14 @@ class PreflightPlanTests:
                 "scripts/install-image-runtime.py",
             ]
             result = subprocess.run(
-                ["git", "-c", "core.excludesFile=", "check-ignore", "--no-index", "--stdin"],
-                input="\n".join(paths) + "\n",
-                text=True,
+                ["git", "-c", "core.excludesFile=", "check-ignore", "--no-index", "-z", "--stdin"],
+                input=("\0".join(paths) + "\0").encode(),
                 capture_output=True,
                 cwd=checkout,
                 env=env,
                 check=True,
             )
-            self.assertEqual(result.stdout.splitlines(), paths[:-3])
+            self.assertEqual(result.stdout.decode().rstrip("\0").split("\0"), paths[:-3])
 
     def test_integration_rejects_force_added_toolchains_before_reading_contents(self):
         for name in (
@@ -374,6 +376,7 @@ class PreflightPlanTests:
             patch.object(preflight.subprocess, "run", side_effect=run),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
+            (Path(raw) / "fixture.rs").write_text("fn main() {}\n")
             self.assertEqual(preflight.run_quick(Path(raw), {}), 0)
         self.assertEqual(len(commands), len(preflight.source_checks()) + 2)
         self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 1)
@@ -387,7 +390,7 @@ class PreflightPlanTests:
     def test_every_quick_command_uses_the_native_tool_working_directory(self):
         with (
             tempfile.TemporaryDirectory() as raw,
-            patch.object(preflight, "command_directory", return_value="native-cwd") as cwd,
+            patch.object(preflight, "command_directory", return_value="native-cwd"),
             patch.object(
                 preflight.subprocess,
                 "run",
@@ -396,14 +399,11 @@ class PreflightPlanTests:
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             root = Path(raw)
+            (root / "fixture.rs").write_text("fn main() {}\n")
             self.assertEqual(preflight.run_quick(root, {}), 0)
-        cwd.assert_called_once_with(root)
         self.assertEqual(run.call_count, len(preflight.source_checks()) + 2)
         for call in run.call_args_list:
-            self.assertEqual(
-                call.kwargs["cwd"],
-                preflight.io_path(root) if preflight.python_tool(call.args[0]) else "native-cwd",
-            )
+            self.assertEqual(call.kwargs["cwd"], "native-cwd")
             self.assertEqual(call.kwargs["stdin"], preflight.subprocess.DEVNULL)
 
     def test_quick_failure_or_missing_tool_never_skips_another_check(self):
@@ -424,6 +424,7 @@ class PreflightPlanTests:
                         patch.object(preflight.subprocess, "run", side_effect=results) as run,
                         patch("sys.stdout", new_callable=io.StringIO) as log,
                     ):
+                        (Path(raw) / "fixture.rs").write_text("fn main() {}\n")
                         self.assertEqual(preflight.run_quick(Path(raw), {}), 1 if missing else 7)
                     self.assertEqual(run.call_count, command_count)
                     self.assertIn("QUICK CHECK FAILED:", log.getvalue())

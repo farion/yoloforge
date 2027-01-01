@@ -119,7 +119,11 @@ internal fun MainActivity.sessionList() {
     if (showEmptyProjectPage()) return
     section = Section.SESSIONS
     if (chatListShell == null) {
-        sectionScreen("Chats")
+        val header = sectionScreen("Chats", true, find("projects", projectId))
+        cardPreviewToggle(header, chatPreview) {
+            chatPreview = it
+            sessionList()
+        }
         chatListShell =
             ChatListShell(this) { archived ->
                     if (sessionArchive != archived) {
@@ -215,8 +219,9 @@ internal fun MainActivity.sessionListCard(
         if (changes != null) activity = max(activity, changes.optLong(nativeId))
     }
     val metadata: MutableList<String> = ArrayList<String>()
-    if (!role.isEmpty()) metadata.add(role)
-    if (activity > 0) metadata.add("Zuletzt aktiv " + date(activity))
+    val model = intentModel(IntentFlow.child(IntentFlow.spec(run), "profile"), "provider_id")
+    val runnerName = intentRunnerLabel(IntentFlow.field(run, "runner_id"))
+    metadata.add(runnerName + if (model.isEmpty()) "" else " · " + model)
     val card = WorkCardView(this)
     card.show(
         WorkCard(
@@ -225,13 +230,18 @@ internal fun MainActivity.sessionListCard(
             status.orEmpty(),
             color,
             runner = runner,
-            preview = IntentFlow.listPreview(preview).orEmpty(),
-            metadata = metadata.joinToString(" · "),
+            explanation = status.orEmpty(),
+            footer = metadata.joinToString(" · "),
+            description =
+                listOf(status.orEmpty(), preview, role, "Zuletzt aktiv " + date(activity))
+                    .joinToString(" · "),
             tokens = tokens,
         ),
         open,
     )
     list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    if (chatPreview && run != null)
+        loadOverviewText(intentFlow(), run, MainActivity.OverviewTarget(card::preview))
 }
 
 internal fun MainActivity.rememberOverviewScroll() {
