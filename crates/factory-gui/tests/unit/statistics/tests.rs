@@ -1,4 +1,5 @@
 use super::*;
+use factory_core::statistics::StatisticRow;
 #[test]
 fn statistics_initial_read_uses_rows_skeleton_and_failure_removes_it() {
     let mut app = crate::tests::fixture();
@@ -77,90 +78,110 @@ fn statistics_grows_after_loading_and_uses_available_window_height() {
 }
 
 #[test]
-fn metric_rows_have_finite_compact_height_and_visible_wrapped_values() {
-    for width in [260.0, 720.0] {
-        for value in [
-            None,
-            Some("123456"),
-            Some("1234567890".repeat(12)).as_deref(),
-        ] {
-            let ctx = egui::Context::default();
-            let output = ctx.run(
-                crate::tests::frame_input(egui::vec2(width + 16.0, 600.0), vec![]),
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        ui.set_width(width);
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            let top = ui.cursor().top();
-                            row(ui, "active_elapsed_ms", value);
-                            let height = ui.cursor().top() - top;
-                            assert!(height.is_finite() && height < 200.0, "row height: {height}");
-                        });
-                    });
-                },
-            );
-            let value = value.unwrap_or_else(|| crate::tr!("Nicht erfasst"));
-            let text = output
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::epaint::Shape::Text(text) if text.galley.text() == value => Some(text),
-                    _ => None,
-                })
-                .expect("metric value must be painted in the scroll viewport");
-            assert!(
-                text.pos.y.is_finite() && text.pos.y < 200.0,
-                "value at {:?}",
-                text.pos
-            );
-            assert!(
-                text.galley.size().x <= width / 2.0,
-                "value width {} must fit in a column of a {width}-point row",
-                text.galley.size().x
-            );
-        }
-    }
-}
-
-#[test]
-fn section_details_expand_independently() {
-    let mut app = crate::tests::fixture();
-    let ctx = app.backend.context().clone();
-    app.statistics = State {
-        target: Some(Target {
-            kind: "intent",
-            id: "scope".into(),
-        }),
-        result: Some(Ok(Statistics::default())),
+fn compact_table_shows_all_requested_values_without_interaction() {
+    crate::i18n::set_language(crate::i18n::Language::German);
+    let statistics = Statistics {
+        rows: [
+            ("tokens", "total", "2202613"),
+            ("tokens", "input", "1500000"),
+            ("tokens", "output", "102613"),
+            ("tokens", "cache_read", "600000"),
+            ("time", "llm_sum_ms", "90061000"),
+            ("time", "tool_sum_ms", "753000"),
+            ("time", "user_wait_ms", "1200000"),
+            ("time", "infrastructure_wait_ms", "360000"),
+            ("files", "net_added", "342"),
+            ("files", "net_removed", "128"),
+            ("tools", "calls", "43"),
+            ("tools", "succeeded", "41"),
+            ("tools", "failed", "2"),
+            ("workflow", "implementation_rounds", "3"),
+            ("workflow", "review_steps", "2"),
+            ("workflow", "user_prompts", "4"),
+            ("workflow", "factory_prompts", "12"),
+            ("files", "volume_added", "999999"),
+            ("time", "active_elapsed_ms", "999999"),
+            ("time", "llm_elapsed_ms", "999999"),
+            ("tokens", "cache_write", "999999"),
+            ("cost", "reported_usd", "999999"),
+        ]
+        .into_iter()
+        .map(|(section, metric, value)| StatisticRow {
+            section: section.into(),
+            metric: metric.into(),
+            dimension: "".into(),
+            value: Some(value.into()),
+        })
+        .collect(),
         ..Default::default()
     };
-    let frame = |app: &mut App, events| {
-        ctx.run(
-            crate::tests::frame_input(egui::vec2(1000.0, 1200.0), events),
-            |ctx| show(ctx, app),
-        )
-    };
-    let details = |section| {
-        ctx.data(|d| {
-            d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-statistics-details", section)))
-        })
-        .unwrap()
-    };
-    for _ in 0..3 {
-        let _ = frame(&mut app, vec![]);
-    }
-    let tokens = details("tokens").0;
-    let workflow = details("workflow").0;
-    assert!(tokens.bottom() < workflow.top());
-    let _ = frame(&mut app, crate::tests::click_events(tokens.center()));
-    for _ in 0..3 {
-        let _ = frame(&mut app, vec![]);
-    }
-    assert!(details("tokens").1, "clicked details must expand");
-    for section in [
-        "workflow", "files", "tools", "time", "cost", "reviews", "coverage",
-    ] {
-        assert!(!details(section).1, "{section} must remain collapsed");
+    for width in [260.0, 720.0] {
+        let ctx = egui::Context::default();
+        let output = ctx.run(
+            crate::tests::frame_input(egui::vec2(width + 16.0, 1800.0), vec![]),
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(width);
+                    table::show(ui, &statistics);
+                });
+            },
+        );
+        let texts: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        for expected in [
+            "2.202.613",
+            "1.500.000",
+            "102.613",
+            "600.000",
+            "25:01:01",
+            "00:12:33",
+            "00:20:00",
+            "00:06:00",
+            "+342",
+            "−128",
+            "43",
+            "41",
+            "2",
+            "3",
+            "4",
+            "12",
+            "Tokens gesamt",
+            "Zeit gesamt",
+            "Änderungen",
+            "Ablauf",
+            "Prompts",
+            "  Reviewrunden",
+        ] {
+            assert!(
+                texts.iter().any(|t| t.galley.text() == expected),
+                "missing {expected}"
+            );
+        }
+        assert!(!texts.iter().any(|t| t.galley.text().contains("999")));
+        assert!(!texts.iter().any(|t| t.galley.text() == "Details"));
+        for text in texts {
+            if text.galley.text().is_empty() {
+                continue;
+            }
+            let bounds = text.visual_bounding_rect();
+            assert!(
+                bounds.left() >= 0.0 && bounds.right() <= width + 16.0,
+                "{} at {bounds:?}, width {width}",
+                text.galley.text()
+            );
+            if text.galley.text() == "+342" {
+                assert_eq!(text.galley.job.sections[0].format.color, crate::app::GREEN);
+            }
+            if text.galley.text() == "−128" {
+                assert_eq!(text.galley.job.sections[0].format.color, crate::app::RED);
+            }
+        }
     }
 }
 
