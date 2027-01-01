@@ -104,8 +104,9 @@ fn local_sync_retries_a_failed_delivery_receipt_without_another_gui_event() {
                 }
             }),
         );
-    let directory = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
+    // Never created: macOS reports a folder made just before the watcher started as a change.
+    let checkout = std::env::temp_dir().join(format!("yoloforge-{project}"));
     let mut backend = Backend::new(egui::Context::default());
     let listener = backend
         .runtime
@@ -116,10 +117,7 @@ fn local_sync_retries_a_failed_delivery_receipt_without_another_gui_event() {
         .runtime
         .spawn(async move { axum::serve(listener, app).await.unwrap() });
     backend.preview_server_for_test(&url);
-    backend.configure_local_copies(
-        &url,
-        &[sync_copy(&url, project, &directory.path().join("checkout"))],
-    );
+    backend.configure_local_copies(&url, &[sync_copy(&url, project, &checkout)]);
 
     loop {
         match backend
