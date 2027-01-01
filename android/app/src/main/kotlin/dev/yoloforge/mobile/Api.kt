@@ -22,6 +22,8 @@ internal class Api(
 
     fun withoutDiagnostics(): Api = Api(base, token)
 
+    fun sameConnection(other: Api): Boolean = base == other.base && token == other.token
+
     suspend fun events(cursor: Long, consume: suspend (HttpResponse) -> Boolean) =
         transport.events(cursor, consume)
 

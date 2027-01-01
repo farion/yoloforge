@@ -18,6 +18,7 @@ internal object SettingsContent {
         notifications: () -> Unit,
         updates: () -> Unit,
         login: () -> Unit,
+        language: () -> Unit,
     ) {
         mount(page) {
             AppSettingsScreen(version) {
@@ -25,6 +26,7 @@ internal object SettingsContent {
                     SettingsAction.NOTIFICATIONS -> notifications()
                     SettingsAction.UPDATES -> updates()
                     SettingsAction.LOGIN -> login()
+                    SettingsAction.LANGUAGE -> language()
                     else -> error("Not an application setting")
                 }
             }

@@ -37,6 +37,9 @@ import org.json.JSONException
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocalAppLanguage.context(newBase))
+    }
 
     internal lateinit var vault: Vault
 
@@ -598,9 +601,13 @@ class MainActivity : ComponentActivity() {
         }
         if (saved == null && opensOverview(getIntent())) resetToOverview()
         try {
-            if (vault.get("credentials") == null) login()
+            if (saved?.getString("settingsPage") == "LANGUAGE") {
+                localLanguageSettings()
+                if (vault.get("credentials") != null) refresh()
+            } else if (vault.get("credentials") == null) login()
             else {
-                if (saved != null && saved.getBoolean("connectionDetails")) connectionDetails()
+                if (administration.active) administrationSettings(administration.project)
+                else if (saved != null && saved.getBoolean("connectionDetails")) connectionDetails()
                 else if (saved != null && "APP" == saved.getString("settingsPage")) appSettings()
                 else if (saved != null && "NOTIFICATIONS" == saved.getString("settingsPage"))
                     notificationSettings()

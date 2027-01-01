@@ -30,6 +30,7 @@ class NavigationSnapshotTest {
                 NavigationDestination.Connection,
                 NavigationDestination.AppSettings,
                 NavigationDestination.NotificationSettings,
+                NavigationDestination.LanguageSettings,
                 NavigationDestination.Editor(null),
                 NavigationDestination.Editor("draft"),
                 NavigationDestination.Archive("command", 42, 3),

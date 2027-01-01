@@ -69,7 +69,7 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
                     toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.")
                     return@ui
                 }
-                if (connectionView != null || settingsPage != null) {
+                if (connectionView != null || settingsPage != null || administration.active) {
                     loading(false)
                     return@ui
                 }
@@ -152,7 +152,7 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
                 } catch (ignored: Exception) {}
             showReleaseFailures(endpoint, fresh)
             reconcileDelivery(endpoint, verified != null)
-            if (connectionView != null || settingsPage != null) {
+            if (connectionView != null || settingsPage != null || administration.active) {
                 loading(false)
                 return@ui
             }

@@ -113,6 +113,9 @@ class ProjectEditorState(project: ProjectConfigurationSnapshot) {
             crossProjectLogs,
         )
 
+    val values: ProjectEditorValues
+        get() = current()
+
     internal fun canComplete(requestId: String) =
         submitted == ProjectSubmission(requestId, current())
 

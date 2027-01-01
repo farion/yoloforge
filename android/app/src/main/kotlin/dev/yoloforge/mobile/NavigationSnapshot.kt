@@ -41,6 +41,7 @@ internal data class NavigationSnapshot(
             NavigationDestination.Connection -> value.put("connectionDetails", true)
             NavigationDestination.AppSettings -> value.put("settingsPage", "APP")
             NavigationDestination.NotificationSettings -> value.put("settingsPage", "NOTIFICATIONS")
+            NavigationDestination.LanguageSettings -> value.put("settingsPage", "LANGUAGE")
             is NavigationDestination.Editor ->
                 value.put("compose", true).put("editIntent", target.ticket)
             is NavigationDestination.Archive ->
@@ -66,6 +67,7 @@ internal data class NavigationSnapshot(
                     id("settingsPage") == "APP" -> NavigationDestination.AppSettings
                     id("settingsPage") == "NOTIFICATIONS" ->
                         NavigationDestination.NotificationSettings
+                    id("settingsPage") == "LANGUAGE" -> NavigationDestination.LanguageSettings
                     id("editIntent") != null || value.optBoolean("compose") ->
                         NavigationDestination.Editor(id("editIntent"))
                     id("archive") != null ->
