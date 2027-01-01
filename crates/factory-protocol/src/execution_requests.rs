@@ -9,6 +9,7 @@ pub struct RetryTask {
 }
 
 pub const INTENT_ACTION_CAPABILITY: &str = "intent-actions-v1";
+pub const MANUAL_INTENT_ACCEPTANCE_CAPABILITY: &str = "manual-intent-acceptance-v1";
 pub const UNARCHIVE_CAPABILITY: &str = "chat-intent-unarchive-v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,7 +36,7 @@ impl IntentAction {
             }
             Self::Validate => state.permits("validate"),
             Self::Merge => state.permits("approve"),
-            Self::Accept => state.permits("accept"),
+            Self::Accept => state.permits("accept") || state == TicketState::MergerExhausted,
             Self::Archive | Self::Unarchive => state.permits("reopen"),
         }
     }
@@ -773,9 +774,22 @@ pub struct TaskEdit {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_mcps: Vec<String>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentDependency {
+    pub id: TicketId,
+    pub revision: Revision,
+    pub project_id: ProjectId,
+    pub key: String,
+    pub title: String,
+    pub status: TicketState,
+    pub integrated: bool,
+    pub cycle: bool,
+}
 /// Saved Intent options, read without entering edit mode or taking an edit lock.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentSettings {
+    #[serde(default)]
+    pub dependencies: Vec<IntentDependency>,
     pub revision: Revision,
     pub include_project_knowledge: bool,
     pub grill_me: bool,

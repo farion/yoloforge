@@ -12,7 +12,9 @@ pub(super) fn summary(app: &App) -> Status {
     let targets: Vec<_> = state.map_or_else(Vec::new, |state| {
         local_targets(app, project)
             .iter()
-            .map(|target| target_status(target, state, target_connected(app, target)))
+            .map(|target| {
+                target_view_status(app, project, target, state, target_connected(app, target))
+            })
             .collect()
     });
     // Reduce only the statuses rendered by the detail view. Cached aggregate
@@ -55,6 +57,13 @@ pub(super) fn summary(app: &App) -> Status {
         || rows.iter().any(|row| row.status == Status::AutoSubmit)
     {
         return Status::AutoSubmit;
+    }
+    if targets.contains(&Status::IntegrationWaiting)
+        || rows
+            .iter()
+            .any(|row| row.status == Status::IntegrationWaiting)
+    {
+        return Status::IntegrationWaiting;
     }
     if targets.contains(&Status::CheckoutWaiting)
         || rows.iter().any(|row| row.status == Status::CheckoutWaiting)

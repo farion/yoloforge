@@ -141,10 +141,7 @@ pub(super) fn session_list_pill(
     if page == Page::Sessions && !session_closed(s, c) {
         if let Some(ticket) = last_task {
             let status = task_display_status(s, ticket);
-            return (
-                status,
-                intent_wait_color(ticket.status, ticket.state_changed_unix_ms),
-            );
+            return (status, intent_display_color(s, ticket));
         }
     }
     if let Some(status) = merger_pending_status(s, c) {
@@ -181,11 +178,9 @@ pub(super) fn intent_status_badge(
     ticket: &Ticket,
     animate: bool,
 ) {
-    let label = implementation_startup_label(snapshot, ticket)
-        .unwrap_or_else(|| task_display_status(snapshot, ticket).into());
-    let color = intent_wait_color(ticket.status, ticket.state_changed_unix_ms);
+    let (label, color) = intent_presentation(snapshot, ticket);
     let offline = crate::runner_status::Offline::intent(snapshot, ticket);
-    ui.scope(|ui| design::runner_badge(ui, label, color, animate, offline))
+    ui.scope(|ui| design::runner_badge(ui, label.into_owned(), color, animate, offline))
         .response
         .on_hover_ui(|ui| {
             ui.add(
@@ -196,6 +191,25 @@ pub(super) fn intent_status_badge(
                 .wrap(),
             );
         });
+}
+
+pub(crate) fn intent_display_color(snapshot: &Snapshot, ticket: &Ticket) -> egui::Color32 {
+    let state = if crate::model::intent_waiting_runner(snapshot, ticket).is_some() {
+        TicketState::WaitingRunner
+    } else {
+        ticket.status
+    };
+    intent_wait_color(state, ticket.state_changed_unix_ms)
+}
+
+pub(crate) fn intent_presentation(
+    snapshot: &Snapshot,
+    ticket: &Ticket,
+) -> (std::borrow::Cow<'static, str>, egui::Color32) {
+    (
+        crate::overview::intent_status_label(snapshot, ticket),
+        intent_display_color(snapshot, ticket),
+    )
 }
 
 pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {

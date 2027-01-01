@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(root=ROOT):
-    scratch = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
+    scratch = os.environ.get("TMPDIR") or (
+        "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
+    )
     with tempfile.TemporaryDirectory(prefix="yoloforge-signing-dsl-", dir=scratch) as temporary:
         # A non-existent fixture path activates the signing DSL. Gradle's help
         # task configures both variants without opening a keystore or signing.

@@ -9,6 +9,18 @@ import androidx.compose.runtime.setValue
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
 
+val IntentState.isCandidatePhase: Boolean
+    get() =
+        when (this) {
+            IntentState.IntegrationCheckQueued,
+            IntentState.IntegrationBug,
+            IntentState.IntegrationCheckPreparing,
+            IntentState.IntegrationCheckRunning,
+            IntentState.IntegrationRepairQueued,
+            IntentState.IntegrationRepairRunning -> true
+            else -> false
+        }
+
 /** One local deadline per visible presentation; never reloads data or polls status. */
 @Composable
 fun intentWaitColor(state: IntentState?, since: Long, fallback: Int): Int {

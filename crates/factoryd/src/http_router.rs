@@ -92,6 +92,7 @@ pub fn router_with_shutdown(
         bundle_uploads: Arc::new(tokio::sync::Semaphore::new(1)),
         file_previews: Default::default(),
         runner_diagnostics: Default::default(),
+        sync_cli: sync_cli::Hub::start(),
     };
     desktop_observations::start(state.clone());
     resources::routes()
@@ -448,6 +449,10 @@ pub fn router_with_shutdown(
         .route(
             "/v1/projects/{id}/scheduler",
             get(scheduler_routes::read).post(scheduler_routes::configure),
+        )
+        .route(
+            "/v1/projects/{id}/dependencies",
+            get(scheduler_routes::choices),
         )
         .route(
             "/v1/tickets/{id}/dependencies",

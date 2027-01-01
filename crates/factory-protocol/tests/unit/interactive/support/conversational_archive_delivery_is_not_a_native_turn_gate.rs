@@ -21,6 +21,11 @@ fn conversational_archive_delivery_is_not_a_native_turn_gate() {
         );
     }
     command.agent_spec.as_mut().unwrap().role = "implementer".into();
+    command.agent_spec.as_mut().unwrap().defer_publication = true;
+    command.agent_spec.as_mut().unwrap().factory_handoff = true;
+    assert!(background_archive(&command));
+    command.agent_spec.as_mut().unwrap().factory_handoff = false;
+    assert!(!background_archive(&command));
     command.agent_spec.as_mut().unwrap().discussion = true;
     assert!(background_archive(&command));
     command.agent_spec.as_mut().unwrap().discussion = false;

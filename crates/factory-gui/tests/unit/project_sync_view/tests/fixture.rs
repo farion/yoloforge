@@ -141,6 +141,7 @@ fn integrator_questions_and_checks_do_not_override_status_view_checkout_receipts
     let (mut app, project) = project_fixture();
     let snapshot = status_snapshot(&mut app);
     let mut view = wire::StatusView {
+        delays: vec![],
         copies: None,
         boot_id: snapshot.boot_id,
         state: snapshot.project_sync.get(&project).cloned(),

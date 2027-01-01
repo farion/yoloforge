@@ -26,14 +26,28 @@ include!(concat!(env!("OUT_DIR"), "/intent_states.rs"));
 #[path = "../tests/unit/intent_state/wait_presentation_tests.rs"]
 mod wait_presentation_tests;
 
-// V4 clients cannot decode the retryable review failure introduced in V5.
-pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v4";
+// V6 clients cannot decode the explicit integration bug state.
+pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v6";
 
 pub fn supports_intent_state_capability(capability: &str) -> bool {
     capability == INTENT_STATE_CAPABILITY
 }
 
 impl TicketState {
+    /// The project check and its repair run independently of the original
+    /// implementation session and its Runner.
+    pub const fn is_candidate_phase(self) -> bool {
+        matches!(
+            self,
+            Self::IntegrationCheckQueued
+                | Self::IntegrationBug
+                | Self::IntegrationCheckPreparing
+                | Self::IntegrationCheckRunning
+                | Self::IntegrationRepairQueued
+                | Self::IntegrationRepairRunning
+        )
+    }
+
     pub const fn allows_runner_reassignment(self, has_execution: bool, has_session: bool) -> bool {
         !has_execution
             && !has_session

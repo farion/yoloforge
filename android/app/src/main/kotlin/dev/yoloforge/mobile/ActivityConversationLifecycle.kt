@@ -2,7 +2,6 @@ package dev.yoloforge.mobile
 
 import android.os.SystemClock
 import android.widget.LinearLayout
-import androidx.core.view.size
 import dev.yoloforge.mobile.ChatViewportRestore.plan
 import dev.yoloforge.mobile.TranscriptAnchors.offset
 import dev.yoloforge.mobile.TranscriptAnchors.restore
@@ -174,11 +173,7 @@ internal fun ActivityConversation.restoreSavedViewport(): Boolean {
                 return false
             }
             if (viewportRestoreScheduled) return true
-            val keys: MutableSet<String> = LinkedHashSet<String>()
-            for (i in 0..<messages.size) {
-                val key = messages.getChildAt(i).getTag()
-                if (key is String) keys.add(key)
-            }
+            val keys = scroll.keys()
             val plan = plan(savedViewport!!, keys, hasOlder)
             when (plan.action) {
                 ChatViewportRestore.Action.FOLLOW -> viewportRestored = true
@@ -189,9 +184,7 @@ internal fun ActivityConversation.restoreSavedViewport(): Boolean {
                 ChatViewportRestore.Action.ANCHOR -> {
                     viewportRestoreScheduled = true
                     scroll.pauseFollowing()
-                    restore(
-                        messages,
-                        scroll,
+                    scroll.restore(
                         TranscriptAnchors.Anchor(requireNotNull(plan.key), plan.offset),
                         { liveConversation == this },
                         { applied ->
@@ -204,15 +197,13 @@ internal fun ActivityConversation.restoreSavedViewport(): Boolean {
                 ChatViewportRestore.Action.OFFSET -> {
                     viewportRestoreScheduled = true
                     scroll.pauseFollowing()
-                    offset(
-                        scroll,
-                        plan.offset,
-                        { liveConversation == this },
-                        {
+                    scroll.post {
+                        if (liveConversation == this) {
+                            scroll.scrollBy(0, plan.offset)
                             viewportRestoreScheduled = false
                             viewportRestored = true
-                        },
-                    )
+                        }
+                    }
                 }
             }
             return true
@@ -243,6 +234,16 @@ internal fun ActivityConversation.close() {
             reads.close()
             unifiedHistory?.cancelDocument()
             saveUiState()
+            conversationModel.release(history, unifiedHistory)
+            // Detached screens can outlive navigation (IME, transitions, pending callbacks).
+            // Drop both the view factories and their backing snapshot at the route boundary.
+            scroll.release()
+            messages.release()
+            childPages.clear()
+            renderedMessages = emptyList()
+            lastMessages = emptyList()
+            unifiedHistory = null
+            history = ConversationArchiveReader(readPrompts = true)
         }
     }
 }

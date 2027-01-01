@@ -1,5 +1,41 @@
 use super::*;
 #[test]
+fn validation_start_admission_is_optional_and_cannot_fabricate_a_result() {
+    let legacy = serde_json::json!({"offset":0,"log":"","exit_code":null,"script_error":false});
+    let update: Update = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(!update.preparing && !update.script_started && update.lease_token.is_none());
+    assert_eq!(serde_json::to_value(update).unwrap(), legacy);
+    for preparing in [true, false] {
+        let update = Update {
+            preparing,
+            script_started: !preparing,
+            lease_token: Some(RequestId::new()),
+            ..Default::default()
+        };
+        assert_eq!(update.state(), Ok("running"));
+        for exit in [0, 1, 2, -1] {
+            assert!(Update {
+                exit_code: Some(exit),
+                ..update.clone()
+            }
+            .state()
+            .is_err());
+        }
+        assert!(Update {
+            interrupted: true,
+            ..update.clone()
+        }
+        .state()
+        .is_err());
+        assert!(Update {
+            log: "output".into(),
+            ..update.clone()
+        }
+        .state()
+        .is_err());
+    }
+}
+#[test]
 fn validation_interruptions_never_fabricate_a_script_exit_status() {
     let interrupted = Update {
         interrupted: true,

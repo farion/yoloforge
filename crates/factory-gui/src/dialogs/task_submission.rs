@@ -216,6 +216,7 @@ impl TaskDialog {
                     source.map_or_else(|| "none".into(), |id| id.to_string())
                 ),
                 json!(factory_protocol::models::SubmitTaskWithModel {
+                    depends_on: self.draft.depends_on.clone(),
                     message_id: self.direct_action.as_ref().map(|key| key.2.clone()),
                     reasoning: Some(self.draft.reasoning.clone()),
                     submission: body,
@@ -223,13 +224,15 @@ impl TaskDialog {
                     local_mcps: self.draft.local_mcps.clone()
                 }),
             )
-        } else if app.models.managed()
+        } else if self.draft.depends_on.is_some()
+            || app.models.managed()
             || self.draft.implementer.is_some()
             || self.draft.local_mcps.is_some()
         {
             (
                 "/v1/tasks/submit-with-model".into(),
                 json!(factory_protocol::models::SubmitTaskWithModel {
+                    depends_on: self.draft.depends_on.clone(),
                     message_id: None,
                     reasoning: Some(self.draft.reasoning.clone()),
                     submission: body,

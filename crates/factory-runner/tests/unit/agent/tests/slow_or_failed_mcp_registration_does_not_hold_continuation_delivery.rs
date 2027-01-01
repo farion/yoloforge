@@ -418,10 +418,18 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
             52 => session["data"]["id"] = json!("ses_different"),
             _ => {}
         }
-        if matches!(mode, 30 | 31 | 32 | 33 | 34 | 35 | 53) {
+        if matches!(mode, 30 | 31 | 32 | 33 | 34 | 35) {
             session["data"]["metadata"]["factory_turn_signal"] = json!({
-                "status": match mode { 31 => "idle", 32 => "invalid", 53 => "completed", _ => "needs_input" },
+                "status": if mode == 31 {"idle"} else if mode == 32 {"invalid"} else {"needs_input"},
                 "reason":"Offered Intent creation needs approval","message_id":"msg_signal_source"});
+        } else if mode == 53 && !factory_protocol::directs::is_chat(&fake.command) {
+            // The retained turn finished on the switched model. Factory roles
+            // also need a signal from this turn to finish without a repair POST.
+            session["data"]["metadata"]["factory_turn_signal"] = json!({
+                "status": "completed",
+                "reason": "The requested work is finished",
+                "message_id": "msg_final"
+            });
         }
         session
     } else if path.ends_with("/form") && matches!(mode, 9 | 35 | 40) {
@@ -449,6 +457,8 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
         json!({"data":{"id":agent_message_id(fake.command.id),"type":"user","time":{"created":10},"text":text}})
     } else if path.ends_with("/message/msg_signal_source") {
         json!({"data":{"id":"msg_signal_source","type":"assistant","time":{"created":if mode==33 {5} else {20}}}})
+    } else if path.ends_with("/message/msg_final") && mode == 53 {
+        json!({"data":final_reply()})
     } else if path.ends_with("/message") {
         if request.uri().query() == Some("limit=1") && matches!(mode, 18 | 19 | 20 | 21 | 22) {
             return Json(json!({"data":[]})).into_response();
@@ -456,7 +466,11 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
         if request.uri().query() == Some("order=desc&limit=32") {
             return Json(if mode==5 {json!({"invalid":true})} else {json!({"data":[{"id":"msg_excerpt","type":"assistant","content":[{"type":"text","text":"durable output"}]}],"cursor":{"next":null}})}).into_response();
         }
-        json!({"data":[{"id":"msg_final","type":"assistant","finish":"stop","time":{"created":30,"completed":31},"content":[{"type":"text","text":"Finished and tested"}]}]})
+        if mode == 54 {
+            json!({"data":[{"id":"msg_previous","type":"assistant","finish":"stop","time":{"created":5,"completed":6},"content":[{"type":"text","text":"Previous turn finished"}]}]})
+        } else {
+            json!({"data":[final_reply()]})
+        }
     } else if path == format!("/api/experimental/session/{id}/log") {
         if mode == 20 {
             return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -471,6 +485,16 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
         json!({"data":[]})
     };
     Json(value).into_response()
+}
+
+fn final_reply() -> serde_json::Value {
+    json!({
+        "id": "msg_final",
+        "type": "assistant",
+        "finish": "stop",
+        "time": {"created": 30, "completed": 31},
+        "content": [{"type": "text", "text": "Finished and tested"}]
+    })
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -529,6 +553,37 @@ async fn implementer_recovery_redelivers_missing_prompt_in_existing_session_acro
             reconcile_case_with_recovery(false, Some(role), false, Some(manual)).await;
         }
     }
+}
+
+async fn assert_recovered_prompt_completes(
+    journal: &Journal,
+    record: &mut Record,
+    args: &Args,
+    mode: &AtomicUsize,
+    posts: &AtomicUsize,
+) {
+    let delivery_count = posts.load(Ordering::SeqCst);
+    mode.store(54, Ordering::SeqCst);
+    let old_reply = step(journal, record, args, None).await.unwrap();
+    assert_eq!(
+        old_reply.phase,
+        AgentPhase::Finalizing,
+        "The previous turn cannot finish the recovered prompt"
+    );
+    mode.store(53, Ordering::SeqCst);
+    let completed = step(journal, record, args, None).await.unwrap();
+    assert_eq!(
+        completed.phase,
+        AgentPhase::Succeeded,
+        "{}",
+        completed.summary
+    );
+    assert_eq!(completed.summary, "Finished and tested");
+    assert_eq!(
+        posts.load(Ordering::SeqCst),
+        delivery_count,
+        "No extra prompt on completion"
+    );
 }
 
 async fn reconcile(automatic_model: bool, controller_role: Option<&str>) {

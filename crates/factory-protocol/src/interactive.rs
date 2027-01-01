@@ -35,12 +35,14 @@ pub fn prompt_wait(progress: Option<&AgentProgress>) -> Option<InteractiveState>
 
 /// Conversational results release the native session after a durable local
 /// capture. Delivery of that capture is background work, not prompt admission.
-/// Factory controllers and automatic review/integration retain their gates.
+/// A handoff also has a separately secured review snapshot. Its history can
+/// follow in the background without delaying the reviewer.
 pub fn background_archive(command: &RunnerCommand) -> bool {
     command.kind == CommandKind::RunAgent
         && !command.requires_target_git()
         && command.agent_spec.as_ref().is_some_and(|spec| {
             spec.role == directs::ROLE
+                || agent_can_handoff(command)
                 || is_implementer(command) && (spec.manual_turn || spec.discussion)
         })
 }

@@ -10,6 +10,8 @@ internal sealed interface NavigationDestination {
 
     data object NotificationSettings : NavigationDestination
 
+    data object LanguageSettings : NavigationDestination
+
     data class Editor(val ticket: String?) : NavigationDestination
 
     data class Archive(val command: String, val after: Long, val revision: Long?) :

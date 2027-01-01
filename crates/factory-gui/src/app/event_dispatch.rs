@@ -278,6 +278,9 @@ impl App {
                 }
                 Event::StatisticsChanged(id) => crate::statistics::changed(self, &id),
                 Event::SessionDataChanged(event) => {
+                    if let Some(event) = event.as_ref().filter(|e| e.kind == "ticket.updated") {
+                        self.receive_live_intent(event);
+                    }
                     self.mcp_settings.changed(event.as_ref());
                     self.archive_event(event.as_ref());
                     crate::intent_history_view::changed(self, event.as_ref());

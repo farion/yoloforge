@@ -146,6 +146,10 @@ fn current_progress_distinguishes_running_work_from_waiting() {
         crate::tr!("Wartet auf Bearbeitung des Git-Konflikts")
     );
     progress.status = IntegrationStatus::Proposed;
+    assert_eq!(
+        progress_status(&progress),
+        crate::tr!("Merge-Ergebnis liegt der Factory zur Übernahme vor")
+    );
     progress.validation_state = Some("queued".into());
     assert_eq!(
         progress_status(&progress),

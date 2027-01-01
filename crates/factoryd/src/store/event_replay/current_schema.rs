@@ -235,5 +235,7 @@ pub(super) const SQL: &str = concat!(
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/current/history/history_chat_admin_mutation_receipt_result_reasoning.sql")),
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/current/history/history_chat_admin_mutation_receipt_result_permissions.sql")),
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/current/history/history_interrupt_session.sql")),
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/current/history/history_task_models.sql")),
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/current/history/history_task_models_reasoning.sql")),
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/current/history/source_guard.sql")),
 );

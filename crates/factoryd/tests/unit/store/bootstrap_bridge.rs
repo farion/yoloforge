@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn stateless_task_model_receipts_are_installed_when_upgrading_the_deployed_schema() {
+    let (version, step) = pending_steps(206).next().unwrap();
+    assert_eq!(version, 206);
+    assert_eq!(step.batches(false), &[TASK_MODEL_HISTORY]);
+    for (fresh, upgrade) in [
+        (
+            include_str!("../../../postgres/current/history/history_task_models.sql"),
+            include_str!("../../../postgres/event_replay_history/187_history_task_models.sql"),
+        ),
+        (
+            include_str!("../../../postgres/current/history/history_task_models_reasoning.sql"),
+            include_str!(
+                "../../../postgres/event_replay_history/187_history_task_models_reasoning.sql"
+            ),
+        ),
+    ] {
+        assert_eq!(
+            fresh.trim(),
+            upgrade
+                .replace("CREATE TABLE IF NOT EXISTS", "CREATE TABLE")
+                .trim()
+        );
+    }
+}
+
+#[test]
 fn stateless_postgres_bridge_has_a_contiguous_plan_for_every_supported_entry() {
     for entry in MINIMUM_SCHEMA..=CURRENT_SCHEMA {
         let plan = pending_steps(entry).collect::<Vec<_>>();

@@ -801,6 +801,7 @@ mod request_transport;
 mod requests;
 #[path = "backend/snapshot_reads.rs"]
 mod snapshot_reads;
+pub(crate) mod sync_cli;
 pub(crate) mod workspace_file;
 use attachment_decode::clipboard_attachment;
 use attachment_decode::load_attachment;

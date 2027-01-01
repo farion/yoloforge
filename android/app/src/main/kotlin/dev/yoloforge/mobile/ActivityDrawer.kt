@@ -59,7 +59,7 @@ internal fun MainActivity.openFlyout() {
         collectionContent(rows, listOf("Projekt anlegen")) {
             ActionHelp("Projekt anlegen", if (online) null else "Keine Verbindung zur Factory.") {
                 androidx.compose.material3.Button(
-                    onClick = { projectEditor(null) },
+                    onClick = { administration.navigate { projectEditor(null) } },
                     shape = FactoryControlShape,
                     enabled = online,
                 ) {
@@ -96,7 +96,13 @@ internal fun MainActivity.openFlyout() {
                     }
                 }
                 pause = { currentProject()?.let { toggleProjectPause(it) } }
-                usage = { currentProject()?.let { projectUsage(it) } }
+                usage = { currentProject()?.let { administration.navigate { projectUsage(it) } } }
+                settings = {
+                    currentProject()?.let {
+                        closeFlyout()
+                        administration.navigate { administrationSettings(it) }
+                    }
+                }
             },
             LinearLayout.LayoutParams(-2, -2),
         )
@@ -220,6 +226,11 @@ internal fun MainActivity.openFlyout() {
         refreshProjectMenu(agentsMenuRow!!, projectId)
     }
     sectionLabel(rows, "FACTORY", separated = true)
+    navigationRow(rows, R.drawable.ic_gear, getString(R.string.administration_factory), false, 0) {
+        administration.section = null
+        administration.current = null
+        administrationSettings()
+    }
     navigationRow(
         rows,
         R.drawable.ic_hard_drives,
@@ -252,6 +263,6 @@ internal fun MainActivity.navigationAddButton(
     row.item = row.item.copy(addLabel = label, addBlocked = blocked)
     row.add = {
         closeFlyout()
-        action()
+        administration.navigate(action)
     }
 }

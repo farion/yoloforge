@@ -31,6 +31,42 @@ fn push(app: &mut App, id: CommandId, window: ArchiveWindow) {
 }
 
 #[test]
+fn live_intent_survives_late_snapshots_through_review_and_rework() {
+    use factory_core::TicketState::*;
+    let mut app = crate::tests::fixture();
+    let stale = app.snapshot.as_deref().unwrap().clone();
+    let mut row = factory_protocol::desktop_reads::IntentRow::from_ticket(&stale.tickets[0]);
+    for status in [
+        InProgress,
+        ImplementationSaving,
+        HandoffPending,
+        ValidationQueued,
+        ValidationStarting,
+        Validating,
+        Validating,
+        ValidationFinalizing,
+        ReworkQueued,
+        ImplementationStarting,
+        InProgress,
+    ] {
+        row.revision.0 += 1;
+        row.status = status;
+        app.backend
+            .emit_for_test(Event::SessionDataChanged(Some(FactoryEvent {
+                sequence: row.revision.0,
+                kind: "ticket.updated".into(),
+                aggregate_id: row.id.to_string(),
+                created_unix_ms: 1,
+                payload: json!({"intent":row}),
+            })));
+        app.receive();
+        assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].status, status);
+        app.receive_snapshot(stale.clone());
+        assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].status, status);
+    }
+}
+
+#[test]
 fn streamed_characters_update_every_open_tab_without_polling_or_selecting_it() {
     let mut app = crate::tests::fixture();
     let snapshot = app.snapshot.as_ref().unwrap();

@@ -16,6 +16,43 @@ import org.junit.function.ThrowingRunnable
 
 class IntentCanonicalStateTest {
     @Test
+    fun candidateAndReplyDoNotInheritThePreviousTurnOrItsOfflineRunner() {
+        val old =
+            JSONObject()
+                .put("id", "old")
+                .put("state", "accepted")
+                .put("runner_id", "offline")
+                .put(
+                    "agent_progress",
+                    JSONObject().put("phase", "finalizing").put("summary", "Alter Abschluss"),
+                )
+        val flow =
+            IntentFlow(
+                JSONObject()
+                    .put("commands", JSONArray().put(old))
+                    .put(
+                        "runners",
+                        JSONArray()
+                            .put(JSONObject().put("id", "offline").put("connection", "unreachable")),
+                    )
+            )
+        val ticket = JSONObject().put("execution_command", "old").put("state_changed_unix_ms", 1)
+        for ((state, color) in
+            listOf(
+                IntentState.IntegrationCheckQueued to AMBER,
+                IntentState.IntegrationCheckRunning to BLUE,
+                IntentState.IntegrationRepairRunning to BLUE,
+                IntentState.ValidationNeedsReply to PURPLE,
+            )) {
+            ticket.put("status", state.code)
+            assertEquals(IntentFlow.VALIDATION, flow.stage(ticket))
+            assertEquals(state.label(true), flow.presentation(ticket).label)
+            assertEquals(color, flow.presentation(ticket).color)
+            assertEquals(state.explanation(true), flow.statusDescription(ticket))
+        }
+    }
+
+    @Test
     fun actualFailuresAreRedAndTheirTooltipKeepsTheConcreteCause() {
         val flow = IntentFlow(JSONObject())
         for (state in

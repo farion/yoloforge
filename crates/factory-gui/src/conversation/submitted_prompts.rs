@@ -141,7 +141,7 @@ impl SubmittedPrompt {
                 }
                 for (index, image) in self.images.iter().enumerate() {
                     let key = self.image_key(index);
-                    let response = transcript_thumbnail(ui, app, key, image);
+                    let response = app.transcript_thumbnail(ui, key, image);
                     if self.transferring {
                         design::image_loading_bar(ui, response.rect);
                     }

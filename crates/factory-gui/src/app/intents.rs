@@ -227,6 +227,8 @@ impl App {
                     let mut dialog = Dialog::task(self.server.clone(), ticket.project_id, None);
                     if let Dialog::Task(task) = &mut dialog {
                         task.draft = crate::persistence::TaskDraft {
+                            depends_on: serde_json::from_value(pending.body["depends_on"].clone())
+                                .ok(),
                             reasoning: serde_json::from_value(pending.body["reasoning"].clone())
                                 .unwrap_or_default(),
                             base: None,

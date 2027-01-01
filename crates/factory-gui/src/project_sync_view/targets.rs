@@ -1,26 +1,6 @@
 //! Local checkout list and comparison labels.
 use super::*;
 
-pub(super) fn target_label(
-    phase: wire::TargetPhase,
-    current: bool,
-    connected: bool,
-) -> &'static str {
-    if !connected {
-        return crate::tr!("Warte auf Sync · GUI offline");
-    }
-    match phase {
-        wire::TargetPhase::Syncing => crate::tr!("Synchronisieren"),
-        wire::TargetPhase::LocalChanges => crate::tr!("Lokale Änderungen vorhanden"),
-        wire::TargetPhase::Unavailable => crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
-        wire::TargetPhase::Current if current => crate::tr!("Synchron"),
-        wire::TargetPhase::Current => {
-            crate::tr!("Die GUI hat den neuen Factory-Stand noch nicht bestätigt.")
-        }
-        wire::TargetPhase::Waiting => crate::tr!("Warte auf Git-Rückmeldung der GUI."),
-    }
-}
-
 pub(super) fn local_targets(app: &App, project: ProjectId) -> Vec<wire::LocalTarget> {
     let own = app.settings.local_copies.iter().find(|c| {
         c.server.trim_end_matches('/') == app.server.trim_end_matches('/') && c.project == project
@@ -51,10 +31,12 @@ pub(super) fn local_targets(app: &App, project: ProjectId) -> Vec<wire::LocalTar
             .map(|t| t.name.clone())
             .or_else(|| report.map(|r| r.name.clone()))
             .unwrap_or_else(|| crate::tr!("Dieses Gerät").into());
+        let connected =
+            Some(app.online && registered.is_none_or(|target| target.connected != Some(false)));
         targets.retain(|t| t.desktop != desktop);
         targets.push(wire::LocalTarget {
             error,
-            connected: Some(app.online),
+            connected,
             auto_submit_at_ms: report.and_then(|r| r.auto_submit_at_ms),
             desktop,
             name,
@@ -117,6 +99,7 @@ pub(super) fn confirmation_progress(
 
 pub(super) fn target_connected(app: &App, target: &wire::LocalTarget) -> bool {
     app.online
+        && target.connected != Some(false)
         && if app.backend.desktop_id == Some(target.desktop) {
             true
         } else if let Some(desktops) = app
@@ -152,6 +135,20 @@ pub(super) fn target_status(
         }
         wire::TargetPhase::Current => Status::LocalBehind,
     }
+}
+
+pub(super) fn target_view_status(
+    app: &App,
+    project: ProjectId,
+    target: &wire::LocalTarget,
+    state: &wire::State,
+    connected: bool,
+) -> Status {
+    super::delays::status(
+        current_view(app, project),
+        &format!("desktop/{}", target.desktop),
+        target_status(target, state, connected),
+    )
 }
 
 pub(super) fn show_local_targets(
@@ -193,44 +190,49 @@ pub(super) fn show_local_targets(
         ui.push_id(target.desktop,|ui| {
             let current=target.commit.is_some() && target.commit==state.head;
             let connected=target_connected(app,&target);
-            let status = target_status(&target, state, connected);
+            let status = target_view_status(app, project, &target, state, connected);
             let color = status.color();
             let working = connected && target.phase == wire::TargetPhase::Syncing;
             let os = target.operating_system.as_deref().unwrap_or(crate::tr!("OS nicht gemeldet"));
             let title = format!("{} ({os})", target.name);
             let distance = distance_label(state, target.commit.as_deref(), comparison.as_ref());
+            let description = super::evidence::description(&target.path, target.phase,
+                target.commit.as_deref(), state.head.as_deref(), target.seen_ms, connected);
             let response = design::sync_status_tile(ui, design::SyncTile {
-                title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected),
+                title: &title, subtitle: Some(&target.path), status: &description,
                 icon: status.icon(), color, working,
                 clickable: true, commit: target.commit.as_deref(), distance: Some(&distance),
             }, |ui| {
+            if !connected || !super::delays::contains(current_view(app, project), &format!("desktop/{}", target.desktop)) {
+                ui.label(RichText::new(&description).size(design::LIST_CARD_DETAIL_SIZE).color(color));
+            }
+            super::delays::target(ui, current_view(app, project), &format!("desktop/{}", target.desktop), connected);
             if connected && target.phase == wire::TargetPhase::LocalChanges {
                 if let Some(due) = target.auto_submit_at_ms {
                     ui.colored_label(color, local_countdown(due, crate::overview::now_ms()));
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
             }
-            if status != Status::Current && status != Status::LocalChanges {
-                let reason = if connected && target.phase == wire::TargetPhase::Waiting && state.head.is_none() {
-                    crate::tr!("Wartet auf den ersten Factory-Referenzstand.")
-                } else if connected && target.phase == wire::TargetPhase::Waiting && target.commit.is_some() {
-                    crate::tr!("Warte auf Bestätigung des Commits durch die Factory.")
-                } else if connected && target.phase == wire::TargetPhase::Unavailable {
-                    target.error.as_deref().unwrap_or_else(||target_label(target.phase,current,connected))
-                } else { target_label(target.phase,current,connected) };
-                ui.label(RichText::new(reason)
-                    .size(design::LIST_CARD_DETAIL_SIZE).color(color));
-                if target.seen_ms > 0 && connected {
+            if connected {
+                if let Some(error) = target.error.as_deref() {
+                    ui.label(RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE).color(RED));
+                }
+            }
+                if target.seen_ms > 0 {
                     ui.label(RichText::new(crate::tr!("Letzte Git-Meldung: {}",crate::model::timestamp(target.seen_ms)))
                         .size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
                 }
-            }
+                if !connected {
+                    if let Some(error) = target.error.as_deref() {
+                        ui.label(RichText::new(crate::tr!("Zuletzt gemeldeter Fehler: {}", error))
+                            .size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
+                    }
+                }
             if app.backend.desktop_id==Some(target.desktop) {
                 #[cfg(test)]
                 ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),(egui::Rect::NOTHING,false)));
                 if own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current).is_some() {
                     if target.phase==wire::TargetPhase::Unavailable {
-                        ui.label(RichText::new(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht.")).size(design::LIST_CARD_DETAIL_SIZE));
                         if design::action_link(ui, crate::tr!("Lokale Kopie"), None).is_some_and(|link| link.clicked()) {
                             app.dialog = Some(crate::dialogs::Dialog::local_copy(project));
                         }

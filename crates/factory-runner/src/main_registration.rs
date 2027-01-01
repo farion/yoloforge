@@ -76,6 +76,7 @@ fn runner_registration_capabilities(
                 factory_protocol::releases::CAPABILITY,
                 factory_protocol::releases::SNAPSHOT_CAPABILITY,
                 factory_protocol::project_checks::CAPABILITY,
+                factory_protocol::project_checks::START_CAPABILITY,
             ]
             .map(str::to_owned),
         );

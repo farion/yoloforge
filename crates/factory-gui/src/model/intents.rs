@@ -165,7 +165,7 @@ pub(crate) fn intent_waiting_runner<'a>(
     s: &'a Snapshot,
     t: &Ticket,
 ) -> Option<&'a factory_protocol::RunnerView> {
-    if !matches!(t.status.pill_status(), "working" | "technical") {
+    if t.status.is_candidate_phase() || !matches!(t.status.pill_status(), "working" | "technical") {
         return None;
     }
     let command = live_intent_command(s, t, current_intent_run(s, t))?;
@@ -357,35 +357,51 @@ pub(crate) fn intent_status_description(s: &Snapshot, t: &Ticket) -> String {
     if let Some(detail) = intent_runner_wait_description(s, t) {
         return detail;
     }
-    let detail = if t.status.permits("accept") || t.status.completed() {
+    if let Some(step) = implementation_startup_label(s, t) {
+        return step;
+    }
+    use TicketState::*;
+    let detail = if t.status.permits("answer")
+        || t.status.completed()
+        || matches!(
+            t.status,
+            Draft
+                | Cancelled
+                | Ready
+                | InProgress
+                | DiscussionRunning
+                | DiscussionNeedsDecision
+                | Validating
+                | ValidationFinalizing
+        ) {
         None
     } else {
         visible_routing_note(t)
+            .filter(|text| !text.trim().is_empty())
             .or_else(|| intent_blocker_detail(s, t))
             .or_else(|| {
-                let command = if t.status.lifecycle() == TicketState::Validating {
-                    s.commands.iter().rev().find(|c| {
-                        c.agent_spec
-                            .as_ref()
-                            .is_some_and(|a| a.review_of == Some(t.id))
-                    })
+                if !matches!(
+                    t.status,
+                    ImplementationStarting
+                        | ImplementationPreparing
+                        | ValidationStarting
+                        | DiscussionPreparing
+                ) {
+                    return None;
+                }
+                let command = live_intent_command(s, t, current_intent_run(s, t))?;
+                let assigned = if t.status == ValidationStarting {
+                    command
+                        .agent_spec
+                        .as_ref()
+                        .is_some_and(|a| a.review_of == Some(t.id))
                 } else {
-                    s.commands
-                        .iter()
-                        .find(|c| Some(c.id) == t.execution_command)
-                }?;
+                    Some(command.id) == t.execution_command
+                };
                 command
                     .agent_progress
                     .as_ref()
-                    .filter(|p| {
-                        matches!(
-                            p.phase,
-                            AgentPhase::Starting
-                                | AgentPhase::Unknown
-                                | AgentPhase::Failed
-                                | AgentPhase::Finalizing
-                        )
-                    })
+                    .filter(|p| assigned && p.phase == AgentPhase::Starting)
                     .map(|p| p.summary.as_str())
                     .filter(|text| !text.starts_with("direct-start:"))
             })

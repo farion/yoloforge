@@ -1,6 +1,29 @@
 use super::*;
 
 impl App {
+    pub(super) fn receive_live_intent(&mut self, event: &factory_protocol::FactoryEvent) {
+        let Ok(row) = serde_json::from_value::<factory_protocol::desktop_reads::IntentRow>(
+            event.payload["intent"].clone(),
+        ) else {
+            return;
+        };
+        if row.id.to_string() != event.aggregate_id {
+            return;
+        }
+        let Some(snapshot) = &mut self.snapshot else {
+            return;
+        };
+        let Some(index) = snapshot.tickets.iter().position(|ticket| {
+            ticket.id == row.id
+                && ticket.project_id == row.project_id
+                && ticket.revision.0 < row.revision.0
+        }) else {
+            return;
+        };
+        std::sync::Arc::make_mut(snapshot).tickets[index] = row.list_ticket();
+        self.observe_archive_membership(&row);
+    }
+
     pub(super) fn observe_archive_membership(
         &mut self,
         row: &factory_protocol::desktop_reads::IntentRow,

@@ -94,6 +94,14 @@ fun WorkCardScreen(
                                 motionEnabled = motionEnabled,
                             )
                     }
+                    if (card.explanation.isNotBlank())
+                        Text(
+                            card.explanation,
+                            Modifier.padding(top = 4.dp),
+                            color = Color(FactoryColors.MUTED),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
                     card.error?.let { Text(it, color = Color(FactoryColors.RED), fontSize = 12.sp) }
                     Text(
                         card.title,

@@ -19,24 +19,17 @@ internal fun MainActivity.previewArchiveImage(descriptor: JSONObject) {
 internal fun MainActivity.archiveThumbnail(target: LinearLayout, descriptor: JSONObject) {
     val image =
         ImageThumbnailView(
-                this,
-                descriptor.optString("name", "Bild"),
-                { previewArchiveImage(descriptor) },
-                Callable {
-                    if (descriptor.optString("status") == "stored_blob")
-                        PreviewBitmapSource.Stored(
-                            ArchiveBlobs.download(api(), descriptor, cacheDir)
-                        )
-                    else PreviewBitmapSource.Inline(ArchiveContent.bytes(descriptor))
-                },
-            )
-            .apply {
-                val digest = descriptor.optString("sha256")
-                if (digest.isNotEmpty()) {
-                    sharedRequest = transcriptThumbnails.request(digest, dp(80))
-                }
-            }
-    target.addView(image, LinearLayout.LayoutParams(dp(80), dp(80)))
+            this,
+            descriptor.optString("name", "Bild"),
+            { previewArchiveImage(descriptor) },
+            Callable {
+                if (descriptor.optString("status") == "stored_blob")
+                    PreviewBitmapSource.Stored(ArchiveBlobs.download(api(), descriptor, cacheDir))
+                else PreviewBitmapSource.Inline(ArchiveContent.bytes(descriptor))
+            },
+            descriptor.optString("sha256"),
+        )
+    target.addView(image, LinearLayout.LayoutParams(-1, -2))
 }
 
 internal fun MainActivity.previewImage(
@@ -119,9 +112,14 @@ internal fun MainActivity.previewImage(
 }
 
 internal fun MainActivity.chooseArchiveFile(file: JSONObject) {
+    if (file.optString("status") != "stored_blob") {
+        exportPreview(file.optString("name"), "application/octet-stream", false) {
+            it.write(ArchiveContent.bytes(file))
+        }
+        return
+    }
     try {
-        if ("stored_blob" == file.optString("status")) ArchiveBlobs.validate(file)
-        else ArchiveContent.bytes(file)
+        ArchiveBlobs.validate(file)
         vault.put(
             "archive-export",
             JSONObject()

@@ -53,6 +53,7 @@ fun ProjectFactoryMenuScreen(
     menu: Painter,
     playback: @Composable () -> Painter,
     chart: @Composable () -> Painter,
+    settings: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -66,6 +67,16 @@ fun ProjectFactoryMenuScreen(
             onDismissRequest = { expanded = false },
             modifier = Modifier.widthIn(min = 240.dp),
         ) {
+            if (settings != null) {
+                DropdownMenuItem(
+                    text = { Text("Projekt-Einstellungen") },
+                    enabled = state.hasProject,
+                    onClick = {
+                        expanded = false
+                        settings()
+                    },
+                )
+            }
             ActionHelp(ProjectFactoryMenuState.PAUSE_HELP, state.blocked) {
                 DropdownMenuItem(
                     text = { Text(state.pauseLabel) },

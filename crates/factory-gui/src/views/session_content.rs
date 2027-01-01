@@ -241,13 +241,7 @@ impl App {
                 .and_then(|id| snapshot.tickets.iter().find(|t| t.id == id))
                 .map(|t| (snapshot, t))
         }) {
-            if self.online
-                && (execution.or(starting_execution))
-                    .is_some_and(|c| Some(c.id) == ticket.execution_command)
-            {
-                footer.status = implementation_startup_label(snapshot, ticket)
-                    .map(|label| (label.into(), BLUE));
-            }
+            footer.status = Some(intent_presentation(snapshot, ticket));
         }
         footer.details = self.session_footer_details(
             execution.or(starting_execution),

@@ -132,25 +132,12 @@ internal fun MainActivity.renderSyncIntegrator() {
                     "Integrator",
                     R.drawable.ic_plugs_connected,
                     online &&
-                        IntentFlow.field(
-                            IntentFlow.child(
-                                IntentFlow.child(projectSyncStatus(projectId).state, "integration"),
-                                "check",
-                            ),
-                            "repair_state",
-                        ) == "accepted",
+                        IntentFlow.child(projectSyncStatus(projectId).state, "integration")
+                            ?.optBoolean("working") == true,
                 )
             )
         blocked = if (online) null else "Keine Verbindung zur Factory."
-        open = {
-            val check =
-                IntentFlow.child(
-                    IntentFlow.child(projectSyncStatus(projectId).state, "integration"),
-                    "check",
-                )
-            if (check != null) projectMerger(projectId!!, check.optLong("integration", -1))
-            else projectMerger(projectId!!)
-        }
+        open = { projectMerger(projectId!!) }
     }
 }
 
@@ -200,71 +187,47 @@ internal fun MainActivity.renderProjectSync() {
             sync.factoryStatus(online),
             sync.head,
             "Referenzstand",
-            messages = sync.validationMessages(),
-            messageColor = FactoryStyle.RED,
+            runnerStatus =
+                if (!online) "Factory offline"
+                else if (sync.delays.isNotEmpty()) null else sync.factoryStand(),
+            delays = sync.delays,
         )
     val copies =
         sync.orderedCopies.map { copy ->
             val os = IntentFlow.field(copy, "operating_system")
             val commit = IntentFlow.field(copy, "commit")
             val status = sync.copyStatus(copy, online)
+            val delays = sync.delaysForDesktop(IntentFlow.field(copy, "desktop"))
             SyncTile(
                 copy.optString("name", "Client") + " (" + os.ifEmpty { "OS nicht gemeldet" } + ")",
                 IntentFlow.field(copy, "path"),
                 status,
                 commit,
                 sync.distance(commit, IntentFlow.child(sync.copies, "comparison")).orEmpty(),
-                messages =
-                    buildList {
-                        when (status) {
-                            SyncStatus.LOCAL_BEHIND ->
-                                add("Die GUI hat den neuen Factory-Stand noch nicht bestätigt.")
-                            SyncStatus.CHECKOUT_WAITING ->
-                                add(
-                                    when {
-                                        sync.head.isEmpty() ->
-                                            "Wartet auf den ersten Factory-Referenzstand."
-                                        commit.isNotEmpty() ->
-                                            "Warte auf Bestätigung des Commits durch die Factory."
-                                        else -> "Warte auf Git-Rückmeldung der GUI."
-                                    }
-                                )
-                            SyncStatus.LOCAL_CHANGES ->
-                                if (!copy.has("auto_submit_at_ms"))
-                                    add(
-                                        "Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein."
-                                    )
-                            SyncStatus.CURRENT -> Unit
-                            SyncStatus.UNAVAILABLE ->
-                                add(IntentFlow.field(copy, "error").ifEmpty { status.label })
-                            else -> add(status.label)
-                        }
-                        if (
-                            status in
-                                listOf(
-                                    SyncStatus.RUNNING,
-                                    SyncStatus.CHECKOUT_WAITING,
-                                    SyncStatus.UNAVAILABLE,
-                                    SyncStatus.LOCAL_BEHIND,
-                                )
-                        )
-                            gitReportTime(copy)?.let { add(it) }
-                    },
+                runnerStatus =
+                    if (status == SyncStatus.COPY_OFFLINE) "GUI offline"
+                    else if (delays.isEmpty()) gitTargetStand(copy, commit, sync.head) else null,
+                messages = gitTargetMessages(copy, status != SyncStatus.COPY_OFFLINE, delays),
                 messageColor = status.color(),
                 open = { localCopyDetails(project, copy) },
                 autoSubmitAtMs =
                     if (copy.isNull("auto_submit_at_ms")) null
                     else copy.optLong("auto_submit_at_ms"),
+                delays = delays,
             )
         }
     val runners =
         sync.rows
             .associate { row ->
                 val messages = mutableListOf<String>()
+                val delays = sync.delaysForRunner(row.id)
                 val error = IntentFlow.field(IntentFlow.child(sync.state, "blocked"), row.id)
-                if (row.connected && error.isNotEmpty()) messages.add(error)
-                else if (row.connected && row.status == SyncStatus.RETRYING)
-                    messages.add("Der Sync wird automatisch wiederholt. Details stehen im Log.")
+                if (
+                    row.connected &&
+                        error.isNotEmpty() &&
+                        delays.none { it.blocker.contains(error) }
+                )
+                    messages.add(error)
                 val repairBlocker =
                     common
                         ?: if (!row.supported)
@@ -279,7 +242,10 @@ internal fun MainActivity.renderProjectSync() {
                         row.status,
                         row.applied,
                         if (row.connected) sync.distance(row.applied, sync.comparison) else "",
-                        row.status.runnerLabel(),
+                        if (!row.connected) "Offline"
+                        else if (delays.isEmpty())
+                            gitTargetStand(JSONObject(), row.applied, sync.head)
+                        else null,
                         messages,
                         open = {
                             val runner =
@@ -300,6 +266,7 @@ internal fun MainActivity.renderProjectSync() {
                                     confirmSyncRepair(project, sync, listOf(row), false)
                                 }
                             else null,
+                        delays = delays,
                     )
             }
             .toMutableMap()
@@ -320,7 +287,7 @@ internal fun MainActivity.renderProjectSync() {
                         write(ProjectSync.runnerCheckoutPath(project, id), newRequest())
                     }
                 else null,
-                sync.head.isNotEmpty(),
+                sync.head,
             )
     }
     val hasCopies = intentFlow().supports(ProjectSync.TARGETS_CAPABILITY)
@@ -337,12 +304,11 @@ internal fun MainActivity.renderProjectSync() {
     content.show(
         listOf(factory.title) + copies.map { it.title } + runners.values.map { it.title }
     ) {
-        if (sync.conflict)
+        if (sync.conflict && sync.delays.isEmpty())
             CollectionMessage(
-                "Widersprüchliche Projektstände. Eine Reparatur übernimmt den Factory-Stand."
+                "Factory meldet widersprüchliche Projektstände: " +
+                    sync.state?.optJSONArray("conflict")?.toString().orEmpty()
             )
-        if (sync.repairInProgress())
-            CollectionMessage("Sync-Reparatur läuft oder wartet auf einen Runner.")
         if (online && allBlocker == null)
             CollectionAction("Alle Syncprobleme beheben") {
                 confirmSyncRepair(project, sync, targets, true)
@@ -362,6 +328,7 @@ internal fun MainActivity.renderProjectSync() {
         SyncHeading("Runner")
         if (runners.isEmpty()) CollectionMessage("Noch kein Runner für dieses Projekt bekannt.")
         for (runner in runners.values) SyncTileScreen(runner)
+        ProjectSyncCli(project)
     }
 }
 

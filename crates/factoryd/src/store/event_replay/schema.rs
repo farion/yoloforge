@@ -236,6 +236,8 @@ pub(super) const TABLES: &[Table] = &[
     chat_admin_mutation_receipt::HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_REASONING,
     chat_admin_mutation_receipt::HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_PERMISSIONS,
     interrupt_session::HISTORY_INTERRUPT_SESSION,
+    task_models::HISTORY_TASK_MODELS,
+    task_models::HISTORY_TASK_MODELS_REASONING,
 ];
 #[path = "schema/ranges.rs"]
 mod ranges;
@@ -382,6 +384,8 @@ mod supervisor_evaluation;
 mod supervisor_policy;
 #[path = "schema/task_edit.rs"]
 mod task_edit;
+#[path = "schema/task_models.rs"]
+mod task_models;
 #[path = "schema/task_reallocated_evidence.rs"]
 mod task_reallocated_evidence;
 #[path = "schema/task_retry_evidence.rs"]

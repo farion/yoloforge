@@ -33,6 +33,7 @@ pub(super) const SQL: &str = concat!(
     include_str!("../../../postgres/current/merger_git_output.sql"),
     include_str!("../../../postgres/current/direct_cleanup.sql"),
     include_str!("../../../postgres/current/validation.sql"),
+    include_str!("../../../postgres/current/intent_checks.sql"),
     include_str!("../../../postgres/current/handoffs.sql"),
     include_str!("../../../postgres/current/settings_values.sql"),
     include_str!("../../../postgres/current/google_usage.sql"),

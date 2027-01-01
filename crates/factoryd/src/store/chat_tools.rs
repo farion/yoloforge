@@ -132,9 +132,9 @@ impl Store {
 
     pub(crate) fn chat_tool(&self, project: ProjectId, tool: Tool) -> Result<Value> {
         match tool {
-            Tool::AdminManage { .. } | Tool::AdminContext { .. } => Err(StoreError::Invalid(
-                "Administration requires live Chat authentication",
-            )),
+            Tool::IntentWrite { .. } | Tool::AdminManage { .. } | Tool::AdminContext { .. } => Err(
+                StoreError::Invalid("Administration requires live Chat authentication"),
+            ),
             Tool::Project {} => {
                 let p = self.desktop_project_detail(project)?;
                 output(

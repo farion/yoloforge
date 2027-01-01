@@ -184,10 +184,11 @@ fun ComposerActions(
     state: ComposerUiState,
     send: (String) -> Unit,
     attach: () -> Unit,
+    attachmentMenu: List<Pair<String, () -> Unit>> = emptyList(),
     navigation: @Composable () -> Unit = {},
 ) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
-        CompactComposerActions(platform, state, send, attach, navigation)
+        CompactComposerActions(platform, state, send, attach, attachmentMenu, navigation)
     }
 }
 
@@ -197,6 +198,7 @@ private fun CompactComposerActions(
     state: ComposerUiState,
     send: (String) -> Unit,
     attach: () -> Unit,
+    attachmentMenu: List<Pair<String, () -> Unit>>,
     navigation: @Composable () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -210,15 +212,32 @@ private fun CompactComposerActions(
     ) {
         Box(Modifier.weight(1f)) { navigation() }
         if (state.attachVisible) {
-            IconButton(
-                onClick = attach,
-                enabled = state.attachBlocked == null,
-                modifier =
-                    Modifier.size(40.dp).semantics {
-                        stateDescription = state.attachBlocked.orEmpty()
-                    },
-            ) {
-                Icon(platform.paperclip(), state.attachLabel)
+            Box {
+                var open by remember { mutableStateOf(false) }
+                IconButton(
+                    onClick = { if (attachmentMenu.isEmpty()) attach() else open = true },
+                    enabled = state.attachBlocked == null,
+                    modifier =
+                        Modifier.size(40.dp).semantics {
+                            stateDescription = state.attachBlocked.orEmpty()
+                        },
+                ) {
+                    Icon(platform.paperclip(), state.attachLabel)
+                }
+                DropdownMenu(
+                    open && attachmentMenu.isNotEmpty() && state.attachBlocked == null,
+                    onDismissRequest = { open = false },
+                ) {
+                    for ((label, action) in attachmentMenu) {
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                open = false
+                                action()
+                            },
+                        )
+                    }
+                }
             }
         }
         val enabled = state.blocked == null

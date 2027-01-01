@@ -400,6 +400,7 @@ pub(super) async fn long_http_prompt_reaches_its_own_worker_without_truncation_o
         &store,
         "/v1/tasks/submit-with-model",
         &models::SubmitTaskWithModel {
+            depends_on: None,
             message_id: None,
             reasoning: Default::default(),
             submission: SubmitTask {

@@ -26,6 +26,44 @@ pub(super) fn changed(db: &Transaction<'_>, project: ProjectId) -> Result<()> {
     publish_revision(db, project, "project.sync")
 }
 
+/// Execution metadata only invalidates a sync view when that execution can
+/// actually delay a pending sync submission.
+pub(super) fn delay_changed(
+    db: &Transaction<'_>,
+    project: ProjectId,
+    command: CommandId,
+    metadata_changed: bool,
+) -> Result<()> {
+    if !metadata_changed {
+        return Ok(());
+    }
+    let dependent = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_integrations i
+        WHERE i.project_id=$1 AND i.status<>'integrated' AND i.source NOT LIKE 'intent/%'
+          AND (i.merger_command=$2 OR i.merger_prepare=$2
+            OR (i.status='conflict' AND i.merger_command IS NULL
+              AND EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head=i.base_oid)
+              AND EXISTS(SELECT 1 FROM project_mergers m
+                JOIN commands c ON c.id=m.command_id
+                WHERE m.project_id=i.project_id AND m.command_id=$2
+                  AND c.state IN ('pending','accepted')))))",
+        params![project.to_string(), command.to_string()],
+        |r| r.get(0),
+    )?;
+    notify_delay_change(metadata_changed, dependent, || changed(db, project))
+}
+
+fn notify_delay_change(
+    metadata_changed: bool,
+    dependent: bool,
+    publish: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if metadata_changed && dependent {
+        publish()?;
+    }
+    Ok(())
+}
+
 fn publish_revision(db: &Transaction<'_>, project: ProjectId, kind: &str) -> Result<()> {
     let revision: u64 = db.query_row(PUBLISH_REVISION, [project.to_string()], decode_revision)?;
     append_event(db, kind, &project.to_string(), &revision)?;
@@ -147,7 +185,11 @@ fn local_target(
         name: report.name,
         path: report.path,
         commit: report.commit,
-        phase: report.phase,
+        phase: if !connected && report.phase == wire::TargetPhase::Syncing {
+            wire::TargetPhase::Unavailable
+        } else {
+            report.phase
+        },
         auto_submit_at_ms: report.auto_submit_at_ms,
         operating_system: None,
     }

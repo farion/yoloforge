@@ -536,6 +536,7 @@ pub(super) async fn next_validation(
         return invalid();
     }
     let registration = entry.registration;
+    let start_protocol = entry.supports(factory_protocol::project_checks::START_CAPABILITY);
     drop(registry);
     crate::runner_queue::receive(
         &app,
@@ -544,7 +545,7 @@ pub(super) async fn next_validation(
         principal,
         wait,
         "validation",
-        move |store| store.project_check_queue(runner, registration),
+        move |store| store.project_check_queue(runner, registration, start_protocol),
         Option::is_some,
     )
     .await

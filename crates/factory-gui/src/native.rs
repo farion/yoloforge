@@ -719,6 +719,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             if state.app.backend.connection_changed()
                 || settings.language != data.settings.language
                 || settings.sidebar_collapsed != data.settings.sidebar_collapsed
+                || settings.sync_live_cli != data.settings.sync_live_cli
                 || settings.hide_overview_session_activity
                     != data.settings.hide_overview_session_activity
             {

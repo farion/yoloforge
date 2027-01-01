@@ -58,6 +58,11 @@ internal fun MainActivity.compose(
         val saved = draft.optJSONArray("images")
         for (i in 0..<saved!!.length()) images.add(saved.optJSONObject(i))
     }
+    dependencyChoices = emptyList()
+    composeDependencies =
+        (draft?.optJSONArray("depends_on") ?: ticket?.optJSONArray("depends_on"))?.let { ids ->
+            List(ids.length()) { ids.getString(it) }
+        }
     composeProjectKnowledge = IntentFlow.composerProjectKnowledge(draft)
     composeGrillMe =
         if (draft != null && draft.has("grill_me")) draft.optBoolean("grill_me") else null
@@ -84,6 +89,13 @@ internal fun MainActivity.compose(
             ticket != null && !queued && draftDeleteAvailable(flow, ticket),
             if (online) null else "Keine Verbindung zur Factory.",
             object : IntentComposerEvents {
+                override fun chooseDependencies() = loadDependencies(true)
+
+                override fun removeDependency(id: String) {
+                    composeDependencies = composeDependencies.orEmpty() - id
+                    persistIntentDraft()
+                }
+
                 override fun chooseModel() {
                     chooseIntentOptions(true)
                 }
@@ -140,6 +152,7 @@ internal fun MainActivity.compose(
         LinearLayout.LayoutParams(-1, -2),
     )
     composing = true
+    if (!composeDependencies.isNullOrEmpty()) loadDependencies(false)
     val pickedImage = documents.takeIntentAttachment()
     if (pickedImage != null) addImage(pickedImage)
 }
@@ -152,6 +165,10 @@ internal fun MainActivity.refreshIntentComposerOptions() {
                 composeProjectKnowledge,
                 intentFlow().supports(INTENT_RUNNER_CAPABILITY) || !composeRunner.isEmpty(),
                 intentRunnerLabel(composeRunner),
+                composeDependencies.orEmpty().associateWith { id ->
+                    dependencyChoices.firstOrNull { it.optString("id") == id }?.optString("key")
+                        ?: id
+                },
             )
         )
 }
@@ -244,7 +261,7 @@ internal fun MainActivity.submitDraft(mode: IntentSubmitMode) {
                     .put("implementer", if (composeModel == null) JSONObject.NULL else composeModel)
                     .put("reasoning", composeReasoning)
                     .put("local_mcps", if (composeMcps == null) JSONObject.NULL else composeMcps)
-        } else if (composeOptionsChanged) {
+        } else if (composeOptionsChanged || composeDependencies != null) {
             path = "/v1/tasks/submit-with-model"
             body =
                 JSONObject()
@@ -252,6 +269,10 @@ internal fun MainActivity.submitDraft(mode: IntentSubmitMode) {
                     .put("implementer", if (composeModel == null) JSONObject.NULL else composeModel)
                     .put("reasoning", composeReasoning)
                     .put("local_mcps", if (composeMcps == null) JSONObject.NULL else composeMcps)
+        }
+        composeDependencies?.let {
+            body.put("depends_on", JSONArray(it))
+            if (!composeOptionsChanged && editTicket != null) body.remove("reasoning")
         }
         body.put("request_id", task.getString("request_id"))
         // Use the available selection. Optional catalog I/O never precedes durable

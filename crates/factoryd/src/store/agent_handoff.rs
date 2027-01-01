@@ -1,9 +1,7 @@
-//! A tool requests handoff; only a settled, archived Runner snapshot releases it.
+//! A tool requests handoff; only a settled Runner snapshot releases it.
 //! While held=1, manual_sessions.review_source is the durable pending source.
 //! After release it retains its existing meaning: the exact source for Review.
 use super::*;
-const PENDING_NOTE: &str =
-    "Übergabe angefordert: Runner sichert nach Turn-Ende den Review-Snapshot.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum SnapshotState {
@@ -25,6 +23,24 @@ fn snapshot_state(command: &RunnerCommand) -> SnapshotState {
         SnapshotState::Ready
     } else {
         SnapshotState::Blocked
+    }
+}
+
+pub(super) fn pending_status(command: &RunnerCommand, confirmed: bool) -> TicketState {
+    match snapshot_state(command) {
+        SnapshotState::TurnRunning if command.state == CommandState::Pending => {
+            TicketState::ImplementationStarting
+        }
+        SnapshotState::TurnRunning => match command.agent_progress.as_ref().map(|p| p.phase) {
+            Some(AgentPhase::Finalizing | AgentPhase::Succeeded) => {
+                TicketState::ImplementationSaving
+            }
+            _ => TicketState::InProgress,
+        },
+        SnapshotState::Retry => TicketState::SnapshotRetry,
+        SnapshotState::Blocked => TicketState::HandoffBlocked,
+        SnapshotState::Ready if confirmed => TicketState::ValidationQueued,
+        SnapshotState::Ready => TicketState::HandoffPending,
     }
 }
 
@@ -70,8 +86,8 @@ pub(super) fn request(
     tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held,review_source)
         VALUES($1,$2,$3,1,$4) ON CONFLICT(root_id) DO UPDATE SET held=1,review_source=excluded.review_source",
         params![root.to_string(), owner.id.to_string(), ticket.id.to_string(), command.id.to_string()])?;
-    ticket.status = TicketState::HandoffPending;
-    ticket.routing_note = PENDING_NOTE.into();
+    ticket.status = TicketState::InProgress;
+    ticket.routing_note.clear();
     super::scheduler::save_ticket(tx, &mut ticket)?;
     event(
         tx,
@@ -92,7 +108,10 @@ pub(super) fn supersede(tx: &Transaction<'_>, root: CommandId) -> Result<()> {
             "SELECT t.id FROM manual_sessions m JOIN tickets t ON t.id=m.ticket_id WHERE m.root_id=$1",
             [root.to_string()])?.pop();
         if let Some(mut ticket) = ticket {
-            if ticket.status == TicketState::HandoffPending {
+            if matches!(
+                ticket.status,
+                TicketState::HandoffPending | TicketState::ImplementationSaving
+            ) {
                 ticket.status = TicketState::InProgress;
                 ticket.routing_note.clear();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
@@ -118,7 +137,10 @@ pub(super) fn supersede_for_native_input(tx: &Transaction<'_>, root: CommandId) 
             "SELECT t.id FROM manual_sessions m JOIN tickets t ON t.id=m.ticket_id WHERE m.root_id=$1",
             [root.to_string()])?.pop();
         if let Some(mut ticket) = ticket {
-            if ticket.status == TicketState::HandoffPending {
+            if matches!(
+                ticket.status,
+                TicketState::HandoffPending | TicketState::ImplementationSaving
+            ) {
                 ticket.status = TicketState::InProgress;
                 ticket.routing_note.clear();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
@@ -194,6 +216,14 @@ pub(super) fn advance(tx: &Transaction<'_>, project: Option<ProjectId>) -> Resul
             super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
             continue;
         }
+        if !handoff_answered(tx, command.id)? {
+            if ticket.status != TicketState::HandoffPending {
+                ticket.status = TicketState::HandoffPending;
+                ticket.routing_note.clear();
+                super::scheduler::save_ticket(tx, &mut ticket)?;
+            }
+            continue;
+        }
         if !super::manual_sessions::idle(tx, &command)?
             || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
             || tx.query_row(
@@ -203,12 +233,6 @@ pub(super) fn advance(tx: &Transaction<'_>, project: Option<ProjectId>) -> Resul
                 |r| r.get::<_, bool>(0),
             )?
         {
-            continue;
-        }
-        if !handoff_answered(tx, command.id)? {
-            ticket.status = TicketState::HandoffPending;
-            ticket.routing_note = "Der Runner gleicht die gespeicherte Antwort auf die Übergabe-Anfrage automatisch mit OpenCode ab.".into();
-            super::scheduler::save_ticket(tx, &mut ticket)?;
             continue;
         }
         let released = tx.execute(
@@ -222,9 +246,11 @@ pub(super) fn advance(tx: &Transaction<'_>, project: Option<ProjectId>) -> Resul
         let Some(status) = released_status(released) else {
             continue;
         };
-        ticket.status = status;
-        ticket.routing_note.clear();
-        super::scheduler::save_ticket(tx, &mut ticket)?;
+        if ticket.status != TicketState::ValidationQueued || !ticket.routing_note.is_empty() {
+            ticket.status = status;
+            ticket.routing_note.clear();
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+        }
         event(tx, "session.manual", root.to_string(), &false)?;
     }
     Ok(())
@@ -240,7 +266,7 @@ pub(super) fn latest_grant_sql(command: &str) -> String {
             ORDER BY q.rowid DESC NULLS LAST LIMIT 1")
 }
 
-fn handoff_answered(tx: &Transaction<'_>, command: CommandId) -> Result<bool> {
+pub(super) fn handoff_answered(tx: &Transaction<'_>, command: CommandId) -> Result<bool> {
     let receipt: Option<String> = tx
         .query_row(
             &format!(

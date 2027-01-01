@@ -43,6 +43,7 @@ internal fun ProjectValueSubmission.toJson(): JSONObject =
             "grants",
             JSONObject()
                 .put("agents", JSONArray(grants.agents))
-                .put("workflows", JSONArray(grants.workflows)),
+                .put("workflows", JSONArray(grants.workflows))
+                .put("projects", JSONArray(grants.projects)),
         )
         .put("value", value)

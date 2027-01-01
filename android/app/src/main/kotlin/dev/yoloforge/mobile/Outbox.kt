@@ -188,9 +188,13 @@ internal class Outbox(private val store: RecordStore) {
         ): Boolean =
             current == null ||
                 current.optString("base") == endpoint &&
-                    method == "POST" &&
-                    (path.startsWith("/v1/directs/") && path.endsWith("/prompt") ||
-                        path.endsWith("/queued-prompt"))
+                    (method == "POST" &&
+                        (path.startsWith("/v1/directs/") && path.endsWith("/prompt") ||
+                            path.endsWith("/queued-prompt")) ||
+                        method == "DELETE" &&
+                            path.startsWith("/v1/tasks/") &&
+                            path.endsWith("/inactive") &&
+                            entries(current).none { it.optString("path") == path })
 
         fun rejected(status: Int): Boolean = status in 400..499 && status !in listOf(401, 408, 429)
 

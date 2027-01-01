@@ -20,6 +20,36 @@ pub struct DesktopRead {
 }
 
 impl Store {
+    /// Live subscribers need the current bounded list row, even when the
+    /// original event has been overtaken during replay.
+    pub(super) fn attach_live_intents(db: &Connection, events: &mut [FactoryEvent]) -> Result<()> {
+        let ids = events
+            .iter()
+            .filter(|e| e.kind == "ticket.updated")
+            .map(|e| e.aggregate_id.clone())
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let rows = intent_rows(
+            db,
+            "SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
+             WHERE t.id=ANY($1::text[]) AND NOT EXISTS(
+                 SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+            [ids],
+        )?;
+        for row in rows {
+            if let Some(event) = events
+                .iter_mut()
+                .rev()
+                .find(|e| e.kind == "ticket.updated" && e.aggregate_id == row.id.to_string())
+            {
+                event.payload["intent"] = serde_json::json!(row);
+            }
+        }
+        Ok(())
+    }
+
     pub fn desktop_view(&self, query: &ViewQuery) -> Result<DesktopRead> {
         let mut timing = DbTiming::new("desktop_view");
         if query.q.chars().count() > 1024

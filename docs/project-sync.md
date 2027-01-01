@@ -2,9 +2,35 @@
 
 ## Projektansicht „Synchronisierung“
 
+Sync verteilt Git-Stände unabhängig von der Codequalität. Lokale Änderungen,
+Chat-Checkouts, manuelle Einreichungen, externe Quellen und automatische
+Konfliktlösungen im Sync starten keine Projektvalidierung. Git-Fehler, fehlende
+Verbindungen und konkurrierende Schreibvorgänge können die Übernahme verzögern;
+lokale Arbeit muss dabei erhalten bleiben. Ein erfolgreicher Abgleich sagt
+nichts über den Ausgang von Tests aus.
+
+Der Schalter **Live-CLI** zeigt die letzten Ausgabezeilen und einen aufklappbaren
+Verlauf mit Gerätefilter. Die Anzeige liest mit; sie führt keine Befehle aus.
+Die Factory sammelt die Ausgabe von Factory, Runnern und Desktop-Kopien je
+Projekt in Empfangsreihenfolge. Der Zeitstempel bezeichnet den Eingang bei
+der Factory. Die Clients lesen ab ihrer letzten Position über
+`GET /v1/projects/{id}/sync-cli?after=…`. Diese Abfrage löst keine Sync-Arbeit
+aus. Nach 12 Sekunden ohne neue Zeilen endet die Anfrage mit dem gleichen Cursor.
+
+Der Live-Verlauf liegt im Arbeitsspeicher (je Projekt höchstens 2.048 Zeilen
+und 512 KiB Text, bis zu 128 Projekte, 30 Minuten ab letztem Zugriff).
+Nach einem Neustart oder bei einer Lücke im Puffer wird der noch verfügbare
+Verlauf mit `truncated` geliefert. Geheime Werte und Binärdaten gehören nicht
+in die Anzeige. Das dauerhafte Git-Journal der Factory bleibt separat erhalten.
+
 Der letzte Menüpunkt jedes Projekts zeigt den Syncstatus unabhängig von der
 geöffneten Ansicht. Desktop und Android lesen ihn über
 `GET /v1/projects/{id}/sync-status`, nicht über Intent- oder Session-Ansichten.
+`delays` ordnet den Grund einer Verzögerung der tatsächlichen Einreichung
+(`integration`) und ihrer Quelle (`source`) zu. Gibt es einen verursachenden
+Auftrag oder einen geplanten Wiederholungszeitpunkt, liefert die Factory
+`command` bzw. `retry_at_ms` mit. Die Anzeige benötigt dafür weder den
+Live-CLI-Schalter noch zusätzliche Abfragen pro Gerät.
 Die Desktop-Tableiste liest die Ausführungsaktivität ihrer offenen Sessions
 separat über `POST /v1/desktop/tab-activity`. Der grüne Haken setzt einen bestätigten Factory-Stand,
 aktuelle Checkout-Bestätigungen der Online-Runner und keine offenen Abgleiche
@@ -66,22 +92,21 @@ Factory-Kachel. Das Backend leitet `integration` ausschließlich aus noch nicht
 `integrator`. Beide sind reine Lesemodelle aus den bestehenden relationalen
 Quellen, keine zusätzlich gespeicherten Zustände.
 
-Ein offener Kandidat einschließlich seiner Prüfung oder Konfliktreparatur
-bleibt bis zur bestätigten Übernahme sync-relevant. Identische sichtbare
+Eine ausstehende Sync-Einreichung einschließlich ihrer Konfliktreparatur
+bleibt bis zur Übernahme sync-relevant. Identische sichtbare
 Commitwerte ersetzen diese Bestätigung nicht. Geladene Verlaufseinträge
 bestimmen weder Statusfarbe noch Syncanimation: Dafür zählt die aktuelle
 Statusantwort. Tatsächlicher Checkout-Abgleich, Rückstände und konkrete
 Syncblocker bleiben unabhängig von allgemeiner Integrator-Arbeit sichtbar.
 
-Fehlgeschlagene Integrationsprüfungen starten automatisch eine kandidatgebundene
-Reparatur im isolierten Integrator-Arbeitsbereich. Sie bleiben Vorschläge, keine
-Git-Konflikte. Der Auftrag enthält die konkreten Prüfungsfehler; Originalcommit
-und Prüfprotokoll bleiben erhalten. Ein reparierter Commit muss beide gepinnten
-Stände enthalten und wird vor der Übernahme erneut geprüft. Auch ein unveränderter
-Commit nach einer Tooling-Reparatur wird erneut geprüft. Native Rückfragen,
-ausdrückliche Unterbrechungen und konkrete technische Blocker bleiben wirksam.
-Desktop und Android zeigen laufende Prüfungen/Reparaturen blau, eingereihte
-Arbeit gelb und Prüfungsfehler ohne laufende Reparatur rot.
+Die Projektvalidierung gehört zum Intent. Nach Review und Zusammenführung
+wird das erste fertige Merge-Ergebnis höchstens einmal pro Intent geprüft.
+Währenddessen darf der Sync den gemeinsamen Stand weiterführen. Ist die Basis
+inzwischen weitergelaufen, führt die Factory die Änderungen erneut zusammen.
+Auch nach einer automatischen Reparatur startet kein zweiter Prüflauf.
+Das Prüfprotokoll bezieht sich ausschließlich auf den tatsächlich geprüften
+Commit. Die Übernahme in `main` kann daher einen anderen Commit nennen.
+Der Intent muss für seinen Abschluss nicht auf die Verteilung an Geräte warten.
 
 Nach einem erfolgreichen lokalen Upload meldet die Desktop-Kopie wartend statt
 laufend. Ein bereits quittierter, sauberer Commit vor dem Factory-Stand löst

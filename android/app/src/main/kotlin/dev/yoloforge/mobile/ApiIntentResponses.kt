@@ -8,6 +8,7 @@ internal object ApiIntentResponses {
         val ticketResponse =
             method == "GET" && path.matches(Regex("/v1/tasks/[^/?]+")) ||
                 method in listOf("GET", "PATCH") && path.matches(Regex("/v1/tickets/[^/?]+")) ||
+                method == "POST" && path.matches(Regex("/v1/tickets/[^/?]+/cancel")) ||
                 method == "POST" &&
                     (path == "/v1/tasks" ||
                         path == "/v1/tasks/submit" ||
