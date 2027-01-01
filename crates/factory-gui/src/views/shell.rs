@@ -481,11 +481,17 @@ impl App {
                     crate::offline::show(ui, self);
                     return;
                 }
-                // The old snapshot remains useful for global navigation, but must
-                // never be rendered as the newly selected project's content.
-                if self.online
-                    && self.active_tab == 0
-                    && matches!(self.page(), Page::Overview | Page::Infrastructure)
+                if session_visible {
+                    self.session_tab(ui);
+                    return;
+                }
+                if self.page() == Page::Releases && self.settings.project.is_some() {
+                    crate::releases::show(ui, self);
+                    return;
+                }
+                // Presence confirms the connection independently of the first view.
+                // An older project's snapshot is also unusable for the new selection.
+                let stale_view = matches!(self.page(), Page::Overview | Page::Infrastructure)
                     && self.snapshot.as_ref().is_some_and(|s| {
                         crate::model::server_supports(
                             s,
@@ -500,49 +506,24 @@ impl App {
                     && self
                         .desktop_window
                         .as_ref()
-                        .is_none_or(|(query, ..)| !self.backend.desktop_scope_is_current(query))
-                {
+                        .is_none_or(|(query, ..)| !self.backend.desktop_scope_is_current(query));
+                if stale_view || (self.snapshot.is_none() && self.page() != Page::Diagnostics) {
+                    if let Some((_, error)) = self
+                        .desktop_view_error
+                        .as_ref()
+                        .filter(|(query, _)| self.backend.desktop_query_is_current(query))
+                    {
+                        ui.colored_label(RED, error);
+                        return;
+                    }
                     #[cfg(test)]
                     ui.ctx()
                         .data_mut(|d| d.insert_temp(egui::Id::new("test-view-loading"), true));
-                    if self.page() == Page::Overview {
-                        crate::overview::show_loading(ui);
-                        return;
-                    }
-                    use crate::skeleton::{self, Kind};
-                    skeleton::show(
-                        ui,
-                        if session_visible {
-                            Kind::Conversation
-                        } else {
-                            skeleton::for_page(self.page())
-                        },
-                    );
-                    return;
-                }
-                if self.active_tab > 0 {
-                    self.session_tab(ui);
-                    return;
-                }
-                if self.page() == Page::Releases && self.settings.project.is_some() {
-                    crate::releases::show(ui, self);
+                    crate::skeleton::show(ui, crate::skeleton::for_page(self.page()));
                     return;
                 }
                 if self.page() == Page::Infrastructure {
                     crate::infrastructure::show(ui, self);
-                    return;
-                }
-                if self.snapshot.is_none() && self.page() != Page::Diagnostics {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(80.0);
-                        ui.heading(crate::tr!("Deine Factory im Blick"));
-                        ui.label(crate::tr!(
-                            "Mit einem Server verbinden oder eine lokale Factory starten."
-                        ));
-                        if ui.button(crate::tr!("Verbindung einrichten …")).clicked() {
-                            self.dialog = Some(Dialog::Onboarding);
-                        }
-                    });
                     return;
                 }
                 if !self.page().global() && self.settings.project.is_none() {

@@ -36,6 +36,8 @@
 
 ## Apps und GUI
 
+- Bei Änderungen an `desktop.json` und allen darin gespeicherten Typen (auch verschachtelten Entwürfen) die Abwärtskompatibilität sichern. Neue Felder dürfen bestehende Dateien nicht ungültig machen. Die Versionsprüfung und Migration in `crates/factory-gui/src/persistence/format.rs` mitprüfen; `#[serde(default)]` allein genügt bei der strikten Rückprüfung nicht. Mit einer festen älteren Datenstruktur testen, dass Start, Speichern und Neustart die Anmeldung aus `last-factory.json`, Entwürfe und Einstellungen erhalten. Unbekannte oder fehlerhafte Daten weiterhin vor Überschreiben schützen.
+
 - Desktop-GUI und Android-App müssen funktional immer auf dem gleichen Stand sein. Die iOS-App ist noch nicht implementiert; sämtliche iOS-Vorgaben in diesen Anweisungen gelten erst, sobald dieser Client implementiert ist. Ab dann sind Änderungen an Funktionen und Bedienabläufen für alle drei Clients umzusetzen. Die Darstellung darf sich je nach Gerät unterscheiden.
 - Android und iOS teilen sich die Geschäftslogik und die adaptive Oberfläche mit Compose Multiplatform. Plattformspezifischen Code nur einsetzen, wenn er technisch notwendig ist.
 - Factory- und Projekt-Einstellungen unterliegen ebenfalls der funktionalen Gleichwertigkeit der Clients. Die mobile Geschäftslogik und adaptive Einstellungsoberfläche werden gemeinsam mit Compose Multiplatform umgesetzt. Die iOS-App erhält keine Hintergrundbenachrichtigungen. Sie aktualisiert sich im Vordergrund live und synchronisiert sich bei jeder Rückkehr in den Vordergrund automatisch.
