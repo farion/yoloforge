@@ -183,7 +183,7 @@ internal fun queuedPromptPath(root: String): String {
 
 internal fun promptImageBytes(image: JSONObject): ByteArray {
     val encoded = image.getString("data")
-    val limit = 4 * 1024 * 1024
+    val limit = AttachmentImageLimits.BYTES
     if (encoded.length > limit * 4 / 3 + 4) throw IOException("Image exceeds preview limit")
     val bytes = Base64.decode(encoded, Base64.DEFAULT)
     if (bytes.size > limit) throw IOException("Image exceeds preview limit")

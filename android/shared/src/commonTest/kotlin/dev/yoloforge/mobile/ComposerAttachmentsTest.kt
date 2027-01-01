@@ -13,9 +13,9 @@ class ComposerAttachmentsTest {
 
     @Test
     fun thumbnailLimitAppliesToDecodedBytesEvenAtIdenticalEncodedLength() {
-        val prefix = "AAAA".repeat(1_398_101)
-        assertEquals(4_194_304, composerThumbnailBytes(prefix + "AA==")?.size)
-        assertNull(composerThumbnailBytes(prefix + "AAA="))
+        val prefix = "AAAA".repeat(11_184_810)
+        assertEquals(33_554_432, composerThumbnailBytes(prefix + "AAA=")?.size)
+        assertNull(composerThumbnailBytes(prefix + "AAAA"))
         assertNull(composerThumbnailBytes(prefix + "AAAAAAAA"))
     }
 }

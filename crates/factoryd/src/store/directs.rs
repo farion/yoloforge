@@ -621,7 +621,7 @@ fn validate_turn(body: &PromptDirect) -> Result<()> {
     {
         return Err(StoreError::Invalid("Invalid agent prompt"));
     }
-    validate_images(&body.images).map_err(StoreError::Invalid)?;
+    validate_images(&body.images).map_err(StoreError::ValueInput)?;
     validate_files(&body.files).map_err(StoreError::Invalid)?;
     Ok(())
 }

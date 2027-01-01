@@ -348,13 +348,26 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
                 "TEST_DATABASE_URL": "production",
                 "DATABASE_URL": "production",
                 "PGSERVICE": "production",
+                "FACTORY_TEST_DATABASE_URL": "production",
+                "FACTORY_TEST_POSTGRES_URL": "production",
+                "PGHOST": "production",
+                "PGPORT": "5432",
+                "PGDATABASE": "production",
+                "PGUSER": "production",
+                "PGPASSWORD": "production",
+                "PGSERVICEFILE": "/user/database.conf",
                 "PATH": "/tools",
+                "PYTHONUTF8": "0",
                 "GIT_DIR": "/user/repository/.git",
                 "GIT_INDEX_FILE": "/user/index",
+                "GIT_WORK_TREE": "/user/repository",
+                "GIT_COMMON_DIR": "/user/repository/.git",
+                "GIT_OBJECT_DIRECTORY": "/user/repository/.git/objects",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES": "/other/objects",
             },
             clear=True,
         ):
-            self.assertEqual(preflight.check_environment(), {"PATH": "/tools"})
+            self.assertEqual(preflight.check_environment(), {"PATH": "/tools", "PYTHONUTF8": "1"})
 
     def test_native_release_receipt_does_not_authorize_android(self):
         spec = importlib.util.spec_from_file_location(

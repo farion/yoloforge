@@ -23,8 +23,7 @@ pub(super) fn clipboard_attachment(name: &str, bytes: &[u8]) -> Result<InputAtta
         )
     } else {
         PromptImage::from_bytes(name.into(), bytes)
-    }
-    .map_err(str::to_string)?;
+    }?;
     Ok(InputAttachment::Image(image))
 }
 
@@ -41,8 +40,16 @@ pub(super) fn load_attachment(path: &std::path::Path) -> Result<InputAttachment,
         &mut bytes,
     )
     .map_err(|e| e.to_string())?;
-    if let Ok(image) = PromptImage::from_bytes(name.clone(), &bytes) {
-        Ok(InputAttachment::Image(image))
+    if matches!(
+        image::guess_format(&bytes).ok(),
+        Some(
+            image::ImageFormat::Png
+                | image::ImageFormat::Jpeg
+                | image::ImageFormat::Gif
+                | image::ImageFormat::WebP
+        )
+    ) {
+        PromptImage::from_bytes(name, &bytes).map(InputAttachment::Image)
     } else {
         PromptFile::from_bytes(name, &bytes)
             .map(InputAttachment::File)

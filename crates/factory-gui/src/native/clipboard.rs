@@ -105,10 +105,12 @@ pub(super) fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
                     Some(std::slice::from_raw_parts(data.cast::<u8>(), len).to_vec())
                 }
                 _ => {
-                    error = Some(crate::tr!(
-                        "Das Bild in der Zwischenablage überschreitet die zulässige Größe."
+                    SDL_free(data);
+                    return Err(crate::tr!(
+                        "Zwischenablage: {actual} Bytes; maximal {maximum} Bytes.",
+                        actual = len,
+                        maximum = clipboard_image_limit(mime)
                     ));
-                    None
                 }
             };
             SDL_free(data);

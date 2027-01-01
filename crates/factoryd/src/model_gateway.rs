@@ -529,7 +529,7 @@ pub(super) fn routes(gateway: Gateway, store: Store) -> Router {
             "/v1/model-gateway/{access}/models/{operation}",
             post(key_provider::gemini),
         )
-        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(factory_core::TASK_INPUT_BODY_BYTES))
         .with_state((gateway, store))
 }
 
@@ -699,13 +699,7 @@ async fn responses(
         .await;
     match result {
         Ok(response) if response.status().is_success() => model_stream(response).await,
-        Ok(response) => error(
-            StatusCode::BAD_GATEWAY,
-            &format!(
-                "Model provider rejected the request (HTTP {})",
-                response.status().as_u16()
-            ),
-        ),
+        Ok(response) => provider_errors::rejected(response, "Model provider").await,
         Err(_) => error(StatusCode::BAD_GATEWAY, "Model provider unavailable"),
     }
 }
@@ -822,6 +816,7 @@ fn private_json(body: Value) -> Response {
 }
 
 mod credential_cleanup;
+mod provider_errors;
 use credential_cleanup::clean_credential;
 pub(super) use credential_cleanup::start_credential_cleanup;
 

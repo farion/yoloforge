@@ -641,13 +641,9 @@ async fn relay(
                     }
                     result
                 }
-                Ok(response) => error(
-                    StatusCode::BAD_GATEWAY,
-                    &format!(
-                        "Model provider rejected the request (HTTP {})",
-                        response.status().as_u16()
-                    ),
-                ),
+                Ok(response) => {
+                    super::provider_errors::rejected(response, provider.integration()).await
+                }
                 Err(_) => error(StatusCode::BAD_GATEWAY, "Model provider unavailable"),
             }
         }

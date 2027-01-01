@@ -497,7 +497,7 @@ impl Store {
         if body.images.is_empty() {
             return self.answer_question(id, native);
         }
-        validate_images(&body.images).map_err(StoreError::Invalid)?;
+        validate_images(&body.images).map_err(StoreError::ValueInput)?;
         self.mutate(body.request_id, &format!("question.answer/{id}"), &body, |tx| {
             let question = load(tx, id)?;
             let command = super::command_storage::load(tx, question.command_id)?;

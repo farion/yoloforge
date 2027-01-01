@@ -142,8 +142,8 @@ impl TaskDialog {
             self.error = Some(crate::tr!("Bitte Text oder Anhänge angeben.").into());
             return;
         }
-        if let Err(error) =
-            validate_images(&self.draft.images).and_then(|()| validate_files(&self.draft.files))
+        if let Err(error) = validate_images(&self.draft.images)
+            .and_then(|()| validate_files(&self.draft.files).map_err(str::to_string))
         {
             self.error = Some(error.into());
             return;

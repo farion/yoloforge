@@ -795,7 +795,7 @@ Vorrang. Details und festgelegte Quellversion: `vendor/sdl3-sys/YOLOFORGE-PATCH.
 - Bilder und Dateien über die Büroklammer neben „Senden“ oder per Drag-and-drop
   hinzufügen; Bilder auch aus der Zwischenablage. Das gilt auch für Folgeprompts
   in „Warten auf Abnahme“. Anhänge können vor dem Senden entfernt werden.
-- Grenzen: vier Bilder mit zusammen 4 MiB sowie 16 weitere Dateien mit zusammen
+- Grenzen: vier Bilder mit zusammen 32 MiB sowie 16 weitere Dateien mit zusammen
   4 MiB. Factory hat keine separate Längenbegrenzung für den Prompt und kürzt ihn
   nicht. Die Größenlimits für HTTP-Anfragen und das Kontextlimit des Modells gelten weiterhin.
 - Vorschauen dekodieren im Hintergrund mit Größen-/Speichergrenzen. Die Anzeige
@@ -830,7 +830,7 @@ werden vorab validiert und anschließend je Frage zugestellt. Das ist keine
 atomare externe Sammelantwort: Bestätigung, Fehler und Zustellung bleiben pro
 Teilfrage sichtbar. Bereits bestätigte Antworten werden nicht erneut abgeschickt.
 Für native OpenCode-Rückfragen lassen sich über die Büroklammer bis zu vier
-Bilder (insgesamt 4 MiB) auswählen und einzeln entfernen. Ein kompatibler Runner
+Bilder (insgesamt 32 MiB) auswählen und einzeln entfernen. Ein kompatibler Runner
 stellt sie zuerst als Nachricht in dieselbe Session ein und sendet anschließend
 die Antwort unverändert über das native Formular.
 

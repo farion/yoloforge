@@ -78,7 +78,7 @@ hält dabei die Subsession-Liste zurück und zählt historische Folgeanfragen.
 ## Funktionsumfang
 
 Anmeldung mit Factory-Adresse und Zugangsschlüssel wie am Desktop. Intents und
-manuelle OpenCode-Prompts unterstützen bis zu vier Bilder (zusammen 4 MiB) und
+manuelle OpenCode-Prompts unterstützen bis zu vier Bilder (zusammen 32 MiB) und
 bis zu 16 Dateien (zusammen 4 MiB). Die App bietet feste Sessionwahl,
 paginiertes Sessionarchiv mit Dateiexport und Antworten auf Fragen und Berechtigungsanfragen.
 

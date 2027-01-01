@@ -156,7 +156,7 @@ private fun ComposerThumbnail(
 
 internal fun composerThumbnailBytes(encoded: String): ByteArray? {
     return try {
-        val limit = 4 * 1024 * 1024
+        val limit = AttachmentImageLimits.BYTES
         if (encoded.length > limit * 4 / 3 + 4) return null
         val bytes = Base64.Mime.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL).decode(encoded)
         if (bytes.size > limit) return null

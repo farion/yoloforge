@@ -40,10 +40,14 @@ class ActivityLayoutPolicyTest {
         ) {
             AttachmentImageLimits.validate(0, mime)
         }
-        AttachmentImageLimits.validateTotal(4L * 1024 * 1024)
-        assertThrows(IllegalStateException::class.java) {
-            AttachmentImageLimits.validateTotal(4L * 1024 * 1024 + 1)
-        }
+        AttachmentImageLimits.validateTotal(4L * 1024 * 1024 + 1)
+        AttachmentImageLimits.validateTotal(32L * 1024 * 1024)
+        val failure =
+            assertThrows(IllegalStateException::class.java) {
+                AttachmentImageLimits.validateTotal(32L * 1024 * 1024 + 1)
+            }
+        assertTrue(failure.message!!.contains("33554433 Bytes"))
+        assertTrue(failure.message!!.contains("33554432 Bytes (32 MiB)"))
         assertThrows(IllegalStateException::class.java) {
             AttachmentImageLimits.validateTotal(Long.MAX_VALUE)
         }

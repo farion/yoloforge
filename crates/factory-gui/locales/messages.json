@@ -5124,9 +5124,9 @@
     "Das Bild in der Zwischenablage ist leer.",
     "The image in the clipboard is empty."
   ],
-  "Das Bild in der Zwischenablage ist größer als 4 MiB.": [
-    "Das Bild in der Zwischenablage ist größer als 4 MiB.",
-    "The image in the clipboard is larger than 4 MiB."
+  "Zwischenablage: {actual} Bytes; maximal {maximum} Bytes.": [
+    "Zwischenablage: {actual} Bytes; maximal {maximum} Bytes.",
+    "Clipboard: {actual} bytes; maximum {maximum} bytes."
   ],
   "Factory-Skills konnten nicht geladen werden.": [
     "Factory-Skills konnten nicht geladen werden.",
