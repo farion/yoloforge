@@ -46784,6 +46784,12 @@
             "type": "integer",
             "minimum": 0
           },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.TicketId"
+            }
+          },
           "created_unix_ms": {
             "type": "integer",
             "minimum": 0

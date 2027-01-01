@@ -14,6 +14,7 @@ pub(crate) fn page(snapshot: &factory_protocol::Snapshot, high: u64) -> ViewResp
         .rev()
         .map(|n| IntentRow {
             keep_active: false,
+            depends_on: vec![],
             id: id(n),
             project_id: project,
             revision: Revision(1),

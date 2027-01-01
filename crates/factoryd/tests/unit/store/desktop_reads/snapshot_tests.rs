@@ -38,6 +38,7 @@ fn stateless_execution_workspace_preserves_native_windows_paths_without_containe
 fn stateless_intent_snapshot_invalidates_on_writer_commit_lease_and_projection_change() {
     let ticket = IntentRow {
         keep_active: false,
+        depends_on: vec![],
         id: TicketId::new(),
         project_id: ProjectId::new(),
         revision: Revision(1),

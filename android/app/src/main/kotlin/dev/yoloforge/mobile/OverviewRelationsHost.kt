@@ -10,6 +10,24 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import org.json.JSONObject
 
+internal fun overviewRelationIntents(
+    flow: IntentFlow,
+    project: String?,
+): List<OverviewRelationIntent> =
+    (flow.list("tickets") + flow.list("intent_archive_context"))
+        .distinctBy { it.optString("id") }
+        .filter { it.optString("project_id") == project }
+        .map { ticket ->
+            OverviewRelationIntent(
+                ticket.optString("id"),
+                IntentText.title(ticket),
+                stringList(ticket, "depends_on"),
+                flow.queuedForOrdering(ticket),
+                ticket.optInt("priority"),
+                ticket.optLong("created_unix_ms"),
+            )
+        }
+
 /** Geometry/mounting boundary only; selection, relation rules and UI are shared Compose. */
 internal class OverviewRelationsHost(
     private val activity: MainActivity,
@@ -20,20 +38,7 @@ internal class OverviewRelationsHost(
     private val project = activity.projectId
     private val policy =
         flow.list("scheduler_policies").find { it.optString("project_id") == project }
-    private val intents =
-        flow
-            .list("tickets")
-            .filter { it.optString("project_id") == project }
-            .map { ticket ->
-                OverviewRelationIntent(
-                    ticket.optString("id"),
-                    IntentText.title(ticket),
-                    stringList(ticket, "depends_on"),
-                    flow.queuedForOrdering(ticket),
-                    ticket.optInt("priority"),
-                    ticket.optLong("created_unix_ms"),
-                )
-            }
+    private val intents = overviewRelationIntents(flow, project)
     private val waiting = OverviewRelations.waiting(intents, stringList(policy, "intent_order"))
     private var selected by mutableStateOf<String?>(null)
     private var bounds by mutableStateOf<Map<String, Rect>>(emptyMap())

@@ -66,12 +66,7 @@ pub(super) fn paint(
     };
     let clip = ui.clip_rect();
     let painter = ui.painter();
-    painter.rect_stroke(
-        source.expand(3.0),
-        8,
-        Stroke::new(2.5_f32, Color32::WHITE),
-        egui::StrokeKind::Outside,
-    );
+    painter.rect_filled(source, 8, Color32::from_white_alpha(18));
     let mut notice_y = clip.top() + 4.0;
     for (id, prerequisite) in direct(s, selected) {
         let color = if prerequisite {
@@ -81,14 +76,7 @@ pub(super) fn paint(
         };
         let target = rects.get(&id).copied();
         if let Some(rect) = target.filter(|rect| rect.intersects(clip)) {
-            for (inset, alpha) in [(5.0, 0.14), (3.0, 0.3)] {
-                painter.rect_stroke(
-                    rect.expand(inset),
-                    8,
-                    Stroke::new(2.0_f32, color.gamma_multiply(alpha)),
-                    egui::StrokeKind::Outside,
-                );
-            }
+            painter.rect_filled(rect, 8, color.gamma_multiply(0.035));
         }
         let (endpoint, offscreen) = match target {
             Some(rect) if rect.intersects(clip) => (rect.right_center(), false),

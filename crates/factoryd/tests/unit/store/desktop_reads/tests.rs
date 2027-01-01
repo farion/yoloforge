@@ -599,6 +599,7 @@ fn lazy_scroll_reverse_lookahead_keeps_the_nearest_page_and_equal_time_id_cursor
         .rev()
         .map(|n| IntentRow {
             keep_active: false,
+            depends_on: vec![],
             id: format!("00000000-0000-0000-0000-{n:012x}").parse().unwrap(),
             project_id: ProjectId::new(),
             revision: Revision(1),
