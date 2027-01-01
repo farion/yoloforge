@@ -141,10 +141,12 @@ fn stateless_command_admission_locks_member_tickets_before_the_stream_and_reads_
                 Query::Members,
                 id,
                 normalized(
-                    "SELECT t.id FROM commands c
-            JOIN stream_memberships m ON m.stream_id=c.stream_id
-            JOIN tickets t ON t.id=m.ticket_id
-            WHERE c.id=$1 ORDER BY t.id FOR NO KEY UPDATE OF t"
+                    "SELECT t.id FROM tickets t WHERE t.id IN (
+            SELECT m.ticket_id FROM commands c
+            JOIN stream_memberships m ON m.stream_id=c.stream_id WHERE c.id=ANY($1::text[])
+            UNION ALL SELECT ticket_id FROM validations WHERE reviewer_id=ANY($1::text[])
+            UNION ALL SELECT ticket_id FROM intent_input_commands WHERE command_id=ANY($1::text[])
+            ) ORDER BY t.id FOR NO KEY UPDATE OF t"
                 )
             ),
             (

@@ -570,6 +570,7 @@ const OFFLINE_PENDING_REVIEWS: &str = "SELECT c.id FROM validations v
     JOIN streams s ON s.id=c.stream_id
     WHERE t.project_id=$1 AND v.retired=0 AND factory_intent_lifecycle(t.status)='validating'
       AND c.state='pending' AND c.created_ms<$2 AND c.kind='run_agent'
+      AND ($3::text[] IS NULL OR c.id=ANY($3::text[]))
       AND a.role='reviewer' AND a.read_only AND a.review_of=t.id AND a.review_source=v.source_id
       AND c.runner_id=s.runner_id AND c.ownership_epoch=s.ownership_epoch
       AND NOT EXISTS(SELECT 1 FROM live_automatic_runners live WHERE live.runner_id=c.runner_id AND live.seen_ms>=$2)
@@ -578,10 +579,14 @@ const OFFLINE_PENDING_REVIEWS: &str = "SELECT c.id FROM validations v
       AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id
           AND q.state IN ('pending','answer_queued','rejected','unknown'))
       AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-    ORDER BY c.rowid,c.id LIMIT 32 FOR UPDATE OF c";
+    ORDER BY c.rowid,c.id LIMIT 32";
 
-fn unstarted_review(command: &RunnerCommand) -> bool {
-    command.kind == CommandKind::RunAgent
+fn recoverable_review(
+    command: &RunnerCommand,
+    pending: &std::collections::BTreeSet<CommandId>,
+) -> bool {
+    pending.contains(&command.id)
+        && command.kind == CommandKind::RunAgent
         && command.state == CommandState::Pending
         && command.agent_spec.as_ref().is_some_and(|spec| {
             spec.role == "reviewer"
@@ -594,12 +599,27 @@ fn unstarted_review(command: &RunnerCommand) -> bool {
 
 fn recover_offline_pending_reviews(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     let since = super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS);
-    for mut command in super::command_storage::select(
+    let locked = super::command_storage::select(
         tx,
         OFFLINE_PENDING_REVIEWS,
-        params![project.to_string(), since],
-    )? {
-        if !unstarted_review(&command) {
+        params![project.to_string(), since, None::<Vec<String>>],
+    )?;
+    if locked.is_empty() {
+        return Ok(());
+    }
+    // Recheck eligibility after waiting for locks without acquiring another batch of locks.
+    let ids = locked
+        .iter()
+        .map(|command| command.id.to_string())
+        .collect::<Vec<_>>();
+    let pending = tx
+        .prepare(OFFLINE_PENDING_REVIEWS)?
+        .query_map(params![project.to_string(), since, ids], |row| {
+            super::relational::parsed::<CommandId>(row, 0)
+        })?
+        .collect::<pg::Result<std::collections::BTreeSet<_>>>()?;
+    for mut command in locked {
+        if !recoverable_review(&command, &pending) {
             continue;
         }
         let progress=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
