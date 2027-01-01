@@ -187,8 +187,8 @@ fn paint_status_contents(
     }
 }
 
-pub const FLOW_CARD_TITLE_SIZE: f32 = 12.0;
-pub const FLOW_CARD_META_SIZE: f32 = 10.5;
+pub const FLOW_CARD_TITLE_SIZE: f32 = 14.0;
+pub const FLOW_CARD_META_SIZE: f32 = 12.0;
 pub(crate) const LIST_CARD_TITLE_SIZE: f32 = 14.0;
 pub(crate) const LIST_CARD_DETAIL_SIZE: f32 = 13.0;
 pub(crate) const SYNC_ITEM_GAP: f32 = 8.0;
@@ -403,9 +403,6 @@ pub(crate) fn acceptance_stats(
     ticket: &factory_core::Ticket,
     width: f32,
 ) -> Option<std::sync::Arc<egui::Galley>> {
-    if !ticket.status.permits("accept") {
-        return None;
-    }
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
     let mut append = |text: &str, color| {
@@ -417,15 +414,16 @@ pub(crate) fn acceptance_stats(
         job.append(
             &text,
             0.0,
-            egui::TextFormat::simple(egui::FontId::proportional(12.0), color),
+            egui::TextFormat::simple(egui::FontId::proportional(FLOW_CARD_META_SIZE), color),
         );
     };
+    append(
+        &token_label(crate::model::task_tokens(snapshot, ticket)).unwrap_or_else(|| "— Tks".into()),
+        crate::app::MUTED,
+    );
     if let Some(lines) = snapshot.intent_line_counts.get(&ticket.id) {
         append(&format!("+{}", lines.added), crate::app::GREEN);
         append(&format!("-{}", lines.removed), crate::app::RED);
-    }
-    if let Some(tokens) = token_label(crate::model::task_tokens(snapshot, ticket)) {
-        append(&tokens, crate::app::MUTED);
     }
     (!job.text.is_empty()).then(|| ui.painter().layout_job(job))
 }
@@ -439,6 +437,14 @@ pub fn token_pill(ui: &mut egui::Ui, label: Option<&str>) {
         .on_hover_text(crate::tr!(
             "Gemeldete Eingabe- und Ausgabetokens. Nicht erfasste Nutzung ist nicht enthalten."
         ));
+}
+
+pub(crate) fn card_token_line(ui: &mut egui::Ui, tokens: Option<u64>) {
+    ui.label(
+        RichText::new(token_label(tokens).unwrap_or_else(|| "— Tks".into()))
+            .size(FLOW_CARD_META_SIZE)
+            .color(crate::app::MUTED),
+    );
 }
 
 pub fn badge_width(ui: &egui::Ui, text: &str) -> f32 {
@@ -759,6 +765,7 @@ pub use attachments::attachment_tile;
 pub use attachments::file_thumbnail;
 pub(crate) use attachments::image_loading_bar;
 pub use attachments::number;
+pub(crate) use intent_cards::card_title_job;
 #[cfg(test)]
 pub(crate) use intent_cards::flow_status_text;
 pub(crate) use intent_cards::intent_card_accept_action;

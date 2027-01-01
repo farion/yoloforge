@@ -318,23 +318,12 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
     }
     let draw = |app: &mut App| shell_frame(app, egui::vec2(820.0, 900.0), vec![]);
     let muted = crate::app::MUTED;
-    for (page, labels, foreground, background) in [
-        // Token pills on Intent cards use high-contrast text over a neutral fill.
-        (
-            Page::Tasks,
-            &["1.234 Tks"][..],
-            crate::design::FLOW_STATUS_TEXT,
-            crate::design::pill_fill(muted),
-        ),
-    ] {
+    for (page, labels, foreground) in [(Page::Tasks, &["1.234 Tks"][..], muted)] {
         app.set_page(page);
         let _ = draw(&mut app);
         let frame = draw(&mut app);
         let text = frame_text(&frame);
-        assert_eq!(
-            text.iter().filter(|s| s.ends_with(" Tks")).count(),
-            labels.len()
-        );
+        assert!(text.iter().filter(|s| s.ends_with(" Tks")).count() >= labels.len());
         for &label in labels {
             let bounds = frame
                 .shapes
@@ -351,21 +340,9 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
                 .unwrap_or_else(|| {
                     panic!("Missing {label} in the expected text color on {page:?}")
                 });
-            let pill = frame
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(rect)
-                        if rect.fill == background && rect.rect.contains_rect(bounds) =>
-                    {
-                        Some(rect.rect)
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("Missing neutral badge behind {label} on {page:?}"));
             assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.text() == egui_phosphor::regular::MINUS
-                    && pill.contains(text.visual_bounding_rect().center()))));
+                egui::Shape::Rect(rect) if rect.fill == crate::design::pill_fill(muted)
+                    && rect.rect.contains_rect(bounds))));
         }
     }
     app.set_page(Page::Tasks);
@@ -376,7 +353,9 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
         let _ = draw(&mut app);
         let text = frame_text(&draw(&mut app));
         assert_eq!(text.iter().any(|s| s == "0 Tks"), tokens == Some(0));
-        assert!(!text.iter().any(|s| s.ends_with(" Tks") && s != "0 Tks"));
+        assert!(text
+            .iter()
+            .any(|s| s == tokens.map_or("— Tks", |_| "0 Tks")));
     }
 }
 

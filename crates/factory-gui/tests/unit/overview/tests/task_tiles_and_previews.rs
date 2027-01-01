@@ -162,6 +162,19 @@ fn each_card_view_toggles_only_its_own_cli_preview() {
             })
             .unwrap()
         });
+        if page != Page::Overview {
+            let label = if page == Page::Tasks {
+                crate::tr!("Neue Aufgabe")
+            } else {
+                crate::tr!("Neuer Chat")
+            };
+            let add = app.backend.context().data(|d| {
+                d.get_temp::<Rect>(egui::Id::new(("test-navigation-action", label)))
+                    .unwrap()
+            });
+            assert_eq!(add.size(), button.size());
+            assert_eq!(add.height(), crate::design::ICON_BUTTON_SIZE);
+        }
         click(&mut app, size, button);
         assert_eq!(
             (

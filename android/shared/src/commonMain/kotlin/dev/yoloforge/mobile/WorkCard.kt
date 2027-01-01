@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 
 data class WorkMilestone(
@@ -50,20 +51,28 @@ data class WorkCard(
             status,
         )
 
-    internal fun statusLabel() =
-        runner.label(if (reference.isEmpty()) status else "$reference: $status")
+    internal fun statusLabel() = runner.label(status)
+
+    internal fun titleText() = buildAnnotatedString {
+        if (reference.isNotEmpty()) {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("$reference: ") }
+        }
+        append(title)
+    }
+
+    internal fun tokenText() = (acceptanceStats ?: AcceptanceStats("", "", tokens)).annotatedText()
 }
 
 data class WorkPreviewLine(val text: AnnotatedString, val color: Int, val active: Boolean)
 
 data class AcceptanceStats(val added: String, val removed: String, val tokens: String) {
     internal fun annotatedText() = buildAnnotatedString {
+        append(tokens.ifEmpty { "— Tks" })
         if (added.isNotEmpty()) {
+            append("  ")
             withStyle(SpanStyle(color = Color(FactoryColors.GREEN))) { append(added) }
             append("  ")
             withStyle(SpanStyle(color = Color(FactoryColors.RED))) { append(removed) }
-            if (tokens.isNotEmpty()) append("  ")
         }
-        append(tokens)
     }
 }

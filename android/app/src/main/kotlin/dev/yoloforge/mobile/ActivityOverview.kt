@@ -253,9 +253,7 @@ internal fun MainActivity.intentCard(
             stateSince = presentation.since,
             explanation = explanation,
             description = TokenTotals.intentTooltip(snapshot, ticket, explanation),
-            tokens =
-                if (overview || IntentFlow.permits(ticket, "accept")) ""
-                else TokenTotals.intent(snapshot, ticket),
+            tokens = TokenTotals.intent(snapshot, ticket),
             acceptanceStats = TokenTotals.acceptanceStats(snapshot, ticket),
             metadata = "",
             footer = metadata,

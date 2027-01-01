@@ -414,10 +414,8 @@ impl App {
                             ui.horizontal_top(|ui| {
                                 let (status, color) = session_list_pill(&s, page, &c, session_index.last_task(c));
                                 let color = if self.sessions_closed && page == Page::Sessions { MUTED } else { color };
-                                 let tokens=design::token_label(s.token_totals.by_session.get(&c.session_root()).copied());
                                  let role = (page == Page::Sessions).then(|| intent_run_role(c));
                                   let badges_width=design::badge_width(ui,status)
-                                      + tokens.as_deref().map_or(0.0, |label| design::badge_width(ui, label))
                                      + role.map_or(0.0, |role| design::badge_width(ui, role) + ui.spacing().item_spacing.x);
                                 let width=(ui.available_width()-badges_width.max(185.0)).max(1.0);
                                 ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::LEFT),|ui| {
@@ -428,19 +426,19 @@ impl App {
                                          _ => design::ListEntryKind::Session,
                                      };
                                      let _title = design::ticket_title(ui, kind, "", &title,
-                                         egui::FontId::proportional(18.0), width).on_hover_text(title);
+                                          egui::FontId::proportional(design::LIST_CARD_TITLE_SIZE), width).on_hover_text(title);
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-title",c.session_root())),_title.rect));
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min),|ui| {
                                      ui.scope(|ui|design::runner_badge(ui,status.into(),color,self.online,offline)).response.on_hover_text(session_status(&s,&c));
-                                      design::token_pill(ui, tokens.as_deref());
                                       if let Some(role) = role {
                                           badge(ui, role, MUTED);
                                       }
                                 });
-                            });
-                            ui.horizontal_top(|ui| {
+                             });
+                             design::card_token_line(ui, s.token_totals.by_session.get(&c.session_root()).copied());
+                             ui.horizontal_top(|ui| {
                                 let metadata_width=(ui.available_width()-290.0).max(100.0);
                                 let metadata=ui.allocate_ui_with_layout(egui::vec2(metadata_width,0.0),egui::Layout::top_down(egui::Align::LEFT),|ui| {
                                     ui.spacing_mut().item_spacing.y=design::TASK_METADATA_LINE_GAP;
@@ -538,8 +536,8 @@ impl App {
             |ui| {
                 let (_title, _) = design::intent_list_header(
                     ui,
+                    "",
                     &session_title(s, command),
-                    s.token_totals.by_session.get(&root).copied(),
                     has_questions.then_some(design::FLOW_PILL_ACTION_SIZE.x),
                     |ui, width| {
                         design::IntentCardPill::status(ui, "", status, color, None, width)
@@ -568,6 +566,7 @@ impl App {
                 } else if let Some(progress) = &command.agent_progress {
                     design::intent_list_preview(ui, &progress.summary, 3);
                 }
+                design::card_token_line(ui, s.token_totals.by_session.get(&root).copied());
                 design::intent_list_metadata(ui, offline.metadata(format!("{} · {}", intent_run_role(command),
                 crate::tr!("Zuletzt aktiv {}", timestamp(index.activity(command))))))
                 .on_hover_text(crate::tr!("Letzte bekannte Änderung an Ausführung, Fragen oder zugeordneter Aufgabe; kein Verbindungs-Heartbeat."));
@@ -605,16 +604,12 @@ impl App {
                 |ui| {
                     let (_title, _) = design::intent_list_header(
                         ui,
+                        reference,
                         crate::directs::card_title(s, direct),
-                        direct
-                            .root_command_id
-                            .and_then(|id| s.token_totals.by_session.get(&id).copied()),
                         None,
                         |ui, width| {
-                            design::IntentCardPill::status(
-                                ui, reference, &shown, color, None, width,
-                            )
-                            .with_runner(offline)
+                            design::IntentCardPill::status(ui, "", &shown, color, None, width)
+                                .with_runner(offline)
                         },
                         |_| {},
                     );
@@ -625,7 +620,17 @@ impl App {
                             _title.rect,
                         )
                     });
-                    ui.colored_label(offline.color(color), label);
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(design::LIST_CARD_DETAIL_SIZE)
+                            .color(offline.color(color)),
+                    );
+                    design::card_token_line(
+                        ui,
+                        direct
+                            .root_command_id
+                            .and_then(|id| s.token_totals.by_session.get(&id).copied()),
+                    );
                     let command = direct
                         .current_command_id
                         .and_then(|id| session_index.command(id));

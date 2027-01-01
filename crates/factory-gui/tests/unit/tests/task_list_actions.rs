@@ -7,6 +7,8 @@ fn task_list_shows_one_title_tooltip_without_a_description_preview() {
     let ticket = &mut app.fixture_snapshot_mut().tickets[0];
     ticket.intent_title = Some(title.clone());
     ticket.prompt = Some(prompt.clone());
+    ticket.key = "TEST-1".into();
+    let heading = format!("TEST-1: {title}");
 
     let ctx = app.backend.context().clone();
     ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
@@ -26,7 +28,7 @@ fn task_list_shows_one_title_tooltip_without_a_description_preview() {
             .expect("Expected an elided label in the list")
     };
 
-    for pos in [elided_label_center(title.as_str())] {
+    for pos in [elided_label_center(heading.as_str())] {
         let _ = draw(vec![egui::Event::PointerMoved(pos)]);
         let mut output = draw(vec![]);
         for _ in 0..7 {
@@ -34,7 +36,8 @@ fn task_list_shows_one_title_tooltip_without_a_description_preview() {
         }
         let text = frame_text(&output);
         // The labels themselves paint once; only the hovered text is repeated in its tooltip.
-        assert_eq!(text.iter().filter(|s| *s == &title).count(), 2);
+        assert_eq!(text.iter().filter(|s| *s == &title).count(), 1);
+        assert_eq!(text.iter().filter(|s| *s == &heading).count(), 1);
         assert_eq!(text.iter().filter(|s| *s == &prompt).count(), 0);
     }
 }
@@ -76,7 +79,8 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     let output = draw(&mut app);
     let text = frame_text(&output);
-    assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
+    let heading = "TEST-1: Aufgabe Grüße";
+    assert!(text.iter().any(|s| s == heading));
     let footer = "Test-Runner · card-model / card-provider".to_owned();
     assert!(text.contains(&footer), "{text:?}");
     assert!(text.iter().any(|s| s == "1.234 Tks"));
@@ -96,16 +100,10 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
-    let status_label = format!(
-        "TEST-1: {}",
-        TicketState::ImplementationNeedsReply.label_de()
-    );
+    let status_label = TicketState::ImplementationNeedsReply.label_de().to_owned();
     assert!(text.contains(&status_label));
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
-        .unwrap();
-    let pills: egui::Rect = ctx
-        .data(|d| d.get_temp(egui::Id::new(("test-task-row-pills", id))))
         .unwrap();
     let painted_text = |text: &str| {
         output
@@ -119,11 +117,11 @@ fn check_task_list_layout(size: egui::Vec2) {
     };
     let reference = painted_text(&status_label).visual_bounding_rect();
     assert!(title.bottom() <= reference.top());
-    assert!((painted_text("Aufgabe Grüße").pos.x - title.left()).abs() < 1.0);
+    assert!((painted_text(heading).pos.x - title.left()).abs() < 1.0);
     assert!(!text.contains(&prompt));
     let metadata = painted_text(&footer).visual_bounding_rect();
     assert_eq!(
-        painted_text("Aufgabe Grüße").galley.job.sections[0]
+        painted_text(heading).galley.job.sections[0]
             .format
             .font_id
             .size,
@@ -147,7 +145,19 @@ fn check_task_list_layout(size: egui::Vec2) {
             && explanation.visual_bounding_rect().bottom() < panel.top()
     );
     assert!(panel.bottom() < metadata.top());
-    assert!(title.bottom() <= pills.top(), "{title:?} {pills:?}");
+    let tokens = painted_text("1.234 Tks").visual_bounding_rect();
+    assert!(tokens.top() > explanation.visual_bounding_rect().bottom());
+    assert!(panel.top() - tokens.bottom() >= 7.0);
+    assert!(
+        painted_text(heading).galley.job.sections[0]
+            .format
+            .font_id
+            .family
+            != painted_text(heading).galley.job.sections[1]
+                .format
+                .font_id
+                .family
+    );
     let card: egui::Rect = ctx
         .data(|d| d.get_temp(egui::Id::new(("test-task-card", id))))
         .unwrap();
@@ -198,7 +208,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     let output = draw(&mut app);
     let text = frame_text(&output);
-    assert!(text.contains(&format!("TEST-1: {}", crate::tr!("Entwurf"))));
+    assert!(text.contains(&crate::tr!("Entwurf").to_owned()));
     assert!(!text.iter().any(|s| s == "Bearbeiten" || s == "Einreihen"));
     assert!(
         text.iter().any(|s| s == "1.234 Tks"),

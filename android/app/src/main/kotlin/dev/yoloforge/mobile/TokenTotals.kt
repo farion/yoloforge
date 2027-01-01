@@ -7,7 +7,6 @@ import org.json.JSONObject
 /** Both list pills and Overview tooltips read the server's deduplicated totals. */
 internal object TokenTotals {
     fun acceptanceStats(snapshot: JSONObject?, ticket: JSONObject): AcceptanceStats? {
-        if (!IntentFlow.permits(ticket, "accept")) return null
         val lines =
             snapshot?.optJSONObject("intent_line_counts")?.optJSONObject(ticket.optString("id"))
         val tokens = intent(snapshot, ticket)

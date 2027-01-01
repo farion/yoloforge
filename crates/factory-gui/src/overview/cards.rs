@@ -157,13 +157,13 @@ pub(super) fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
         + design::FLOW_PILL_HEIGHT
         + 4.0
         + explanation_text(ui, &card.explanation, width).size().y
-        + 30.0
+        + 38.0
 }
 
 fn explanation_text(ui: &egui::Ui, detail: &str, width: f32) -> std::sync::Arc<egui::Galley> {
     ui.painter().layout(
         detail.to_owned(),
-        FontId::proportional(design::FLOW_CARD_META_SIZE),
+        FontId::proportional(design::LIST_CARD_DETAIL_SIZE),
         ui.visuals().text_color(),
         (width - 2.0 * CARD_INSET).max(1.0),
     )
@@ -292,7 +292,13 @@ pub(super) fn draw_card(
         .extend(design::intent_card_shapes(rect, border_color, fill));
     let reference = &c.ticket.key;
     let title = task_intent_text(c.ticket);
-    let heading = card_title(ui, title.clone(), card_width);
+    let heading = ui.painter().layout_job(design::card_title_job(
+        ui,
+        reference,
+        &title,
+        design::FLOW_CARD_TITLE_SIZE,
+        content_width,
+    ));
     let pill_top = CARD_INSET + heading.size().y + 4.0;
     ui.painter().galley(
         at(CARD_INSET, CARD_INSET),
@@ -301,7 +307,7 @@ pub(super) fn draw_card(
     );
     design::IntentCardPill::status(
         ui,
-        reference,
+        "",
         &status,
         status_pill_color,
         c.status_gear_angle(animate, clock),

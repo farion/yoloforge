@@ -245,7 +245,7 @@ fn identity_token_count_and_action_pills_keep_white_contents_and_shared_fills() 
         crate::app::RED,
         crate::app::MUTED,
     ] {
-        for variant in ["badge", "ticket", "token", "card-token", "count", "action"] {
+        for variant in ["badge", "ticket", "token", "count", "action"] {
             let output = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| match variant {
                     "badge" => crate::app::badge(ui, "Badge", color),
@@ -253,7 +253,6 @@ fn identity_token_count_and_action_pills_keep_white_contents_and_shared_fills() 
                         ticket_pill(ui, "INT-1");
                     }
                     "token" => token_pill(ui, Some("1.234 Tks")),
-                    "card-token" => IntentCardPill::tokens(ui, Some(1234)).unwrap().show(ui),
                     "count" => {
                         navigation_row_content(
                             ui,
@@ -275,7 +274,7 @@ fn identity_token_count_and_action_pills_keep_white_contents_and_shared_fills() 
             });
             let expected_fill = match variant {
                 "ticket" => Color32::from_rgb(42, 47, 56),
-                "card-token" | "token" => pill_fill(crate::app::MUTED),
+                "token" => pill_fill(crate::app::MUTED),
                 "count" => pill_fill(color),
                 "action" => FLOW_ACTION_FILL,
                 _ => pill_fill(color),
