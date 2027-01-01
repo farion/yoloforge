@@ -50,3 +50,27 @@ fn stateless_archive_revision_publishes_changes_and_empty_final_scans() {
     status.final_scan_complete = true;
     assert_eq!(archive_notification(&status, false), Some(Revision(8)));
 }
+#[test]
+fn stateless_archive_outbox_resumes_after_receipt_loss_without_renumbering_history() {
+    assert!(archive_revision_allowed(None, 906, Some(597)));
+    assert!(archive_revision_allowed(None, 7041, Some(6820)));
+    assert!(!archive_revision_allowed(None, 597, Some(597)));
+    assert!(!archive_revision_allowed(None, 596, Some(597)));
+    assert!(!archive_revision_allowed(None, 1, Some(597)));
+    assert!(!archive_revision_allowed(None, 906, None));
+    assert!(archive_revision_allowed(None, 1, None));
+
+    let mut previous = ArchiveStatus {
+        session_id: "session".into(),
+        revision: 906,
+        captured_unix_ms: 1,
+        final_scan_complete: false,
+    };
+    assert!(archive_revision_allowed(Some(&previous), 907, None));
+    assert!(!archive_revision_allowed(Some(&previous), 906, Some(597)));
+    assert!(!archive_revision_allowed(Some(&previous), 908, Some(597)));
+    previous.final_scan_complete = true;
+    assert!(!archive_revision_allowed(Some(&previous), 907, Some(597)));
+    previous.revision = u64::MAX;
+    assert!(!archive_revision_allowed(Some(&previous), 0, None));
+}

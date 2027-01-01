@@ -21,19 +21,13 @@ fn stateless_automatic_and_manual_admission_share_the_serialized_writer_boundary
     );
     let first = StreamId::new();
     let last = StreamId::new();
-    let slots = || {
-        [
-            Ok((2, format!("{first},{}", StreamId::new()))),
-            Ok((1, last.to_string())),
-        ]
-    };
-    assert!(admission_for_slots(slots(), 4, None).unwrap());
-    assert!(!admission_for_slots(slots(), 3, None).unwrap());
-    assert!(!admission_for_slots(slots(), 3, Some(StreamId::new())).unwrap());
+    let slots = [first, StreamId::new(), last];
+    assert!(admission_for_slots(slots, 4, None));
+    assert!(!admission_for_slots(slots, 3, None));
+    assert!(!admission_for_slots(slots, 3, Some(StreamId::new())));
     for owner in [first, last] {
-        assert!(admission_for_slots(slots(), 2, Some(owner)).unwrap());
+        assert!(admission_for_slots(slots, 2, Some(owner)));
     }
-    assert!(admission_for_slots([Err(pg::Error::Conversion)], 3, None).is_err());
 }
 
 #[test]
@@ -94,7 +88,7 @@ fn stateless_scheduler_candidate_query_is_bounded_and_metadata_only() {
     assert!(sql.contains(">($3::boolean,$4::smallint,$5::bigint,$6::text)"));
     assert!(sql.contains("$8::boolean AND NOT EXISTS(SELECT 1 FROM stream_tickets"));
     assert!(sql.contains("t.session_prompt_request IS NOT NULL"));
-    assert!(CAPACITY_SQL.contains("string_agg(id,',') AS streams FROM active GROUP BY runner_id"));
+    assert!(CAPACITY_SQL.contains("SELECT id,runner_id,linked,retained,intent_origin FROM active"));
     assert!(!CAPACITY_SQL.contains("t.data"));
     for excluded in [
         "directs",
@@ -119,22 +113,22 @@ fn stateless_scheduler_candidate_query_is_bounded_and_metadata_only() {
 fn stateless_deleted_intent_streams_are_excluded_before_counting_commands() {
     let (eligible, active) = CAPACITY_SQL.split_once("), active AS (").unwrap();
     assert!(
-        eligible.contains(
-            "NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)"
+        active.contains(
+            "EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id) AS linked"
         ),
-        "Unassigned streams keep their existing capacity semantics"
+        "Membership and retained origin must reach the shared capacity decision"
     );
     assert!(
-        eligible
-            .contains("OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id"),
+        active.contains("EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id"),
         "A shared stream still counts when at least one linked intent remains"
     );
-    assert!(eligible.contains("NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)"),
+    assert!(active.contains("NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)"),
         "A stream owned only by deleted intents cannot reserve capacity");
     assert!(
         active.contains("FROM eligible s"),
         "Every active-state branch must use the filtered streams"
     );
+    assert!(eligible.contains("NULLIF(c.intent_key,'')"));
 }
 
 // Database-backed regression: compile-checked, not run without permission
@@ -153,12 +147,13 @@ fn replaced_orchestrators_do_not_consume_implementer_capacity_but_uncertain_impl
         orchestrators(stream_id) AS (VALUES ('current')),
         supervisor_policies(stream_id) AS (SELECT NULL::text WHERE false),
         validation_controllers(stream_id) AS (SELECT NULL::text WHERE false),
-        commands(id,stream_id,state) AS (VALUES
+        command_headers(id,stream_id,state) AS (VALUES
             ('old-a','old-a','accepted'),('old-b','old-b','accepted'),
             ('discussion','discussion','accepted'),('uncertain-worker','uncertain-worker','accepted'),
             ('mixed-control','mixed','accepted'),('mixed-worker','mixed','pending'),
             ('current','current','accepted'),('foreign','foreign','accepted'),
             ('merger','merging','accepted')),
+        commands AS (SELECT *,NULL::text AS intent_key FROM command_headers),
         command_agents(command_id,role) AS (VALUES
             ('old-a','orchestrator'),('old-b','orchestrator'),('discussion',''),
             ('uncertain-worker',''),('mixed-control','orchestrator'),('mixed-worker',''),
@@ -170,18 +165,7 @@ fn replaced_orchestrators_do_not_consume_implementer_capacity_but_uncertain_impl
             (SELECT NULL::text,NULL::text,NULL::text WHERE false), eligible AS (";
     let fixtures = fixtures.strip_suffix("eligible AS (").unwrap();
     let sql = format!("{fixtures}{}", CAPACITY_SQL.strip_prefix("WITH ").unwrap());
-    let counts = db
-        .prepare(&sql)
-        .unwrap()
-        .query_map(params!["p", MERGER_ROLE], |row| {
-            Ok((
-                row.get::<_, String>("runner_id")?,
-                row.get::<_, usize>("active")?,
-            ))
-        })
-        .unwrap()
-        .collect::<pg::Result<BTreeMap<_, _>>>()
-        .unwrap();
+    let counts = capacity_query_counts(&db, &sql);
     assert_eq!(counts, BTreeMap::from([("local".into(), 3)]));
     // The live incident has only the discussion; old controller commands
     // remain present and accepted, but two implementation slots are free.
@@ -194,16 +178,8 @@ fn replaced_orchestrators_do_not_consume_implementer_capacity_but_uncertain_impl
             "('mixed-worker','mixed','pending')",
             "('mixed-worker','mixed','succeeded')",
         );
-    let count = db
-        .prepare(&incident)
-        .unwrap()
-        .query_map(params!["p", MERGER_ROLE], |row| {
-            row.get::<_, usize>("active")
-        })
-        .unwrap()
-        .collect::<pg::Result<Vec<_>>>()
-        .unwrap()
-        .into_iter()
+    let count = capacity_query_counts(&db, &incident)
+        .values()
         .sum::<usize>();
     assert_eq!(count, 1);
     assert_eq!(3 - count, 2);
@@ -226,28 +202,19 @@ fn relational_scheduler_capacity_preserves_previous_decision_matrix() {
         deleted_intents(ticket_id) AS (SELECT NULL::text WHERE false),
         stream_tickets AS (SELECT 's'||n AS stream_id,'t'||n AS ticket_id FROM cases WHERE n&8<>0
             UNION ALL SELECT 's'||n,'t'||n FROM cases WHERE n&8<>0),
-        commands AS (
+        command_headers AS (
             SELECT 'busy'||n AS id,'s'||n AS stream_id,'pending' AS state FROM cases WHERE n&1<>0
             UNION ALL SELECT 'merger'||n,'s'||n,'accepted'
                 FROM cases WHERE n&2<>0
             UNION ALL SELECT 'finished'||n,'s'||n,CASE WHEN n&256=0 THEN 'failed' ELSE 'succeeded' END
                 FROM cases WHERE n&4<>0),
+        commands AS (SELECT *,NULL::text AS intent_key FROM command_headers),
         command_agents AS (SELECT 'merger'||n AS command_id,$2::text AS role FROM cases WHERE n&2<>0),
         scheduler_runs AS (SELECT 's'||n AS stream_id,'finished'||n AS agent_id,NULL::text AS prepare_id
             FROM cases WHERE n&4<>0), eligible AS (";
     let fixtures = fixtures.strip_suffix("eligible AS (").unwrap();
     let sql = format!("{fixtures}{}", CAPACITY_SQL.strip_prefix("WITH ").unwrap());
-    let mut statement = db.prepare(&sql).unwrap();
-    let actual = statement
-        .query_map(params!["p", MERGER_ROLE], |row| {
-            Ok((
-                row.get::<_, String>("runner_id")?.parse::<u16>().unwrap(),
-                row.get::<_, usize>("active")?,
-            ))
-        })
-        .unwrap()
-        .collect::<pg::Result<BTreeMap<_, _>>>()
-        .unwrap();
+    let actual = capacity_query_counts(&db, &sql);
     for n in 0u16..512 {
         let busy = n & 1 != 0;
         let merging = n & 2 != 0;
@@ -256,11 +223,37 @@ fn relational_scheduler_capacity_preserves_previous_decision_matrix() {
         let excluded = n & (32 | 64 | 128) != 0;
         let expected = !excluded && (busy || (!finished && !merging && assigned));
         assert_eq!(
-            actual.get(&n).copied().unwrap_or(0),
+            actual.get(&n.to_string()).copied().unwrap_or(0),
             usize::from(expected),
             "case {n}"
         );
     }
+}
+
+fn capacity_query_counts(db: &Connection, sql: &str) -> BTreeMap<String, usize> {
+    let rows = db
+        .prepare(sql)
+        .unwrap()
+        .query_map(params!["p", MERGER_ROLE], |row| {
+            Ok((
+                row.get::<_, String>("runner_id")?,
+                logic::reserves_slot(
+                    row.get("linked")?,
+                    row.get("retained")?,
+                    row.get("intent_origin")?,
+                ),
+            ))
+        })
+        .unwrap()
+        .collect::<pg::Result<Vec<_>>>()
+        .unwrap();
+    let mut counts = BTreeMap::new();
+    for (runner, retained) in rows {
+        if retained {
+            *counts.entry(runner).or_default() += 1;
+        }
+    }
+    counts
 }
 
 #[test]

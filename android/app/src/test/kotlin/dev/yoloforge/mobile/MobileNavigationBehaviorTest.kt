@@ -226,9 +226,22 @@ class MobileNavigationBehaviorTest {
         lane.setCount(2, 1)
         assertEquals("Review (2 Intents) · Limit 1", caption())
         lane.setCapacity(2, 4, 1)
-        assertEquals("Review (2/4) · 1 Intent wartend", caption())
+        assertEquals("Review (2/4) · 1 Intent wartet auf freien Platz", caption())
         lane.setCapacity(1, 4, 3)
-        assertEquals("Review (1/4) · 3 Intents wartend", caption())
+        assertEquals("Review (1/4) · 3 Intents warten auf freien Platz", caption())
+        lane.setCapacity(0, 4, 0)
+        assertEquals("Review (0/4) · 0 Intents warten auf freien Platz", caption())
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun capacityCaptionNamesTheSlotQueueInEnglish() {
+        val lane = OverviewLane(activity, "Implementer", R.drawable.ic_pulse, false, false)
+        lane.setCapacity(1, 1, 3)
+        assertEquals(
+            "Implementer (1/1) · 3 Intents waiting for a free slot",
+            lane.descendants.filterIsInstance<CollectionContent>().single().textBlocks().single(),
+        )
     }
 
     @Test

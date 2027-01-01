@@ -20,6 +20,22 @@ fn archive_notification(status: &ArchiveStatus, content_changed: bool) -> Option
     (content_changed || status.final_scan_complete).then_some(Revision(status.revision))
 }
 
+fn archive_revision_allowed(
+    previous: Option<&ArchiveStatus>,
+    revision: u64,
+    retained_revision: Option<u64>,
+) -> bool {
+    match previous {
+        Some(previous) => {
+            !previous.final_scan_complete && previous.revision.checked_add(1) == Some(revision)
+        }
+        // A missing receipt is not an empty archive. Keep the Runner's durable
+        // outbox and revision, and re-establish its receipt above retained content.
+        // Never renumber existing messages or manufacture a final-scan receipt.
+        None => retained_revision.map_or(revision == 1, |retained| revision > retained),
+    }
+}
+
 fn visible_subagent_change(was_complete: bool, complete: bool, messages_changed: bool) -> bool {
     (!was_complete && complete) || messages_changed
 }
@@ -237,9 +253,18 @@ impl Store {
         } else {
             None
         };
-        if batch.revision != previous.as_ref().map_or(1, |v| v.revision + 1)
-            || previous.as_ref().is_some_and(|v| v.final_scan_complete)
-        {
+        let retained_revision = if previous.is_none() {
+            tx.query_row(
+                "SELECT sample_revision FROM archive_messages
+                 WHERE command_id=$1 AND child_session_id IS NULL ORDER BY sequence DESC LIMIT 1",
+                [id.to_string()],
+                |row| row.get::<_, u64>(0),
+            )
+            .optional()?
+        } else {
+            None
+        };
+        if !archive_revision_allowed(previous.as_ref(), batch.revision, retained_revision) {
             return Err(StoreError::WorkConflict);
         }
         let mut seen = std::collections::HashSet::new();

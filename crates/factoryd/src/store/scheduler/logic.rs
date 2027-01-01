@@ -2,6 +2,12 @@
 //! The Store supplies facts; this module owns the decision used in production.
 use super::*;
 
+/// Removing an Intent must release its slot even after membership cleanup.
+/// Standalone commands without an Intent origin keep their existing semantics.
+pub(super) fn reserves_slot(linked: bool, retained: bool, intent_origin: bool) -> bool {
+    retained || !linked && !intent_origin
+}
+
 /// A prepared stream keeps its assigned Git base through the first turn.
 /// Only new assignments use the latest project head.
 pub(super) fn preparation_complete(assigned: bool, state: CommandState, baseline: bool) -> bool {
