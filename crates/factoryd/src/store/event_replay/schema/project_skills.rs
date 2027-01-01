@@ -39,7 +39,7 @@ pub(super) const HISTORY_PROJECT_SKILLS: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_SKILLS_REPO_SKILLS: Table = Table {
     name: "history_project_skills_repo_skills",
-    parent: Some(96),
+    parent: Some(97),
     path: &["repo_skills"],
     depth: 1,
     named: false,
@@ -47,7 +47,7 @@ pub(super) const HISTORY_PROJECT_SKILLS_REPO_SKILLS: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_SKILLS_FACTORY_SKILLS: Table = Table {
     name: "history_project_skills_factory_skills",
-    parent: Some(96),
+    parent: Some(97),
     path: &["factory_skills"],
     depth: 1,
     named: false,

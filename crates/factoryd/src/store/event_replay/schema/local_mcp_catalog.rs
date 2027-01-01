@@ -32,7 +32,7 @@ pub(super) const HISTORY_LOCAL_MCP_CATALOG: Table = Table {
 };
 pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES: Table = Table {
     name: "history_local_mcp_catalog_entries",
-    parent: Some(100),
+    parent: Some(101),
     path: &["entries"],
     depth: 1,
     named: false,
@@ -40,7 +40,7 @@ pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES: Table = Table {
 };
 pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_COMMAND: Table = Table {
     name: "history_local_mcp_catalog_entries_command",
-    parent: Some(101),
+    parent: Some(102),
     path: &["command"],
     depth: 2,
     named: false,
@@ -48,7 +48,7 @@ pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_COMMAND: Table = Table {
 };
 pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_RUNNERS: Table = Table {
     name: "history_local_mcp_catalog_entries_runners",
-    parent: Some(101),
+    parent: Some(102),
     path: &["runners"],
     depth: 2,
     named: false,
@@ -56,7 +56,7 @@ pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_RUNNERS: Table = Table {
 };
 pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_EXCLUDED_RUNNERS: Table = Table {
     name: "history_local_mcp_catalog_entries_excluded_runners",
-    parent: Some(101),
+    parent: Some(102),
     path: &["excluded_runners"],
     depth: 2,
     named: false,

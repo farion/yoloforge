@@ -16,6 +16,23 @@ pub(super) async fn choices(
 pub(super) async fn read(State(app): State<App>, Path(id): Path<ProjectId>) -> Response {
     db_call(RequestId::new(), move || app.store.scheduler_policy(id)).await
 }
+pub(super) async fn reorder(
+    State(app): State<App>,
+    Path(id): Path<ProjectId>,
+    body: Result<Json<MoveQueuedIntent>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            "Invalid Intent order",
+        );
+    };
+    db_call(body.request_id, move || {
+        app.store.move_queued_intent(id, body)
+    })
+    .await
+}
 pub(super) async fn configure(
     State(app): State<App>,
     Path(id): Path<ProjectId>,

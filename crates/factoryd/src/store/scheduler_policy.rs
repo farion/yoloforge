@@ -26,6 +26,22 @@ pub(super) fn save(tx: &Transaction<'_>, value: &SchedulerPolicy) -> Result<()> 
     Ok(())
 }
 
+/// Only an explicit reorder replaces admission order; background configuration
+/// changes must not overwrite it with an earlier policy snapshot.
+pub(super) fn save_order(tx: &Transaction<'_>, value: &SchedulerPolicy) -> Result<()> {
+    tx.execute(
+        "DELETE FROM scheduler_policy_intents WHERE project_id=$1",
+        [value.project_id.to_string()],
+    )?;
+    for (position, intent) in value.intent_order.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO scheduler_policy_intents(project_id,position,ticket_id) VALUES($1,$2,$3)",
+            params![value.project_id.to_string(), position, intent.to_string()],
+        )?;
+    }
+    Ok(())
+}
+
 /// The suffix is internal SQL, with all caller values bound as parameters.
 /// Read each policy and its ordered runner selection in one snapshot.
 pub(super) fn query(
@@ -36,7 +52,9 @@ pub(super) fn query(
     let mut statement = db.prepare(&format!(
         "SELECT p.project_id,p.revision,p.enabled,p.max_parallel,
         ARRAY(SELECT r.runner_id FROM scheduler_policy_runners r
-              WHERE r.project_id=p.project_id ORDER BY r.position) AS runner_ids
+              WHERE r.project_id=p.project_id ORDER BY r.position) AS runner_ids,
+        ARRAY(SELECT q.ticket_id FROM scheduler_policy_intents q
+              WHERE q.project_id=p.project_id ORDER BY q.position) AS intent_order
         FROM scheduler_policies p {suffix}"
     ))?;
     let policies = statement
@@ -49,6 +67,11 @@ pub(super) fn query(
                 revision: Revision(row.get("revision")?),
                 enabled: row.get("enabled")?,
                 max_parallel: row.get("max_parallel")?,
+                intent_order: row
+                    .get::<_, Vec<String>>("intent_order")?
+                    .into_iter()
+                    .map(|id| id.parse().map_err(|_| pg::Error::Conversion))
+                    .collect::<pg::Result<_>>()?,
                 runner_ids: row
                     .get::<_, Vec<String>>("runner_ids")?
                     .into_iter()

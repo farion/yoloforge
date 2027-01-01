@@ -49,6 +49,13 @@ pub(super) const HISTORY_SCHEDULER_POLICY: Table = Table {
             source: None,
             scope: false,
         },
+        Column {
+            path: &["intent_order"],
+            name: "intent_order",
+            kind: Kind::Array,
+            source: None,
+            scope: false,
+        },
     ],
 };
 pub(super) const HISTORY_SCHEDULER_POLICY_RUNNER_IDS: Table = Table {
@@ -58,4 +65,12 @@ pub(super) const HISTORY_SCHEDULER_POLICY_RUNNER_IDS: Table = Table {
     depth: 1,
     named: false,
     columns: shared::RUNNER_ID,
+};
+pub(super) const HISTORY_SCHEDULER_POLICY_INTENT_ORDER: Table = Table {
+    name: "history_scheduler_policy_intent_order",
+    parent: Some(81),
+    path: &["intent_order"],
+    depth: 1,
+    named: false,
+    columns: shared::TICKET_ID,
 };

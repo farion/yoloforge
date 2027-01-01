@@ -147,6 +147,7 @@ result_profile::HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_PROFILE_REASONING_VAR
 Column { path:&["result","enabled"],name:"result_enabled",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["result","runner_ids"],name:"result_runner_ids",kind:Kind::Array,source:None,scope:false },
 Column { path:&["result","max_parallel"],name:"result_max_parallel",kind:Kind::Unsigned,source:None,scope:false },
+Column { path:&["result","intent_order"],name:"result_intent_order",kind:Kind::Array,source:None,scope:false },
 Column { path:&["result","default_model"],name:"result_default_model",kind:Kind::Object,source:None,scope:false },
 Column { path:&["result","default_model","access_id"],name:"result_default_model_access_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["result","default_model","model_id"],name:"result_default_model_model_id",kind:Kind::Text,source:None,scope:false },
@@ -175,7 +176,7 @@ Column { path:&["result","permissions"],name:"result_permissions",kind:Kind::Arr
 ]};
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_FILES: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_files",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "files"],
     depth: 1,
     named: false,
@@ -183,7 +184,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_FILES: Table = Table
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_IMAGES: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_images",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "images"],
     depth: 1,
     named: false,
@@ -191,7 +192,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_IMAGES: Table = Tabl
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_DEPENDS_ON: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_depends_on",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "depends_on"],
     depth: 1,
     named: false,
@@ -199,7 +200,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_DEPENDS_ON: Table = 
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT____FF8B929BAD5F: Table = Table {
     name: "history_chat_admin_mutation_receipt_result____ff8b929bad5f",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
@@ -207,7 +208,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT____FF8B929BAD5F: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_RUNNER_BINDINGS: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_runner_bindings",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "runner_bindings"],
     depth: 1,
     named: true,
@@ -215,7 +216,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_RUNNER_BINDINGS: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_MIRRORS: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_mirrors",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "mirrors"],
     depth: 1,
     named: true,
@@ -223,7 +224,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_MIRRORS: Table = Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_SE_65ED35E977C0: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_se_65ed35e977c0",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "setup", "harness", "instructions"],
     depth: 1,
     named: false,
@@ -231,15 +232,23 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_SE_65ED35E977C0: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_RUNNER_IDS: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_runner_ids",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "runner_ids"],
     depth: 1,
     named: false,
     columns: shared::RUNNER_ID,
 };
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_INTENT_ORDER: Table = Table {
+    name: "history_chat_admin_mutation_receipt_result_intent_order",
+    parent: Some(219),
+    path: &["result", "intent_order"],
+    depth: 1,
+    named: false,
+    columns: shared::TICKET_ID,
+};
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_accesses",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "accesses"],
     depth: 1,
     named: false,
@@ -247,7 +256,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES: Table = Ta
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES_MODELS: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_accesses_models",
-    parent: Some(227),
+    parent: Some(229),
     path: &["models"],
     depth: 2,
     named: false,
@@ -255,7 +264,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES_MODELS: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_AC_A8EEA70A97EB: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_ac_a8eea70a97eb",
-    parent: Some(227),
+    parent: Some(229),
     path: &["transports"],
     depth: 2,
     named: true,
@@ -263,7 +272,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_AC_A8EEA70A97EB: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES_DETAILS: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_accesses_details",
-    parent: Some(227),
+    parent: Some(229),
     path: &["details"],
     depth: 2,
     named: true,
@@ -271,7 +280,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES_DETAILS: Ta
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_AC_E9D4C5622998: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_ac_e9d4c5622998",
-    parent: Some(230),
+    parent: Some(232),
     path: &["variants"],
     depth: 3,
     named: false,
@@ -279,7 +288,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_AC_E9D4C5622998: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_REASONING: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_reasoning",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "reasoning"],
     depth: 1,
     named: true,
@@ -287,7 +296,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_REASONING: Table = T
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_PERMISSIONS: Table = Table {
     name: "history_chat_admin_mutation_receipt_result_permissions",
-    parent: Some(218),
+    parent: Some(219),
     path: &["result", "permissions"],
     depth: 1,
     named: false,

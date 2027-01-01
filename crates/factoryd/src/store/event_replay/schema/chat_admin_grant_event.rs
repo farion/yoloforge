@@ -67,7 +67,7 @@ pub(super) const HISTORY_CHAT_ADMIN_GRANT_EVENT: Table = Table {
 };
 pub(super) const HISTORY_CHAT_ADMIN_GRANT_EVENT_GRANT_PERMISSIONS: Table = Table {
     name: "history_chat_admin_grant_event_grant_permissions",
-    parent: Some(202),
+    parent: Some(203),
     path: &["grant", "permissions"],
     depth: 1,
     named: false,

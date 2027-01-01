@@ -83,7 +83,7 @@ operation_body::HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_PERMISSIONS,
 ]};
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_TASK_IMAGES: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_task_images",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "task", "images"],
     depth: 1,
     named: false,
@@ -91,7 +91,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_TASK_IMAGES: T
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_E00D6ADB6BEA: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_e00d6adb6bea",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "task", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
@@ -99,7 +99,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_E00D6ADB6BEA: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_FILES: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_files",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "files"],
     depth: 1,
     named: false,
@@ -107,7 +107,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_FILES: Table =
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_69488CB6C799: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_69488cb6c799",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,
@@ -115,7 +115,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_69488CB6C799: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_IMAGES: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_images",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "images"],
     depth: 1,
     named: false,
@@ -123,7 +123,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_IMAGES: Table 
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_RUNNER_IDS: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_runner_ids",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "runner_ids"],
     depth: 1,
     named: false,
@@ -131,7 +131,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_RUNNER_IDS: Ta
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_0213DDCD748C: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_0213ddcd748c",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "settings", "accesses"],
     depth: 1,
     named: false,
@@ -139,7 +139,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_0213DDCD748C: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_3F4312F22B8A: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_3f4312f22b8a",
-    parent: Some(211),
+    parent: Some(212),
     path: &["models"],
     depth: 2,
     named: false,
@@ -147,7 +147,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_3F4312F22B8A: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_DD36768D811B: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_dd36768d811b",
-    parent: Some(211),
+    parent: Some(212),
     path: &["transports"],
     depth: 2,
     named: true,
@@ -155,7 +155,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_DD36768D811B: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_2B3032A62DDF: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_2b3032a62ddf",
-    parent: Some(211),
+    parent: Some(212),
     path: &["details"],
     depth: 2,
     named: true,
@@ -163,7 +163,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_2B3032A62DDF: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_2DA66FA061D4: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_2da66fa061d4",
-    parent: Some(214),
+    parent: Some(215),
     path: &["variants"],
     depth: 3,
     named: false,
@@ -171,7 +171,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_2DA66FA061D4: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_96E79547E9D0: Table = Table {
     name: "history_chat_admin_mutation_event_operation_b_96e79547e9d0",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "settings", "reasoning"],
     depth: 1,
     named: true,
@@ -179,7 +179,7 @@ pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_B_96E79547E9D0: Tab
 };
 pub(super) const HISTORY_CHAT_ADMIN_MUTATION_EVENT_OPERATION_BODY_PERMISSIONS: Table = Table {
     name: "history_chat_admin_mutation_event_operation_body_permissions",
-    parent: Some(204),
+    parent: Some(205),
     path: &["operation", "body", "permissions"],
     depth: 1,
     named: false,

@@ -53,7 +53,7 @@ pub(super) const HISTORY_MEMORY_EVALUATION: Table = Table {
 };
 pub(super) const HISTORY_MEMORY_EVALUATION_CANDIDATES: Table = Table {
     name: "history_memory_evaluation_candidates",
-    parent: Some(134),
+    parent: Some(135),
     path: &["candidates"],
     depth: 1,
     named: false,

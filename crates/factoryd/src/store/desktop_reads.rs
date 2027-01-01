@@ -634,6 +634,30 @@ impl Store {
                     super::token_budgets::query(&tx, "WHERE project_id=$1", [project.to_string()])?;
             }
             snapshot.release_failures = releases::failure_notices(&tx)?;
+            if query.view == "overview" {
+                if let Some(project) = project {
+                    // Direct off-board endpoints need their actual titles too.
+                    // One relational query, no recursive closure or external work.
+                    let endpoints = super::relational::select_tickets_without_blobs(
+                        &tx,
+                        "SELECT t.id FROM tickets t WHERE t.project_id=$1
+                         AND NOT t.id=ANY($2::text[])
+                         AND NOT EXISTS(SELECT 1 FROM deleted_intents x WHERE x.ticket_id=t.id)
+                         AND EXISTS(SELECT 1 FROM ticket_dependencies d WHERE
+                             (d.ticket_id=ANY($2::text[]) AND d.dependency_id=t.id)
+                             OR (d.dependency_id=ANY($2::text[]) AND d.ticket_id=t.id))
+                         ORDER BY t.id",
+                        params![
+                            project.to_string(),
+                            ticket_ids
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                        ],
+                    )?;
+                    snapshot.tickets.extend(endpoints);
+                }
+            }
             tx.commit()?;
         }
 

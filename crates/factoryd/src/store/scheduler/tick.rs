@@ -10,6 +10,7 @@ impl Store {
         for policy in policies {
             let mut db = self.0.background("scheduler")?;
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            order::lock(&tx, policy)?;
             let Some(mut p) = super::scheduler_policy::load(&tx, policy)? else {
                 continue;
             };
@@ -357,6 +358,7 @@ impl Store {
                         &priority,
                         cursor.as_ref(),
                         if slots == 0 { WORK_PAGE_SIZE } else { slots },
+                        &p.intent_order,
                     )?;
                     let Some(last) = ready.last() else {
                         break;

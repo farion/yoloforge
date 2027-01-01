@@ -10,7 +10,7 @@ pub(super) const HISTORY_MODEL_ACCESS: Table = Table {
 };
 pub(super) const HISTORY_MODEL_ACCESS_MODELS: Table = Table {
     name: "history_model_access_models",
-    parent: Some(170),
+    parent: Some(171),
     path: &["models"],
     depth: 1,
     named: false,
@@ -18,7 +18,7 @@ pub(super) const HISTORY_MODEL_ACCESS_MODELS: Table = Table {
 };
 pub(super) const HISTORY_MODEL_ACCESS_TRANSPORTS: Table = Table {
     name: "history_model_access_transports",
-    parent: Some(170),
+    parent: Some(171),
     path: &["transports"],
     depth: 1,
     named: true,
@@ -26,7 +26,7 @@ pub(super) const HISTORY_MODEL_ACCESS_TRANSPORTS: Table = Table {
 };
 pub(super) const HISTORY_MODEL_ACCESS_DETAILS: Table = Table {
     name: "history_model_access_details",
-    parent: Some(170),
+    parent: Some(171),
     path: &["details"],
     depth: 1,
     named: true,
@@ -34,7 +34,7 @@ pub(super) const HISTORY_MODEL_ACCESS_DETAILS: Table = Table {
 };
 pub(super) const HISTORY_MODEL_ACCESS_DETAILS_VARIANTS: Table = Table {
     name: "history_model_access_details_variants",
-    parent: Some(173),
+    parent: Some(174),
     path: &["variants"],
     depth: 2,
     named: false,

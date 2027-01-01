@@ -51,13 +51,14 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         # Model details/reasoning add twelve relations and shift domain ranges.
         # Release deferral adds one optional command reference to Direct.
         # TaskModels receipts add a closed model record and its reasoning map.
+        # Scheduler policies and move receipts each retain ordered Intent IDs.
         # Pin the complete current contract, including all older columns, rather
         # than slicing at obsolete pre-addition table indexes.
         self.assertEqual(
-            "0ff761685786d1710488c26471835eaf6b00f7a9b829c519585d54c06c7c8fb4",
+            "78711a2c03cf938ac1a4367c245e0c4df67cb08171d0c4da03c9cc5cef11ef63",
             hashlib.sha256(("\n".join(prior) + "\n").encode()).hexdigest(),
         )
-        self.assertEqual(237, sum(line.startswith("Table {") for line in lines))
+        self.assertEqual(239, sum(line.startswith("Table {") for line in lines))
 
     def test_checked_in_layout_is_exactly_the_generator_layout_and_under_limit(self):
         outputs = {

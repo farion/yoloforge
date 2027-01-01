@@ -263,7 +263,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_CONFLICT: Table = Table {
     name: "history_project_sync_state_conflict",
-    parent: Some(112),
+    parent: Some(113),
     path: &["conflict"],
     depth: 1,
     named: false,
@@ -271,7 +271,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE_CONFLICT: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_OBSERVED: Table = Table {
     name: "history_project_sync_state_observed",
-    parent: Some(112),
+    parent: Some(113),
     path: &["observed"],
     depth: 1,
     named: true,
@@ -279,7 +279,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE_OBSERVED: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_REPLACE: Table = Table {
     name: "history_project_sync_state_replace",
-    parent: Some(112),
+    parent: Some(113),
     path: &["replace"],
     depth: 1,
     named: true,
@@ -287,7 +287,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE_REPLACE: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_BLOCKED: Table = Table {
     name: "history_project_sync_state_blocked",
-    parent: Some(112),
+    parent: Some(113),
     path: &["blocked"],
     depth: 1,
     named: true,
@@ -295,7 +295,7 @@ pub(super) const HISTORY_PROJECT_SYNC_STATE_BLOCKED: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_SYNC_STATE_REPAIRS: Table = Table {
     name: "history_project_sync_state_repairs",
-    parent: Some(112),
+    parent: Some(113),
     path: &["repairs"],
     depth: 1,
     named: true,

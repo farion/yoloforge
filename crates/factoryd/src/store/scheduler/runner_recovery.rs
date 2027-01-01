@@ -243,6 +243,7 @@ impl Store {
                         enabled: true,
                         runner_ids: vec![runner],
                         max_parallel: p.max_sessions,
+                        intent_order: Vec::new(),
                     },
                 )?;
             }

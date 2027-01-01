@@ -121,7 +121,7 @@ Column { path:&["waiting_for_previous"],name:"waiting_for_previous",kind:Kind::B
 ]};
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_WORKSPACE_SPEC__2571353DEDF6: Table = Table {
     name: "history_manual_prompt_receipt_workspace_spec__2571353dedf6",
-    parent: Some(83),
+    parent: Some(84),
     path: &["workspace_spec", "setup", "harness", "instructions"],
     depth: 1,
     named: false,
@@ -129,7 +129,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_WORKSPACE_SPEC__2571353DEDF6: Tab
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_REPO_SKILLS: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_repo_skills",
-    parent: Some(83),
+    parent: Some(84),
     path: &["agent_spec", "repo_skills"],
     depth: 1,
     named: false,
@@ -137,7 +137,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_REPO_SKILLS: Table = T
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_FACTORY_SKILLS: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_factory_skills",
-    parent: Some(83),
+    parent: Some(84),
     path: &["agent_spec", "factory_skills"],
     depth: 1,
     named: false,
@@ -145,7 +145,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_FACTORY_SKILLS: Table 
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_LOCAL_MCPS: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_local_mcps",
-    parent: Some(83),
+    parent: Some(84),
     path: &["agent_spec", "local_mcps"],
     depth: 1,
     named: false,
@@ -153,7 +153,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_LOCAL_MCPS: Table = Ta
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_LOCAL_MCPS_COMMAND: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_local_mcps_command",
-    parent: Some(87),
+    parent: Some(88),
     path: &["command"],
     depth: 2,
     named: false,
@@ -161,7 +161,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_LOCAL_MCPS_COMMAND: Ta
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_LOCAL_MCPS_RUNNERS: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_local_mcps_runners",
-    parent: Some(87),
+    parent: Some(88),
     path: &["runners"],
     depth: 2,
     named: false,
@@ -169,7 +169,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_LOCAL_MCPS_RUNNERS: Ta
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_LOCA_CD7781595E9B: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_loca_cd7781595e9b",
-    parent: Some(87),
+    parent: Some(88),
     path: &["excluded_runners"],
     depth: 2,
     named: false,
@@ -177,7 +177,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_LOCA_CD7781595E9B: Tab
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_REMOTE_MCPS: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_remote_mcps",
-    parent: Some(83),
+    parent: Some(84),
     path: &["agent_spec", "remote_mcps"],
     depth: 1,
     named: false,
@@ -185,7 +185,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_REMOTE_MCPS: Table = T
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_FILES: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_files",
-    parent: Some(83),
+    parent: Some(84),
     path: &["agent_spec", "files"],
     depth: 1,
     named: false,
@@ -193,7 +193,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_FILES: Table = Table {
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_IMAGES: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec_images",
-    parent: Some(83),
+    parent: Some(84),
     path: &["agent_spec", "images"],
     depth: 1,
     named: false,
@@ -201,7 +201,7 @@ pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC_IMAGES: Table = Table 
 };
 pub(super) const HISTORY_MANUAL_PROMPT_RECEIPT_AGENT_SPEC___YO_4BD478C20D99: Table = Table {
     name: "history_manual_prompt_receipt_agent_spec___yo_4bd478c20d99",
-    parent: Some(83),
+    parent: Some(84),
     path: &["agent_spec", "__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,

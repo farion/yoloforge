@@ -15,6 +15,7 @@ pub fn default_session_limit() -> u8 {
     2
 }
 mod images;
+pub mod intent_order;
 mod reasoning;
 pub use reasoning::Reasoning;
 mod runner_paths;
@@ -532,6 +533,9 @@ pub struct SchedulerPolicy {
     pub enabled: bool,
     pub runner_ids: Vec<RunnerId>,
     pub max_parallel: u8,
+    /// Explicit admission order; dependencies remain independent execution gates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub intent_order: Vec<TicketId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

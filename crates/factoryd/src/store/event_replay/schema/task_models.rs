@@ -151,7 +151,7 @@ pub(super) const HISTORY_TASK_MODELS: Table = Table {
 };
 pub(super) const HISTORY_TASK_MODELS_REASONING: Table = Table {
     name: "history_task_models_reasoning",
-    parent: Some(235),
+    parent: Some(237),
     path: &["reasoning"],
     depth: 1,
     named: true,

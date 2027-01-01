@@ -19,6 +19,7 @@ pub(super) const SQL: &str = concat!(
     include_str!("../../../postgres/current/relationships.sql"),
     include_str!("../../../postgres/current/projects.sql"),
     include_str!("../../../postgres/current/tickets.sql"),
+    include_str!("../../../postgres/current/intent_order.sql"),
     include_str!("../../../postgres/current/streams.sql"),
     include_str!("../../../postgres/current/checkpoints.sql"),
     include_str!("../../../postgres/current/project_sync.sql"),

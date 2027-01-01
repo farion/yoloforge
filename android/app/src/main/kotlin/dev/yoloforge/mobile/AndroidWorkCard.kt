@@ -20,6 +20,7 @@ internal class WorkCardView(context: Context) : AbstractComposeView(context) {
     private var open: () -> Unit = {}
     private var accept: () -> Unit = {}
     private var animationHolds = 0
+    var inspect by mutableStateOf<(() -> Unit)?>(null)
 
     init {
         setViewCompositionStrategy(
@@ -69,7 +70,20 @@ internal class WorkCardView(context: Context) : AbstractComposeView(context) {
 
     @Composable
     override fun Content() {
-        card?.let { value -> YoloTheme { WorkCardScreen(value, lines, { open() }, { accept() }) } }
+        card?.let { value ->
+            YoloTheme {
+                WorkCardScreen(
+                    value,
+                    lines,
+                    AndroidWorkCardResources,
+                    workMotionEnabled(),
+                    { open() },
+                    { accept() },
+                    inspect,
+                    context.getString(R.string.overview_relations_select),
+                )
+            }
+        }
     }
 }
 
@@ -101,8 +115,18 @@ internal fun WorkCardScreen(
     lines: List<WorkPreviewLine> = emptyList(),
     open: () -> Unit,
     accept: () -> Unit = {},
+    inspect: (() -> Unit)? = null,
 ) {
-    WorkCardScreen(card, lines, AndroidWorkCardResources, workMotionEnabled(), open, accept)
+    WorkCardScreen(
+        card,
+        lines,
+        AndroidWorkCardResources,
+        workMotionEnabled(),
+        open,
+        accept,
+        inspect,
+        androidx.compose.ui.res.stringResource(R.string.overview_relations_select),
+    )
 }
 
 @Composable

@@ -1,4 +1,12 @@
 <resources>
+    <string name="overview_relations_select">Select dependencies</string>
+    <string name="overview_relations_hint">Long-press or focus a card: direct dependencies</string>
+    <string name="overview_relations_prerequisite">Dashed: prerequisite → selection</string>
+    <string name="overview_relations_dependent">Solid: selection → dependent</string>
+    <string name="overview_relations_outside">Outside the visible area</string>
+    <string name="overview_order_up">Move up</string>
+    <string name="overview_order_down">Move down</string>
+    <string name="overview_relations_close">Clear selection</string>
     <string name="clipboard_image_preparing">Preparing clipboard image …</string>
     <string name="clipboard_image_dimensions">Invalid image size (maximum 8192 × 8192).</string>
     <string name="clipboard_image_decode">The clipboard image could not be decoded.</string>

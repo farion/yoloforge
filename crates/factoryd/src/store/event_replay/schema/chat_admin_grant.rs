@@ -32,7 +32,7 @@ pub(super) const HISTORY_CHAT_ADMIN_GRANT: Table = Table {
 };
 pub(super) const HISTORY_CHAT_ADMIN_GRANT_PERMISSIONS: Table = Table {
     name: "history_chat_admin_grant_permissions",
-    parent: Some(200),
+    parent: Some(201),
     path: &["permissions"],
     depth: 1,
     named: false,
