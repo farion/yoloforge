@@ -61,6 +61,12 @@ const INTERRUPT_HISTORY: &str = concat!(
     include_str!("../../../postgres/event_replay_history/187_event_source_guard.sql"),
 );
 
+const TASK_MODEL_HISTORY: &str = concat!(
+    include_str!("../../../postgres/event_replay_history/187_history_task_models.sql"),
+    include_str!("../../../postgres/event_replay_history/187_history_task_models_reasoning.sql"),
+    include_str!("../../../postgres/event_replay_history/187_event_source_guard.sql"),
+);
+
 fn pending_steps(version: u32) -> impl Iterator<Item = (u32, Step)> {
     STEPS
         .iter()
@@ -110,6 +116,8 @@ include_str!("../../../postgres/current/archived_intents.sql")])),
     (203, Step::Batches(&[include_str!("../../../postgres/204_chat_admin_history.sql")])),
     (204, Step::Batches(&[include_str!("../../../postgres/current/release_tag.sql")])),
     (205, Step::Batches(&[include_str!("../../../postgres/current/direct_feedback.sql")])),
+    (206, Step::Batches(&[TASK_MODEL_HISTORY])),
+    (207, Step::Batches(&[include_str!("../../../postgres/208_intent_checks.sql")])),
 ];
 
 const STEPS: &[(u32, &str)] = &[

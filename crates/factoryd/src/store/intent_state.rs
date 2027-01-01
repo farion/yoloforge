@@ -83,7 +83,12 @@ fn refine_in(
             .map(resolve)
             .transpose()?;
         let command = command.as_deref();
+        let questions = match command {
+            Some(command) => reply_status(tx, command.id)?,
+            None => ReplyStatus::default(),
+        };
         if let Some(activity) = command
+            .filter(|_| !questions.needs_reply)
             .map(|command| pause_activity(tx, command, true))
             .transpose()?
             .flatten()
@@ -102,10 +107,6 @@ fn refine_in(
                     | TicketState::ValidationReviewFailed
             )
         {
-            let questions = match &command {
-                Some(command) => reply_status(tx, command.id)?,
-                None => ReplyStatus::default(),
-            };
             let recovery = command
                 .as_ref()
                 .filter(|command| command.state == CommandState::Accepted)
@@ -129,9 +130,7 @@ fn refine_in(
                     .or_else(|| compaction.as_ref().map(|activity| activity.0))
                     .unwrap_or_else(|| review_state(command, questions))
             };
-            if retain_review_failure(previous, ticket.status) {
-                ticket.status = previous;
-            } else if ticket.status == TicketState::ValidationReviewFailed {
+            if ticket.status == TicketState::ValidationReviewFailed {
                 if let Some(command) = &command {
                     ticket.routing_note = validation::review_failure(
                         command,
@@ -205,6 +204,7 @@ fn refine_in(
                 | TicketState::ImplementationWaitingRunner
                 | TicketState::ManualHeld
                 | TicketState::HandoffPending
+                | TicketState::ImplementationSaving
                 | TicketState::ExecutionWaitingCapacity
         );
     if !eligible {
@@ -212,14 +212,16 @@ fn refine_in(
     }
     let resolved = resolve(command)?;
     let command = resolved.as_ref();
-    if let Some(activity) = pause_activity(tx, command, false)? {
-        ticket.status = activity.0;
-        ticket.routing_note = activity.1;
-        return Ok(());
-    }
     let discussion =
         command.agent_spec.as_ref().is_some_and(|s| s.discussion) || ticket.status.is_discussion();
     let questions = reply_status(tx, command.id)?;
+    if !questions.needs_reply {
+        if let Some(activity) = pause_activity(tx, command, false)? {
+            ticket.status = activity.0;
+            ticket.routing_note = activity.1;
+            return Ok(());
+        }
+    }
     let phase = command
         .agent_progress
         .as_ref()
@@ -242,8 +244,11 @@ fn refine_in(
         ],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let followup_queued = manually_held
-        && command.state == CommandState::Succeeded
+    let followup_queued = (manually_held || handoff_pending)
+        && matches!(
+            command.state,
+            CommandState::Succeeded | CommandState::Failed
+        )
         && manual_sessions::has_deferred(tx, command.session_root())?;
     let compaction = compaction_activity(tx, command, false)?;
     ticket.status = if questions.needs_reply {
@@ -273,14 +278,17 @@ fn refine_in(
         } else {
             TicketState::ImplementationWaitingRunner
         }
-    } else if handoff_pending {
-        TicketState::HandoffPending
-    } else if manually_held
-        && !matches!(
-            command.state,
-            CommandState::Pending | CommandState::Accepted
-        )
-        && manual_sessions::has_deferred(tx, command.session_root())?
+    } else if handoff_pending && !followup_queued {
+        let confirmed = command.state == CommandState::Succeeded
+            && agent_handoff::handoff_answered(tx, command.id)?;
+        let next = agent_handoff::pending_status(command, confirmed);
+        ticket.routing_note = if next == TicketState::SnapshotRetry {
+            SNAPSHOT_RETRY_NOTE.into()
+        } else {
+            String::new()
+        };
+        next
+    } else if followup_queued
         && !scheduler::capacity_available(tx, ticket.project_id, Some(command.stream_id))?
     {
         ticket.routing_note = TicketState::ExecutionWaitingCapacity
@@ -507,21 +515,16 @@ fn reply_status(tx: &Transaction<'_>, command: CommandId) -> Result<ReplyStatus>
     )?)
 }
 
-fn retain_review_failure(previous: TicketState, next: TicketState) -> bool {
-    previous == TicketState::ValidationReviewFailed
-        && matches!(
-            next,
-            TicketState::ValidationQueued | TicketState::ValidationStarting
-        )
-}
-
 fn review_state(command: Option<&RunnerCommand>, questions: ReplyStatus) -> TicketState {
     let Some(command) = command else {
         return TicketState::ValidationQueued;
     };
-    if questions.needs_reply && questions.needs_approval && command.state == CommandState::Accepted
-    {
-        return TicketState::ValidationNeedsApproval;
+    if questions.needs_reply && command.state == CommandState::Accepted {
+        return if questions.needs_approval {
+            TicketState::ValidationNeedsApproval
+        } else {
+            TicketState::ValidationNeedsReply
+        };
     }
     let phase = command.agent_progress.as_ref().map(|p| p.phase);
     match (command.state, phase) {
@@ -530,9 +533,6 @@ fn review_state(command: Option<&RunnerCommand>, questions: ReplyStatus) -> Tick
         }
         (CommandState::Succeeded, _) => TicketState::ValidationFinalizing,
         (CommandState::Pending, _) => TicketState::ValidationQueued,
-        (_, Some(AgentPhase::Running | AgentPhase::WaitingInput)) if questions.needs_reply => {
-            TicketState::ValidationNeedsReply
-        }
         // The Runner may still report WaitingInput after the Factory saved the answer.
         (_, Some(AgentPhase::WaitingInput)) if !questions.submitted => {
             TicketState::ValidationNeedsReply
@@ -559,8 +559,34 @@ pub(super) fn integration_transition(
     let Some(source) = row.command else {
         return Ok(());
     };
-    let row = project_integrations::intent_entry(tx, source)?.ok_or(StoreError::Internal)?;
+    let (row, state) =
+        project_integrations::intent_progress(tx, source)?.ok_or(StoreError::Internal)?;
+    apply_integration_transition(tx, project, source, &row, state)
+}
+
+pub(super) fn integration_bug(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    sequence: u64,
+    detail: &str,
+) -> Result<()> {
+    let mut row = project_integrations::entry(tx, project, sequence)?;
+    let Some(source) = row.command.filter(|_| !row.factory_integrated()) else {
+        return Ok(());
+    };
+    row.delivery_reason = Some(detail.into());
+    row.blocker = Some("database_bug".into());
     let state = integration_state(&row);
+    apply_integration_transition(tx, project, source, &row, state)
+}
+
+fn apply_integration_transition(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    source: CommandId,
+    row: &factory_protocol::project_sync::Integration,
+    state: TicketState,
+) -> Result<()> {
     let ids=tx.prepare("SELECT t.id, c.state, a.role, a.direct_merge_prompt
         FROM tickets t JOIN commands c ON c.id=t.execution_command
         LEFT JOIN command_agents a ON a.command_id=c.id
@@ -568,9 +594,11 @@ pub(super) fn integration_transition(
         WHERE t.project_id=$1 AND COALESCE(a.merge_source,parent.merge_source,
             a.approved_publication_source,c.id)=$2
          AND t.status IN ('integration_queued','integration_retry','integration_agent_merge','integration_checkout_blocked',
+           'integration_check_queued','integration_check_preparing','integration_check_running',
+           'integration_repair_queued','integration_repair_running',
            'integration_checkout_resume','target_main_pending',
            'target_main_confirmed','legacy_factory_confirmed','validation_git_failure',
-           'integration_model_problem','integration_failure','integration_reconnecting')
+            'integration_model_problem','integration_failure','integration_bug','integration_reconnecting')
         AND NOT t.draft
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
         .query_map(params![project.to_string(),source.to_string()],|r|Ok((r.get::<_,String>(0)?,
@@ -584,7 +612,7 @@ pub(super) fn integration_transition(
         }
         let mut ticket =
             relational::load_ticket(tx, raw.parse().map_err(|_| StoreError::Internal)?)?;
-        let note = integration_note(&row, state);
+        let note = integration_note(row, state);
         if ticket.status != state || ticket.routing_note != note {
             ticket.status = state;
             ticket.routing_note = note;
@@ -621,14 +649,66 @@ fn integration_note(
     }
 }
 
+pub(super) fn candidate_note(
+    state: TicketState,
+    check: Option<&str>,
+    oid: &str,
+    runner: Option<&str>,
+    exit: Option<i32>,
+) -> String {
+    let short = oid.chars().take(12).collect::<String>();
+    let mut detail = format!("{} Prüfstand: {short}.", state.explanation(true));
+    if let Some(name) = runner.filter(|_| check != Some("queued")) {
+        detail.push_str(&format!(" Runner: {name}."));
+    }
+    match (check, exit) {
+        (Some("interrupted"), _) => detail.push_str(" Die Prüfung wurde unterbrochen."),
+        (Some("script_error"), _) => detail.push_str(" Fehler im Validierungsskript."),
+        (Some("failed"), Some(code)) => detail.push_str(&format!(" Exit-Code: {code}.")),
+        (Some("succeeded"), _) => detail.push_str(" Die Prüfung dieses Stands war erfolgreich."),
+        _ => {}
+    }
+    detail
+}
+
+pub(super) fn candidate_state(
+    row: &factory_protocol::project_sync::Integration,
+    check: Option<&str>,
+    started: bool,
+    merger: Option<&str>,
+) -> TicketState {
+    use factory_protocol::project_sync::IntegrationStatus;
+    if row.status == IntegrationStatus::Proposed && row.blocker.is_none() {
+        match check {
+            Some("queued") => return TicketState::IntegrationCheckQueued,
+            Some("running") if started => return TicketState::IntegrationCheckRunning,
+            Some("running") => return TicketState::IntegrationCheckPreparing,
+            Some("failed" | "script_error" | "interrupted") => {
+                return if merger == Some("accepted") {
+                    TicketState::IntegrationRepairRunning
+                } else {
+                    TicketState::IntegrationRepairQueued
+                };
+            }
+            _ => {}
+        }
+    }
+    integration_state(row)
+}
+
 pub(super) fn integration_state(row: &factory_protocol::project_sync::Integration) -> TicketState {
     use factory_protocol::project_sync::IntegrationStatus;
+    // Checks record the first complete candidate; publication records the final
+    // candidate after concurrent main changes or automatic repair. Only the
+    // atomic main receipt completes the Intent, never equality with the checked
+    // commit and never an individual device's delivery receipt.
     if row.factory_integrated() {
         TicketState::TargetMainConfirmed
     } else if row.status == IntegrationStatus::Integrated {
         TicketState::TargetMainPending
     } else {
         match row.blocker.as_deref() {
+            Some("database_bug") => TicketState::IntegrationBug,
             Some("git_failed") => TicketState::ValidationGitFailure,
             Some("model_missing" | "claude_agent_unconfigured") => {
                 TicketState::IntegrationModelProblem

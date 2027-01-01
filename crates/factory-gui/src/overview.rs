@@ -706,6 +706,7 @@ struct Card<'a> {
     working: bool,
     success: bool,
     runner_wait: Option<String>,
+    explanation: String,
 }
 
 struct Lane<'a> {

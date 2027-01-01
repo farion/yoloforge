@@ -8,6 +8,13 @@ internal fun gitReportTime(report: JSONObject) =
         .takeIf { it > 0 }
         ?.let { "Letzte Git-Meldung: ${IntentHistoryProjection.time(it)}" }
 
+internal fun offlineGitMessages(report: JSONObject): List<String> = buildList {
+    gitReportTime(report)?.let { add(it) }
+    IntentFlow.field(report, "error")
+        .takeIf { it.isNotEmpty() }
+        ?.let { add("Zuletzt gemeldeter Git-Fehler: $it") }
+}
+
 internal fun JSONObject.checkoutReport() =
     CheckoutReport(
         IntentFlow.field(this, "phase"),
@@ -23,49 +30,25 @@ internal fun runnerCheckoutTile(
     connected: Boolean,
     distance: String,
     integrate: SyncAction?,
-    hasHead: Boolean = true,
+    factoryHead: String = "",
 ): SyncTile {
     val report = checkout.checkoutReport()
     val error = report.error
     val status = report.status(base?.status, connected)
-    val waitReason =
-        when {
-            error.isNotEmpty() -> null
-            report.pending && report.phase != "syncing" ->
-                if (connected) "Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."
-                else "Übernahme eingereiht; startet nach Wiederverbindung des Runners."
-            report.phase == "waiting" && !hasHead -> "Wartet auf den ersten Factory-Referenzstand."
-            report.phase == "waiting" ->
-                if (IntentFlow.field(checkout, "commit").isNotEmpty())
-                    "Warte auf Bestätigung des Commits durch die Factory."
-                else "Warte auf Git-Rückmeldung des Runners."
-            else -> null
-        }
+    val commit = IntentFlow.field(checkout, "commit")
+    val delays = base?.delays.orEmpty()
     return SyncTile(
         base?.title ?: checkout.optString("name", "Runner"),
         listOfNotNull(base?.subtitle, IntentFlow.field(checkout, "path")).joinToString(" · "),
         status,
-        IntentFlow.field(checkout, "commit").ifEmpty { base?.commit.orEmpty() },
+        commit,
         if (connected) distance else "",
-        status.runnerLabel(),
+        if (!connected) "Offline"
+        else if (delays.isEmpty()) gitTargetStand(checkout, commit, factoryHead) else null,
         messages =
-            if (!connected) emptyList()
-            else
-                (base?.messages.orEmpty() +
-                    if (error.isNotEmpty()) listOf(error) else emptyList()) +
-                    listOfNotNull(
-                        waitReason,
-                        if (
-                            status in
-                                listOf(
-                                    SyncStatus.RUNNING,
-                                    SyncStatus.CHECKOUT_WAITING,
-                                    SyncStatus.QUEUED,
-                                )
-                        )
-                            gitReportTime(checkout)
-                        else null,
-                    ),
+            ((if (connected) base?.messages.orEmpty() else emptyList()) +
+                    gitTargetMessages(checkout, connected, delays))
+                .distinct(),
         messageColor =
             if (error.isNotEmpty()) FactoryStyle.RED else base?.messageColor ?: FactoryStyle.MUTED,
         open = base?.open,
@@ -76,6 +59,7 @@ internal fun runnerCheckoutTile(
             report.autoSubmitAtMs?.takeIf {
                 connected && !report.pending && report.phase == "local_changes"
             },
+        delays = delays,
     )
 }
 

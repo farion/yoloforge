@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn stateless_sync_delay_updates_notify_only_changed_metadata_of_actual_dependencies() {
+    for (metadata_changed, dependent, expected) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let mut published = false;
+        notify_delay_change(metadata_changed, dependent, || {
+            published = true;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(published, expected);
+    }
+    assert!(matches!(
+        notify_delay_change(true, true, || Err(StoreError::Internal)),
+        Err(StoreError::Internal)
+    ));
+}
+
+#[test]
 fn stateless_runner_requests_survive_offline_restarts_and_deduplicate_completed_delivery() {
     let schema = include_str!("../../../../postgres/current/runner_checkouts.sql");
     assert!(schema.contains("request_id text PRIMARY KEY"));
@@ -108,6 +130,35 @@ fn stateless_local_target_presence_is_transport_membership_independent_of_report
         "SELECT desktop_id,name,path,commit_oid,phase, seen_ms,auto_submit_at_ms,desktop_id=ANY($3::text[]) AS connected,error ",
         "FROM project_local_targets WHERE project_id=$1 AND desktop_id>$2 ORDER BY desktop_id LIMIT $4"
     ));
+}
+
+#[test]
+fn stateless_offline_copy_keeps_last_evidence_but_does_not_claim_running_work() {
+    let report = wire::TargetReport {
+        name: "Desktop".into(),
+        path: "/work/project".into(),
+        commit: Some("a".repeat(40)),
+        phase: wire::TargetPhase::Syncing,
+        auto_submit_at_ms: None,
+    };
+    let desktop = RequestId::new();
+    let online = local_target(desktop, report.clone(), 123, true, None);
+    assert_eq!(online.phase, wire::TargetPhase::Syncing);
+    let offline = local_target(
+        desktop,
+        report.clone(),
+        123,
+        false,
+        Some("fetch reset".into()),
+    );
+    assert_eq!(offline.phase, wire::TargetPhase::Unavailable);
+    assert_eq!(offline.connected, Some(false));
+    assert_eq!(offline.seen_ms, 123);
+    assert_eq!(offline.commit, report.commit);
+    assert_eq!(offline.error.as_deref(), Some("fetch reset"));
+    let recovered = local_target(desktop, report, 456, true, None);
+    assert_eq!(recovered.phase, wire::TargetPhase::Syncing);
+    assert!(recovered.error.is_none());
 }
 
 #[test]

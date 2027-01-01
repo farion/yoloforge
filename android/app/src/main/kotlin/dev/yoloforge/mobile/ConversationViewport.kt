@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.core.view.doOnPreDraw
+import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
 
 /** Native transcript host retained while rich transcript blocks migrate independently. */
@@ -28,6 +29,26 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
     private val loading = ContentSkeleton(context, SkeletonKind.HISTORY)
     val startPanel = LinearLayout(context)
     val scroll = TranscriptScroll(context)
+    private var history: TranscriptList? = null
+
+    fun installHistory(page: LinearLayout, transcript: LinearLayout): TranscriptList {
+        scroll.removeView(page)
+        removeView(scroll)
+        val header = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        while (page.isNotEmpty()) {
+            val child = page.getChildAt(0)
+            page.removeViewAt(0)
+            header.addView(child)
+            if (child === transcript) break
+        }
+        return TranscriptList(context) { scroll.updateLatestLink() }
+            .also {
+                history = it
+                it.install(header, page)
+                it.visibility = scroll.visibility
+                addView(it, 0, LayoutParams(-1, -1))
+            }
+    }
 
     init {
         addView(scroll, LayoutParams(-1, -1))
@@ -50,7 +71,7 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
         latest.setContent {
             YoloTheme {
                 androidx.compose.material3.Button(
-                    onClick = { scroll.jumpToEnd() },
+                    onClick = { history?.jumpToEnd() ?: scroll.jumpToEnd() },
                     shape = FactoryControlShape,
                 ) {
                     androidx.compose.material3.Text(
@@ -78,15 +99,15 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
 
     fun showLoading(show: Boolean) {
         loading.visibility = if (show) View.VISIBLE else View.GONE
-        scroll.visibility = if (show) View.INVISIBLE else View.VISIBLE
+        (history ?: scroll).visibility = if (show) View.INVISIBLE else View.VISIBLE
         scroll.updateLatestLink()
         if (show) showPromptHint(false)
     }
 
     /** Keep the skeleton until the new document has its final measured bounds. */
     fun showPreparedHistory() {
-        scroll.doOnPreDraw {
-            scroll.jumpToEnd()
+        (history ?: scroll).doOnPreDraw {
+            if (history == null) scroll.jumpToEnd()
             showLoading(false)
         }
     }
@@ -143,7 +164,9 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
         }
 
         fun updateLatestLink() {
-            latest.visibility = if (following || loading.isVisible) View.INVISIBLE else View.VISIBLE
+            latest.visibility =
+                if ((history?.following ?: following) || loading.isVisible) View.INVISIBLE
+                else View.VISIBLE
         }
     }
 }

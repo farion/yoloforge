@@ -20,6 +20,7 @@ fn show_progress(ui: &mut egui::Ui, progress: Progress) {
 }
 
 pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
+    super::cli::show(ui, app);
     let Some((snapshot, project)) = app.snapshot.clone().zip(app.settings.project) else {
         ui.label(crate::tr!("Noch keine Sync-Daten vorhanden."));
         return;
@@ -218,6 +219,7 @@ fn show_details(
         sync_heading(ui, crate::tr!("Factory"));
         let confirmations = confirmation_progress(app, project, state, &rows);
         show_factory_head(ui, app, snapshot, state, confirmations.as_deref());
+        super::delays::unassigned(ui, app, project, &rows);
         if server_supports(snapshot, wire::TARGETS_CAPABILITY) {
             ui.add_space(design::SYNC_SECTION_GAP - design::SYNC_ITEM_GAP);
             sync_heading(ui, crate::tr!("Lokale Kopien"));
@@ -237,23 +239,34 @@ fn show_details(
                 |checkout| format!("{address} · {}", checkout.report.path));
             let submitting = checkout_write(app, project, row.id).filter(|_|row.connected).map(|write|
                 (checkout_write_reason(app, write), app.in_flight.contains(&write.id)));
-            let status = if submitting.is_some() { Status::Syncing } else { runner_status(&row, checkout) };
+            let status = if submitting.is_some() { Status::Syncing } else { row.status };
             let commit = checkout.and_then(|checkout|checkout.report.commit.as_deref()).or(row.applied.as_deref());
             let distance = if row.connected {distance_label(state, commit, comparison.as_ref())} else {String::new()};
+            let description = super::evidence::description(
+                checkout.map_or(row.name.as_str(), |checkout| checkout.report.path.as_str()),
+                checkout.map_or(if status == Status::Syncing {wire::TargetPhase::Syncing} else {wire::TargetPhase::Current},
+                    |checkout| checkout.report.phase),
+                commit, state.head.as_deref(), checkout.map_or(0, |checkout|checkout.seen_ms), row.connected);
             let response = ui.push_id(row.id, |ui| design::sync_status_tile(ui, design::SyncTile {
-                title: &row.name, subtitle: Some(&subtitle), status: submitting.map_or(status.runner_label(), |(reason, _)| reason),
+                title: &row.name, subtitle: Some(&subtitle), status: submitting.map_or(description.as_str(), |(reason, _)| reason),
                 icon: if submitting.is_some_and(|(_, working)| !working) { egui_phosphor::regular::CLOCK } else { status.icon() },
                 color: status.color(), working: submitting.map_or(status == Status::Syncing, |(_, working)| working), clickable: true,
                 commit, distance: Some(&distance),
             }, |ui| {
+                if let Some((reason, _)) = submitting {
+                    ui.label(RichText::new(reason).size(design::LIST_CARD_DETAIL_SIZE));
+                } else if row.connected && !super::delays::contains(current_view(app, project), &format!("personal/{}", row.id)) {
+                    ui.label(RichText::new(&description).size(design::LIST_CARD_DETAIL_SIZE));
+                }
+                super::delays::target(ui, current_view(app, project), &format!("personal/{}", row.id), row.connected);
                 if let Some(checkout) = checkout.filter(|_|row.connected) {
+                    if let Some(request) = checkout.request.filter(|_| submitting.is_none()
+                        && !super::delays::contains(current_view(app, project), &format!("personal/{}", row.id))) {
+                        ui.label(RichText::new(crate::tr!("Übernahmeauftrag {} bei der Factory gespeichert", request))
+                            .size(design::LIST_CARD_DETAIL_SIZE));
+                    }
                     if let Some(error) = &checkout.error {
                         ui.label(RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE).color(RED));
-                    }
-                    let reason = submitting.map(|(reason, _)| reason)
-                        .or_else(|| checkout_wait_reason(checkout, row.connected, state.head.as_deref()));
-                    if let Some(reason) = reason {
-                        ui.label(RichText::new(reason).size(design::LIST_CARD_DETAIL_SIZE));
                     }
                     if checkout.seen_ms > 0 && matches!(status, Status::CheckoutWaiting | Status::Syncing | Status::Queued) {
                         ui.label(RichText::new(crate::tr!("Letzte Git-Meldung: {}",crate::model::timestamp(checkout.seen_ms)))
@@ -283,6 +296,17 @@ fn show_details(
                 }
                 if row.status == Status::Offline {
                     ui.label(RichText::new(row.status.runner_label()).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
+                    ui.label(RichText::new(crate::tr!("Warte auf Verbindung")).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
+                    if let Some(checkout) = checkout {
+                        if checkout.seen_ms > 0 {
+                            ui.label(RichText::new(crate::tr!("Letzte Git-Meldung: {}",crate::model::timestamp(checkout.seen_ms)))
+                                .size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
+                        }
+                    }
+                    if let Some(error) = checkout.and_then(|checkout|checkout.error.as_deref()).or(row.error.as_deref()) {
+                        ui.label(RichText::new(crate::tr!("Zuletzt gemeldeter Fehler: {}", error))
+                            .size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
+                    }
                 }
                 if row.connected {
                 if let Some(error) = &row.error { ui.label(RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE)); }
@@ -309,7 +333,7 @@ fn show_details(
                 }
             })).inner;
             if response.clicked() {
-                crate::dialogs::RunnerEditor::open(app, row.id, row.name, format!("{} · {address}", status.runner_label()));
+                crate::dialogs::RunnerEditor::open(app, row.id, row.name, format!("{description} · {address}"));
             }
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-runner-row", row.id)), response.rect));

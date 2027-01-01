@@ -189,6 +189,7 @@ const REQUEST_VARIANTS: &[&str] = &[
     "Unit",
     "ChatAdminGrant",
     "ChatAdminMutationReceipt",
+    "TaskModels",
 ];
 
 fn request_wire_accepts(name: &str, value: &V) -> bool {
@@ -215,6 +216,7 @@ fn request_wire_accepts(name: &str, value: &V) -> bool {
                 && accepts::<factory_protocol::models::FactoryModelSettings>(value)
         }
         "ProjectModelSettings" => accepts::<factory_protocol::models::ProjectModelSettings>(value),
+        "TaskModels" => accepts::<factory_protocol::models::TaskModels>(value),
         "ProjectSetupResult" => accepts::<ProjectSetupResult>(value),
         "HostedReview" => accepts::<HostedReview>(value),
         "Direct" => accepts::<factory_protocol::directs::Direct>(value),

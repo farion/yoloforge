@@ -11,7 +11,7 @@ fn queued_intent_stays_in_orchestrator_when_waiting_for_session() {
     let visible = lanes(&s, &flow, None);
     let queued = &visible[Stage::Routing as usize].cards;
     assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].status_label(&s), crate::tr!("Eingereiht"));
+    assert_eq!(queued[0].status(&s), crate::tr!("Eingereiht"));
 
     for note in [
         "Orchestrator: vorhandene Session. Passende Vorarbeit",
@@ -56,13 +56,13 @@ fn opencode_initialization_replaces_implementation_pill_in_orchestrator() {
         version: "test".into(),
     };
     assert_eq!(
-        card(s, &s.tickets[0]).status_label(s),
+        card(s, &s.tickets[0]).status(s),
         TicketState::DispatchPreparing.label_de()
     );
     s.runners[0].opencode = OpenCodeStatus::Unavailable;
     s.runners[0].connection = ConnectionState::Unreachable;
     assert_eq!(
-        card(s, &s.tickets[0]).status_label(s),
+        card(s, &s.tickets[0]).status(s),
         crate::tr!("Wartet auf Runner")
     );
     assert!(!card(s, &s.tickets[0]).working);
@@ -84,13 +84,13 @@ fn opencode_initialization_uses_the_linked_orchestrator_run() {
     progress.summary = "Supported OpenCode service unavailable; no external write attempted".into();
     let tile = card(&s, &s.tickets[0]);
     assert_eq!(tile.stage, Stage::Routing);
-    assert_eq!(tile.status_label(&s), TicketState::Ready.label_de());
+    assert_eq!(tile.status(&s), TicketState::Ready.label_de());
 
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     s.runners[0].opencode = OpenCodeStatus::Unavailable;
     s.tickets[0].status = TicketState::Dispatching;
     assert_eq!(
-        card(&s, &s.tickets[0]).status_label(&s),
+        card(&s, &s.tickets[0]).status(&s),
         TicketState::Dispatching.label_de()
     );
 }

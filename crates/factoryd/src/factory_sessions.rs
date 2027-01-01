@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 mod project_git;
+mod project_lfs;
 
 fn store_error(error: impl std::fmt::Debug) -> anyhow::Error {
     anyhow::anyhow!("{error:?}")
@@ -314,6 +315,12 @@ fn prepare(store: &Store, execution: &Execution) -> Result<Workspace> {
         .workspace_spec
         .as_ref()
         .context("Merger workspace missing")?;
+    let revision = spec
+        .setup
+        .as_ref()
+        .and_then(|setup| setup.repository_source.strip_prefix(SYNC_REPOSITORY_PREFIX))
+        .context("Merger base missing")?;
+    project_lfs::prefetch(store, spec.project_id, &execution.repository, revision)?;
     store
         .capture_factory_merger_git(spec.project_id, &execution.command, || {
             prepare_with(spec, &execution.repository, &execution.directory, git)

@@ -49,6 +49,7 @@ def outputs():
             assert variant not in details, variant
             details[variant] = (de, en)
     assert set(details) == {row[1] for row in rows}
+    assert all(de.strip() and en.strip() for de, en in details.values())
     assert all(len(row) == 7 for row in rows)
     assert len({row[0] for row in rows}) == len(rows)
     assert len({row[1] for row in rows}) == len(rows)
@@ -208,7 +209,7 @@ def outputs():
         "Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Reviews.",
         "",
         "Schema 135 trennt konkrete Fehler, automatische Wiederholung und erforderliche Nutzeraktivität;",
-        "Desktop und Android teilen die Statusnamen, Farben und Tooltip-Beschreibungen.",
+        "Desktop und Android teilen die Statusnamen, Farben und sichtbaren Erklärungen.",
         "Der konkrete Runner-Wiederanlaufschritt wird als typisierte Aktion übertragen;",
         "Diagnosetexte bestimmen keinen Intent-Status.",
         "",
@@ -248,15 +249,29 @@ def outputs():
         "die Integrationsstufe als erledigt. Wartet ein Meilenstein auf eine Nutzeraktion,",
         "ist sein Icon lila und animiert nicht.",
         "",
-        "| Kennung | Deutsch | English | Overview | Pill-Status | Gelb nach |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "## Zustandsbaum und Anzeige",
+        "",
+        "1. Orchestrator: Einreihung, Analyse und Zuteilung.",
+        "2. Implementer: Arbeitsbereich, Diskussion oder Umsetzung und Übergabe.",
+        "3. Validierung: Review, Merge mit main, einmalige Projektprüfung und ggf. Reparatur.",
+        "   Nacharbeit aus dem Review geht zurück zur Zuteilung. Eine Reparatur nach der",
+        "   Projektprüfung führt ohne zweiten Prüflauf zurück zur Integration.",
+        "4. Abnahme: Nach der Übernahme in main oder einem Review ohne Git-Änderung.",
+        "   Die Verteilung an Geräte ist kein weiterer Intent-Schritt.",
+        "",
+        "Pill und Promptfuß beschreiben den Intent. Der Abschluss eines OpenCode-Turns",
+        "beendet nur dessen Aktivitätsanzeige. Die Erklärung unter der Pill konkretisiert",
+        "den aktuellen Schritt; sie bestimmt weder Spalte noch Farbe.",
+        "",
+        "| Kennung | Lebenszyklus | Deutsch | English | Overview | Pill-Status | Gelb nach | Erklärung |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for code, variant, parent, column, de, en, actions in rows:
         overview = "Warten auf Abnahme" if "accept" in actions.split(",") else columns[column]
         wait = waits.get(variant)
         threshold = "dauerhaft blau" if wait == -1 else f"{wait // 60000} min" if wait else "—"
         doc.append(
-            f"| `{code}` | {de} | {en} | {overview} | {pill_status([code, variant])} | {threshold} |"
+            f"| `{code}` | {parent} | {de} | {en} | {overview} | {pill_status([code, variant])} | {threshold} | {details[variant][0]} |"
         )
     return {KOTLIN: "\n".join(kotlin), DOC: "\n".join(doc) + "\n"}
 

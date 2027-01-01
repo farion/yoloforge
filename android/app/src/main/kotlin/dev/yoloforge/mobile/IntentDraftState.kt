@@ -16,6 +16,7 @@ internal data class IntentDraftState(
     val mcps: JSONArray?,
     val ticket: JSONObject?,
     val editToken: String?,
+    val dependencies: List<String>? = null,
 ) {
     fun toJson(): JSONObject =
         JSONObject()
@@ -24,6 +25,7 @@ internal data class IntentDraftState(
             .put("files", JSONArray(files))
             .put("include_project_knowledge", projectKnowledge)
             .also { out ->
+                dependencies?.let { out.put("depends_on", JSONArray(it)) }
                 if (grillMe != null) out.put("grill_me", grillMe)
                 out.put("requested_runner", runner.ifEmpty { null } ?: JSONObject.NULL)
                 if (optionsChanged)

@@ -49,6 +49,13 @@ pub(crate) enum IntentDeletion {
 }
 
 pub(crate) fn intent_deletion(s: &Snapshot, t: &Ticket) -> Option<IntentDeletion> {
+    if t.draft
+        && t.status == TicketState::Draft
+        && t.execution_command.is_none()
+        && server_supports(s, DELETE_INACTIVE_TASK_CAPABILITY)
+    {
+        return Some(IntentDeletion::Inactive);
+    }
     if server_supports(s, DELETE_TASK_CAPABILITY) {
         return Some(IntentDeletion::Full);
     }
@@ -216,7 +223,7 @@ pub(crate) fn intent_action_blocker(
             "Für den Intent läuft noch ein Auftrag oder er ist bereits eingeplant."
         ));
     }
-    if action != IntentAction::Requeue
+    if !matches!(action, IntentAction::Requeue | IntentAction::Accept)
         && snapshot
             .projects
             .iter()
@@ -426,8 +433,10 @@ use log_export::log_export_dialog;
 use log_export::log_source_name;
 use status::analysis_gear_angle;
 use status::indexed_navigation_badges;
+pub(crate) use status::intent_display_color;
 #[cfg(test)]
 pub(crate) use status::intent_pill_color;
+pub(crate) use status::intent_presentation;
 use status::intent_status_badge;
 pub(crate) use status::intent_wait_color;
 pub(crate) use status::pill_status_color;

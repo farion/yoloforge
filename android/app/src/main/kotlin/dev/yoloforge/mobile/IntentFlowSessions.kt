@@ -10,7 +10,6 @@ import dev.yoloforge.mobile.IntentFlow.Companion.discussion
 import dev.yoloforge.mobile.IntentFlow.Companion.discussionIntent
 import dev.yoloforge.mobile.IntentFlow.Companion.factoryHandoff
 import dev.yoloforge.mobile.IntentFlow.Companion.field
-import dev.yoloforge.mobile.IntentFlow.Companion.intentColor
 import dev.yoloforge.mobile.IntentFlow.Companion.phase
 import dev.yoloforge.mobile.IntentFlow.Companion.promptWait
 import dev.yoloforge.mobile.IntentFlow.Companion.publicationBlocked
@@ -58,7 +57,7 @@ internal fun IntentFlow.conversationStatus(run: JSONObject?, ticket: JSONObject?
 
 internal fun IntentFlow.conversationColor(run: JSONObject?, ticket: JSONObject?): Int {
     val intent = conversationIntent(run, ticket)
-    return if (intent == null) pillColor(sessionStatus(run)) else intentColor(intent)
+    return if (intent == null) pillColor(sessionStatus(run)) else presentation(intent).color
 }
 
 internal fun IntentFlow.conversationIntent(run: JSONObject?, ticket: JSONObject?): JSONObject? {

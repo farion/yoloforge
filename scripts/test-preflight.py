@@ -290,13 +290,19 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
             self.assertFalse(fixture.exists())
             cache = Path(command[command.index("--project-cache-dir") + 1])
             self.assertEqual(cache.parent, fixture.parent)
+            self.assertEqual(cache.parent.parent, Path(scratch))
             self.assertNotIn(cwd, cache.parents)
             for name in ("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
                 self.assertEqual(env["YOLOFORGE_ANDROID_" + name], "fixture")
             return type("Result", (), {"returncode": 0})()
 
-        with patch.object(signing.subprocess, "run", side_effect=configured):
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            patch.dict(signing.os.environ, {"TMPDIR": scratch}),
+            patch.object(signing.subprocess, "run", side_effect=configured),
+        ):
             self.assertEqual(signing.check(), 0)
+            self.assertEqual(list(Path(scratch).iterdir()), [])
 
     def test_release_proof_requires_full_gate_success(self):
         spec = importlib.util.spec_from_file_location(
@@ -399,6 +405,18 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
         with patch.object(preflight.os, "name", "posix"):
             self.assertEqual(preflight.command_directory(r"\\?\literal"), r"\\?\literal")
 
+    def test_windows_quick_rustfmt_keeps_all_inputs_within_the_command_line_limit(self):
+        paths = [f"crates/a long directory/{'detail-' * 20}{index}.rs" for index in range(1200)]
+        with patch.object(preflight.os, "name", "nt"):
+            commands = list(preflight.quick_rustfmt_commands(paths))
+        self.assertCountEqual(
+            paths, [path for command in commands for path in command if path.endswith(".rs")]
+        )
+        self.assertGreater(len(commands), 4)
+        for command in commands:
+            length = len(preflight.subprocess.list2cmdline(command).encode("utf-16-le")) // 2
+            self.assertLess(length, 32_767)
+
     def test_windows_python_sources_keep_extended_paths_and_discovery_patterns(self):
         python = preflight.sys.executable
         root = r"C:\runner\deep worktree"
@@ -435,9 +453,9 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
             self.assertEqual(
                 preflight.source_command(["rustfmt", "source.rs"], root), ["rustfmt", "source.rs"]
             )
-            self.assertEqual(
-                preflight.source_directory(script, root), r"\\?\C:\runner\deep worktree"
-            )
+            self.assertEqual(preflight.source_directory(script, root), root)
+            long_root = root + "\\nested" * 40
+            self.assertEqual(preflight.source_directory(script, long_root), "\\\\?\\" + long_root)
             self.assertEqual(preflight.source_directory(["rustfmt"], root), root)
         with patch.object(preflight.os, "name", "posix"):
             self.assertEqual(preflight.source_command(script, root), script)
@@ -521,10 +539,13 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
                 check=True,
             )
             (root / "tracked").write_text("uncommitted")
+            scratch = root / "explicit scratch"
+            scratch.mkdir()
 
             def verify(source, scopes, target, env):
                 self.assertEqual((source / "tracked").read_text(), "committed")
                 self.assertNotEqual(source, root)
+                self.assertEqual(source.parent.parent, scratch)
                 return 0
 
             def release(command, cwd, env):
@@ -566,13 +587,14 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
                         "HEAD",
                         preflight.SCOPES,
                         None,
-                        {"CARGO_TARGET_DIR": raw},
+                        {"CARGO_TARGET_DIR": raw, "TMPDIR": str(scratch)},
                         release_build=True,
                     ),
                     0,
                 )
                 self.assertEqual(full_check.call_args.args[1], preflight.SCOPES)
                 self.assertEqual(run.call_args.args[0], preflight.NATIVE_RELEASE_BUILD)
+                self.assertEqual(list(scratch.iterdir()), [])
 
             # skipTests bypasses test execution, not export of the exact source
             # or the selected release build. It must not probe host Cargo either.

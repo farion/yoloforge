@@ -325,7 +325,7 @@ pub(super) fn attachments(
             if file.status == "captured" {
                 if let Some(data) = &file.data {
                     if let Some(image) = prepared.images[index].as_ref().filter(|_| !preview) {
-                        transcript_thumbnail(ui, app, format!("archive/{command}/{}/{index}", entry.sequence), image);
+                        app.transcript_thumbnail(ui, format!("archive/{command}/{}/{index}", entry.sequence), image);
                         return;
                     }
                     if ui.link(crate::tr!("{} speichern …", file.name)).clicked() {
@@ -347,16 +347,4 @@ pub(super) fn attachments(
             }
         }));
     }
-}
-
-pub(super) fn transcript_thumbnail(
-    ui: &mut egui::Ui,
-    app: &mut App,
-    key: String,
-    image: &PromptImage,
-) -> egui::Response {
-    let bounds = egui::vec2(ui.available_width().clamp(1.0, 240.0), 180.0);
-    let size = app.transcript_image_size(&key, image, bounds);
-    app.image_thumbnail(ui, key, image, size)
-        .on_hover_text(&image.name)
 }

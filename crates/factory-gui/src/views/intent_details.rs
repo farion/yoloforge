@@ -45,10 +45,13 @@ impl App {
             }
             self.intent_management_actions(ui, &s, t, false);
             if ui.button(crate::tr!("Technisches Ticket bearbeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Ticket bearbeiten"), crate::tr!("Status und Metadaten des Tickets ändern. Eine Änderung beendet keine laufenden Prozesse."), "PATCH", format!("/v1/tickets/{}", t.id), json!(UpdateTicket { request_id: RequestId::new(), expected_revision: t.revision, title: Some(t.title.clone()), description: Some(t.description.clone()), acceptance_criteria: Some(t.acceptance_criteria.clone()), priority: Some(t.priority), status: Some(t.status) }))); }
-            if ui.button(crate::tr!("Abhängigkeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Abhängigkeiten"), crate::tr!("Alle vorausgesetzten Aufgaben müssen abgeschlossen sein. IDs gelten innerhalb desselben Projekts."), "POST", format!("/v1/tickets/{}/dependencies", t.id), json!(SetDependencies { request_id: RequestId::new(), expected_revision: t.revision, depends_on: t.depends_on.clone() }))); }
+            if t.status.permits("edit") && ui.button(crate::tr!("Abhängigkeiten …")).clicked() {
+                self.edit_task(t.id);
+            }
             if design::button(ui, egui::Button::new(crate::tr!("Exportieren …")),
                 (!complete).then_some(crate::tr!("Die vollständigen Intent-Daten müssen zuerst geladen werden."))).clicked() { self.backend.save_json("aufgabe.json", json!(t)); }
         });
+        ui.colored_label(MUTED, crate::model::intent_status_description(&s, t));
         egui::ScrollArea::vertical()
             .id_salt(("task-detail", id))
             .show(ui, |ui| {
@@ -93,14 +96,6 @@ impl App {
                     });
                 }
                 ui.separator();
-                if let Some(note) = visible_routing_note(t) {
-                    design::routing_note_spacing(ui);
-                    ui.colored_label(
-                        crate::runner_status::Offline::intent(&s, t)
-                            .color(intent_wait_color(t.status, t.state_changed_unix_ms)),
-                        note,
-                    );
-                }
                 if t.status == TicketState::IntegrationQueued
                     && ui.link(crate::tr!("Zu Sync")).clicked()
                 {
@@ -202,10 +197,11 @@ impl App {
                             let retry_path = format!("{path}/retry");
                             let accept_path = format!("{path}/accept-solution");
                             let reset_path = format!("{path}/return-to-draft");
-                            let state_path = format!("/v1/tickets/{}", ticket.id);
-                            let busy = resetting || self.settings.pending.iter().any(|r| r.server == self.server
-                                && (r.path == delete_path || r.path == retry_path || r.path == accept_path
-                                    || r.path == reset_path || r.path == state_path));
+                             let state_path = format!("/v1/tickets/{}/cancel", ticket.id);
+                             let action_path = format!("{path}/action");
+                             let busy = resetting || self.settings.pending.iter().any(|r| r.server == self.server
+                                 && (r.path == delete_path || r.path == retry_path || r.path == accept_path
+                                     || r.path == reset_path || r.path == state_path || r.path == action_path));
                             if let Some(command) = task_command(s, ticket)
                                 .filter(|c| is_merger(c) && c.state == CommandState::Failed)
                             {
@@ -213,7 +209,8 @@ impl App {
                                     && matches!(c.state, CommandState::Pending | CommandState::Accepted));
                                  let confirm = design::button(ui, egui::Button::new(crate::tr!("Als umgesetzt bestätigen")),
                                      design::offline(self.online).or(design::pending(busy))
-                                        .or((!ticket.status.permits("approve")).then_some(
+                                        .or(design::incompatible(!server_supports(s, MANUAL_INTENT_ACCEPTANCE_CAPABILITY)))
+                                        .or((ticket.status != TicketState::MergerExhausted).then_some(
                                             crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")))
                                          .or(stream_busy.then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))));
                                 #[cfg(test)]
@@ -273,24 +270,28 @@ impl App {
     }
 
     pub(super) fn confirm_intent_state(&mut self, ticket: &Ticket, status: TicketState) {
-        let (title, help) = if status == TicketState::Cancelled {
-            (crate::tr!("Intent abbrechen"), crate::tr!("Der Intent wird abgebrochen und bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert."))
-        } else {
-            (crate::tr!("Als umgesetzt bestätigen"), crate::tr!("Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf."))
-        };
+        if status == TicketState::Cancelled {
+            self.dialog = Some(Dialog::form(
+                crate::tr!("Intent abbrechen"),
+                crate::tr!("Der Intent wird abgebrochen und bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert."),
+                "POST",
+                format!("/v1/tickets/{}/cancel", ticket.id),
+                json!(factory_protocol::chat_admin::RevisionRequest {
+                    request_id: RequestId::new(),
+                    expected_revision: ticket.revision,
+                }),
+            ));
+            return;
+        }
         self.dialog = Some(Dialog::form(
-            title,
-            help,
-            "PATCH",
-            format!("/v1/tickets/{}", ticket.id),
-            json!(UpdateTicket {
+            crate::tr!("Als umgesetzt bestätigen"),
+            crate::tr!("Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf."),
+            "POST",
+            format!("/v1/tasks/{}/action", ticket.id),
+            json!(RunIntentAction {
                 request_id: RequestId::new(),
                 expected_revision: ticket.revision,
-                title: None,
-                description: None,
-                acceptance_criteria: None,
-                priority: None,
-                status: Some(status)
+                action: IntentAction::Accept,
             }),
         ));
     }

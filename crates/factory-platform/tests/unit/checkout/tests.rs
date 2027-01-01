@@ -75,6 +75,43 @@ fn index_lock_failure_identifies_the_write_and_preserves_the_lock_and_files() {
 }
 
 #[test]
+fn incoming_sync_preserves_live_index_lock_and_skips_it_for_current_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.to_str().unwrap();
+    prepare(path, "main").unwrap();
+    std::fs::write(root.join("work"), "original").unwrap();
+    let base = commit(root, "base");
+    let upstream = tempfile::tempdir().unwrap();
+    git(
+        root,
+        &[
+            "clone",
+            "--",
+            ".",
+            &crate::git_path(upstream.path()).unwrap(),
+        ],
+    )
+    .unwrap();
+    std::fs::write(upstream.path().join("incoming"), "new").unwrap();
+    let head = commit(upstream.path(), "new file");
+    import(path, &head, &factory_repository(upstream.path(), &head)).unwrap();
+    std::fs::write(root.join("work"), "draft").unwrap();
+    let lock = root.join(".git/index.lock");
+    std::fs::write(&lock, "another writer").unwrap();
+    assert!(!advance_during_edits(path, &base, true).unwrap());
+    let error = format!("{:#}", advance_during_edits(path, &head, true).unwrap_err());
+    assert!(error.contains("git read-tree --dry-run"), "{error}");
+    assert!(error.contains("Git-Indexsperre ist noch frisch"), "{error}");
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), "another writer");
+    assert_eq!(current(path).unwrap().as_deref(), Some(base.as_str()));
+    assert_eq!(std::fs::read_to_string(root.join("work")).unwrap(), "draft");
+    std::fs::remove_file(lock).unwrap();
+    assert!(advance_during_edits(path, &head, true).unwrap());
+    assert_eq!(std::fs::read_to_string(root.join("work")).unwrap(), "draft");
+}
+
+#[test]
 fn missing_git_comparison_is_a_blocker_not_local_changes_or_a_quiet_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_str().unwrap();

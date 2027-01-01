@@ -5,6 +5,15 @@ import org.json.JSONObject
 /** Receipt decisions are independent of storage and directly regression-tested. */
 internal object OutboxReceipts {
     fun validate(method: String, path: String, body: JSONObject, result: Any) {
+        intentDeletionTarget(method, path)?.let { id ->
+            check(
+                result is JSONObject &&
+                    result.optString("id") == id &&
+                    result.optString("status") == IntentState.Cancelled.code
+            ) {
+                "Unexpected intent deletion receipt"
+            }
+        }
         if (method != "POST") return
         if (path.startsWith("/v1/commands/") && path.endsWith("/prompt-delivery")) {
             check(result == true) { "Unexpected prompt delivery receipt" }

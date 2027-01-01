@@ -692,7 +692,19 @@ fn overview_places_the_combined_pill_above_all_prompt_rows() {
                 .unwrap();
             assert_eq!(prompt.galley.rows.len(), rows.min(3));
             assert_eq!(prompt.galley.elided, rows > 3);
-            assert_eq!(prompt.pos, pill.left_bottom() + egui::vec2(0.0, 4.0));
+            let detail = output
+                .shapes
+                .iter()
+                .find_map(|entry| match &entry.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == card.explanation => {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!(!detail.galley.elided);
+            assert_eq!(detail.pos, pill.left_bottom() + egui::vec2(0.0, 4.0));
+            assert!(prompt.pos.y >= detail.pos.y + detail.galley.size().y);
             assert!(prompt.pos.y + prompt.galley.size().y <= tile.bottom() - 23.0);
         }
     }

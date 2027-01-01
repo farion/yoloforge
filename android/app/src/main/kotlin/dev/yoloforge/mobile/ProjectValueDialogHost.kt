@@ -142,7 +142,7 @@ internal class ProjectValueEditorDialog(
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun SecureValueInput(content: @Composable () -> Unit) {
+internal fun SecureValueInput(content: @Composable () -> Unit) {
     // Disable Android autofill for this window's Compose tree. Values remain volatile dialog state.
     LocalView.current.apply {
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS

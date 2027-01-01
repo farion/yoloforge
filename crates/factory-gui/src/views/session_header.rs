@@ -168,7 +168,9 @@ impl App {
                 .or(current)?;
             Some((s, ticket))
         });
-        let status = if self.session_prompt_transferring(index) {
+        let status = if let Some((s, ticket)) = intent {
+            Some(intent_presentation(s, ticket))
+        } else if self.session_prompt_transferring(index) {
             Some((
                 std::borrow::Cow::Borrowed(crate::tr!("Nachricht wird übertragen …")),
                 BLUE,
@@ -177,12 +179,7 @@ impl App {
             crate::project_sync_view::integrator_status(self, tab.project)
                 .map(|(label, color)| (std::borrow::Cow::Borrowed(label), color))
         } else {
-            intent.map(|(s, ticket)| {
-                (
-                    crate::overview::intent_status_label(s, ticket),
-                    intent_wait_color(ticket.status, ticket.state_changed_unix_ms),
-                )
-            })
+            None
         };
         let status = status
             .as_ref()

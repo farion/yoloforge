@@ -15,9 +15,7 @@ private fun ActivityConversation.scrollToLoadedIntentSection(target: String) {
     val state = unifiedHistory ?: return
     state.restoring = true
     scroll.pauseFollowing()
-    TranscriptAnchors.restore(
-        messages,
-        scroll,
+    scroll.restore(
         TranscriptAnchors.Anchor("intent-section/$target", 0),
         { owner.liveConversation === this },
         { state.restoring = false },

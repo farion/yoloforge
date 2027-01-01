@@ -89,7 +89,7 @@ internal fun MainActivity.navigationRow(
         NavigationItem(title.orEmpty(), resource, selected, count = count, countColor = countColor)
     view.open = {
         closeFlyout()
-        action()
+        administration.navigate(action)
     }
     addControl(rows, view, true)
     return view
@@ -104,7 +104,7 @@ internal fun MainActivity.navigationIcon(
 ): NavigationActionView =
     iconButton(parent, icon, label, null).also {
         it.blocked = blocked
-        it.action = action
+        it.action = { administration.navigate(action) }
     }
 
 internal fun MainActivity.text(value: String?) {

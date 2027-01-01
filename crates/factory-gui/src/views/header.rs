@@ -375,45 +375,20 @@ impl App {
         &self,
         snapshot: &Snapshot,
         ticket: &Ticket,
-        run: Option<&RunnerCommand>,
     ) -> design::SessionTabStatus {
-        use design::RunTabStatus::*;
-        let label = task_display_status(snapshot, ticket);
-        let color = intent_wait_color(ticket.status, ticket.state_changed_unix_ms);
-        if ticket.status.pill_status() != "working" {
-            return design::SessionTabStatus {
-                label: Some(label.into()),
-                glyph: design::labeled_status_icon(label, color),
-                color,
-                working: false,
-            };
-        }
-        use factory_protocol::desktop_reads::TabSessionStatus;
-        if !self.online {
-            return crate::tab_activity::session_status(TabSessionStatus::Working, false);
-        }
-        if let Some(step) = implementation_startup_label(snapshot, ticket) {
-            return crate::directs::activity(step, BLUE, true);
-        }
-        let phase = run.map_or(Idle, |run| {
-            self.run_tab_status(snapshot, ticket, run, &[run])
-        });
-        match phase {
-            Working(color) => design::SessionTabStatus {
-                label: Some(label.into()),
-                glyph: design::status_icon(color),
-                color,
-                working: true,
+        let (label, color) = intent_presentation(snapshot, ticket);
+        let working = self.online
+            && ticket.status.pill_status() == "working"
+            && crate::model::intent_waiting_runner(snapshot, ticket).is_none();
+        design::SessionTabStatus {
+            glyph: if working {
+                design::status_icon(color)
+            } else {
+                design::labeled_status_icon(&label, color)
             },
-            // A completed phase is history while the Intent workflow is active.
-            Glyph(_, color, _) if color == GREEN => crate::directs::activity(label, BLUE, true),
-            Glyph(glyph, color, label) => design::SessionTabStatus {
-                label: Some(label.into()),
-                glyph,
-                color,
-                working: false,
-            },
-            Promptable | Idle => crate::directs::activity(label, BLUE, true),
+            label: Some(label),
+            color,
+            working,
         }
     }
 
@@ -500,11 +475,7 @@ impl App {
             return status;
         };
         if let Some(ticket) = tab.title_intent(s).filter(|_| tab.intent.is_some()) {
-            return self.intent_header_status(
-                s,
-                ticket,
-                crate::tab_activity::current_run(s, ticket),
-            );
+            return self.intent_header_status(s, ticket);
         }
         let execution = viewed_execution(s, tab.root, tab.selected_execution);
         let execution_status = execution.map(|command| session_status(s, command));
@@ -515,7 +486,7 @@ impl App {
         status.label = label.map(Into::into);
         status.color = tab.title_intent(s).map_or_else(
             || label.map_or(MUTED, pill_status_color),
-            |ticket| intent_wait_color(ticket.status, ticket.state_changed_unix_ms),
+            |ticket| intent_display_color(s, ticket),
         );
         status.working = self.online
             && execution.is_some_and(|command| crate::overview::agent_running(s, command))

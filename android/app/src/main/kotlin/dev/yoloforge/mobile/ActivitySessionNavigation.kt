@@ -76,7 +76,7 @@ internal fun ActivityConversation.selectSubsession(id: String?) {
     saveReplyDraft()
     val mainRoute = navigationMainRoute ?: conversationKey ?: "native-family/${navigation.root}"
     navigationMainRoute = mainRoute
-    val anchor = TranscriptAnchors.capture(messages, scroll)
+    val anchor = scroll.capture()
     owner.conversationModel.remember(
         conversationKey ?: mainRoute,
         ChatViewportState(
@@ -111,14 +111,12 @@ internal fun ActivityConversation.selectSubsession(id: String?) {
             val savedAnchor = remembered.anchor
             if (remembered.following) scroll.jumpToEnd()
             else if (savedAnchor != null)
-                TranscriptAnchors.restore(
-                    messages,
-                    scroll,
+                scroll.restore(
                     TranscriptAnchors.Anchor(savedAnchor, remembered.offset),
                     { (navigation.selected ?: "main") == selected },
                     {},
                 )
-            else scroll.scrollTo(0, remembered.scrollY)
+            else scroll.scrollBy(0, remembered.scrollY)
         }
     }
 }
@@ -167,23 +165,16 @@ internal fun ActivityConversation.updateSubsessionComposer() {
     updateActivityFooter()
 }
 
-internal fun ActivityConversation.readSelectedSubsession(before: Long = 0) {
+internal fun ActivityConversation.readSelectedSubsession() {
     val selected = navigation.selected ?: return
     if (childRead || !owner.online) return
     childRead = true
     childError = null
     val root = navigation.root
+    val previous = childPages[selected]
     reads.submit {
         try {
-            val page =
-                owner
-                    .api()
-                    .request(
-                        "GET",
-                        "/v1/commands/$root/subagents/$selected" +
-                            if (before > 0) "?before=$before" else "",
-                        null,
-                    )
+            val page = owner.api().readSubsessionHistory(root, selected, previous)
             owner.ui {
                 childRead = false
                 if (
@@ -191,7 +182,7 @@ internal fun ActivityConversation.readSelectedSubsession(before: Long = 0) {
                         navigation.root != root
                 )
                     return@ui
-                childPages[selected] = mergeChildPage(childPages[selected], page, before > 0)
+                childPages[selected] = page
                 if (navigation.selected == selected) renderSubsession()
                 else if (navigation.selected != null) readSelectedSubsession()
             }
@@ -205,6 +196,32 @@ internal fun ActivityConversation.readSelectedSubsession(before: Long = 0) {
                 }
             }
         }
+    }
+}
+
+internal fun Api.readSubsessionHistory(
+    root: String,
+    selected: String,
+    previous: JSONObject?,
+): JSONObject {
+    val path = "/v1/commands/$root/subagents/$selected"
+    var page = request("GET", path, null)
+    val seen = HashSet<Long>()
+    val previousSequences =
+        previous
+            ?.let { old ->
+                IntentFlow.records(old.optJSONArray("entries")).mapTo(HashSet()) {
+                    it.getLong("sequence")
+                }
+            }
+            .orEmpty()
+    while (true) {
+        val before = page.optLong("next_before")
+        if (before == 0L || before in previousSequences)
+            return mergeChildPage(previous, page, false)
+        ConversationArchiveTransport.checkCancelled()
+        check(before > 0 && seen.add(before)) { "Subsession cursor did not advance" }
+        page = mergeChildPage(page, request("GET", "$path?before=$before", null), true)
     }
 }
 
@@ -247,27 +264,24 @@ internal fun mergeChildPage(old: JSONObject?, page: JSONObject, older: Boolean):
             positions.put(row.sequence.toString(), row.position)
             envelopes.getValue(row.sequence)
         }
-    return JSONObject(page.toString())
-        .put("entries", JSONArray(rows))
-        .put("positions", positions)
-        .also {
-            if (!older) it.put("next_before", old.opt("next_before"))
-            val files =
-                (IntentFlow.records(old.optJSONArray("files")) +
-                        IntentFlow.records(page.optJSONArray("files")))
-                    .distinctBy {
-                        it.optJSONObject("file")?.optString("message_id") +
-                            "/" +
-                            it.optJSONObject("file")?.optString("uri")
-                    }
-            it.put("files", JSONArray(files))
-        }
+    return page.shallowCopy().put("entries", JSONArray(rows)).put("positions", positions).also {
+        if (!older) it.put("next_before", old.opt("next_before"))
+        val files =
+            (IntentFlow.records(old.optJSONArray("files")) +
+                    IntentFlow.records(page.optJSONArray("files")))
+                .distinctBy {
+                    it.optJSONObject("file")?.optString("message_id") +
+                        "/" +
+                        it.optJSONObject("file")?.optString("uri")
+                }
+        it.put("files", JSONArray(files))
+    }
 }
 
 internal fun ActivityConversation.renderSubsession(): Boolean {
     val selected = navigation.selected ?: return false
-    val anchor = TranscriptAnchors.capture(messages, scroll)
-    messages.removeAllViews()
+    val anchor = scroll.capture()
+    messages.begin()
     olderLink.visibility = View.GONE
     val child = navigation.selectedChild
     val status = child?.status ?: NativeChildStatus.Archived
@@ -319,13 +333,8 @@ internal fun ActivityConversation.renderSubsession(): Boolean {
             )
             messages.addView(retry)
         }
+        scroll.publish(messages)
         return true
-    }
-    val before = page.optLong("next_before")
-    if (before > 0) {
-        val older = ConversationActionView(owner, link = true)
-        older.show("Ältere Einträge laden …", null, action = { readSelectedSubsession(before) })
-        messages.addView(older)
     }
     val renderer =
         OpenCodeTranscript(
@@ -358,17 +367,21 @@ internal fun ActivityConversation.renderSubsession(): Boolean {
                 .put("command_id", asset.optString("root_command_id"))
                 .put("name", file.optString("name"))
                 .put("blob", file)
-        val save = ConversationActionView(owner, link = true)
-        save.show(
-            "Anhang speichern: ${file.optString("name")}",
-            null,
-            action = { owner.chooseArchiveFile(descriptor) },
-        )
-        messages.addView(save)
-        if (MainActivity.previewableImage(file)) owner.archiveThumbnail(messages, descriptor)
+        messages.defer("child-file/${file.optString("message_id")}", file) {
+            owner.column().apply {
+                val save = ConversationActionView(owner, link = true)
+                save.show(
+                    "Anhang speichern: ${file.optString("name")}",
+                    null,
+                    action = { owner.chooseArchiveFile(descriptor) },
+                )
+                addView(save)
+                if (MainActivity.previewableImage(file)) owner.archiveThumbnail(this, descriptor)
+            }
+        }
     }
-    if (anchor != null)
-        TranscriptAnchors.restore(messages, scroll, anchor, { navigation.selected == selected }, {})
+    scroll.publish(messages)
+    if (anchor != null) scroll.restore(anchor, { navigation.selected == selected }, {})
     return true
 }
 

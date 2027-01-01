@@ -37,6 +37,9 @@ import org.json.JSONException
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocalAppLanguage.context(newBase))
+    }
 
     internal lateinit var vault: Vault
 
@@ -94,6 +97,8 @@ class MainActivity : ComponentActivity() {
 
     internal var composeProjectKnowledge = false
 
+    internal var composeDependencies: List<String>? = null
+    internal var dependencyChoices: List<JSONObject> = emptyList()
     internal var composeGrillMe: Boolean? = null
 
     internal var composeRunner = ""
@@ -319,6 +324,32 @@ class MainActivity : ComponentActivity() {
             object : ActivitySnapshotRefresh.Host {
                 override fun releaseChanged(release: JSONObject) {
                     observeReleaseStatus(release)
+                }
+
+                override fun intentChanged(intent: JSONObject) {
+                    if (projectId != intent.optString("project_id")) return
+                    val id = intent.optString("id")
+                    val live = liveConversation
+                    val current = live?.ticket?.takeIf { it.optString("id") == id }
+                    val known = intentFlow().find("tickets", id) ?: current ?: return
+                    if (known.optLong("revision") >= intent.optLong("revision")) return
+                    if (IntentState.entries.none { it.code == intent.optString("status") }) return
+                    loadedView?.observeIntent(intent)
+                    if (live != null) {
+                        if (
+                            current != null &&
+                                current.optLong("revision") < intent.optLong("revision") &&
+                                live.unifiedHistory != null &&
+                                live.historyReady
+                        ) {
+                            live.updateUnifiedHistory(intentFlow(), live.run, intent)
+                        }
+                    } else if (!view().blocked && !view().moving) {
+                        when (screenTitle) {
+                            "Overview" -> overview()
+                            "Intents" -> project()
+                        }
+                    }
                 }
 
                 override fun statisticsChanged(id: String) {
@@ -570,9 +601,13 @@ class MainActivity : ComponentActivity() {
         }
         if (saved == null && opensOverview(getIntent())) resetToOverview()
         try {
-            if (vault.get("credentials") == null) login()
+            if (saved?.getString("settingsPage") == "LANGUAGE") {
+                localLanguageSettings()
+                if (vault.get("credentials") != null) refresh()
+            } else if (vault.get("credentials") == null) login()
             else {
-                if (saved != null && saved.getBoolean("connectionDetails")) connectionDetails()
+                if (administration.active) administrationSettings(administration.project)
+                else if (saved != null && saved.getBoolean("connectionDetails")) connectionDetails()
                 else if (saved != null && "APP" == saved.getString("settingsPage")) appSettings()
                 else if (saved != null && "NOTIFICATIONS" == saved.getString("settingsPage"))
                     notificationSettings()

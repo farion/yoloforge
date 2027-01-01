@@ -53,7 +53,7 @@ class CheckoutReport(
         }
 }
 
-/** Only connected targets participate; candidate validation belongs to the Integrator. */
+/** Connected targets and actual Sync integrations participate; candidate validation does not. */
 fun syncSummary(hasHead: Boolean, conflict: Boolean, targets: Set<SyncStatus>): SyncStatus =
     when {
         SyncStatus.RUNNING in targets -> SyncStatus.RUNNING
@@ -61,6 +61,7 @@ fun syncSummary(hasHead: Boolean, conflict: Boolean, targets: Set<SyncStatus>): 
             SyncStatus.RETRYING
         SyncStatus.CONNECTION_WAITING in targets -> SyncStatus.CONNECTION_WAITING
         SyncStatus.QUEUED in targets -> SyncStatus.QUEUED
+        SyncStatus.INTEGRATION_WAITING in targets -> SyncStatus.INTEGRATION_WAITING
         SyncStatus.LOCAL_CHANGES in targets || SyncStatus.CHECKOUT_CHANGES in targets ->
             SyncStatus.LOCAL_CHANGES
         SyncStatus.AUTO_SUBMIT in targets -> SyncStatus.AUTO_SUBMIT

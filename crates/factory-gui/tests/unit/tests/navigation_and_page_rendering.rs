@@ -175,9 +175,10 @@ fn assert_draft_card_opens_editor(target: &str) {
     snapshot.streams.clear();
     snapshot.questions.clear();
     snapshot.editable_tasks.clear();
-    snapshot
-        .server_capabilities
-        .push(DELETE_TASK_CAPABILITY.into());
+    snapshot.server_capabilities.extend([
+        DELETE_TASK_CAPABILITY.into(),
+        DELETE_INACTIVE_TASK_CAPABILITY.into(),
+    ]);
     let ticket = &mut snapshot.tickets[0];
     ticket.draft = true;
     ticket.status = TicketState::Draft;
@@ -301,7 +302,8 @@ fn assert_draft_card_opens_editor(target: &str) {
         panic!("expected one delete request");
     };
     assert_eq!(pending.method, "DELETE");
-    assert_eq!(pending.path, format!("/v1/tasks/{id}/intent"));
+    assert_eq!(pending.path, format!("/v1/tasks/{id}/inactive"));
+    assert_eq!(pending.body["expected_revision"], json!(ticket.revision));
     ticket.status = TicketState::Cancelled;
     ticket.draft = false;
     app.backend.emit_for_test(crate::backend::Event::Request(

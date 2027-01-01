@@ -73,7 +73,7 @@ fn completed_agent_turn_cannot_complete_an_active_intent_tab() {
 }
 
 #[test]
-fn active_workflow_keeps_real_session_interruptions_visible() {
+fn previous_phase_interruptions_cannot_replace_the_current_intent_status() {
     let mut app = crate::tests::fixture();
     let intent = app.snapshot.as_ref().unwrap().tickets[0].id;
     app.view_intent(intent);
@@ -97,15 +97,13 @@ fn active_workflow_keeps_real_session_interruptions_visible() {
                 },
             )],
         );
-        assert_eq!(super::tests::icon(&app, 0), {
-            let status = session_status(session, app.online);
-            (
-                status.glyph,
-                status.color,
-                status.working,
-                status.label.map(|label| label.into_owned()),
-            )
-        });
+        let status = app.top_tab_status(0);
+        assert_eq!(
+            status.label.as_deref(),
+            Some(TicketState::InProgress.label_de())
+        );
+        assert_eq!(status.color, BLUE);
+        assert!(status.working);
     }
 }
 

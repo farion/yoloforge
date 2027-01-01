@@ -5,6 +5,20 @@ impl Store {
         &self,
         runner: RunnerId,
         registration: RegistrationId,
+        start_protocol: bool,
+    ) -> Result<(Option<wire::Job>, Option<u64>)> {
+        let result = self.try_project_check_queue(runner, registration, start_protocol);
+        if let Err(error) = &result {
+            self.report_validation_queue_bug(error);
+        }
+        result
+    }
+
+    fn try_project_check_queue(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        start_protocol: bool,
     ) -> Result<(Option<wire::Job>, Option<u64>)> {
         let (ready, deadline) = {
             let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -43,7 +57,7 @@ impl Store {
         // Keep the original transactional claim/epoch fences after the cheap
         // read-only eligibility check. A lost race claims nothing.
         claim_ready_check(ready, deadline, || {
-            self.claim_project_check(runner, registration)
+            self.claim_project_check(runner, registration, start_protocol)
         })
     }
 
@@ -62,7 +76,7 @@ impl Store {
                 "SELECT DISTINCT p.commit_oid FROM project_validation_runs v
             JOIN project_integrations i ON i.sequence=v.integration
             JOIN project_engineer_publications p ON p.command_id=v.engineer_command
-            WHERE i.project_id=$1 AND i.sequence=$2",
+             WHERE i.project_id=$1 AND i.sequence=$2 AND i.source LIKE 'intent/%'",
             )?
             .query_map(params![project.to_string(), integration], |r| r.get(0))?
             .collect::<pg::Result<Vec<_>>>()?)

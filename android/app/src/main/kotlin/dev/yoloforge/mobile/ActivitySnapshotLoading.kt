@@ -69,7 +69,7 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
                     toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.")
                     return@ui
                 }
-                if (connectionView != null || settingsPage != null) {
+                if (connectionView != null || settingsPage != null || administration.active) {
                     loading(false)
                     return@ui
                 }
@@ -132,7 +132,6 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
             setOnline(true)
             updateSnapshotEvents(fresh, previousSnapshot)
             componentLog.observeRunners(fresh)
-            showReleaseFailures(endpoint, fresh)
             // Discard the previous Factory's route before restoring this Factory's project.
             if (restoration.endpointChanged(endpoint)) {
                 selectProject(null)
@@ -151,8 +150,9 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
                     if (choice != null && find("projects", choice.optString("id")) != null)
                         selectProject(choice.optString("id"))
                 } catch (ignored: Exception) {}
+            showReleaseFailures(endpoint, fresh)
             reconcileDelivery(endpoint, verified != null)
-            if (connectionView != null || settingsPage != null) {
+            if (connectionView != null || settingsPage != null || administration.active) {
                 loading(false)
                 return@ui
             }

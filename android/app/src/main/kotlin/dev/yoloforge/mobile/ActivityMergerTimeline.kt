@@ -734,18 +734,6 @@ internal class ActivityMergerTimeline(
                                 }
                                 factoryRows.rest()
                                 if (task.metadata != null && !task.complete()) {
-                                    val state =
-                                        IntentFlow.child(task.metadata, "progress")!!.optString(
-                                            "status"
-                                        )
-                                    val hint =
-                                        if (task.repairing()) "Validierung wiederholen"
-                                        else if ("queued" == state) "Validierung ausführen"
-                                        else null
-                                    if (hint != null)
-                                        collectionContent(body, listOf(hint)) {
-                                            IntentLiteralScreen(hint, FactoryStyle.MUTED)
-                                        }
                                     collectionContent(body, listOf("In Factory-Stand übernehmen")) {
                                         IntentLiteralScreen(
                                             "In Factory-Stand übernehmen",

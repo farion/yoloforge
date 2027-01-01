@@ -47,6 +47,7 @@ data class SyncTile(
     val messageColor: Int = FactoryColors.MUTED,
     val autoSubmitAtMs: Long? = null,
     val secondaryAction: SyncAction? = null,
+    val delays: List<SyncDelay> = emptyList(),
 )
 
 @Composable
@@ -79,7 +80,10 @@ fun SyncTileScreen(
         Row(verticalAlignment = Alignment.Top) {
             Icon(
                 icon,
-                tile.runnerStatus ?: tile.status.label,
+                tile.delays.firstOrNull()?.message()
+                    ?: tile.runnerStatus
+                    ?: tile.messages.firstOrNull()
+                    ?: tile.status.label,
                 Modifier.padding(end = 6.dp)
                     .size(18.dp)
                     .rotate(workRotation(running, motionEnabled)),
@@ -138,7 +142,8 @@ fun SyncTileScreen(
             color = Color(tile.messageColor),
             fontSize = 14.sp,
         )
-        if (tile.status == SyncStatus.AUTO_SUBMIT)
+        for (detail in tile.delays) SyncDelayContent(detail)
+        if (tile.status == SyncStatus.AUTO_SUBMIT && tile.delays.isEmpty())
             tile.autoSubmitAtMs?.let { due -> LocalCopyCountdown(due, color, countdown) }
         for (action in listOfNotNull(tile.action, tile.secondaryAction)) {
             TextButton(onClick = action.run) {

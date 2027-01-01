@@ -12,6 +12,8 @@ enum class ProjectValueKind(val wireName: String, val label: String, val section
 data class ProjectValueGrants(
     val agents: List<String> = emptyList(),
     val workflows: List<String> = emptyList(),
+    val projects: List<String> = emptyList(),
+    val projectNames: Map<String, String> = emptyMap(),
 )
 
 class ProjectValueEntry(
@@ -121,6 +123,12 @@ class ProjectValueEditor(
         mutableStateOf(
             valueGrantChoices(catalog.workflows, entry?.grants?.workflows.orEmpty()) { it }
         )
+    internal var projects by
+        mutableStateOf(
+            valueGrantChoices(catalog.projects, entry?.grants?.projects.orEmpty()) {
+                catalog.projectNames[it] ?: it
+            }
+        )
     val sendValue: Boolean
         get() = !secret || create || replace
 
@@ -140,7 +148,11 @@ class ProjectValueEditor(
             key,
             kind,
             description,
-            ProjectValueGrants(agents.flatMap { it.activeIds }, workflows.flatMap { it.activeIds }),
+            ProjectValueGrants(
+                agents.flatMap { it.activeIds },
+                workflows.flatMap { it.activeIds },
+                projects.flatMap { it.activeIds },
+            ),
             if (sendValue) value else null,
         )
 }

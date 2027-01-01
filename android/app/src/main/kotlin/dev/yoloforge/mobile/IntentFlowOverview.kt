@@ -59,27 +59,49 @@ internal fun IntentFlow.intentBlockerDetail(ticket: JSONObject?): String {
     return if (TextPolicy.blank(note)) "" else note
 }
 
-internal fun IntentFlow.statusDescription(ticket: JSONObject?): String? {
+internal fun IntentFlow.statusDescription(ticket: JSONObject?): String {
     runnerWaitDescription(ticket)?.let {
         return it
     }
+    implementationStartupLabel(ticket)?.let {
+        return it
+    }
     val status: IntentState = state(ticket)
-    if (status.permits("accept") || "done" == status.lifecycle) return status.explanation(true)
+    if (
+        status.permits("answer") ||
+            status.lifecycle in listOf("done", "cancelled") ||
+            status in
+                listOf(
+                    IntentState.Draft,
+                    IntentState.Ready,
+                    IntentState.InProgress,
+                    IntentState.DiscussionRunning,
+                    IntentState.DiscussionNeedsDecision,
+                    IntentState.Validating,
+                    IntentState.ValidationFinalizing,
+                )
+    )
+        return status.explanation(true)
     var detail: String = visibleRoutingNote(ticket)
     if (TextPolicy.blank(detail)) detail = intentBlockerDetail(ticket)
-    if (TextPolicy.blank(detail)) {
-        var command = find("commands", field(ticket, "execution_command"))
-        if ("validating" == status.lifecycle) {
-            for (candidate in list("commands")) if (
-                field(ticket, "id") == field(spec(candidate), "review_of")
-            )
-                command = candidate
-        }
+    if (
+        TextPolicy.blank(detail) &&
+            status in
+                listOf(
+                    IntentState.ImplementationStarting,
+                    IntentState.ImplementationPreparing,
+                    IntentState.ValidationStarting,
+                    IntentState.DiscussionPreparing,
+                )
+    ) {
+        val command =
+            projectLiveIntentCommand(ticket)?.takeIf {
+                if (status == IntentState.ValidationStarting)
+                    field(spec(it), "review_of") == field(ticket, "id")
+                else field(it, "id") == field(ticket, "execution_command")
+            }
         val progress: JSONObject? = child(command, "agent_progress")
-        if (
-            mutableListOf<String>("starting", "unknown", "failed", "finalizing")
-                .contains(field(progress, "phase"))
-        ) {
+        if (field(progress, "phase") == "starting") {
             val summary: String = field(progress, "summary")
             if (!summary.startsWith("direct-start:")) detail = summary
         }
@@ -161,15 +183,26 @@ internal fun IntentFlow.overviewOrder(ticket: JSONObject): Int {
     return (if (running || analyzing || waiting) 0 else 4) + group
 }
 
-internal fun IntentFlow.status(ticket: JSONObject?): String {
-    if (waitingRunner(ticket) != null) return "Wartet auf Runner"
-    val startup = implementationStartupLabel(ticket)
-    if (startup != null) return startup
-    return if (analyzing(ticket) && "working" == state(ticket).pillStatus()) "Analysiere Intent"
-    else state(ticket).label(true)
+internal data class IntentPresentation(val state: IntentState, val label: String, val since: Long) {
+    val color: Int
+        get() =
+            if (state.pillStatus == "technical")
+                intentWaitColorAt(state, since, System.currentTimeMillis())
+            else intentPillColor(state)
 }
 
+internal fun IntentFlow.presentation(ticket: JSONObject?): IntentPresentation {
+    val phase = if (waitingRunner(ticket) != null) IntentState.WaitingRunner else state(ticket)
+    val label =
+        if (analyzing(ticket) && phase.pillStatus == "working") "Analysiere Intent"
+        else phase.label(true)
+    return IntentPresentation(phase, label, ticket?.optLong("state_changed_unix_ms") ?: 0L)
+}
+
+internal fun IntentFlow.status(ticket: JSONObject?) = presentation(ticket).label
+
 internal fun IntentFlow.waitingRunner(ticket: JSONObject?): JSONObject? {
+    if (state(ticket).isCandidatePhase) return null
     if (state(ticket).pillStatus !in listOf("working", "technical")) return null
     val run = projectLiveIntentCommand(ticket) ?: return null
     return runner(run)?.takeIf { field(it, "connection") == "unreachable" }

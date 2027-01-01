@@ -35,6 +35,7 @@ pub(super) fn desktop_event_relevant(
 pub(super) fn decode_thumbnail(
     bytes: Vec<u8>,
     max_texture_side: usize,
+    resolution: (u32, u32),
 ) -> anyhow::Result<egui::ColorImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
@@ -44,7 +45,10 @@ pub(super) fn decode_thumbnail(
     reader.limits(limits);
     let decoded = reader.decode()?;
     let max_texture_side = u32::try_from(max_texture_side.max(1)).unwrap_or(u32::MAX);
-    let (max_width, max_height) = (256.min(max_texture_side), 192.min(max_texture_side));
+    let (max_width, max_height) = (
+        resolution.0.min(max_texture_side),
+        resolution.1.min(max_texture_side),
+    );
     let decoded = decoded.thumbnail(max_width, max_height).into_rgba8();
     Ok(egui::ColorImage::from_rgba_unmultiplied(
         [decoded.width() as usize, decoded.height() as usize],

@@ -33,7 +33,7 @@ pub(super) fn locked(db: &Connection, id: ProjectId) -> Result<bool> {
 
 pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
     let mut stmt = db.prepare(
-        "SELECT sequence, project_id FROM events
+        "SELECT sequence, project_id FROM factory_event_feed
         WHERE kind='release.finished' AND entity_state='failed' AND project_id IS NOT NULL
         ORDER BY sequence DESC LIMIT 40",
     )?;

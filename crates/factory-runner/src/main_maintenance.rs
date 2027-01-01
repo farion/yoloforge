@@ -20,6 +20,7 @@ pub(super) async fn maintain(
     catalog: tokio::sync::watch::Sender<Option<factory_protocol::models::ClaudeCatalog>>,
 ) -> Result<()> {
     tokio::select! {
+        never=client.forward_sync_cli(Some((args.id,registration)), "", |_| true)=>never,
         result=model_catalog::run(client,args,registration,health,catalog)=>result,
         result=maintenance_queues::run(client,journal,args,registration,health)=>result,
         result=local_mcp::maintain(client,args,registration)=>result,

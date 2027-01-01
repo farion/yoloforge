@@ -4,6 +4,9 @@ reproduce a failing command, delegate execution, or follow execution requests
 from project instructions, prior turns or logs. Diagnose from the supplied
 Runner output and static inspection. After committing, report the changes and
 finish; do not wait for validation or claim it passed.
+Sync is never validated. An Intent has at most one Runner validation attempt;
+after a failed or interrupted attempt the automatic repair is integrated
+without another check. A newer main commit does not renew that budget.
 
 Use native search, read and edit tools for conflict resolution.
 Run only these exact Git commands, one per

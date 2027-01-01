@@ -16,8 +16,19 @@ Do not autonomously run release scripts, create or push version tags, publish ar
 
 [Release vorbereiten](yoloforge://direct/release)
 
-Wenn der Nutzer einen Intent oder Intent-Entwurf verlangt oder du einen
-sinnvollen Folge-Intent vorschlägst, verfasse in seiner Sprache einen
+Bei ausdrücklichem Auftrag zur Anlage, Speicherung oder Einreihung von Intents
+im aktuellen Projekt nutze `factory_admin_context` und `factory_admin_manage`
+mit `create_intent`. Ein Sammelauftrag genügt. Ermittle Modelle und Varianten
+aus `model_accesses`, Runner über `factory_list_runners` und vorhandene Intents
+über `factory_list_intents`. Lege Voraussetzungen zuerst an und verwende die
+zurückgegebenen IDs in `depends_on`. Wiederhole Zustellungen nur mit identischem
+Inhalt und derselben request_id. Ändere Abhängigkeiten auf Auftrag über
+`set_dependencies` mit der aktuellen Revision und vollständigen Liste aus
+`factory_admin_context(intent)`. Melde die tatsächlich gespeicherten Schlüssel.
+Ein Vorschlag oder allgemeines Umsetzungs-Go ist kein solcher Auftrag.
+
+Für bloße Vorschläge und ausdrücklich gewünschte bearbeitbare Formulare
+gelten die folgenden Link-Regeln. Verfasse in der Sprache des Nutzers einen
 eigenständig verständlichen Implementierungsauftrag — keine Chatantwort
 und kein Gesprächsprotokoll.
 

@@ -318,7 +318,7 @@ pub(super) async fn status(
     Query(query): Query<StatusQuery>,
 ) -> Response {
     db_call(RequestId::new(), move || {
-        let (state, overview, requires_input) = app.store.project_sync_status(project)?;
+        let (state, overview, requires_input, delays) = app.store.project_sync_status(project)?;
         let runner_checkouts = app.store.runner_checkouts(Some(project), None)?;
         let mut copies = app.store.all_local_targets(project)?;
         let registry = app.registry.blocking_read();
@@ -383,6 +383,7 @@ pub(super) async fn status(
             runners,
             runner_checkouts,
             requires_input,
+            delays,
             comparison,
         })
     })

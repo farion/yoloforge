@@ -49,7 +49,7 @@ fn stateless_empty_validation_queue_never_takes_a_writer_and_keeps_real_lease_de
     ));
     let sql = check_readiness_sql();
     assert!(!sql.contains("FOR UPDATE"));
-    assert!(sql.contains("i.resolution_oid=v.commit_oid"));
+    assert!(sql.contains("project_integration_check_runs"));
     assert!(sql.contains("min(lease_until+1)"));
     let project = ProjectId::new();
     assert_eq!(
@@ -57,6 +57,6 @@ fn stateless_empty_validation_queue_never_takes_a_writer_and_keeps_real_lease_de
         format!("i.project_id='{project}' AND v.lease_until<$1")
     );
     assert_eq!(expired_lease_scope(None), "TRUE AND v.lease_until<$1");
-    assert!(validation_required(true, false, Some("interrupted")));
+    assert!(!validation_required(true, false, Some("interrupted")));
     assert!(!validation_required(true, false, Some("queued")));
 }

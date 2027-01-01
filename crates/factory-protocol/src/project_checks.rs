@@ -3,6 +3,7 @@ use factory_core::*;
 use serde::{Deserialize, Serialize};
 
 pub const CAPABILITY: &str = "project-checks-v1";
+pub const START_CAPABILITY: &str = "project-check-start-v1";
 pub const SCRIPT: &str = ".factory/validate.sh";
 pub const RELEASE_REQUEST: &str = "FACTORY_RELEASE_REQUEST:";
 
@@ -81,11 +82,22 @@ pub struct Job {
     pub project: ProjectId,
     pub commit: String,
     pub branch: String,
+    /// Allocation fence; older runners may omit it until the start handshake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_token: Option<RequestId>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Update {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_token: Option<RequestId>,
+    /// Runner supports the durable pre-execution admission handshake.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preparing: bool,
+    /// Reserve the Intent's only script execution before spawning Bash.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub script_started: bool,
     /// Byte offset makes retries idempotent, including after a lost response.
     pub offset: u64,
     pub log: String,
@@ -98,6 +110,18 @@ pub struct Update {
 
 impl Update {
     pub fn state(&self) -> Result<&'static str, &'static str> {
+        if (self.preparing || self.script_started) && self.lease_token.is_none() {
+            return Err("Validation admission requires its allocation token");
+        }
+        if (self.preparing || self.script_started)
+            && (self.preparing && self.script_started
+                || self.interrupted
+                || self.exit_code.is_some()
+                || self.script_error
+                || !self.log.is_empty())
+        {
+            return Err("Validation admission cannot also publish output or a result");
+        }
         if self.interrupted {
             if self.exit_code.is_some() || self.script_error {
                 return Err("An interrupted validation cannot report a script result");

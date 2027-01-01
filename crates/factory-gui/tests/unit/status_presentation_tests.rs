@@ -53,6 +53,7 @@ fn concrete_status_tooltips_do_not_reuse_stale_errors_after_completion() {
         TicketState::InternalFailure,
         TicketState::ValidationGitFailure,
         TicketState::ValidationReviewFailed,
+        TicketState::IntegrationBug,
     ] {
         ticket.status = state;
         ticket.execution_command = None;
@@ -91,6 +92,7 @@ fn integrator_uses_intent_state_instead_of_stale_progress() {
         );
         for state in [
             TicketState::IntegrationQueued,
+            TicketState::IntegrationBug,
             TicketState::TargetMainConfirmed,
             TicketState::WaitingAcceptance,
             TicketState::Accepted,

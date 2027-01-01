@@ -253,7 +253,7 @@ impl TimelineStep {
                         } else {
                             crate::tr!("Projekt-Merger → Factory")
                         },
-                        crate::tr!("Merge-Kandidat zur Validierung übergeben"),
+                        crate::tr!("Merge-Kandidat zur Übernahme übergeben"),
                     ),
                     FactoryMerged => (
                         crate::tr!("Git Merge"),
@@ -332,7 +332,7 @@ pub(super) fn handoff_label(
     match reason {
         ReleaseFailed=>crate::tr!("Factory → Integrator: Fehlgeschlagenes Release untersuchen."),
         EngineerRelease=>crate::tr!("Projekt-Engineer → Factory: Release-Skript ausführen."),
-        ScriptChanges=>crate::tr!("Projekt-Engineer → Factory: Skriptänderungen integrieren und validieren."),
+        ScriptChanges=>crate::tr!("Projekt-Engineer → Factory: Skriptänderungen integrieren."),
         ScriptConflict=>crate::tr!("Projekt-Engineer → Projekt-Merger: Konflikt beim Integrieren der Skriptänderungen auflösen."),
         ValidationRetry=>crate::tr!("Projekt-Engineer → Factory: Validierung nach der Diagnose erneut ausführen."),
         ProductRepair=>crate::tr!("Projekt-Engineer → Projekt-Merger: Fehlgeschlagenen Integrationskandidaten reparieren."),
@@ -639,7 +639,7 @@ pub(crate) fn validation_status(state: &str) -> &str {
         "queued" => crate::tr!("Wartet auf Runner"),
         "running" => crate::tr!("In Ausführung"),
         "succeeded" => crate::tr!("Erfolgreich"),
-        "interrupted" => crate::tr!("Wird erneut ausgeführt"),
+        "interrupted" => crate::tr!("Unterbrochen"),
         "failed" | "script_error" => crate::tr!("Fehlgeschlagen"),
         other => other,
     }
@@ -651,13 +651,17 @@ pub(crate) fn validation_action(action: &str) -> &str {
         "running" => crate::tr!("Validierung läuft"),
         "validated" => crate::tr!("Validierung erfolgreich"),
         "rechecked" => crate::tr!("Durch neueren Validierungslauf ersetzt"),
+        "automatic_repair" => {
+            crate::tr!("Die Factory leitet die automatische Reparatur nach dem Abbruch ein.")
+        }
+        "integrated_without_retry" => {
+            crate::tr!("Ohne erneute Validierung in den Factory-Stand übernommen")
+        }
         "repair_product" | "repair_scripts" => {
             crate::tr!("Integrator repariert die fehlgeschlagene Validierung")
         }
         "repair_integration" => crate::tr!("Integrator integriert die Skriptreparatur"),
-        "runner_reconnect" => {
-            crate::tr!("Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt")
-        }
+        "runner_reconnect" => crate::tr!("Runner-Verbindung während der Validierung unterbrochen"),
         "validation_failed" => crate::tr!("Validierung fehlgeschlagen"),
         "diagnosing" => crate::tr!("Wartet auf den Integrator"),
         other => other,

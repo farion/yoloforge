@@ -1,5 +1,41 @@
 use super::*;
 
+#[test]
+fn release_failure_toasts_are_project_scoped_and_not_replayed() {
+    use factory_protocol::releases::FailureNotice;
+
+    let (mut app, project) = crate::tests::project_fixture();
+    let other = ProjectId::new();
+    let mut snapshot = app.fixture_snapshot_mut().clone();
+    let cursor = snapshot.event_cursor;
+    snapshot.event_cursor += 2;
+    snapshot.release_failures = vec![
+        FailureNotice {
+            sequence: cursor + 2,
+            project: other,
+        },
+        FailureNotice {
+            sequence: cursor + 1,
+            project,
+        },
+    ];
+    app.receive_snapshot(snapshot.clone());
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(
+        app.notices[0].3.as_ref().map(|(_, name)| name),
+        Some(&snapshot.projects[0].name)
+    );
+    app.receive_snapshot(snapshot.clone());
+    assert_eq!(app.notices.len(), 1);
+
+    app.settings.project = Some(other);
+    let ctx = app.backend.context().clone();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_toasts(ctx));
+    assert!(app.notices.is_empty());
+    app.receive_snapshot(snapshot);
+    assert!(app.notices.is_empty());
+}
+
 fn close_rect(ctx: &egui::Context, id: RequestId) -> egui::Rect {
     ctx.data(|d| d.get_temp(egui::Id::new(("test-toast-close", id))))
         .unwrap()

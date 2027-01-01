@@ -380,7 +380,15 @@ async fn release_failure_classification_uses_the_receipt_not_console_output() {
         let path = dir.path();
         git(path, &["init", "-b", "main"]).unwrap();
         std::fs::create_dir(path.join(".factory")).unwrap();
-        std::fs::write(path.join(SCRIPT), script).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        std::fs::write(
+            path.join(SCRIPT),
+            format!(
+                "[[ ${{FACTORY_RELEASE_FAILURE_FILE%/*}} -ef $FACTORY_PROJECT_CACHE ]] || exit 81\n\
+                 printf 'receipt in project cache\\n'\n{script}"
+            ),
+        )
+        .unwrap();
         git(path, &["add", ".factory"]).unwrap();
         git(
             path,
@@ -425,13 +433,21 @@ async fn release_failure_classification_uses_the_receipt_not_console_output() {
             script_inputs: Default::default(),
         };
         let updates = Mutex::new(Vec::<Update>::new());
-        execute_inner(&job, |update| {
-            updates.lock().unwrap().push(update);
-            std::future::ready(Ok(Directive::Continue))
-        })
+        execute_inner_in(
+            &job,
+            |update| {
+                updates.lock().unwrap().push(update);
+                std::future::ready(Ok(Directive::Continue))
+            },
+            Some(cache.path()),
+        )
         .await
         .unwrap();
         let updates = updates.into_inner().unwrap();
+        assert!(updates
+            .iter()
+            .any(|update| update.log.contains("receipt in project cache")));
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0);
         let result = updates.last().unwrap();
         assert_eq!(result.finish, Some(finish), "{script}");
         assert_eq!(result.failure, failure, "{script}");

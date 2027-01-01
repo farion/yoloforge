@@ -22,11 +22,21 @@ internal class Api(
 
     fun withoutDiagnostics(): Api = Api(base, token)
 
+    fun sameConnection(other: Api): Boolean = base == other.base && token == other.token
+
     suspend fun events(cursor: Long, consume: suspend (HttpResponse) -> Boolean) =
         transport.events(cursor, consume)
 
     fun request(method: String, path: String, body: JSONObject?): JSONObject =
         requestJson(method, path, body) as JSONObject
+
+    fun syncCli(project: String, cursor: ULong): SyncCliBatch =
+        requestDecoded(
+            "GET",
+            "/v1/projects/$project/sync-cli?after=$cursor",
+            null,
+            SyncCliBatch::decode,
+        )
 
     fun view(query: JSONObject): ApiView {
         val view = ApiView(readView(query), query)
@@ -72,16 +82,31 @@ internal class Api(
         requestDecoded("GET", path, null, StatisticsData::decode)
 
     fun requestJson(method: String, path: String, body: Any?): Any =
-        requestDecoded(method, path, body) { JSONTokener(it).nextValue() }
+        requestDecoded(
+            method,
+            path,
+            body,
+            { JSONTokener(it).nextValue() },
+            if (
+                method == "GET" &&
+                    (path.contains("/archive/") ||
+                        path.contains("/subagents/") ||
+                        path.endsWith("/context?complete=true") ||
+                        path.endsWith("/excerpt"))
+            )
+                ArchiveJson::read
+            else null,
+        )
 
     private fun <T> requestDecoded(
         method: String,
         path: String,
         body: Any?,
         decode: (String) -> T,
+        stream: (suspend (HttpResponse, Int?) -> T)? = null,
     ): T {
         try {
-            val result = transport.exchange(method, path, body, decode)
+            val result = transport.exchange(method, path, body, stream, decode)
             validateIntentResponse(method, path, result)
             return result
         } catch (failure: Exception) {

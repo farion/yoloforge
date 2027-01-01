@@ -177,7 +177,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
 }
 
 #[test]
-fn tasks_cannot_be_edited_after_automatic_work_session_assignment() {
+fn editing_replaces_preparation_before_the_implementer_is_assigned() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("routing.state");
     let store = Store::open_test(&path).unwrap();
@@ -195,31 +195,27 @@ fn tasks_cannot_be_edited_after_automatic_work_session_assignment() {
     store.scheduler_tick().unwrap();
     let snapshot = store.snapshot().unwrap();
     let processed = &snapshot.tickets[0];
-    assert!(
-        processed.execution_command.is_some(),
-        "Ordinary intents now start their own work session without routing"
-    );
-    assert!(!snapshot.commands.is_empty());
-    assert!(!snapshot.editable_tasks.contains_key(&original.id));
-    assert!(store
-        .begin_task_edit(
-            original.id,
-            BeginTaskEdit {
-                keep_queued: false,
-                request_id: RequestId::new(),
-                expected_revision: processed.revision,
-                edit_token: None
-            }
-        )
-        .is_err());
-    let mut save = submission(p.id, true);
+    let preparation = processed.execution_command.unwrap();
+    assert_eq!(processed.status, TicketState::ImplementationPreparing);
+    assert!(snapshot.editable_tasks.contains_key(&original.id));
+    let mut save = submission(p.id, false);
     save.task.id = Some(processed.id);
     save.task.expected_revision = processed.revision;
-    assert!(store.submit_task(save).is_err());
-    assert!(
-        !store.snapshot().unwrap().tickets[0].draft,
-        "A failed edit must not stop existing work"
+    save.task.prompt = "Den aktualisierten Auftrag umsetzen".into();
+    let changed = store.submit_task(save).unwrap();
+    assert_eq!(changed.status, TicketState::Backlog);
+    assert_eq!(changed.execution_command, None);
+    assert_eq!(
+        changed.prompt.as_deref(),
+        Some("Den aktualisierten Auftrag umsetzen")
     );
+    let snapshot = store.snapshot().unwrap();
+    let old = snapshot
+        .commands
+        .iter()
+        .find(|c| c.id == preparation)
+        .unwrap();
+    assert_eq!(old.state, CommandState::Failed);
 }
 
 #[test]

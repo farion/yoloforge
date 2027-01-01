@@ -495,6 +495,11 @@ async fn run_command_inner(
             }
         }
         tokio::task::block_in_place(|| -> Result<()> {
+            if let Some((_, base, source)) = personal_merger(command) {
+                for revision in [base, source] {
+                    super::project_lfs::prefetch(store, project, &execution.repository, revision)?;
+                }
+            }
             project_git::ensure_shared(
                 &execution.repository,
                 &execution.directory,

@@ -1,11 +1,65 @@
 package dev.yoloforge.mobile
 
+import android.content.Context
 import dev.yoloforge.mobile.OpenCodeTranscript.Activity
 import dev.yoloforge.mobile.OpenCodeTranscript.ToolKey
 import dev.yoloforge.mobile.TranscriptNativeProjection.nativeParts
 import dev.yoloforge.mobile.TranscriptNativeProjection.string
 import java.util.regex.Pattern
 import org.json.JSONObject
+
+internal fun activityHeading(context: Context, group: List<Activity>): String {
+    val commands = group.count { it.kind == "command" }
+    val instructions = group.count { it.kind == "instruction" }
+    val tools = group.size - commands - instructions
+    return buildList {
+            fun count(resource: Int, n: Int) {
+                if (n > 0) add(context.resources.getQuantityString(resource, n, n.toLong()))
+            }
+            count(R.plurals.open_code_commands, commands)
+            count(R.plurals.open_code_tools, tools)
+            count(R.plurals.open_code_instructions, instructions)
+        }
+        .joinToString(", ")
+}
+
+internal fun TranscriptRows.activities(
+    key: String,
+    group: List<Activity>,
+    expanded: MutableSet<String>,
+    dialog: ((ToolKey, Activity) -> Unit)?,
+) {
+    val keys = group.map { "activity/${it.key}" }
+    val entry =
+        defer(key, null) {
+            TranscriptDisclosure(
+                    context,
+                    activityHeading(context, group),
+                    false,
+                    key,
+                    group,
+                    expanded,
+                    null,
+                    false,
+                    expandedChanged = { expansionChanged?.invoke() },
+                ) {}
+                .apply { tag = key }
+        }
+    entry.children = {
+        // Resolve after the complete turn, including background results and idle markers.
+        entry.content = group.map { it.value } to group.any { it.running() }
+        if (keys.none { it in expanded }) emptyList()
+        else
+            group.mapIndexed { index, activity ->
+                TranscriptRows.Block(
+                    "${entry.key}/tool/$index",
+                    Triple(activity.value, activity.running(), activity.background?.result?.value),
+                ) {
+                    ToolCardView.create(context, activity, FactoryStyle.CELL, dialog)
+                }
+            }
+    }
+}
 
 private val shellResult =
     Pattern.compile(

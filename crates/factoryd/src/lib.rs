@@ -78,6 +78,7 @@ mod skill_routes;
 mod snapshot_work;
 mod statistics_routes;
 mod supervisor_routes;
+mod sync_cli;
 mod termination_routes;
 mod work_routes;
 use access::*;
@@ -203,6 +204,7 @@ struct App {
     bundle_uploads: Arc<tokio::sync::Semaphore>,
     file_previews: Arc<file_preview::Broker>,
     runner_diagnostics: Arc<runner_diagnostics::Broker>,
+    sync_cli: Arc<sync_cli::Hub>,
 }
 
 mod runner_queue;
@@ -407,6 +409,10 @@ fn db_error(error: StoreError, request_id: RequestId) -> Response {
         StoreError::ValueInput(message) => {
             value_error = message;
             (StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, value_error.as_str(), None)
+        }
+        StoreError::DatabaseBug { code, .. } => {
+            value_error = format!("Factory bug detected (PostgreSQL {code}); a software fix is required");
+            (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal, value_error.as_str(), None)
         }
         StoreError::Invalid(message) => (
             StatusCode::BAD_REQUEST,

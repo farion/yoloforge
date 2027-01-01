@@ -13,12 +13,16 @@ import java.util.stream.Collectors
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class ProvisionalPresentation(
+    val prompts: List<Pair<JSONObject, Int?>>,
+    val deliveries: List<JSONObject>,
+    val executions: List<Pair<String, Boolean>>,
+)
+
 internal fun ActivityConversation.renderMessages() {
     if (renderSubsession()) return
     if (unifiedHistory != null) {
-        renderUnifiedHistory(
-            if (scroll.following) null else TranscriptAnchors.capture(messages, scroll)
-        )
+        renderUnifiedHistory(if (scroll.following) null else scroll.capture())
         return
     }
     with(this@renderMessages.owner) {
@@ -228,17 +232,7 @@ internal fun ActivityConversation.renderMessages() {
                 waveVisible = true
                 working = online && (sending || !submittedAnswers.isEmpty() || status.working)
             } else {
-                val startup =
-                    if (
-                        online &&
-                            ticket != null &&
-                            IntentFlow.field(ticket, "execution_command") ==
-                                IntentFlow.field(run, "id")
-                    )
-                        flow.implementationStartupLabel(ticket)
-                    else null
-                activityLabel =
-                    if (startup != null) startup else flow.conversationStatus(run, ticket)
+                activityLabel = flow.conversationStatus(run, ticket)
                 activityColor = flow.conversationColor(run, ticket)
                 statusVisible = composerVisible
                 working =
@@ -255,7 +249,7 @@ internal fun ActivityConversation.renderMessages() {
                                 follow && "pending" == IntentFlow.field(deferred, "state"),
                         )
                 waveVisible = working || composerVisible
-                if (ticket != null && IntentFlow.state(ticket).pillStatus == "technical")
+                if (ticket != null && flow.presentation(ticket).state.pillStatus != "working")
                     working = false
             }
             if (interruptEscape.armed(IntentFlow.field(run, "id"), SystemClock.uptimeMillis())) {
@@ -290,7 +284,7 @@ internal fun ActivityConversation.renderMessages() {
                     waveVisible,
                     working,
                     if (ticket != null && activityColor != FactoryStyle.PURPLE)
-                        IntentFlow.state(ticket)
+                        flow.presentation(ticket).state
                     else null,
                     ticket?.optLong("state_changed_unix_ms") ?: 0L,
                     checkoutSync = ChatCheckoutBadge.from(direct),
@@ -298,23 +292,13 @@ internal fun ActivityConversation.renderMessages() {
                 )
             )
             val key =
-                (provisional.toString() +
-                    "\n" +
-                    provisional
-                        .stream()
-                        .map<Int?> { o -> promptMarkers.get(o) }
-                        .collect(Collectors.toList()) +
-                    "\n" +
-                    array("prompt_deliveries") +
-                    "\n" +
-                    records(array("commands"))
-                        .stream()
-                        .map<String> { c ->
-                            IntentFlow.field(c, "id") +
-                                ":" +
-                                TranscriptNativeProjection.executionFinished(c)
-                        }
-                        .collect(Collectors.joining(",")))
+                ProvisionalPresentation(
+                    provisional.map { it to promptMarkers[it] },
+                    records(array("prompt_deliveries")),
+                    records(array("commands")).map { c ->
+                        IntentFlow.field(c, "id") to TranscriptNativeProjection.executionFinished(c)
+                    },
+                )
             val questionState =
                 (toolQuestions.toString() +
                     "\n" +
@@ -423,7 +407,7 @@ internal fun ActivityConversation.renderMessages() {
             renderedAutomation = automationKey
             renderedPrompts = displayedPrompts
             val readingAnchor = if (!scroll.following) transcriptAnchor() else null
-            messages.removeAllViews()
+            messages.begin()
             if (integrator) {
                 val view = integration?.optJSONObject("timeline")
                 if (view != null) {
@@ -457,6 +441,7 @@ internal fun ActivityConversation.renderMessages() {
                         FactoryStyle.MUTED,
                     )
                 }
+                scroll.publish(messages)
                 restoreTranscriptAnchor(readingAnchor)
                 return
             }
@@ -636,7 +621,8 @@ internal fun ActivityConversation.renderMessages() {
                     bluePromptLog(bluePromptCommands.get(body)),
                 )
             }
-            viewport.showPromptHint(messages.isEmpty() && showEmpty)
+            scroll.publish(messages)
+            viewport.showPromptHint(showEmpty && scroll.keys().isEmpty())
             restoreTranscriptAnchor(readingAnchor)
         }
     }

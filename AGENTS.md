@@ -24,7 +24,7 @@
 
 - Intents sind explizite Umsetzungsaufträge im Factory-Workflow. Arbeitsbereichsvorbereitung, Git-Verarbeitung, Review und Integration gehören ausschließlich in die dafür vorgesehenen Intent-/Factory-Abläufe, soweit der jeweilige Auftrag diese erfordert. Diese Abläufe dürfen nicht auf Chats übertragen werden.
 
-- Ein Folge-Intent aus einem Chat übernimmt ausschließlich den Auftragstext, keinen automatisch erzeugten Git-Arbeitsstand. Der Link öffnet das bearbeitbare Intent-Formular; erst die ausdrückliche Bestätigung speichert den Entwurf oder reiht den Intent ein. Ein Chat wird nicht allein durch eine Antwort oder Dateiänderung zum Intent.
+- Ein Folge-Intent aus einem Chat übernimmt keinen automatisch erzeugten Git-Arbeitsstand. Bei Vorschlägen öffnet der Link das bearbeitbare Intent-Formular; erst die Bestätigung speichert den Entwurf oder reiht den Intent ein. Auf ausdrücklichen Nutzerauftrag dürfen Agenten im aktuellen Projekt Intents direkt über die Factory-Tools anlegen und Abhängigkeiten verwalten. Ein Sammelauftrag genügt, ohne weitere Einzelbestätigungen. Ein Chat wird nicht allein durch eine Antwort oder Dateiänderung zum Intent.
 
 ## Git
 
@@ -36,9 +36,11 @@
 
 ## Apps und GUI
 
+- Bei Änderungen an `desktop.json` und allen darin gespeicherten Typen (auch verschachtelten Entwürfen) die Abwärtskompatibilität sichern. Neue Felder dürfen bestehende Dateien nicht ungültig machen. Die Versionsprüfung und Migration in `crates/factory-gui/src/persistence/format.rs` mitprüfen; `#[serde(default)]` allein genügt bei der strikten Rückprüfung nicht. Mit einer festen älteren Datenstruktur testen, dass Start, Speichern und Neustart die Anmeldung aus `last-factory.json`, Entwürfe und Einstellungen erhalten. Unbekannte oder fehlerhafte Daten weiterhin vor Überschreiben schützen.
+
 - Desktop-GUI und Android-App müssen funktional immer auf dem gleichen Stand sein. Die iOS-App ist noch nicht implementiert; sämtliche iOS-Vorgaben in diesen Anweisungen gelten erst, sobald dieser Client implementiert ist. Ab dann sind Änderungen an Funktionen und Bedienabläufen für alle drei Clients umzusetzen. Die Darstellung darf sich je nach Gerät unterscheiden.
 - Android und iOS teilen sich die Geschäftslogik und die adaptive Oberfläche mit Compose Multiplatform. Plattformspezifischen Code nur einsetzen, wenn er technisch notwendig ist.
-- Factory-Einstellungen gibt es ausschließlich in der Desktop-GUI. Die iOS-App erhält keine Hintergrundbenachrichtigungen. Sie aktualisiert sich im Vordergrund live und synchronisiert sich bei jeder Rückkehr in den Vordergrund automatisch.
+- Factory- und Projekt-Einstellungen unterliegen ebenfalls der funktionalen Gleichwertigkeit der Clients. Die mobile Geschäftslogik und adaptive Einstellungsoberfläche werden gemeinsam mit Compose Multiplatform umgesetzt. Die iOS-App erhält keine Hintergrundbenachrichtigungen. Sie aktualisiert sich im Vordergrund live und synchronisiert sich bei jeder Rückkehr in den Vordergrund automatisch.
 
 ## Performance
 

@@ -1,4 +1,7 @@
 //! Project-scoped synchronization and explicit, recoverable Factory-wins repair.
+pub(crate) mod cli;
+mod delays;
+mod evidence;
 mod targets;
 use crate::{
     app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED, RED},
@@ -91,7 +94,10 @@ fn personal_copy_status(
             SyncBar::Failed,
             crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen."),
         ),
-        wire::TargetPhase::Syncing => (SyncBar::Syncing, crate::tr!("Sync läuft")),
+        wire::TargetPhase::Syncing => (
+            SyncBar::Syncing,
+            crate::tr!("Git-Abgleich der lokalen Kopie"),
+        ),
         wire::TargetPhase::LocalChanges if report.auto_submit_at_ms.is_some() => (
             SyncBar::AutoSubmit,
             crate::tr!("Lokale Änderungen – warte auf automatische Übernahme"),
@@ -99,10 +105,9 @@ fn personal_copy_status(
         wire::TargetPhase::LocalChanges => {
             (SyncBar::Action, crate::tr!("Lokale Änderungen einreichen"))
         }
-        wire::TargetPhase::Waiting if report.commit.is_some() => (
-            SyncBar::Technical,
-            crate::tr!("Warte auf Bestätigung des Commits durch die Factory."),
-        ),
+        wire::TargetPhase::Waiting if report.commit.is_some() => {
+            (SyncBar::Technical, crate::tr!("Lokaler Commit gemeldet"))
+        }
         wire::TargetPhase::Waiting => (
             SyncBar::Technical,
             crate::tr!("Warte auf Git-Rückmeldung der GUI."),
@@ -181,7 +186,7 @@ fn integrator_activity_status(
         return (crate::tr!("Synchronisieren"), BLUE);
     }
     if activity.blocked || activity.waiting > 0 {
-        return (crate::tr!("Warte auf Integration"), AMBER);
+        return (crate::tr!("Einreichung bei der Factory"), AMBER);
     }
     (crate::tr!("Bereit"), GREEN)
 }
@@ -346,7 +351,7 @@ impl Status {
         match self {
             Self::Retrying => crate::tr!("Synchronisation blockiert"),
             Self::CheckFailed => crate::tr!("Integrationsprüfung fehlgeschlagen"),
-            Self::IntegrationWaiting => crate::tr!("Warte auf Integration"),
+            Self::IntegrationWaiting => crate::tr!("Einreichung bei der Factory"),
             Self::CheckoutWaiting => crate::tr!("Warte auf Git-Rückmeldung"),
             Self::ConnectionWaiting => crate::tr!("Warte auf Verbindung"),
             Self::LocalChanges | Self::AutoSubmit => crate::tr!("Lokale Änderungen vorhanden"),
@@ -355,7 +360,7 @@ impl Status {
             Self::Current => crate::tr!("Synchron"),
             Self::Offline => crate::tr!("Offline · Warte auf Verbindung"),
             Self::Queued => crate::tr!("Warte auf Runner-Start"),
-            Self::Unknown => crate::tr!("Kein Sync-Status vorhanden"),
+            Self::Unknown => crate::tr!("Warte auf erste Git-Meldung"),
         }
     }
     fn color(self) -> Color32 {
@@ -516,6 +521,7 @@ fn rows(app: &App, project: ProjectId) -> Vec<Row> {
                     .iter()
                     .find(|checkout| checkout.runner == row.id),
             );
+            row.status = delays::status(Some(view), &format!("personal/{}", row.id), row.status);
         }
     }
     let mut result: Vec<_> = result.into_values().collect();
@@ -613,34 +619,6 @@ fn checkout_write_reason(app: &App, write: &PendingWrite) -> &'static str {
     } else {
         crate::tr!("Die gespeicherte Übernahme wartet auf die Verbindung zur Factory.")
     }
-}
-
-fn checkout_wait_reason(
-    checkout: &wire::RunnerCheckout,
-    connected: bool,
-    head: Option<&str>,
-) -> Option<&'static str> {
-    if checkout.error.is_some() {
-        return None;
-    }
-    if checkout.request.is_some() && checkout.report.phase != wire::TargetPhase::Syncing {
-        return Some(if connected {
-            crate::tr!("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners.")
-        } else {
-            crate::tr!("Übernahme eingereiht; startet nach Wiederverbindung des Runners.")
-        });
-    }
-    if checkout.report.phase == wire::TargetPhase::Waiting && head.is_none() {
-        return Some(crate::tr!("Wartet auf den ersten Factory-Referenzstand."));
-    }
-    if checkout.report.phase == wire::TargetPhase::Waiting {
-        return Some(if checkout.report.commit.is_some() {
-            crate::tr!("Warte auf Bestätigung des Commits durch die Factory.")
-        } else {
-            crate::tr!("Warte auf Git-Rückmeldung des Runners.")
-        });
-    }
-    None
 }
 
 fn pending_write(app: &App, project: ProjectId) -> Option<&PendingWrite> {
