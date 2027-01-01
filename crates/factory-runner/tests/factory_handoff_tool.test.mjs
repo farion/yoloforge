@@ -295,7 +295,7 @@ test("Direct suggestions use the answer link without a proposal tool or permissi
   assert.deepEqual(otherEvent.system.map(block => block.text), [factoryContext])
 })
 
-test("Intent and draft requests use only the editable follow-up form, never the inline tool", async () => {
+test("explicit Intent creation uses scoped administration; suggestions and requested forms use links", async () => {
   for (const session of [
     { metadata: { factory_direct: true } },
     { metadata: { factory_direct: true }, parentID: "parent" },
@@ -306,11 +306,18 @@ test("Intent and draft requests use only the editable follow-up form, never the 
     assert.equal(f.tools.has("factory_create_intent"), false)
   }
   assert.equal(directSystem.includes("factory_create_intent"), false)
-  assert.match(directSystem, /Nutzer einen Intent oder Intent-Entwurf verlangt/u)
-  assert.match(directSystem, /Nutze nur den Folge-Intent-Link/u)
-  assert.match(directSystem, /keinen Inline-Bestätigungsdialog/u)
-  assert.match(directSystem, /links only open editable forms/u)
-  assert.match(directSystem, /Do not claim that an Intent or release was created/u)
+  assert.match(directSystem, /Bei ausdrücklichem Auftrag zur Anlage, Speicherung oder Einreihung von Intents\s+im aktuellen Projekt nutze `factory_admin_context` und `factory_admin_manage`\s+mit `create_intent`/u)
+  assert.match(directSystem, /Ein Sammelauftrag genügt/u)
+  assert.match(directSystem, /Lege Voraussetzungen zuerst an und verwende die\s+zurückgegebenen IDs in `depends_on`/u)
+  assert.match(directSystem, /Wiederhole Zustellungen nur mit identischem\s+Inhalt und derselben request_id/u)
+  assert.match(directSystem, /`set_dependencies` mit der aktuellen Revision und vollständigen Liste aus\s+`factory_admin_context\(intent\)`/u)
+  assert.match(directSystem, /Ein Vorschlag oder allgemeines Umsetzungs-Go ist kein solcher Auftrag/u)
+  const formPolicy = directSystem.slice(directSystem.indexOf("Für bloße Vorschläge"))
+  assert.match(formPolicy, /^Für bloße Vorschläge und ausdrücklich gewünschte bearbeitbare Formulare/u)
+  assert.match(formPolicy, /Nutze nur den Folge-Intent-Link/u)
+  assert.match(formPolicy, /keinen Inline-Bestätigungsdialog/u)
+  assert.match(formPolicy, /links only open editable forms/u)
+  assert.match(formPolicy, /Do not claim that an Intent or release was created/u)
 })
 
 test("follow-up briefs contain the conversation requirements, not draft form instructions", () => {
