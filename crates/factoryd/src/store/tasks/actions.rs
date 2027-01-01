@@ -229,6 +229,7 @@ impl Store {
             .optional()?
             .ok_or(StoreError::NotFound)?;
         Ok(IntentSettings {
+            dependencies: super::super::scheduler::choices(tx, None, Some(id))?,
             revision,
             include_project_knowledge,
             grill_me,

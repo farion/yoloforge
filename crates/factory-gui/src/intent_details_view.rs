@@ -119,6 +119,25 @@ pub(crate) fn settings(ui: &mut egui::Ui, app: &mut App, index: usize, ticket: &
             .unwrap_or_else(|| crate::tr!("Auto Runner").into());
         ui.label(format!("Runner: {runner}"));
         if let Some(Some(value)) = &settings.value {
+            if !value.dependencies.is_empty() {
+                ui.strong("Abhängigkeiten");
+            }
+            for dependency in &value.dependencies {
+                let state = if dependency.integrated {
+                    "Integriert"
+                } else {
+                    intent_status_label(dependency.status)
+                };
+                if ui
+                    .link(format!(
+                        "{} · {} · {}",
+                        dependency.key, dependency.title, state
+                    ))
+                    .clicked()
+                {
+                    app.open_intent_archive_row(ticket.project_id, dependency.id);
+                }
+            }
             let catalog = app
                 .models
                 .factory

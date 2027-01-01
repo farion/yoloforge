@@ -45,7 +45,9 @@ impl App {
             }
             self.intent_management_actions(ui, &s, t, false);
             if ui.button(crate::tr!("Technisches Ticket bearbeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Ticket bearbeiten"), crate::tr!("Status und Metadaten des Tickets ändern. Eine Änderung beendet keine laufenden Prozesse."), "PATCH", format!("/v1/tickets/{}", t.id), json!(UpdateTicket { request_id: RequestId::new(), expected_revision: t.revision, title: Some(t.title.clone()), description: Some(t.description.clone()), acceptance_criteria: Some(t.acceptance_criteria.clone()), priority: Some(t.priority), status: Some(t.status) }))); }
-            if ui.button(crate::tr!("Abhängigkeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Abhängigkeiten"), crate::tr!("Alle vorausgesetzten Aufgaben müssen abgeschlossen sein. IDs gelten innerhalb desselben Projekts."), "POST", format!("/v1/tickets/{}/dependencies", t.id), json!(SetDependencies { request_id: RequestId::new(), expected_revision: t.revision, depends_on: t.depends_on.clone() }))); }
+            if t.status.permits("edit") && ui.button(crate::tr!("Abhängigkeiten …")).clicked() {
+                self.edit_task(t.id);
+            }
             if design::button(ui, egui::Button::new(crate::tr!("Exportieren …")),
                 (!complete).then_some(crate::tr!("Die vollständigen Intent-Daten müssen zuerst geladen werden."))).clicked() { self.backend.save_json("aufgabe.json", json!(t)); }
         });

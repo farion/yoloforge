@@ -183,6 +183,8 @@ pub struct PendingWrite {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TaskDraft {
     #[serde(default)]
+    pub depends_on: Option<Vec<TicketId>>,
+    #[serde(default)]
     pub base: Option<TaskDraftBase>,
     #[serde(default)]
     pub queue_resolution: Option<DraftQueueResolution>,
@@ -236,6 +238,9 @@ impl TaskDraft {
             local.implementer = fresh.implementer.clone();
             local.reasoning = fresh.reasoning.clone();
         }
+        if local.depends_on.is_none() {
+            local.depends_on = fresh.depends_on.clone();
+        }
         if local.local_mcps.is_none() {
             local.local_mcps = fresh.local_mcps.clone();
         }
@@ -285,6 +290,10 @@ impl TaskDraft {
             ),
         )
         .expect("draft content is serializable");
+        if let Some(ids) = &self.depends_on {
+            hash.update(b"dependencies");
+            serde_json::to_writer(&mut hash, ids).expect("serializable dependency IDs");
+        }
         if self.include_project_knowledge {
             hash.update(b"include-project-knowledge");
         }

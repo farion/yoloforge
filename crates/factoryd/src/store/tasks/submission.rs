@@ -86,7 +86,7 @@ impl Store {
     }
 
     pub fn submit_task(&self, submission: SubmitTask) -> Result<Ticket> {
-        self.submit_task_in(submission, None, None, None, None)
+        self.submit_task_in(submission, None, None, None, None, None)
     }
 
     pub fn submit_task_with_model(&self, body: SubmitTaskWithModel) -> Result<Ticket> {
@@ -96,6 +96,7 @@ impl Store {
             body.local_mcps.as_deref(),
             None,
             body.reasoning.as_ref(),
+            body.depends_on.as_deref(),
         )
     }
 
@@ -122,6 +123,7 @@ impl Store {
                 message: body.message_id.as_deref(),
             }),
             body.reasoning.as_ref(),
+            body.depends_on.as_deref(),
         )
     }
 
@@ -178,6 +180,7 @@ impl Store {
         requested_mcps: Option<&[String]>,
         direct: Option<Conversion<'_>>,
         reasoning: Option<&Reasoning>,
+        depends_on: Option<&[TicketId]>,
     ) -> Result<Ticket> {
         let b = &submission.task;
         #[derive(serde::Serialize)]
@@ -191,6 +194,8 @@ impl Store {
                 reasoning: Option<&'a Reasoning>,
                 #[serde(skip_serializing_if = "Option::is_none")]
                 local_mcps: Option<&'a [String]>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                depends_on: Option<&'a [TicketId]>,
             },
         }
         let fingerprint = if let Some(implementer) = implementer {
@@ -198,6 +203,7 @@ impl Store {
                 submission: &submission,
                 implementer,
                 local_mcps: requested_mcps,
+                depends_on,
                 reasoning,
             }
         } else {
@@ -215,6 +221,7 @@ impl Store {
                     submission,
                     implementer,
                     local_mcps: requested_mcps,
+                    depends_on,
                     reasoning,
                 },
                 None => Fingerprint::Extended(submission),
@@ -245,6 +252,8 @@ impl Store {
                     requested_mcps,
                     direct,
                     reasoning,
+                    depends_on,
+                    None,
                 )?;
                 if !ticket.draft {
                     super::super::statistics::user_prompt(
@@ -271,7 +280,33 @@ pub(in super::super) fn submit_in_transaction(
     requested_mcps: Option<&[String]>,
     direct: Option<Conversion<'_>>,
 ) -> Result<Ticket> {
-    submit_with_reasoning(tx, submission, implementer, requested_mcps, direct, None)
+    submit_with_reasoning(
+        tx,
+        submission,
+        implementer,
+        requested_mcps,
+        direct,
+        None,
+        None,
+        None,
+    )
+}
+
+pub(in super::super) fn submit_configured(
+    tx: &Transaction<'_>,
+    body: &SubmitTaskWithModel,
+    fields: (&str, &str, &str),
+) -> Result<Ticket> {
+    submit_with_reasoning(
+        tx,
+        &body.submission,
+        Some(&body.implementer),
+        body.local_mcps.as_deref(),
+        None,
+        body.reasoning.as_ref(),
+        body.depends_on.as_deref(),
+        Some(fields),
+    )
 }
 
 fn submit_with_reasoning(
@@ -281,6 +316,8 @@ fn submit_with_reasoning(
     requested_mcps: Option<&[String]>,
     direct: Option<Conversion<'_>>,
     reasoning: Option<&Reasoning>,
+    depends_on: Option<&[TicketId]>,
+    fields: Option<(&str, &str, &str)>,
 ) -> Result<Ticket> {
     let b = &submission.task;
     let chat = direct
@@ -376,6 +413,10 @@ fn submit_with_reasoning(
             images: vec![],
         }
     };
+    if let Some(ids) = depends_on {
+        super::super::scheduler::validate(tx, &t, ids)?;
+        t.depends_on = ids.to_vec();
+    }
     if let Some(selection) = submission.runner_selection {
         if let Some(runner) = selection.runner_id {
             if t.requested_runner != Some(runner) || t.execution_command.is_none() {
@@ -422,6 +463,9 @@ fn submit_with_reasoning(
         t.intent_title = None;
         t.intent_title_requested_unix_ms = None;
     }
+    if let Some((title, _, _)) = fields {
+        t.intent_title = Some(title.to_owned());
+    }
     let request_title = status != TicketState::Done
         && t.intent_title.is_none()
         && (replace_title
@@ -450,13 +494,26 @@ fn submit_with_reasoning(
         }
         .into();
     }
-    t.description = b.prompt.clone();
+    if t.prompt.as_deref() != Some(&b.prompt) {
+        t.description = b.prompt.clone();
+    }
+    if let Some((title, description, criteria)) = fields {
+        t.title = title.into();
+        t.description = description.into();
+        t.acceptance_criteria = criteria.into();
+    }
     t.prompt = Some(b.prompt.clone());
     t.images = b.images.clone();
     t.revision.0 += 1;
     t.updated_unix_ms = now;
     t.requested_session = None;
     t.routing_note = routing_note.into();
+    super::super::scheduler::apply_wait(tx, &mut t)?;
+    // Dependency-only mobile edits carry no model selection. An explicit
+    // reset to the project default includes the reasoning preference.
+    let implementer = implementer.filter(|selection| {
+        b.id.is_none() || depends_on.is_none() || selection.is_some() || reasoning.is_some()
+    });
     let models =
         super::super::models::for_task(tx, t.id, t.project_id, implementer, reasoning, t.draft)?;
     let repo_skills = super::super::skills::selected(tx, t.project_id)?;

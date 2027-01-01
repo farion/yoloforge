@@ -56,6 +56,13 @@ internal fun IntentComposerActions(
                     },
                 )
                 DropdownMenuItem(
+                    text = { Text("Abhängigkeiten") },
+                    onClick = {
+                        advanced = false
+                        events.chooseDependencies()
+                    },
+                )
+                DropdownMenuItem(
                     text = { Text("MCPs") },
                     onClick = {
                         advanced = false

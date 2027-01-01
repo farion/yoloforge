@@ -248,7 +248,11 @@ internal fun MainActivity.intentCard(
         WorkCard(
             title = IntentText.title(ticket),
             reference = ticketReference(ticket),
-            status = presentation.label,
+            status =
+                IntentFlow.visibleRoutingNote(ticket).takeIf {
+                    it.startsWith("Wartet auf Integration von ") &&
+                        IntentFlow.state(ticket) == IntentState.WaitingSource
+                } ?: presentation.label,
             color = presentation.color,
             intentState = presentation.state,
             stateSince = presentation.since,

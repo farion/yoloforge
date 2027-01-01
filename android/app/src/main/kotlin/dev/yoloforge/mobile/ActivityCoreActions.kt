@@ -48,6 +48,7 @@ internal fun MainActivity.saveDraft() {
             composeMcps,
             editTicket,
             editToken,
+            composeDependencies,
         )
     val payload = draft.toJson()
     payload.put("reasoning", composeReasoning)

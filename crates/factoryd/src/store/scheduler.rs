@@ -62,22 +62,10 @@ mod tick;
 pub(super) use capacity::capacity_available;
 use capacity::*;
 
-// Follow only the proposed dependency closure. UNION (not UNION ALL) also
-// terminates for an already-corrupt cycle without loading historical inputs.
-const DEPENDENCY_CHECK_SQL: &str = "WITH RECURSIVE reachable(id) AS (
-    SELECT unnest($1::text[]) COLLATE \"C\"
-    UNION
-    SELECT d.dependency_id FROM reachable r JOIN tickets t ON t.id=r.id
-        JOIN ticket_dependencies d ON d.ticket_id=t.id
-        WHERE t.project_id=$2 AND t.id<>$3
-    )
-    SELECT EXISTS(SELECT 1 FROM reachable WHERE id=$3) AS cycle,
-        EXISTS(SELECT 1 FROM reachable r LEFT JOIN tickets t ON t.id=r.id
-            WHERE t.id IS NULL OR t.project_id<>$2) AS foreign_dependency";
-
-const DEPENDENCIES_READY_SQL: &str = "NOT EXISTS(
-    SELECT 1 FROM ticket_dependencies d LEFT JOIN tickets dependency ON dependency.id=d.dependency_id
-    WHERE d.ticket_id=t.id AND (dependency.id IS NULL OR dependency.project_id<>t.project_id OR factory_intent_lifecycle(dependency.status)<>'done'))";
+mod dependencies;
+pub(super) use dependencies::{
+    apply_wait, choices, ready_predicate, required_base, set_in, validate,
+};
 const WORK_PAGE_SIZE: usize = 32;
 
 #[derive(Clone, Debug)]
@@ -93,12 +81,12 @@ fn ready_page_sql() -> String {
     format!("SELECT t.id,NOT (t.id=ANY($2::text[])) AS ordinary,-t.priority AS inverse_priority,t.created_ms,
         EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id) AS assigned
         FROM tickets t WHERE t.project_id=$1 AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
-            AND {DEPENDENCIES_READY_SQL}
+            AND {ready}
             AND (($8::boolean AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id))
                 OR (t.execution_command IS NULL AND t.requested_session IS NOT NULL AND t.session_prompt_request IS NOT NULL))
             AND ($3::boolean IS NULL OR (NOT (t.id=ANY($2::text[])),-t.priority,t.created_ms,t.id)
                 >($3::boolean,$4::smallint,$5::bigint,$6::text))
-        ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7 FOR NO KEY UPDATE OF t SKIP LOCKED")
+        ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7 FOR NO KEY UPDATE OF t SKIP LOCKED",ready=ready_predicate())
 }
 
 fn ready_intent_row(row: &pg::Row) -> pg::Result<ReadyIntent> {
@@ -743,54 +731,16 @@ impl Store {
         Ok(p)
     }
     pub fn set_dependencies(&self, id: TicketId, b: SetDependencies) -> Result<Ticket> {
-        self.mutate(
+        let result = self.mutate(
             b.request_id,
             &format!("ticket.dependencies/{id}"),
             &b,
-            |tx| {
-                let mut t = super::relational::load_ticket(tx, id)?;
-                if t.revision != b.expected_revision {
-                    return Err(StoreError::RevisionConflict(t.revision));
-                }
-                if b.depends_on.len() > 100
-                    || b.depends_on.iter().collect::<BTreeSet<_>>().len() != b.depends_on.len()
-                {
-                    return Err(StoreError::Invalid("Invalid dependency count or duplicate"));
-                }
-                let assigned: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)",
-                    [id.to_string()],
-                    |r| r.get(0),
-                )?;
-                if assigned {
-                    return Err(StoreError::WorkConflict);
-                }
-                let (cycle, foreign_dependency): (bool, bool) = tx.query_row(
-                    DEPENDENCY_CHECK_SQL,
-                    params![
-                        b.depends_on
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>(),
-                        t.project_id.to_string(),
-                        id.to_string()
-                    ],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?;
-                if cycle {
-                    return Err(StoreError::Invalid("Dependency cycle"));
-                }
-                if foreign_dependency {
-                    return Err(StoreError::Invalid(
-                        "Dependencies must belong to the same project",
-                    ));
-                }
-                t.depends_on = b.depends_on.clone();
-                super::relational::replace_ticket_dependencies(tx, &t)?;
-                save_ticket(tx, &mut t)?;
-                Ok(t)
-            },
-        )
+            |tx| set_in(tx, id, &b),
+        );
+        if result.is_ok() {
+            self.wake_scheduler();
+        }
+        result
     }
     pub fn scheduler_tick(&self) -> Result<()> {
         self.scheduler_tick_in(None)
@@ -811,3 +761,48 @@ mod restarts;
 use restarts::*;
 
 mod dispatch;
+
+fn report_assignment_wait(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    state: TicketState,
+    note: &str,
+) -> Result<()> {
+    let ready_sql = ready_predicate();
+    // Report a real Git conflict, including one that appears while
+    // intents already wait. Normal synchronization needs no log line.
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut statement=tx.prepare(&format!("SELECT t.id FROM tickets t WHERE t.project_id=$1 AND {ready_sql}
+                            AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
+                            AND t.status IN ('backlog','ready','waiting_source','waiting_synchronization',
+                                'waiting_runner','waiting_capacity','source_unavailable','source_git_conflict')
+                            AND (t.status<>$2 OR t.routing_note<>$5)
+                            AND ($3::text IS NULL OR t.id>$3) ORDER BY t.id LIMIT $4"))?;
+        let ids = statement
+            .query_map(
+                params![
+                    project.to_string(),
+                    state.code(),
+                    cursor,
+                    WORK_PAGE_SIZE,
+                    note
+                ],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<pg::Result<Vec<_>>>()?;
+        let Some(last) = ids.last() else {
+            break;
+        };
+        cursor = Some(last.clone());
+        let ids = ids
+            .into_iter()
+            .map(|id| id.parse().map_err(|_| StoreError::Internal))
+            .collect::<Result<Vec<TicketId>>>()?;
+        for mut ticket in super::relational::tickets_for_ids(tx, &ids)? {
+            ticket.status = state;
+            super::routing::note(tx, &mut ticket, note)?;
+        }
+    }
+    Ok(())
+}

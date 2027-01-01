@@ -94,6 +94,8 @@ class MainActivity : ComponentActivity() {
 
     internal var composeProjectKnowledge = false
 
+    internal var composeDependencies: List<String>? = null
+    internal var dependencyChoices: List<JSONObject> = emptyList()
     internal var composeGrillMe: Boolean? = null
 
     internal var composeRunner = ""

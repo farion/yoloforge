@@ -452,6 +452,9 @@ impl Store {
             super::super::sync_targets::changed(&db, project)?;
         }
         db.commit()?;
+        if action == ProposalAction::Advance {
+            self.wake_scheduler();
+        }
         Ok(row)
     }
 

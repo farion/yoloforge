@@ -159,6 +159,13 @@ impl Card<'_> {
 }
 
 pub(crate) fn intent_status_label(s: &Snapshot, ticket: &Ticket) -> Cow<'static, str> {
+    if ticket
+        .routing_note
+        .starts_with("Wartet auf Integration von ")
+        && ticket.status == TicketState::WaitingSource
+    {
+        return Cow::Owned(ticket.routing_note.clone());
+    }
     task_display_status(s, ticket).into()
 }
 

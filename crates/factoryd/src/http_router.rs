@@ -451,6 +451,10 @@ pub fn router_with_shutdown(
             get(scheduler_routes::read).post(scheduler_routes::configure),
         )
         .route(
+            "/v1/projects/{id}/dependencies",
+            get(scheduler_routes::choices),
+        )
+        .route(
             "/v1/tickets/{id}/dependencies",
             post(scheduler_routes::dependencies),
         )

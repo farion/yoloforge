@@ -1,4 +1,18 @@
 use super::*;
+#[derive(serde::Deserialize)]
+pub(super) struct Selection {
+    intent: Option<TicketId>,
+}
+pub(super) async fn choices(
+    State(app): State<App>,
+    Path(project): Path<ProjectId>,
+    axum::extract::Query(query): axum::extract::Query<Selection>,
+) -> Response {
+    db_call(RequestId::new(), move || {
+        app.store.dependency_choices(project, query.intent)
+    })
+    .await
+}
 pub(super) async fn read(State(app): State<App>, Path(id): Path<ProjectId>) -> Response {
     db_call(RequestId::new(), move || app.store.scheduler_policy(id)).await
 }

@@ -443,7 +443,10 @@ fn editable_preparation(db: &Connection, ticket: &Ticket) -> Result<Option<Comma
     Ok(allowed.then_some(command))
 }
 
-fn invalidate_assignment_for_edit(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
+pub(super) fn invalidate_assignment_for_edit(
+    tx: &Transaction<'_>,
+    ticket: &mut Ticket,
+) -> Result<()> {
     super::draft_resets::require_not_resetting(tx, ticket.id)?;
     if ticket.execution_command.is_some() {
         let preparation = editable_preparation(tx, ticket)?.ok_or(StoreError::WorkConflict)?;
@@ -829,7 +832,7 @@ pub(super) fn recover_lost_worker(
 mod publication_recovery;
 #[path = "tasks/submission.rs"]
 mod submission;
-pub(super) use submission::submit_in_transaction;
+pub(super) use submission::{submit_configured, submit_in_transaction};
 
 #[path = "tasks/retry.rs"]
 mod retry;

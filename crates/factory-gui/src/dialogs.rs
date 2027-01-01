@@ -169,7 +169,10 @@ impl ImagePreview {
         response.inner || response.should_close()
     }
 }
+mod dependencies;
 pub struct TaskDialog {
+    choices: crate::model_settings::Load<Vec<IntentDependency>>,
+    dependency_search: String,
     pub(crate) direct_action: Option<(String, CommandId, String)>,
     pub(crate) direct_conversion: Option<(CommandId, Option<CommandId>, bool)>,
     pub(crate) advanced: bool,

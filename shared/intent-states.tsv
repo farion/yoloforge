@@ -118,9 +118,9 @@ validation_storage_full	ValidationStorageFull	Validating	Validation	Speicher vol
 validation_permission_denied	ValidationPermissionDenied	Validating	Validation	Keine Rechte	Permission denied	manual,cancel
 validation_git_failure	ValidationGitFailure	InProgress	Validation	Gitfehler	Git error	manual,cancel
 validation_service_unavailable	ValidationServiceUnavailable	Validating	Validation	Dienst nicht verfügbar	Service unavailable	manual,cancel
-waiting_capacity	WaitingCapacity	Backlog	Orchestrator	Wartet auf Implementer	Waiting for Implementer	cancel
+waiting_capacity	WaitingCapacity	Backlog	Orchestrator	Wartet auf Implementer	Waiting for Implementer	edit,cancel
 waiting_worktree	WaitingWorktree	InProgress	Implementer	Wartet auf Worktree	Waiting for worktree	cancel
-waiting_synchronization	WaitingSynchronization	Backlog	Orchestrator	Wartet auf Synchronisierung	Waiting for synchronization	cancel
+waiting_synchronization	WaitingSynchronization	Backlog	Orchestrator	Wartet auf Synchronisierung	Waiting for synchronization	edit,cancel
 integration_model_problem	IntegrationModelProblem	InProgress	Validation	Modellproblem	Model problem	manual,cancel
 integration_failure	IntegrationFailure	InProgress	Validation	Interner Fehler	Internal error	manual,cancel
 integration_reconnecting	IntegrationReconnecting	InProgress	Validation	Verbinde …	Connecting …	cancel
@@ -132,7 +132,7 @@ validation_mcp_problem	ValidationMcpProblem	Validating	Validation	MCP Problem	MC
 validation_waiting_worktree	ValidationWaitingWorktree	Validating	Validation	Wartet auf Worktree	Waiting for worktree	cancel
 execution_waiting_turn	ExecutionWaitingTurn	InProgress	Implementer	Wartet auf Session	Waiting for session	cancel
 validation_waiting_turn	ValidationWaitingTurn	Validating	Validation	Wartet auf Session	Waiting for session	cancel
-source_git_conflict	SourceGitConflict	Backlog	Orchestrator	Gitkonflikt	Git conflict	cancel
+source_git_conflict	SourceGitConflict	Backlog	Orchestrator	Gitkonflikt	Git conflict	edit,cancel
 execution_compaction_queued	ExecutionCompactionQueued	InProgress	Implementer	Wartet auf Compaction	Waiting for compaction	cancel
 execution_compacting	ExecutionCompacting	InProgress	Implementer	Context wird komprimiert	Compacting context	cancel
 execution_compaction_reconciling	ExecutionCompactionReconciling	InProgress	Implementer	Compaction wird abgeglichen	Reconciling compaction	cancel

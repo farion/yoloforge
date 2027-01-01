@@ -24,7 +24,7 @@
 
 - Intents sind explizite Umsetzungsaufträge im Factory-Workflow. Arbeitsbereichsvorbereitung, Git-Verarbeitung, Review und Integration gehören ausschließlich in die dafür vorgesehenen Intent-/Factory-Abläufe, soweit der jeweilige Auftrag diese erfordert. Diese Abläufe dürfen nicht auf Chats übertragen werden.
 
-- Ein Folge-Intent aus einem Chat übernimmt ausschließlich den Auftragstext, keinen automatisch erzeugten Git-Arbeitsstand. Der Link öffnet das bearbeitbare Intent-Formular; erst die ausdrückliche Bestätigung speichert den Entwurf oder reiht den Intent ein. Ein Chat wird nicht allein durch eine Antwort oder Dateiänderung zum Intent.
+- Ein Folge-Intent aus einem Chat übernimmt keinen automatisch erzeugten Git-Arbeitsstand. Bei Vorschlägen öffnet der Link das bearbeitbare Intent-Formular; erst die Bestätigung speichert den Entwurf oder reiht den Intent ein. Auf ausdrücklichen Nutzerauftrag dürfen Agenten im aktuellen Projekt Intents direkt über die Factory-Tools anlegen und Abhängigkeiten verwalten. Ein Sammelauftrag genügt, ohne weitere Einzelbestätigungen. Ein Chat wird nicht allein durch eine Antwort oder Dateiänderung zum Intent.
 
 ## Git
 

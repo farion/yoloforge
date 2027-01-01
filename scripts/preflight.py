@@ -562,6 +562,22 @@ def run_quick(source, env):
     # rustfmt is single-threaded. Partition its inputs without excluding any
     # tracked Rust file or recursively parsing modules a second time.
     rust_batches = [rust_files[index::4] for index in range(min(4, len(rust_files)) or 1)]
+    if os.name == "nt":
+        # CreateProcessW limits the quoted command line to 32767 UTF-16 units.
+        # Keep room for rustfmt's executable path and flags.
+        bounded = []
+        for batch in rust_batches:
+            part = []
+            size = 0
+            for name in batch:
+                cost = len(subprocess.list2cmdline([name]).encode("utf-16-le")) // 2 + 1
+                if part and size + cost > 30000:
+                    bounded.append(part)
+                    part, size = [], 0
+                part.append(name)
+                size += cost
+            bounded.append(part)
+        rust_batches = bounded
     commands = [
         *source_checks(),
         ["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"],

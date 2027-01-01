@@ -774,9 +774,22 @@ pub struct TaskEdit {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_mcps: Vec<String>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentDependency {
+    pub id: TicketId,
+    pub revision: Revision,
+    pub project_id: ProjectId,
+    pub key: String,
+    pub title: String,
+    pub status: TicketState,
+    pub integrated: bool,
+    pub cycle: bool,
+}
 /// Saved Intent options, read without entering edit mode or taking an edit lock.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentSettings {
+    #[serde(default)]
+    pub dependencies: Vec<IntentDependency>,
     pub revision: Revision,
     pub include_project_knowledge: bool,
     pub grill_me: bool,

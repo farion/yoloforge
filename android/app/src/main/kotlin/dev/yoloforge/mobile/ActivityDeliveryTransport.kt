@@ -303,6 +303,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                             "runner_id",
                                         ),
                                     )
+                                    .put("depends_on", submitted.opt("depends_on"))
                                     .put("implementer", submitted.opt("implementer"))
                                     .put("local_mcps", submitted.opt("local_mcps"))
                             val cleared =
@@ -313,6 +314,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                     "prompt",
                                     "include_project_knowledge",
                                     "grill_me",
+                                    "depends_on",
                                     "requested_runner",
                                     "implementer",
                                     "local_mcps",

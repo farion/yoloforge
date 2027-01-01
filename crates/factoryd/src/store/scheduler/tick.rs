@@ -13,6 +13,7 @@ impl Store {
             let Some(mut p) = super::scheduler_policy::load(&tx, policy)? else {
                 continue;
             };
+            let ready_sql = ready_predicate();
             let since = crate::unix_ms().saturating_sub(RUNNER_LEASE_MS);
             if !p.enabled {
                 continue;
@@ -28,6 +29,7 @@ impl Store {
             // Control-plane metadata is independent of Runner availability,
             // synchronization, workspace preparation and implementation slots.
             super::routing::advance_queued_titles(&tx, &p)?;
+            dependencies::refresh(&tx, p.project_id)?;
             // Admission needs head, conflicts and runner blockers, not desktop
             // validation, integrator and checkout activity.
             let sync = super::project_sync_storage::query_base(
@@ -111,7 +113,7 @@ impl Store {
                 COALESCE(r.rowid,-1) AS run_order FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
                  WHERE t.project_id=$1 AND r.agent_id IS NULL
                      AND (factory_intent_lifecycle(t.status)='in_progress' OR t.status='waiting_source')
-                    AND {DEPENDENCIES_READY_SQL}
+                    AND {ready_sql}
                     AND ($2::bigint IS NULL OR (COALESCE(r.rowid,-1),r.ticket_id)>($2::bigint,$3::text))
                 ORDER BY COALESCE(r.rowid,-1),r.ticket_id LIMIT $4"))?;
                 let preparing = stmt
@@ -334,41 +336,7 @@ impl Store {
                         any_runner,
                         active >= p.max_parallel as usize,
                     );
-                    // Report a real Git conflict, including one that appears while
-                    // intents already wait. Normal synchronization needs no log line.
-                    let mut cursor: Option<String> = None;
-                    loop {
-                        let mut statement=tx.prepare("SELECT t.id FROM tickets t WHERE t.project_id=$1
-                            AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
-                            AND t.status IN ('backlog','ready','waiting_source','waiting_synchronization',
-                                'waiting_runner','waiting_capacity','source_unavailable','source_git_conflict')
-                            AND (t.status<>$2 OR t.routing_note<>$5)
-                            AND ($3::text IS NULL OR t.id>$3) ORDER BY t.id LIMIT $4")?;
-                        let ids = statement
-                            .query_map(
-                                params![
-                                    p.project_id.to_string(),
-                                    state.code(),
-                                    cursor,
-                                    WORK_PAGE_SIZE,
-                                    note
-                                ],
-                                |r| r.get::<_, String>(0),
-                            )?
-                            .collect::<pg::Result<Vec<_>>>()?;
-                        let Some(last) = ids.last() else {
-                            break;
-                        };
-                        cursor = Some(last.clone());
-                        let ids = ids
-                            .into_iter()
-                            .map(|id| id.parse().map_err(|_| StoreError::Internal))
-                            .collect::<Result<Vec<TicketId>>>()?;
-                        for mut ticket in super::relational::tickets_for_ids(&tx, &ids)? {
-                            ticket.status = state;
-                            super::routing::note(&tx, &mut ticket, &note)?;
-                        }
-                    }
+                    report_assignment_wait(&tx, p.project_id, state, &note)?;
                     tx.commit()?;
                     continue;
                 }
@@ -418,7 +386,20 @@ impl Store {
                             }
                             continue;
                         }
-                        let conversion_seed = super::directs::conversion_seed(&tx, t.id)?;
+                        let conversion_seed = if t.depends_on.is_empty() {
+                            super::directs::conversion_seed(&tx, t.id)?
+                        } else {
+                            if sync.as_ref().and_then(|s| s.head.as_ref()).is_none() {
+                                t.status = TicketState::WaitingSynchronization;
+                                super::routing::note(
+                                    &tx,
+                                    &mut t,
+                                    "Wartet auf den integrierten Projektstand",
+                                )?;
+                                continue;
+                            }
+                            None
+                        };
                         let local_only = super::models::ticket_requires_local(&tx, &t)?;
                         let portable = if sync.is_none()
                             && conversion_seed.is_none()
