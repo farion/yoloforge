@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
 data class OverviewRelationsLabels(
-    val hint: String,
     val prerequisite: String,
     val dependent: String,
     val outside: String,
@@ -39,7 +38,6 @@ fun OverviewRelationsControls(
 ) {
     val source = intents.find { it.id == selected }
     Column {
-        Text(labels.hint)
         if (source != null) {
             Text(source.title)
             Row {

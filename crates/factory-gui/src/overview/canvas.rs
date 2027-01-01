@@ -146,7 +146,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         .filter(|card| ordering::movable(&s, card.ticket))
         .map(|card| card.ticket.id)
         .collect();
-    relationships::legend(ui, &s, &app.factory_flow);
+    relationships::edge_notices(ui, &s, &app.factory_flow);
     let mut selected = None;
     let mut relation_rects = BTreeMap::new();
     let _scroll = egui::ScrollArea::both()

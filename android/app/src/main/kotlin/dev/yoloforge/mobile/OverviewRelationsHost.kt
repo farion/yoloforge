@@ -40,7 +40,6 @@ internal class OverviewRelationsHost(
     private var visible by mutableStateOf<Set<String>>(emptySet())
     private val labels =
         OverviewRelationsLabels(
-            activity.getString(R.string.overview_relations_hint),
             activity.getString(R.string.overview_relations_prerequisite),
             activity.getString(R.string.overview_relations_dependent),
             activity.getString(R.string.overview_relations_outside),
@@ -51,7 +50,7 @@ internal class OverviewRelationsHost(
 
     init {
         board.tag = this
-        controls.show(listOf(labels.hint)) {
+        controls.show(emptyList()) {
             OverviewRelationsControls(
                 intents,
                 selected,

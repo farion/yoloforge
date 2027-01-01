@@ -64,10 +64,7 @@ fn overview_scrolls_at_the_edges_with_compact_canvas_insets() {
             assert_eq!(content.right(), size.x);
             assert_eq!(content.bottom(), size.y);
             assert_eq!(viewport.left(), content.left());
-            assert_eq!(
-                viewport.top(),
-                content.top() + 72.0 + ctx.style().spacing.item_spacing.y
-            );
+            assert_eq!(viewport.top(), content.top());
             assert!((viewport.right() - content.right()).abs() <= 16.0);
             assert!((viewport.bottom() - content.bottom()).abs() <= 16.0);
             let header = || {

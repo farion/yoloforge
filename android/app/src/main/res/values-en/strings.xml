@@ -1,8 +1,7 @@
 <resources>
     <string name="overview_relations_select">Select dependencies</string>
-    <string name="overview_relations_hint">Long-press or focus a card: direct dependencies</string>
-    <string name="overview_relations_prerequisite">Dashed: prerequisite → selection</string>
-    <string name="overview_relations_dependent">Solid: selection → dependent</string>
+    <string name="overview_relations_prerequisite">Prerequisite</string>
+    <string name="overview_relations_dependent">Dependent</string>
     <string name="overview_relations_outside">Outside the visible area</string>
     <string name="overview_order_up">Move up</string>
     <string name="overview_order_down">Move down</string>

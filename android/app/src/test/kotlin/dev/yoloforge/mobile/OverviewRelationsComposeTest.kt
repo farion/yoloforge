@@ -35,9 +35,8 @@ class OverviewRelationsComposeTest {
         val moves = mutableListOf<Pair<String, String?>>()
         val labels =
             OverviewRelationsLabels(
-                "Long press",
-                "Prerequisite → selection",
-                "Selection → dependent",
+                "Prerequisite",
+                "Dependent",
                 "Outside viewport",
                 "Move up",
                 "Move down",
@@ -69,16 +68,18 @@ class OverviewRelationsComposeTest {
                 }
             }
         }
+        compose.onNodeWithText("Long press").assertDoesNotExist()
+        compose.onNodeWithText("Move up").assertDoesNotExist()
         compose.onNodeWithContentDescription("Card").performTouchInput { longClick() }
-        compose
-            .onNodeWithText("Prerequisite → selection: Prerequisite · Outside viewport")
-            .assertExists()
-        compose.onNodeWithText("Selection → dependent: Dependent · Outside viewport").assertExists()
+        compose.onNodeWithText("Prerequisite: Prerequisite · Outside viewport").assertExists()
+        compose.onNodeWithText("Dependent: Dependent · Outside viewport").assertExists()
         compose.onNodeWithText("Transitive", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Move up").assertIsEnabled().performClick()
         compose.onNodeWithText("Move down").assertIsEnabled().performClick()
         assertEquals(listOf("b" to "a", "b" to "d"), moves)
         compose.onNodeWithText("Clear").performClick()
         assertEquals(null, selected.value)
+        compose.onNodeWithText("Move up").assertDoesNotExist()
+        compose.onNodeWithText("Long press").assertDoesNotExist()
     }
 }

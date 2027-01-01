@@ -1,9 +1,6 @@
 {
   "Weiter nach oben": ["Weiter nach oben", "Move up"],
   "Weiter nach unten": ["Weiter nach unten", "Move down"],
-  "Gestrichelt: Voraussetzung → Auswahl": ["Gestrichelt: Voraussetzung → Auswahl", "Dashed: prerequisite → selection"],
-  "Durchgezogen: Auswahl → abhängig": ["Durchgezogen: Auswahl → abhängig", "Solid: selection → dependent"],
-  "Umsortieren: Alt+↑ / Alt+↓ oder Kontextmenü": ["Umsortieren: Alt+↑ / Alt+↓ oder Kontextmenü", "Reorder: Alt+↑ / Alt+↓ or context menu"],
   "Voraussetzung außerhalb der Ansicht: {}": ["Voraussetzung außerhalb der Ansicht: {}", "Prerequisite outside the viewport: {}"],
   "Abhängig außerhalb der Ansicht: {}": ["Abhängig außerhalb der Ansicht: {}", "Dependent outside the viewport: {}"],
   "Voraussetzung: {}": ["Voraussetzung: {}", "Prerequisite: {}"],

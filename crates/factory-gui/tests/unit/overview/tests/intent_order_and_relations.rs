@@ -1,4 +1,38 @@
 #[test]
+fn relationship_notices_reserve_space_only_for_offscreen_connections() {
+    let s = crate::tests::fixture().snapshot.unwrap();
+    let ticket = &s.tickets[0];
+    let mut state = FlowState::default();
+    let ctx = egui::Context::default();
+    for selected in [None, Some(ticket.id)] {
+        state.relations = selected;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let before = ui.next_widget_position();
+                relationships::edge_notices(ui, &s, &state);
+                assert_eq!(ui.next_widget_position(), before);
+            });
+        });
+    }
+
+    let mut s = (*s).clone();
+    let selected = s.tickets[0].id;
+    let mut prerequisite = s.tickets[0].clone();
+    prerequisite.id = TicketId::new();
+    s.tickets[0].depends_on = vec![prerequisite.id];
+    state.relations = Some(selected);
+    state.relation_offscreen.insert(prerequisite.id);
+    s.tickets.push(prerequisite);
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let before = ui.next_widget_position();
+            relationships::edge_notices(ui, &s, &state);
+            assert!(ui.next_widget_position().y > before.y);
+        });
+    });
+}
+
+#[test]
 fn waiting_order_roundtrips_and_direct_relations_do_not_expand_transitively() {
     let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
     s.streams.clear();

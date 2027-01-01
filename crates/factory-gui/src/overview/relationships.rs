@@ -1,7 +1,7 @@
 use super::*;
 
 // Color belongs to the relation, not the Intent status. Direction is also
-// expressed by arrowheads, line style and the textual legend.
+// expressed by arrowheads and line style.
 const PREREQUISITE: Color32 = Color32::from_rgb(99, 210, 221);
 const DEPENDENT: Color32 = Color32::from_rgb(227, 183, 111);
 
@@ -19,43 +19,37 @@ pub(super) fn direct(s: &Snapshot, selected: TicketId) -> Vec<(TicketId, bool)> 
     result
 }
 
-pub(super) fn legend(ui: &mut egui::Ui, s: &Snapshot, state: &FlowState) {
+pub(super) fn edge_notices(ui: &mut egui::Ui, s: &Snapshot, state: &FlowState) {
+    let Some(selected) = state.relations else {
+        return;
+    };
+    let notices: Vec<_> = direct(s, selected)
+        .into_iter()
+        .filter(|(id, _)| state.relation_offscreen.contains(id))
+        .map(|(id, prerequisite)| {
+            let title = s
+                .tickets
+                .iter()
+                .find(|ticket| ticket.id == id)
+                .map_or_else(|| id.to_string(), task_intent_text);
+            if prerequisite {
+                crate::tr!("Voraussetzung außerhalb der Ansicht: {}", title)
+            } else {
+                crate::tr!("Abhängig außerhalb der Ansicht: {}", title)
+            }
+        })
+        .collect();
+    if notices.is_empty() {
+        return;
+    }
     egui::ScrollArea::vertical()
-        .id_salt("overview-relation-legend")
+        .id_salt("overview-relation-edge-notices")
         .max_height(72.0)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // Reserve a separate strip: edge notices never cover card contents and
             // never request navigation, scrolling or additional data.
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    PREREQUISITE,
-                    crate::tr!("Gestrichelt: Voraussetzung → Auswahl"),
-                );
-                ui.colored_label(DEPENDENT, crate::tr!("Durchgezogen: Auswahl → abhängig"));
-                ui.label(crate::tr!("Umsortieren: Alt+↑ / Alt+↓ oder Kontextmenü"));
-            });
-            if let Some(selected) = state.relations {
-                let notices: Vec<_> = direct(s, selected)
-                    .into_iter()
-                    .filter(|(id, _)| state.relation_offscreen.contains(id))
-                    .map(|(id, prerequisite)| {
-                        let title = s
-                            .tickets
-                            .iter()
-                            .find(|ticket| ticket.id == id)
-                            .map_or_else(|| id.to_string(), task_intent_text);
-                        if prerequisite {
-                            crate::tr!("Voraussetzung außerhalb der Ansicht: {}", title)
-                        } else {
-                            crate::tr!("Abhängig außerhalb der Ansicht: {}", title)
-                        }
-                    })
-                    .collect();
-                if !notices.is_empty() {
-                    ui.label(notices.join(" · "));
-                }
-            }
+            ui.label(notices.join(" · "));
         });
 }
 
