@@ -12,6 +12,56 @@ fn workspace_requires_an_existing_absolute_directory_not_a_file_or_relative_path
     assert!(!local_directory(Path::new("")));
 }
 
+#[cfg(windows)]
+#[test]
+fn workspace_native_windows_paths_survive_context_transport_and_require_real_directories() {
+    use factory_protocol::desktop_reads::SessionContext;
+
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("Arbeitsordner mit Leerzeichen ü");
+    std::fs::create_dir(&directory).unwrap();
+    let canonical = directory.canonicalize().unwrap();
+    let verbatim = canonical.to_str().unwrap();
+    assert!(verbatim.starts_with(r"\\?\"));
+    let plain = verbatim.strip_prefix(r"\\?\").unwrap();
+    let mut app = crate::tests::fixture();
+    let snapshot = app.snapshot.as_ref().unwrap().clone();
+    let command = snapshot.commands[0].clone();
+    app.view_intent_run(snapshot.tickets[0].id, Some(command.id));
+
+    // Both the canonical Runner path and the Git-compatible Chat path are sent
+    // unchanged through the existing context, without consulting the Runner.
+    for sent in [
+        verbatim.to_owned(),
+        plain.to_owned(),
+        plain.replace('\\', "/"),
+    ] {
+        let context = SessionContext {
+            workspaces: std::collections::BTreeMap::from([(command.id, sent.clone())]),
+            streams: snapshot.streams.clone(),
+            commands: snapshot.commands.clone(),
+            questions: vec![],
+            next_before: None,
+        };
+        let wire = serde_json::to_vec(&context).unwrap();
+        let context = serde_json::from_slice(&wire).unwrap();
+        app.backend
+            .emit_for_test(crate::backend::Event::SessionContext(
+                command.session_root(),
+                None,
+                Ok(context),
+            ));
+        app.receive();
+        let received = Path::new(path(&app, 0).unwrap());
+        assert_eq!(received, Path::new(&sent));
+        assert!(local_directory(received), "{sent}");
+        assert!(!local_directory(&received.join("missing")));
+    }
+    std::fs::remove_dir(&directory).unwrap();
+    assert!(!local_directory(Path::new(path(&app, 0).unwrap())));
+    assert!(!local_directory(&canonical));
+}
+
 #[test]
 fn workspace_launcher_passes_special_characters_as_data_and_sets_cwd() {
     let path = std::env::temp_dir().join("worker's space ; $(touch unwanted) & % ! ü");

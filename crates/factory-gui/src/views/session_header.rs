@@ -232,135 +232,169 @@ impl App {
         let workspace = workspace::path(self, index).map(str::to_owned);
         let mut workspace_error = None;
         let controls = page_header_row(ui, |ui| {
-            let back = design::flat_icon_button(
-                ui,
-                egui_phosphor::regular::ARROW_LEFT,
-                crate::tr!("Zurück"),
-                None,
-            );
-            #[cfg(test)]
-            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-session-back"), back.rect));
-            go_back = back.clicked();
+            let width =
+                (ui.available_width() - design::ICON_BUTTON_SIZE - ui.spacing().item_spacing.x)
+                    .max(1.0);
+            let controls = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(width, design::ICON_BUTTON_SIZE),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let back = design::flat_icon_button(
+                            ui,
+                            egui_phosphor::regular::ARROW_LEFT,
+                            crate::tr!("Zurück"),
+                            None,
+                        );
+                        #[cfg(test)]
+                        ui.data_mut(|d| {
+                            d.insert_temp(egui::Id::new("test-session-back"), back.rect)
+                        });
+                        go_back = back.clicked();
+                        if statistics_target.is_some() && !is_intent && direct.is_none() {
+                            let (icon, label, blocked) = stats_action;
+                            statistics_button =
+                                Some(design::flat_icon_button(ui, icon, label, blocked));
+                        }
+                        if let Some(project) = project {
+                            crate::project_logo::show_logo(
+                                ui,
+                                project.logo.as_ref(),
+                                &project.name,
+                                24.0,
+                            );
+                            ui.label(
+                                RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED),
+                            );
+                        }
+                        if let Some(role) = agent_actions {
+                            let [more, delete, choose] = design::session_content_header(
+                                ui,
+                                &title,
+                                [
+                                    menu_action,
+                                    (
+                                        egui_phosphor::regular::TRASH,
+                                        crate::project_agents::cleanup_title(role),
+                                        (!self.online).then_some(crate::tr!("Offline")),
+                                    ),
+                                    (
+                                        egui_phosphor::regular::LIST_CHECKS,
+                                        crate::tr!("Sessions auswählen"),
+                                        None,
+                                    ),
+                                ],
+                                status,
+                                offline,
+                            );
+                            crate::project_agents::show_session_actions(
+                                self,
+                                ui,
+                                index,
+                                role,
+                                Some(choose),
+                                delete,
+                            );
+                            Some((more, None, false, false))
+                        } else if let Some(direct) = direct
+                            .filter(|d| d.state != factory_protocol::directs::DirectState::Archived)
+                        {
+                            let archive_blocked = snapshot
+                                .as_ref()
+                                .and_then(|s| crate::directs::archive_blocker(self, s, direct));
+                            let [more, statistics, archive, trash] = design::session_content_header(
+                                ui,
+                                &title,
+                                [
+                                    menu_action,
+                                    stats_action,
+                                    (
+                                        egui_phosphor::regular::BOOK,
+                                        crate::tr!("Chat archivieren"),
+                                        archive_blocked,
+                                    ),
+                                    trash_action,
+                                ],
+                                status,
+                                crate::tab_activity::offline(
+                                    self,
+                                    index,
+                                    &self.direct_tab_status(index),
+                                ),
+                            );
+                            statistics_button = Some(statistics);
+                            #[cfg(test)]
+                            ui.data_mut(|d| {
+                                d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect);
+                                d.insert_temp(
+                                    egui::Id::new("test-direct-archive"),
+                                    (archive.rect, archive.enabled()),
+                                );
+                            });
+                            Some((more, None, trash.clicked(), archive.clicked()))
+                        } else if direct.is_some() {
+                            let [more, statistics, trash] = design::session_content_header(
+                                ui,
+                                &title,
+                                [menu_action, stats_action, trash_action],
+                                status,
+                                Default::default(),
+                            );
+                            statistics_button = Some(statistics);
+                            #[cfg(test)]
+                            ui.data_mut(|d| {
+                                d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect);
+                            });
+                            Some((more, None, trash.clicked(), false))
+                        } else if is_intent && crate::intent_history_view::enabled(self, index) {
+                            let ([more, statistics, jump], accept) =
+                                design::intent_history_content_header(
+                                    ui,
+                                    &title,
+                                    [
+                                        menu_action,
+                                        stats_action,
+                                        (
+                                            egui_phosphor::regular::LIST,
+                                            crate::tr!("Zu Abschnitt springen"),
+                                            None,
+                                        ),
+                                    ],
+                                    status,
+                                    accept,
+                                    offline,
+                                );
+                            history_jump = Some(jump);
+                            statistics_button = Some(statistics);
+                            Some((more, accept, false, false))
+                        } else if is_intent {
+                            let ([more, statistics], accept) = design::intent_content_header(
+                                ui,
+                                &title,
+                                [menu_action, stats_action],
+                                status,
+                                accept,
+                                offline,
+                            );
+                            statistics_button = Some(statistics);
+                            Some((more, accept, false, false))
+                        } else {
+                            let (_, [more], accept) = design::content_header(
+                                ui,
+                                &title,
+                                [more_action],
+                                status,
+                                accept,
+                                true,
+                                false,
+                            );
+                            Some((more, accept, false, false))
+                        }
+                    },
+                )
+                .inner;
             workspace_error = workspace::button(ui, workspace.as_deref());
-            if statistics_target.is_some() && !is_intent && direct.is_none() {
-                let (icon, label, blocked) = stats_action;
-                statistics_button = Some(design::flat_icon_button(ui, icon, label, blocked));
-            }
-            if let Some(project) = project {
-                crate::project_logo::show_logo(ui, project.logo.as_ref(), &project.name, 24.0);
-                ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
-            }
-            if let Some(role) = agent_actions {
-                let [more, delete, choose] = design::session_content_header(
-                    ui,
-                    &title,
-                    [
-                        menu_action,
-                        (
-                            egui_phosphor::regular::TRASH,
-                            crate::project_agents::cleanup_title(role),
-                            (!self.online).then_some(crate::tr!("Offline")),
-                        ),
-                        (
-                            egui_phosphor::regular::LIST_CHECKS,
-                            crate::tr!("Sessions auswählen"),
-                            None,
-                        ),
-                    ],
-                    status,
-                    offline,
-                );
-                crate::project_agents::show_session_actions(
-                    self,
-                    ui,
-                    index,
-                    role,
-                    Some(choose),
-                    delete,
-                );
-                Some((more, None, false, false))
-            } else if let Some(direct) =
-                direct.filter(|d| d.state != factory_protocol::directs::DirectState::Archived)
-            {
-                let archive_blocked = snapshot
-                    .as_ref()
-                    .and_then(|s| crate::directs::archive_blocker(self, s, direct));
-                let [more, statistics, archive, trash] = design::session_content_header(
-                    ui,
-                    &title,
-                    [
-                        menu_action,
-                        stats_action,
-                        (
-                            egui_phosphor::regular::BOOK,
-                            crate::tr!("Chat archivieren"),
-                            archive_blocked,
-                        ),
-                        trash_action,
-                    ],
-                    status,
-                    crate::tab_activity::offline(self, index, &self.direct_tab_status(index)),
-                );
-                statistics_button = Some(statistics);
-                #[cfg(test)]
-                ui.data_mut(|d| {
-                    d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect);
-                    d.insert_temp(
-                        egui::Id::new("test-direct-archive"),
-                        (archive.rect, archive.enabled()),
-                    );
-                });
-                Some((more, None, trash.clicked(), archive.clicked()))
-            } else if direct.is_some() {
-                let [more, statistics, trash] = design::session_content_header(
-                    ui,
-                    &title,
-                    [menu_action, stats_action, trash_action],
-                    status,
-                    Default::default(),
-                );
-                statistics_button = Some(statistics);
-                #[cfg(test)]
-                ui.data_mut(|d| {
-                    d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect);
-                });
-                Some((more, None, trash.clicked(), false))
-            } else if is_intent && crate::intent_history_view::enabled(self, index) {
-                let ([more, statistics, jump], accept) = design::intent_history_content_header(
-                    ui,
-                    &title,
-                    [
-                        menu_action,
-                        stats_action,
-                        (
-                            egui_phosphor::regular::LIST,
-                            crate::tr!("Zu Abschnitt springen"),
-                            None,
-                        ),
-                    ],
-                    status,
-                    accept,
-                    offline,
-                );
-                history_jump = Some(jump);
-                statistics_button = Some(statistics);
-                Some((more, accept, false, false))
-            } else if is_intent {
-                let ([more, statistics], accept) = design::intent_content_header(
-                    ui,
-                    &title,
-                    [menu_action, stats_action],
-                    status,
-                    accept,
-                    offline,
-                );
-                statistics_button = Some(statistics);
-                Some((more, accept, false, false))
-            } else {
-                let (_, [more], accept) =
-                    design::content_header(ui, &title, [more_action], status, accept, true, false);
-                Some((more, accept, false, false))
-            }
+            controls
         });
         #[cfg(test)]
         if let Some(statistics) = &statistics_button {
