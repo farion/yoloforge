@@ -318,9 +318,11 @@ impl ProjectSettings {
         let mut close = false;
         ui.horizontal_top(|ui| {
             let nav_width=(ui.available_width()*0.27).clamp(215.0,245.0);
-            let _nav=ui.allocate_ui_with_layout(egui::vec2(nav_width,height),egui::Layout::top_down(egui::Align::LEFT),|ui| {
+            let _nav=settings_column(ui,egui::vec2(nav_width,height),|ui| {
                 egui::ScrollArea::vertical().id_salt((self.project,"project-settings-nav")).max_height(height).show(ui,|ui| {
-                    ui.set_width(nav_width);
+                    // Rows use the scroll viewport's available width. Reapplying
+                    // nav_width here would add the scrollbar width to the column
+                    // and feed fractional-pixel overflow into modal centering.
                     for &section in if self.project.is_some() {ProjectSection::ALL.as_slice()} else {ProjectSection::FACTORY.as_slice()} {
                         let row=design::navigation_row(ui,section.title(),self.selected==section,None);
                         #[cfg(test)]
@@ -337,7 +339,7 @@ impl ProjectSettings {
                 });
             });
             ui.separator();
-             let _pane=ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),height),egui::Layout::top_down(egui::Align::LEFT),|ui| {
+             let _pane=settings_column(ui,egui::vec2(ui.available_width(),height),|ui| {
                  let pane_width=ui.available_width();
                  let pane_bottom=ui.cursor().top()+height;
                 let mut content=|ui:&mut egui::Ui| {
@@ -704,9 +706,33 @@ pub(crate) fn restore_form(app: &App, result: &mut Option<Dialog>) {
     }
 }
 
+/// ScrollArea rounds its content rectangle to physical pixels. Give both
+/// columns pixel-aligned bounds inside their allocation so that this rounding
+/// cannot enlarge the auto-sized modal and change its center on the next frame.
+fn settings_column<R>(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    use egui::emath::GuiRounding as _;
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::LEFT), |ui| {
+        let scale = ui.pixels_per_point();
+        let bounds = ui.max_rect();
+        let left = ((bounds.left() * scale).ceil() / scale).round_ui();
+        let right = ((bounds.right() * scale).floor() / scale).round_ui();
+        let bounds = egui::Rect::from_x_y_ranges(left..=right.max(left), bounds.y_range());
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), content)
+            .inner
+    })
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/project_settings/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/project_settings/render_stability.rs"]
+mod render_stability;
 
 #[path = "project_settings/save_batch.rs"]
 mod save_batch;
