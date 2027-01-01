@@ -292,14 +292,7 @@ pub(crate) fn paint_logo(ui: &Ui, rect: Rect, logo: Option<&ProjectLogo>, name: 
     }
 }
 
-pub(crate) fn rail_picker(
-    ui: &mut Ui,
-    projects: &[Project],
-    selected: &mut Option<ProjectId>,
-    attention: impl Fn(ProjectId) -> Option<crate::overview::FactoryAttention>,
-    motion: bool,
-) -> Response {
-    let project = projects.iter().find(|p| Some(p.id) == *selected);
+pub(crate) fn rail_picker(ui: &mut Ui, project: Option<&Project>) -> Response {
     let title = crate::tr!(
         "Projekt wechseln: {}",
         project.map_or(crate::tr!("Projekt auswählen"), |p| p.name.as_str())
@@ -310,39 +303,38 @@ pub(crate) fn rail_picker(
     }
     paint_tile(ui, rect, project);
     trigger.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &title));
-    let trigger = trigger
-        .on_hover_text(title)
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    design::rail_popup(&trigger).show(|ui| {
-        egui::ScrollArea::vertical()
-            .max_height((ui.ctx().content_rect().height() - 32.0).max(0.0))
-            .show(ui, |ui| {
-                for project in projects {
-                    let option = rail_project_row(
-                        ui,
-                        project,
-                        Some(project.id) == *selected,
-                        attention(project.id)
-                            .map(crate::overview::FactoryAttention::rail_indicator),
-                        motion,
-                    );
-                    #[cfg(test)]
-                    ui.data_mut(|d| {
-                        d.insert_temp(
-                            egui::Id::new(("test-project-picker-option", project.id)),
-                            (option.rect, ui.clip_rect()),
-                        )
-                    });
-                    if option.clicked() {
-                        *selected = Some(project.id);
-                        ui.close();
-                    }
-                }
-            });
-        #[cfg(test)]
-        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-rail-project-popup"), ui.min_rect()));
-    });
     trigger
+        .on_hover_text(title)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub(crate) fn rail_picker_options(
+    ui: &mut Ui,
+    projects: &[Project],
+    selected: &mut Option<ProjectId>,
+    attention: impl Fn(ProjectId) -> Option<crate::overview::FactoryAttention>,
+    motion: bool,
+) {
+    for project in projects {
+        let option = rail_project_row(
+            ui,
+            project,
+            Some(project.id) == *selected,
+            attention(project.id).map(crate::overview::FactoryAttention::rail_indicator),
+            motion,
+        );
+        #[cfg(test)]
+        ui.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(("test-project-picker-option", project.id)),
+                (option.rect, ui.clip_rect()),
+            )
+        });
+        if option.clicked() {
+            *selected = Some(project.id);
+            ui.close();
+        }
+    }
 }
 
 fn rail_project_row(

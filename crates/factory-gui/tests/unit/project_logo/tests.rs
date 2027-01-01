@@ -55,15 +55,15 @@ fn missing_logos_paint_initials_in_selected_and_unselected_rows_and_previews() {
 }
 
 #[test]
-fn rail_logo_fills_the_adjacent_button_with_matching_corners() {
+fn rail_logo_fills_the_project_switch_button_with_rounded_corners() {
     for (uploaded, hovered) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut app = fixture();
         app.settings.sidebar_collapsed = true;
         app.fixture_snapshot_mut().projects[0].logo = uploaded.then(logo);
         let ctx = app.backend.context().clone();
         crate::tests::shell_frame(&mut app, egui::vec2(820.0, 560.0), vec![]);
-        let (selector, _): (Rect, Rect) = ctx
-            .data(|d| d.get_temp(egui::Id::new("test-project-controls")))
+        let selector: Rect = ctx
+            .data(|d| d.get_temp(egui::Id::new("test-project-selector")))
             .unwrap();
         let pointer = if hovered {
             selector.center()
@@ -77,12 +77,10 @@ fn rail_logo_fills_the_adjacent_button_with_matching_corners() {
                 egui::vec2(820.0, 560.0),
                 vec![egui::Event::PointerMoved(pointer)],
             );
-            let (selector, menu): (Rect, Rect) = ctx
-                .data(|d| d.get_temp(egui::Id::new("test-project-controls")))
+            let selector: Rect = ctx
+                .data(|d| d.get_temp(egui::Id::new("test-project-selector")))
                 .unwrap();
             assert_eq!(selector.size(), egui::vec2(44.0, 44.0));
-            assert_eq!(selector.size(), menu.size());
-            assert_eq!(selector.x_range(), menu.x_range());
             let logo_shape = output.shapes.iter().find_map(|item| match &item.shape {
                 egui::Shape::Rect(shape)
                     if shape.rect == selector
@@ -94,15 +92,10 @@ fn rail_logo_fills_the_adjacent_button_with_matching_corners() {
                 _ => None,
             });
             if let Some((item, logo_shape)) = logo_shape {
-                let button_shape = output
-                    .shapes
-                    .iter()
-                    .find_map(|item| match &item.shape {
-                        egui::Shape::Rect(shape) if shape.rect == menu => Some(shape),
-                        _ => None,
-                    })
-                    .unwrap();
-                assert_eq!(logo_shape.corner_radius, button_shape.corner_radius);
+                assert_eq!(
+                    logo_shape.corner_radius,
+                    ctx.style().visuals.widgets.inactive.corner_radius
+                );
                 assert!(logo_shape.corner_radius.nw > 0);
                 assert!(logo_shape.stroke.is_empty(), "Logos must not have a border");
                 if let Some(brush) = &logo_shape.brush {

@@ -47,22 +47,27 @@ impl App {
                                 });
                                 if create.clicked() { self.begin_project_creation(); }
                             } else if collapsed {
-                                let _selector = crate::project_logo::rail_picker(ui, self.available_projects(), &mut selected_project,
-                                    |project| self.project_overview_attention(snapshot, project),
-                                    self.factory_flow.animations_enabled());
-                                if selected_project != self.settings.project { self.select_project(selected_project); }
-                                let menu = ui.add_enabled_ui(self.online, |ui| {
-                                     let response = design::project_menu_button(ui);
-                                    design::rail_popup(&response).show(|ui| {
-                                        egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 32.0).max(0.0))
-                                            .show(ui, |ui| self.project_menu(ui));
-                                    });
-                                    response
-                                }).inner;
-                                menu.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, self.online, crate::tr!("Projektmenü")));
-                                #[cfg(test)]
-                                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-project-controls"), (_selector.rect, menu.rect)));
-                                design::disabled_tooltip(menu, design::offline(self.online)).on_hover_text(crate::tr!("Projektmenü"));
+                                 let selector = crate::project_logo::rail_picker(ui, self.project());
+                                 design::rail_popup(&selector).show(|ui| {
+                                         egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 32.0).max(0.0))
+                                             .show(ui, |ui| {
+                                                 crate::project_logo::rail_picker_options(ui, self.available_projects(), &mut selected_project,
+                                                     |project| self.project_overview_attention(snapshot, project),
+                                                     self.factory_flow.animations_enabled());
+                                                 if selected_project != self.settings.project { self.select_project(selected_project); }
+                                                 let _separator = ui.separator();
+                                                 #[cfg(test)]
+                                                 ui.data_mut(|d| d.insert_temp(egui::Id::new("test-project-menu-separator"), _separator.rect));
+                                                 ui.add_enabled_ui(self.online, |ui| self.project_menu(ui));
+                                             });
+                                         #[cfg(test)]
+                                         ui.data_mut(|d| d.insert_temp(egui::Id::new("test-rail-project-popup"), ui.min_rect()));
+                                 });
+                                 #[cfg(test)]
+                                 ui.data_mut(|d| {
+                                     d.remove::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"));
+                                     d.insert_temp(egui::Id::new("test-project-selector"), selector.rect);
+                                 });
                             } else {
                             ui.horizontal(|ui| {
                                 let width =
