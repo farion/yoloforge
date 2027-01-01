@@ -359,9 +359,11 @@ fn filter_runtime_profile(
         local: pinned
             .local
             .iter()
+            // Pinned is which local MCPs to use, not their definition: after a change in the
+            // catalog, such as the runner assignment, the current entry applies.
+            .filter_map(|p| active.entries.iter().find(|e| e.id == p.id))
             .filter(|e| {
                 (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
-                    && active.entries.contains(e)
                     && e.enabled_on(runner)
             })
             .cloned()
