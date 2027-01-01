@@ -12,7 +12,16 @@ Intent-Zuständen dort vornehmen und `python3 scripts/generate-intent-states.py`
 ausführen. Die mobilen Clients verwenden den generierten Kotlin-Code gemeinsam.
 
 Im Verzeichnis `android/` führt `./gradlew :shared:testAndroidHostTest :app:testDebugUnitTest`
-die gemeinsamen und Android-spezifischen Unit-Tests aus. Unter macOS mit Xcode
+die gemeinsamen und Android-spezifischen Unit-Tests aus. Für die vollständige
+App-Testsuite Ubuntu mit JDK 17 und einem Linux-Android-SDK verwenden, wie in der
+CI. Auf Windows-Rechnern den Befehl aus WSL im selben Worktree ausführen und
+`JAVA_HOME` und `ANDROID_HOME` auf die Linux-Installationen in WSL setzen.
+Robolectrics native Windows-Bibliothek liest im `BitmapRegionDecoder` das
+POSIX-Feld `FileDescriptor.fd` statt des Windows-Handles. `_fstat64` bricht
+damit den JVM-Testprozess ab (`0xC0000409`). In der Linux-Testumgebung bleiben
+der native Grafikmodus und sämtliche Tests aktiv.
+
+Unter macOS mit Xcode
 kompiliert `./gradlew :shared:compileKotlinIosArm64 :shared:iosSimulatorArm64Test`
 das gemeinsame Modul für iOS-Geräte und testet es im Simulator.
 
