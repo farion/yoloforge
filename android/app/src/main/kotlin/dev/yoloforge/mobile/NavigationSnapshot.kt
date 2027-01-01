@@ -11,6 +11,8 @@ internal data class NavigationSnapshot(
     val destination: NavigationDestination = NavigationDestination.Home,
     val sessionArchive: Boolean = false,
     val overviewPreview: Boolean = true,
+    val intentPreview: Boolean = true,
+    val chatPreview: Boolean = true,
     val overviewSession: Boolean = false,
     val overviewStage: Int = 0,
     val overviewScroll: List<Int> = listOf(0, 0, 0, 0),
@@ -28,6 +30,8 @@ internal data class NavigationSnapshot(
                 .put("project", project)
                 .put("sessionArchive", sessionArchive)
                 .put("overviewPreview", overviewPreview)
+                .put("intentPreview", intentPreview)
+                .put("chatPreview", chatPreview)
                 .put("overviewSession", overviewSession)
                 .put("overviewStage", overviewStage)
                 .put("overviewScrollY", JSONArray(overviewScroll))
@@ -105,6 +109,8 @@ internal data class NavigationSnapshot(
                 destination = destination,
                 sessionArchive = value.optBoolean("sessionArchive"),
                 overviewPreview = value.optBoolean("overviewPreview", true),
+                intentPreview = value.optBoolean("intentPreview", true),
+                chatPreview = value.optBoolean("chatPreview", true),
                 overviewSession = value.optBoolean("overviewSession"),
                 overviewStage = value.optInt("overviewStage").coerceIn(0, 3),
                 overviewScroll =

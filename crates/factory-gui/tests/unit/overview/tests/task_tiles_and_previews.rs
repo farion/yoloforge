@@ -126,6 +126,53 @@ fn overview_offers_the_rightmost_header_activity_toggle() {
     assert!(app.factory_flow.animations_enabled());
     assert!(app.settings.pending.is_empty());
 }
+
+#[test]
+fn each_card_view_toggles_only_its_own_cli_preview() {
+    let mut app = crate::tests::fixture();
+    let size = egui::vec2(1360.0, 900.0);
+    for (page, expected) in [
+        (Page::Tasks, (false, true, false)),
+        (Page::Sessions, (false, true, true)),
+        (Page::Overview, (true, true, true)),
+    ] {
+        app.settings.page = page;
+        for _ in 0..4 {
+            frame(&mut app, size, vec![]);
+        }
+        let output = frame(&mut app, size, vec![]);
+        assert!(
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == icons::TERMINAL_WINDOW => {
+                        Some(text.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .is_some(),
+            "Generic terminal toggle in every card view"
+        );
+        let button = app.backend.context().data(|d| {
+            d.get_temp::<Rect>(if page == Page::Overview {
+                egui::Id::new("test-flow-session-activity")
+            } else {
+                egui::Id::new(("test-list-cli-toggle", page))
+            })
+            .unwrap()
+        });
+        click(&mut app, size, button);
+        assert_eq!(
+            (
+                app.settings.hide_overview_session_activity,
+                app.settings.hide_intent_session_activity,
+                app.settings.hide_chat_session_activity,
+            ),
+            expected
+        );
+    }
+}
 #[test]
 fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings() {
     let routing_note =
@@ -319,6 +366,7 @@ fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
     let snapshot = app.fixture_without_questions();
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let ticket = snapshot.tickets[0].id;
     let root = snapshot.commands[0].id;
     let archive = |app: &mut App, revision, messages: Vec<serde_json::Value>| {
@@ -429,12 +477,39 @@ fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards
         assert_eq!(line.0.galley.rows.len(), 1);
         assert!(line.0.pos.x + line.0.galley.size().x > line.1.right());
         assert!(line.1.right() < panel.right());
-        assert!(single
+        assert!(!single
             .shapes
             .iter()
             .any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
-            if t.galley.job.text == "Implementer" && (t.pos.x-panel.left()).abs()<1.0
-                && t.pos.y < panel.top() && t.pos.y > panel.top()-ACTIVITY_HEADER_HEIGHT-1.0)));
+            if t.galley.job.text == "Implementer" && card().contains(t.pos))));
+        let texts: Vec<_> = single
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if card().contains(text.pos) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let title = texts
+            .iter()
+            .find(|text| text.galley.text() == "Aufgabe Grüße")
+            .unwrap();
+        let pill = texts
+            .iter()
+            .find(|text| text.galley.text().contains("Implementieren"))
+            .unwrap();
+        let description = texts
+            .iter()
+            .find(|text| text.galley.text().starts_with("Der Implementer"))
+            .unwrap();
+        let runner = texts
+            .iter()
+            .find(|text| text.galley.text().starts_with("Test-Runner"))
+            .unwrap();
+        assert!(title.pos.y < pill.pos.y && pill.pos.y < description.pos.y);
+        assert!(description.pos.y < panel.top());
+        assert!(panel.bottom() < runner.pos.y);
+        assert_eq!(description.override_text_color, Some(BLUE));
         let checkbox = ctx.data_mut(|d| {
             d.get_temp::<Rect>(egui::Id::new("test-flow-session-activity"))
                 .unwrap()
@@ -496,7 +571,8 @@ fn indexed_overview_follows_the_active_agent_and_ignores_server_captions() {
     assert!(!texts(&mut app).iter().any(|t| t == "Implementation output"));
     seed(&mut app, reviewer, "Review output");
     let text = texts(&mut app);
-    assert!(text.iter().any(|t| t == "Reviewer") && text.iter().any(|t| t == "Review output"));
+    assert!(!text.iter().any(|t| t == "Reviewer"));
+    assert!(text.iter().any(|t| t == "Review output"));
     assert!(!text.iter().any(|t| t == caption));
 }
 

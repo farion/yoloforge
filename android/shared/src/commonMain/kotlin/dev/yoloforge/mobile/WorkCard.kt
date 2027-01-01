@@ -44,12 +44,11 @@ data class WorkCard(
     val runner: RunnerPresentation = RunnerPresentation(),
     val explanation: String = "",
 ) {
-    private val runnerInFooter
-        get() = wrapFooter || compact && metadata.isEmpty()
-
-    internal fun metadataText() = if (runnerInFooter) metadata else runner.details(metadata, status)
-
-    internal fun footerText() = if (runnerInFooter) runner.details(footer) else footer
+    internal fun footerText() =
+        runner.details(
+            listOf(metadata, footer).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+            status,
+        )
 
     internal fun statusLabel() =
         runner.label(if (reference.isEmpty()) status else "$reference: $status")

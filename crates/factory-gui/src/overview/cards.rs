@@ -26,7 +26,7 @@ pub(super) fn overview_git_commands<'a>(s: &'a Snapshot, ticket: &Ticket) -> &'a
         .map_or(&[], |activity| activity.git_commands.as_slice())
 }
 
-pub(super) fn overview_activity_run<'a>(
+pub(crate) fn overview_activity_run<'a>(
     s: &'a Snapshot,
     ticket: &Ticket,
 ) -> Option<&'a RunnerCommand> {
@@ -145,16 +145,18 @@ pub(super) fn card_title(ui: &egui::Ui, title: String, width: f32) -> std::sync:
         FontId::proportional(design::FLOW_CARD_TITLE_SIZE),
         ui.visuals().text_color(),
         (width - 24.0).max(1.0),
-        3,
+        1,
     ))
 }
 
 pub(super) fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
     let galley = card_title(ui, task_intent_text(card.ticket), width);
-    CARD_TITLE_TOP
-        + explanation_text(ui, &card.explanation, width).size().y
-        + 6.0
+    CARD_INSET
         + galley.size().y
+        + 4.0
+        + design::FLOW_PILL_HEIGHT
+        + 4.0
+        + explanation_text(ui, &card.explanation, width).size().y
         + 30.0
 }
 
@@ -162,7 +164,7 @@ fn explanation_text(ui: &egui::Ui, detail: &str, width: f32) -> std::sync::Arc<e
     ui.painter().layout(
         detail.to_owned(),
         FontId::proportional(design::FLOW_CARD_META_SIZE),
-        MUTED,
+        ui.visuals().text_color(),
         (width - 2.0 * CARD_INSET).max(1.0),
     )
 }
@@ -190,10 +192,7 @@ pub(super) fn activity_font() -> FontId {
 
 pub(super) fn activity_height(ui: &egui::Ui) -> f32 {
     let row_height = ui.fonts_mut(|fonts| fonts.row_height(&activity_font()));
-    ACTIVITY_HEADER_HEIGHT
-        + ACTIVITY_ROWS as f32 * row_height
-        + 2.0 * ACTIVITY_PADDING
-        + ACTIVITY_BOTTOM_MARGIN
+    ACTIVITY_ROWS as f32 * row_height + 2.0 * ACTIVITY_PADDING + 6.0
 }
 
 pub(super) fn last_lines(lines: &[PreviewLine], count: usize) -> &[PreviewLine] {
@@ -230,6 +229,14 @@ pub(super) fn paint_activity_lines(
         }
         painter.galley(start, galley, Color32::LIGHT_GRAY);
     }
+}
+
+pub(crate) fn inline_activity(ui: &mut egui::Ui, lines: &[PreviewLine]) {
+    let height = activity_height(ui) - 6.0;
+    let (panel, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+    ui.painter().rect_filled(panel, 5, Color32::BLACK);
+    paint_activity_lines(ui, panel, last_lines(lines, ACTIVITY_ROWS), activity_font());
 }
 
 pub(super) fn tooltip_log(ui: &mut egui::Ui, lines: &[PreviewLine]) {
@@ -280,6 +287,14 @@ pub(super) fn draw_card(
     ui.painter()
         .extend(design::intent_card_shapes(rect, border_color, fill));
     let reference = &c.ticket.key;
+    let title = task_intent_text(c.ticket);
+    let heading = card_title(ui, title.clone(), card_width);
+    let pill_top = CARD_INSET + heading.size().y + 4.0;
+    ui.painter().galley(
+        at(CARD_INSET, CARD_INSET),
+        heading,
+        ui.visuals().text_color(),
+    );
     design::IntentCardPill::status(
         ui,
         reference,
@@ -289,21 +304,17 @@ pub(super) fn draw_card(
         content_width,
     )
     .with_runner(offline)
-    .paint(ui, at(CARD_INSET, CARD_PILL_TOP));
-    let title = task_intent_text(c.ticket);
+    .paint(ui, at(CARD_INSET, pill_top));
     let explanation = explanation_text(ui, &c.explanation, card_width);
-    let title_top = CARD_TITLE_TOP + explanation.size().y + 6.0;
-    ui.painter()
-        .galley(at(CARD_INSET, CARD_TITLE_TOP), explanation, MUTED);
-    let heading = card_title(ui, title.clone(), card_width);
-    let title_height = heading.size().y;
-    ui.painter().galley(
-        at(CARD_INSET, title_top),
-        heading,
-        ui.visuals().text_color(),
+    let status_top = pill_top + design::FLOW_PILL_HEIGHT + 4.0;
+    let status_bottom = status_top + explanation.size().y;
+    ui.painter().galley_with_override_text_color(
+        at(CARD_INSET, status_top),
+        explanation,
+        offline.color(status_pill_color),
     );
     if let Some(stats) = design::acceptance_stats(ui, s, c.ticket, content_width) {
-        let pos = at(CARD_INSET, title_top + title_height + 4.0);
+        let pos = at(CARD_INSET, status_bottom + 4.0);
         ui.painter().galley(pos, stats, MUTED);
     }
     let actor = offline.name().unwrap_or_else(|| {
@@ -335,39 +346,21 @@ pub(super) fn draw_card(
     } else {
         0.0
     };
-    let body_height = rect.height() - activity_height;
     let milestones = intent_milestones(c.ticket, offline);
     let milestone_rect =
         design::IntentMilestones::rect(rect.right() - CARD_INSET, rect.bottom() - 16.0);
-    if c.runner_wait.is_none() {
-        text(
-            ui,
-            at(12.0, body_height - 23.0),
-            &metadata,
-            design::FLOW_CARD_META_SIZE,
-            MUTED,
-            if activity.is_some() {
-                content_width
-            } else {
-                content_width - design::IntentMilestones::WIDTH - 8.0
-            },
-        );
-    }
-    if let Some((agent, activity)) = activity {
-        text(
-            ui,
-            at(CARD_INSET, body_height),
-            agent,
-            11.0,
-            MUTED,
-            content_width,
-        );
+    text(
+        ui,
+        at(CARD_INSET, rect.height() - 23.0),
+        &metadata,
+        design::FLOW_CARD_META_SIZE,
+        MUTED,
+        content_width - design::IntentMilestones::WIDTH - 8.0,
+    );
+    if let Some((_, activity)) = activity {
         let panel = Rect::from_min_size(
-            at(CARD_INSET, body_height + ACTIVITY_HEADER_HEIGHT),
-            egui::vec2(
-                content_width,
-                activity_height - ACTIVITY_HEADER_HEIGHT - ACTIVITY_BOTTOM_MARGIN,
-            ),
+            at(CARD_INSET, rect.height() - 30.0 - activity_height),
+            egui::vec2(content_width, activity_height - 6.0),
         );
         ui.painter().rect_filled(panel, 5, Color32::BLACK);
         paint_activity_lines(ui, panel, activity, activity_font());

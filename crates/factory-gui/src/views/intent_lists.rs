@@ -182,7 +182,8 @@ impl App {
         let list_key = format!("tasks/{project}/{}", self.task_filter);
         let mut list = self.take_list(
             &list_key,
-            hash_of(
+            hash_of((
+                self.settings.hide_intent_session_activity,
                 tasks
                     .iter()
                     .map(|t| {
@@ -196,7 +197,7 @@ impl App {
                         )
                     })
                     .collect::<Vec<_>>(),
-            ),
+            )),
         );
         let mut scroll = crate::list_scroll::Scroll::prepare(
             ui,
@@ -271,38 +272,44 @@ impl App {
                                     }
                                 });
                                 ui.colored_label(
-                                    MUTED,
+                                    offline.color(color),
                                     crate::model::intent_status_description(&s, t),
                                 );
-                                let _preview =
-                                    design::intent_list_preview(ui, task_intent_source(t), 3);
                                 if let Some(stats) =
                                     design::acceptance_stats(ui, &s, t, ui.available_width())
                                 {
                                     ui.label(stats);
-                                }
-                                #[cfg(test)]
-                                if let Some(preview) = _preview {
-                                    ui.ctx().data_mut(|d| {
-                                        d.insert_temp(
-                                            egui::Id::new(("test-task-row-prompt", t.id)),
-                                            preview.rect,
-                                        )
-                                    });
                                 }
                                 let attachments = self
                                     .desktop_attachments
                                     .get(&t.id)
                                     .copied()
                                     .unwrap_or(t.images.len() + t.files.len());
-                                intent_list_metadata(
+                                let command = crate::overview::overview_activity_run(&s, t)
+                                    .or_else(|| task_command(&s, t));
+                                self.card_cli_preview(
                                     ui,
-                                    attachments,
-                                    t.created_unix_ms,
-                                    crate::overview::intent_milestones(t, offline),
-                                    offline,
-                                    self.online && self.factory_flow.animations_enabled(),
+                                    &s,
+                                    command,
+                                    s.intent_integration_activity
+                                        .get(&t.id)
+                                        .map_or(&[], |activity| activity.git_commands.as_slice()),
+                                    self.settings.hide_intent_session_activity,
                                 );
+                                let metadata = self.card_runner_model(&s, command, t.project_id);
+                                ui.scope(|ui| {
+                                    design::intent_list_footer(
+                                        ui,
+                                        offline.metadata(metadata),
+                                        crate::overview::intent_milestones(t, offline),
+                                        self.online && self.factory_flow.animations_enabled(),
+                                    )
+                                })
+                                .response
+                                .on_hover_text(format!(
+                                    "{attachments} · {}",
+                                    timestamp(t.created_unix_ms)
+                                ));
                             })
                         })
                         .inner;
@@ -455,7 +462,18 @@ impl App {
             self.desktop_scroll_scope(),
             rows.iter().map(|r| r.id.to_string()).collect(),
         );
-        scroll.uniform_rows(112.0 + ui.spacing().item_spacing.y);
+        let list_key = format!("archive/{project}");
+        let mut list = self.take_list(
+            &list_key,
+            hash_of((
+                rows.first().map(|row| row.id),
+                &self.query,
+                self.settings.hide_intent_session_activity,
+            )),
+        );
+        if scroll.inserted > 0 {
+            list.list.items_inserted_at_start(scroll.inserted);
+        }
         let mut area = egui::ScrollArea::vertical()
             .id_salt(("indexed-intent-archive", project))
             .auto_shrink([false, false])
@@ -470,23 +488,27 @@ impl App {
             .desktop_window
             .as_ref()
             .is_some_and(|(_, next, sequence, _, _)| next.is_some() || sequence.is_some());
-        let output = area.show_rows(ui, 112.0, rows.len() + usize::from(tail), |ui, range| {
-            for index in range {
-                if index == rows.len() {
-                    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 112.0));
-                    if more {
-                        crate::skeleton::paint(ui, rect, crate::skeleton::Kind::Intents);
+        let output = area.show(ui, |ui| {
+            // Rows own their trailing gap; skip-ahead must not add another one.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            list.list
+                .ui_custom_layout(ui, rows.len() + usize::from(tail), |ui, index| {
+                    if index == rows.len() {
+                        let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 112.0));
+                        if more {
+                            crate::skeleton::paint(ui, rect, crate::skeleton::Kind::Intents);
+                        }
+                        return 1;
                     }
-                    continue;
-                }
-                let start = ui.next_widget_position().y;
-                self.intent_archive_row(ui, snapshot, project, &rows[index]);
-                scroll.record(
-                    &rows[index].id.to_string(),
-                    start,
-                    ui.next_widget_position().y - start,
-                );
-            }
+                    let start = ui.next_widget_position().y;
+                    self.intent_archive_row(ui, snapshot, project, &rows[index]);
+                    scroll.record(
+                        &rows[index].id.to_string(),
+                        start,
+                        ui.next_widget_position().y - start,
+                    );
+                    1
+                });
         });
         #[cfg(test)]
         ui.ctx().data_mut(|d| {
@@ -502,6 +524,7 @@ impl App {
         });
         let edge = scroll.finish(ui, &output);
         self.load_scroll_edge(edge);
+        self.put_list(list_key, list);
     }
 
     pub(super) fn paged_intent_archive(
@@ -528,16 +551,27 @@ impl App {
         }
         if !self.intent_archive.rows.is_empty() {
             let len = self.intent_archive.rows.len();
+            let key = format!("archive-legacy/{project}");
+            let mut list = self.take_list(
+                &key,
+                hash_of((
+                    self.intent_archive.generation,
+                    self.settings.hide_intent_session_activity,
+                )),
+            );
             egui::ScrollArea::vertical()
                 .id_salt(("intent-archive", self.intent_archive.generation))
                 .auto_shrink([false, false])
-                .show_rows(ui, 112.0, len, |ui, range| {
-                    visible_end = range.end;
-                    for index in range {
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let visible = list.list.ui_custom_layout(ui, len, |ui, index| {
                         let row = self.intent_archive.rows[index].clone();
                         self.intent_archive_row(ui, snapshot, project, &row);
-                    }
+                        1
+                    });
+                    visible_end = visible.item_range.end;
                 });
+            self.put_list(key, list);
         }
         if let Some((project, query)) = self.intent_archive.request(visible_end, now) {
             let request = self.next_request;
@@ -574,11 +608,6 @@ impl App {
         project: ProjectId,
         row: &IntentArchiveRow,
     ) {
-        let (_, bounds) = ui.allocate_space(egui::vec2(ui.available_width(), 112.0));
-        #[cfg(test)]
-        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-archive-row", row.id)), bounds));
-        let mut inner = ui.new_child(egui::UiBuilder::new().id_salt(row.id).max_rect(bounds));
-        inner.shrink_clip_rect(bounds);
         let title = row.intent_title.clone().unwrap_or_else(|| {
             if row.has_prompt {
                 crate::tr!("Intent wird bearbeitet...").into()
@@ -596,40 +625,50 @@ impl App {
         let tokens = snapshot.token_totals.by_intent.get(&row.id).copied();
         let clickable = self.online && self.opening_archived_intent.is_none();
         let color = intent_wait_color(row.status, row.state_changed_unix_ms);
-        let card =
-            design::intent_list_card(&mut inner, color.gamma_multiply(0.8), clickable, |ui| {
-                ui.set_min_height(84.0);
-                ui.horizontal_top(|ui| {
-                    let tokens = design::IntentCardPill::tokens(ui, tokens);
-                    let reserved = tokens
-                        .as_ref()
-                        .map_or(0.0, |pill| pill.width() + ui.spacing().item_spacing.x);
-                    let max_width = ((ui.available_width() - reserved) * 0.5).max(0.0);
-                    design::IntentCardPill::status(ui, &row.key, status, color, None, max_width)
-                        .show(ui);
-                    design::intent_list_title(ui, &title, ui.available_width() - reserved);
-                    if let Some(tokens) = tokens {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                            tokens.show(ui)
-                        });
-                    }
-                });
-                let _ = design::intent_list_preview(ui, &row.preview, 1);
-                let footer_gap = ui.min_rect().bottom()
-                    - ui.next_widget_position().y
-                    - design::intent_footer_height(ui);
-                if footer_gap > 0.0 {
-                    ui.add_space(footer_gap);
-                }
-                intent_list_metadata(
+        let card = design::intent_list_card(ui, color.gamma_multiply(0.8), clickable, |ui| {
+            design::intent_list_header(
+                ui,
+                &title,
+                tokens,
+                None,
+                |ui, width| {
+                    design::IntentCardPill::status(ui, &row.key, status, color, None, width)
+                },
+                |_| {},
+            );
+            let ticket = snapshot.tickets.iter().find(|ticket| ticket.id == row.id);
+            let description = ticket
+                .map(|ticket| crate::model::intent_status_description(snapshot, ticket))
+                .unwrap_or_else(|| status.to_owned());
+            ui.colored_label(color, description);
+            let command = row
+                .execution_command
+                .and_then(|id| snapshot.commands.iter().find(|run| run.id == id));
+            self.card_cli_preview(
+                ui,
+                snapshot,
+                command,
+                &[],
+                self.settings.hide_intent_session_activity,
+            );
+            let metadata = self.card_runner_model(snapshot, command, project);
+            ui.scope(|ui| {
+                design::intent_list_footer(
                     ui,
-                    row.attachment_count,
-                    row.created_unix_ms,
+                    metadata,
                     design::IntentMilestones::new(row.status, false),
-                    Default::default(),
                     false,
-                );
-            });
+                )
+            })
+            .response
+            .on_hover_text(format!(
+                "{} · {}",
+                row.attachment_count,
+                timestamp(row.created_unix_ms)
+            ));
+        });
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-archive-row", row.id)), card.rect));
         if clickable && card.clicked() {
             if snapshot
                 .server_capabilities

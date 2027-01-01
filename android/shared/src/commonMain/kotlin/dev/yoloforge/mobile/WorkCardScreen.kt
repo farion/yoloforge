@@ -53,7 +53,6 @@ fun WorkCardScreen(
 ) {
     val color = intentWaitColor(card.intentState, card.stateSince, card.color)
     val runner = card.runner
-    val metadata = card.metadataText()
     val footer = card.footerText()
     Row(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min),
@@ -69,6 +68,15 @@ fun WorkCardScreen(
                         .semantics { contentDescription = card.title }
                         .padding(12.dp)
                 ) {
+                    Text(
+                        card.title,
+                        Modifier.padding(bottom = 4.dp),
+                        color = Color(FactoryColors.TEXT),
+                        fontSize = if (card.compact) 14.sp else 16.sp,
+                        lineHeight = 19.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -98,28 +106,11 @@ fun WorkCardScreen(
                         Text(
                             card.explanation,
                             Modifier.padding(top = 4.dp),
-                            color = Color(FactoryColors.MUTED),
+                            color = Color(runner.color(color)),
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
                         )
                     card.error?.let { Text(it, color = Color(FactoryColors.RED), fontSize = 12.sp) }
-                    Text(
-                        card.title,
-                        Modifier.padding(top = 4.dp),
-                        color = Color(FactoryColors.TEXT),
-                        fontSize = if (card.compact) 14.sp else 16.sp,
-                        lineHeight = 19.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (metadata.isNotEmpty())
-                        Text(
-                            metadata,
-                            color = Color(FactoryColors.MUTED),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     if (card.preview.isNotEmpty())
                         Text(
                             card.preview,
@@ -135,7 +126,7 @@ fun WorkCardScreen(
                             fontSize = 12.sp,
                         )
                     }
-                    if (lines.isNotEmpty()) WorkCardPreview(card.activityRole, lines, motionEnabled)
+                    if (lines.isNotEmpty()) WorkCardPreview(lines, motionEnabled)
                     if (footer.isNotEmpty() || card.milestones.isNotEmpty())
                         Row(
                             Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -184,8 +175,7 @@ fun WorkCardScreen(
 }
 
 @Composable
-private fun WorkCardPreview(role: String, lines: List<WorkPreviewLine>, motionEnabled: Boolean) {
-    Text(role, color = Color(FactoryColors.MUTED), fontSize = 12.sp)
+private fun WorkCardPreview(lines: List<WorkPreviewLine>, motionEnabled: Boolean) {
     Column(
         Modifier.fillMaxWidth()
             .padding(top = 6.dp)

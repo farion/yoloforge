@@ -9,6 +9,7 @@ use factory_core::*;
 use factory_protocol::*;
 use serde_json::json;
 use std::collections::BTreeMap;
+mod card_previews;
 pub(crate) mod workspace;
 
 const HEADER_PADDING: i8 = 10;
@@ -144,23 +145,6 @@ pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
         IntentAction::Unarchive => crate::tr!("Aus Archiv holen"),
         IntentAction::Archive => crate::tr!("Intent archivieren"),
     }
-}
-
-fn intent_list_metadata(
-    ui: &mut egui::Ui,
-    attachments: usize,
-    created_unix_ms: u64,
-    milestones: design::IntentMilestones,
-    offline: crate::runner_status::Offline,
-    animate: bool,
-) {
-    let unit = if attachments == 1 {
-        crate::tr!("Anhang")
-    } else {
-        crate::tr!("Anhänge")
-    };
-    let text = format!("{attachments} {unit} · {}", timestamp(created_unix_ms));
-    design::intent_list_footer(ui, offline.metadata(text), milestones, animate);
 }
 
 fn session_menu_item(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {

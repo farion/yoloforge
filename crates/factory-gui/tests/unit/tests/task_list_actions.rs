@@ -1,5 +1,5 @@
 #[test]
-fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
+fn task_list_shows_one_title_tooltip_without_a_description_preview() {
     let mut app = fixture();
     app.online = true;
     let title = "Ein langer Titel für die Intentliste. ".repeat(12);
@@ -26,10 +26,7 @@ fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
             .expect("Expected an elided label in the list")
     };
 
-    for (pos, hovering_title) in [
-        (elided_label_center(title.as_str()), true),
-        (elided_label_center(prompt.as_str()), false),
-    ] {
+    for pos in [elided_label_center(title.as_str())] {
         let _ = draw(vec![egui::Event::PointerMoved(pos)]);
         let mut output = draw(vec![]);
         for _ in 0..7 {
@@ -37,19 +34,13 @@ fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
         }
         let text = frame_text(&output);
         // The labels themselves paint once; only the hovered text is repeated in its tooltip.
-        assert_eq!(
-            text.iter().filter(|s| *s == &title).count(),
-            if hovering_title { 2 } else { 1 }
-        );
-        assert_eq!(
-            text.iter().filter(|s| *s == &prompt).count(),
-            if hovering_title { 1 } else { 2 }
-        );
+        assert_eq!(text.iter().filter(|s| *s == &title).count(), 2);
+        assert_eq!(text.iter().filter(|s| *s == &prompt).count(), 0);
     }
 }
 
 #[test]
-fn task_list_shows_full_width_prompt_and_metadata_without_footer_actions() {
+fn task_list_orders_title_status_cli_and_runner_footer() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         check_task_list_layout(size);
     }
@@ -69,6 +60,9 @@ fn check_task_list_layout(size: egui::Vec2) {
     ticket.prompt = Some(prompt.clone());
     let snapshot = app.fixture_snapshot_mut();
     let command = snapshot.commands[0].id;
+    let profile = &mut snapshot.commands[0].agent_spec.as_mut().unwrap().profile;
+    profile.model_id = "card-model".into();
+    profile.provider_id = "card-provider".into();
     snapshot.tickets[0].execution_command = Some(command);
     snapshot.token_totals.by_execution.insert(command, 1234);
     snapshot
@@ -83,8 +77,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     let output = draw(&mut app);
     let text = frame_text(&output);
     assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
-    let date = timestamp(app.snapshot.as_ref().unwrap().tickets[0].created_unix_ms);
-    let footer = format!("0 Anhänge · {date}");
+    let footer = "Test-Runner · card-model / card-provider".to_owned();
     assert!(text.contains(&footer), "{text:?}");
     assert!(text.iter().any(|s| s == "1.234 Tks"));
     assert!(!text.iter().any(|s| s == "Anzeigen"));
@@ -125,17 +118,10 @@ fn check_task_list_layout(size: egui::Vec2) {
             .unwrap_or_else(|| panic!("Missing text: {text}"))
     };
     let reference = painted_text(&status_label).visual_bounding_rect();
-    assert!(reference.right() < title.left() && reference.y_range().intersects(title.y_range()));
+    assert!(title.bottom() <= reference.top());
     assert!((painted_text("Aufgabe Grüße").pos.x - title.left()).abs() < 1.0);
-    assert!(
-        title.left() - reference.right() < 24.0,
-        "title must follow the ticket number"
-    );
-    let preview = painted_text(&prompt);
+    assert!(!text.contains(&prompt));
     let metadata = painted_text(&footer).visual_bounding_rect();
-    assert_eq!(preview.galley.rows.len(), 3);
-    assert_eq!(preview.galley.rows[2].glyphs.last().unwrap().chr, '…');
-    assert_eq!(preview.galley.job.sections[0].format.font_id.size, 13.0);
     assert_eq!(
         painted_text("Aufgabe Grüße").galley.job.sections[0]
             .format
@@ -143,15 +129,25 @@ fn check_task_list_layout(size: egui::Vec2) {
             .size,
         14.0
     );
-    assert!(
-        title.bottom() < preview.pos.y && preview.visual_bounding_rect().bottom() < metadata.top()
+    let panel = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK => Some(rect.rect),
+            _ => None,
+        })
+        .expect("CLI preview between status and footer");
+    let explanation = painted_text("Der Agent wartet auf deine Antwort auf die offene Frage.");
+    assert_eq!(
+        explanation.galley.job.sections[0].format.color,
+        crate::app::PURPLE
     );
-    assert!(preview.pos.x < reference.left());
-    assert!((preview.pos.x + preview.galley.job.wrap.max_width - pills.right()).abs() < 1.0);
     assert!(
-        title.right() <= pills.left() && title.y_range().intersects(pills.y_range()),
-        "{title:?} {pills:?}"
+        reference.bottom() < explanation.pos.y
+            && explanation.visual_bounding_rect().bottom() < panel.top()
     );
+    assert!(panel.bottom() < metadata.top());
+    assert!(title.bottom() <= pills.top(), "{title:?} {pills:?}");
     let card: egui::Rect = ctx
         .data(|d| d.get_temp(egui::Id::new(("test-task-card", id))))
         .unwrap();
@@ -187,6 +183,8 @@ fn check_task_list_layout(size: egui::Vec2) {
     s.commands.clear();
     s.streams.clear();
     s.questions.clear();
+    s.projects[0].profile.model_id = "draft-model".into();
+    s.projects[0].profile.provider_id = "draft-provider".into();
     let ticket = &mut s.tickets[0];
     ticket.execution_command = None;
     ticket.status = TicketState::Draft;
@@ -210,17 +208,11 @@ fn check_task_list_layout(size: egui::Vec2) {
         app.snapshot.as_ref().unwrap().tickets[0].prompt.as_deref(),
         Some(draft_prompt)
     );
-    let mut compact_preview_visible = false;
-    for shape in &output.shapes {
-        if let egui::epaint::Shape::Text(shape) = &shape.shape {
-            if shape.galley.text() == "Erste Zeile\n  Zweite Zeile\nDritte Zeile" {
-                assert_eq!(shape.galley.rows.len(), 3);
-                assert!(!shape.galley.elided);
-                compact_preview_visible = true;
-            }
-        }
-    }
-    assert!(compact_preview_visible && text.contains(&footer));
+    assert!(!text.iter().any(|line| line.contains("Erste Zeile")));
+    assert!(
+        text.contains(&"Auto Runner · draft-model / draft-provider".to_owned()),
+        "{text:?}"
+    );
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(
         app.settings.pending.is_empty(),

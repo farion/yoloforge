@@ -70,7 +70,10 @@ class PreflightPlanTests:
             run.return_value.returncode = 0
             with patch("sys.stdout", new_callable=io.StringIO):
                 self.assertEqual(preflight.integration_source(Path("."), {}), 0)
-            self.assertIn(gate, [call.args[0] for call in run.call_args_list])
+            self.assertIn(
+                preflight.source_command(gate, Path(".")),
+                [call.args[0] for call in run.call_args_list],
+            )
 
     def test_integration_requires_both_branches_to_pass(self):
         for source, contracts in [(0, 0), (1, 0), (0, 1), (1, 2)]:
@@ -210,15 +213,14 @@ class PreflightPlanTests:
                 "scripts/install-image-runtime.py",
             ]
             result = subprocess.run(
-                ["git", "-c", "core.excludesFile=", "check-ignore", "--no-index", "--stdin"],
-                input="\n".join(paths) + "\n",
-                text=True,
+                ["git", "-c", "core.excludesFile=", "check-ignore", "--no-index", "-z", "--stdin"],
+                input=("\0".join(paths) + "\0").encode(),
                 capture_output=True,
                 cwd=checkout,
                 env=env,
                 check=True,
             )
-            self.assertEqual(result.stdout.splitlines(), paths[:-3])
+            self.assertEqual(result.stdout.decode().rstrip("\0").split("\0"), paths[:-3])
 
     def test_integration_rejects_force_added_toolchains_before_reading_contents(self):
         for name in (

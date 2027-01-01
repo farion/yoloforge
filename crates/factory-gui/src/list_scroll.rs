@@ -26,7 +26,6 @@ pub(crate) struct Scroll {
     delta: f32,
     changed: bool,
     positions: BTreeMap<String, (f32, f32)>,
-    anchor_shift: Option<isize>,
 }
 
 impl Scroll {
@@ -57,11 +56,6 @@ impl Scroll {
             }
         }
         let changed = memory.keys != keys;
-        let anchor_shift = memory.anchor.as_ref().and_then(|(key, _)| {
-            let old = memory.keys.iter().position(|k| k == key)?;
-            let new = keys.iter().position(|k| k == key)?;
-            Some(new as isize - old as isize)
-        });
         memory.heights.retain(|key, _| keys.contains(key));
         memory.keys = keys;
         Self {
@@ -71,7 +65,6 @@ impl Scroll {
             changed,
             autofill: true,
             positions: Default::default(),
-            anchor_shift,
             delta: ui.ctx().input(|i| i.smooth_scroll_delta.y),
         }
     }
@@ -79,19 +72,6 @@ impl Scroll {
     pub fn record(&mut self, key: &str, top: f32, height: f32) {
         self.memory.heights.insert(key.into(), height);
         self.positions.insert(key.into(), (top, height));
-    }
-
-    pub fn uniform_rows(&mut self, height: f32) {
-        for key in &self.memory.keys {
-            self.memory.heights.insert(key.clone(), height);
-        }
-        if self.changed {
-            if let Some(shift) = self.anchor_shift {
-                self.offset = Some((self.memory.offset + shift as f32 * height).max(0.0));
-            } else if self.inserted > 0 {
-                self.offset = Some(self.memory.offset + self.inserted as f32 * height);
-            }
-        }
     }
 
     pub fn finish<R>(

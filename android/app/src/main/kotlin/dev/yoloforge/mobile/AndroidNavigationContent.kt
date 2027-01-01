@@ -59,6 +59,7 @@ internal class NavigationRowView(context: Context) : AbstractComposeView(context
 }
 
 internal class NavigationActionView(context: Context) : AbstractComposeView(context) {
+    var checked by mutableStateOf<Boolean?>(null)
     var label by mutableStateOf("")
     var icon by mutableIntStateOf(R.drawable.ic_minus)
     var blocked by mutableStateOf<String?>(null)
@@ -75,7 +76,7 @@ internal class NavigationActionView(context: Context) : AbstractComposeView(cont
     override fun Content() {
         val reason = blocked ?: loadingReason
         YoloTheme {
-            NavigationActionScreen(label, painterResource(icon), reason) {
+            NavigationActionScreen(label, painterResource(icon), reason, checked) {
                 if (blocked == null && loadingReason == null) action()
             }
         }

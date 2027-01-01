@@ -31,6 +31,10 @@ pub struct Settings {
     pub task_keep_open: bool,
     pub task_as_draft: bool,
     pub hide_overview_session_activity: bool,
+    #[serde(default)]
+    pub hide_intent_session_activity: bool,
+    #[serde(default)]
+    pub hide_chat_session_activity: bool,
     /// Only controls the optional sync output display, never sync execution.
     pub sync_live_cli: bool,
     /// Local device presentation only; never part of a Factory request.

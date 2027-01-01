@@ -141,8 +141,10 @@ private fun MainActivity.renderOverview(reopenMenu: Boolean, previous: OverviewM
     board.addView(pager, FrameLayout.LayoutParams(-1, -1))
     page.addView(board, LinearLayout.LayoutParams(-1, -1))
     val render: () -> Unit = { renderStages(lanes.requireNoNulls(), motion) }
-    val menu = navigationIcon(header, R.drawable.ic_dots_three, "Overview-Optionen") {}
-    menu.action = { showOverviewOptions(menu, render) }
+    cardPreviewToggle(header, overviewPreview) {
+        overviewPreview = it
+        render()
+    }
     val project = projectId
     navigationIcon(
         header,
@@ -158,19 +160,6 @@ private fun MainActivity.renderOverview(reopenMenu: Boolean, previous: OverviewM
     render()
     if (previous != null && !previous.positions!!.isEmpty())
         motion.playFrom(previous, lanes[0]!!.scroll)
-}
-
-internal fun MainActivity.showOverviewOptions(anchor: View, render: () -> Unit) {
-    OverflowMenu.open(
-        anchor,
-        { menu ->
-            menu.toggle("Aktuellen Session-Text in den Kacheln anzeigen", overviewPreview, null) {
-                checked ->
-                overviewPreview = checked
-                render()
-            }
-        },
-    )
 }
 
 internal fun MainActivity.renderStages(columns: Array<OverviewLane>, motion: OverviewMotion) {
@@ -262,13 +251,8 @@ internal fun MainActivity.intentCard(
                 if (overview || IntentFlow.permits(ticket, "accept")) ""
                 else TokenTotals.intent(snapshot, ticket),
             acceptanceStats = TokenTotals.acceptanceStats(snapshot, ticket),
-            preview =
-                if (overview) "" else IntentFlow.listPreview(IntentText.preview(ticket)).orEmpty(),
-            metadata = if (!overview || inlinePreview) metadata else "",
-            footer =
-                if (overview) {
-                    if (inlinePreview) "" else metadata
-                } else intentListFooter(ticket),
+            metadata = "",
+            footer = metadata,
             runner = infrastructureObservations.connections.intent(flow, ticket),
             compact = overview,
             error =

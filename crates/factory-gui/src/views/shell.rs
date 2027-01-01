@@ -180,6 +180,24 @@ impl App {
                                         let add = design::navigation_action_button(
                                             ui, icon, label, blocked, true,
                                         );
+                                        let hidden = if page == Page::Tasks {
+                                            &mut self.settings.hide_intent_session_activity
+                                        } else {
+                                            &mut self.settings.hide_chat_session_activity
+                                        };
+                                        let activity =
+                                            design::opencode_activity_toggle(ui, !*hidden);
+                                        #[cfg(test)]
+                                        ui.data_mut(|d| {
+                                            d.insert_temp(
+                                                egui::Id::new(("test-list-cli-toggle", page)),
+                                                activity.rect,
+                                            )
+                                        });
+                                        if activity.clicked() {
+                                            *hidden = !*hidden;
+                                            self.settings_dirty = true;
+                                        }
                                         ui.with_layout(
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| ui.add(breadcrumb),

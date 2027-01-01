@@ -425,7 +425,7 @@ fn intent_milestones_are_bottom_right_and_only_active_icon_fades() {
 }
 
 #[test]
-fn yolo_151_animated_card_keeps_title_wrap_at_the_width_boundary() {
+fn yolo_151_animated_card_keeps_its_single_line_title_at_the_width_boundary() {
     let app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
     let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
@@ -491,14 +491,14 @@ fn yolo_151_animated_card_keeps_title_wrap_at_the_width_boundary() {
             })
             .unwrap()
     };
-    assert_eq!(render(boundary - 1.0, 0).1.len(), 2);
+    assert_eq!(render(boundary - 1.0, 0).1.len(), 1);
     assert_eq!(render(boundary + 1.0, 0).1.len(), 1);
     let (initial, expected) = render(boundary, 0);
     let mut moved = false;
     for clock in (100..2800).step_by(100) {
         let (x, rows) = render(boundary, clock);
         moved |= x != initial;
-        assert_eq!(rows, expected, "wrap changed at animation time {clock}");
+        assert_eq!(rows, expected, "title changed at animation time {clock}");
     }
     assert!(moved);
 }
@@ -647,7 +647,7 @@ fn card_pill_combines_reference_and_status_with_optional_icon_and_ellipsis() {
 }
 
 #[test]
-fn overview_places_the_combined_pill_above_all_prompt_rows() {
+fn overview_places_the_single_line_title_above_the_combined_pill_and_status() {
     let app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
     let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
@@ -690,8 +690,8 @@ fn overview_places_the_combined_pill_above_all_prompt_rows() {
                     _ => None,
                 })
                 .unwrap();
-            assert_eq!(prompt.galley.rows.len(), rows.min(3));
-            assert_eq!(prompt.galley.elided, rows > 3);
+            assert_eq!(prompt.galley.rows.len(), 1);
+            assert_eq!(prompt.galley.elided, rows > 1);
             let detail = output
                 .shapes
                 .iter()
@@ -704,7 +704,7 @@ fn overview_places_the_combined_pill_above_all_prompt_rows() {
                 .unwrap();
             assert!(!detail.galley.elided);
             assert_eq!(detail.pos, pill.left_bottom() + egui::vec2(0.0, 4.0));
-            assert!(prompt.pos.y >= detail.pos.y + detail.galley.size().y);
+            assert!(prompt.pos.y + prompt.galley.size().y < pill.top());
             assert!(prompt.pos.y + prompt.galley.size().y <= tile.bottom() - 23.0);
         }
     }

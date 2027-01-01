@@ -8,7 +8,11 @@ internal fun MainActivity.project() {
     if (showEmptyProjectPage()) return
     section = Section.INTENTS
     if (intentListShell == null) {
-        sectionScreen("Intents")
+        val header = sectionScreen("Intents", true, find("projects", projectId))
+        cardPreviewToggle(header, intentPreview) {
+            intentPreview = it
+            project()
+        }
         intentListShell =
             IntentListShell(
                     this,
@@ -69,7 +73,7 @@ internal fun MainActivity.project() {
         list.removeAllViews()
         val query = TextPolicy.trim(intentQuery).lowercase()
         for (ticket in buckets.get(intentBucket)!!) {
-            intentCard(list, flow, ticket, false)
+            intentCard(list, flow, ticket, intentPreview)
         }
         if (list.isEmpty())
             emptyList(
