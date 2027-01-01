@@ -524,7 +524,7 @@ pub(super) fn validate_prompt(body: &PromptSession) -> Result<()> {
     if body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty() {
         return Err(StoreError::Invalid("Prompt braucht Text oder Anhänge"));
     }
-    validate_images(&body.images).map_err(StoreError::Invalid)?;
+    validate_images(&body.images).map_err(StoreError::ValueInput)?;
     validate_files(&body.files).map_err(StoreError::Invalid)
 }
 

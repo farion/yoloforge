@@ -5,28 +5,6 @@ import android.net.Uri
 import android.util.Base64
 import org.json.JSONObject
 
-internal object AttachmentImageLimits {
-    const val BYTES = 4 * 1024 * 1024
-    val types = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
-
-    fun validate(count: Int, mime: String?) {
-        validateCount(count)
-        validateType(mime)
-    }
-
-    fun validateCount(count: Int) {
-        check(count < 4) { "Maximal vier Bilder" }
-    }
-
-    fun validateType(mime: String?) {
-        check(mime in types) { "PNG, JPEG, GIF oder WebP verwenden" }
-    }
-
-    fun validateTotal(bytes: Long) {
-        check(bytes <= BYTES) { "Bilder zusammen maximal 4 MiB" }
-    }
-}
-
 /** Explicit attachment intake; construction and rendering never read the ContentResolver. */
 internal class DocumentAttachments(private val resolver: ContentResolver) {
     fun append(uri: Uri, pictures: MutableList<JSONObject>, files: MutableList<JSONObject>) {
@@ -40,16 +18,29 @@ internal class DocumentAttachments(private val resolver: ContentResolver) {
         AttachmentImageLimits.validateType(mime)
         val input =
             resolver.openInputStream(uri) ?: throw java.io.IOException("Missing input stream")
-        val bytes = input.use { Api.read(it, AttachmentImageLimits.BYTES) }
-        val total =
-            images.sumOf { Base64.decode(it.getString("data"), Base64.NO_WRAP).size.toLong() } +
-                bytes.size
-        AttachmentImageLimits.validateTotal(total)
+        val existing =
+            images.sumOf { Base64.decode(it.getString("data"), Base64.NO_WRAP).size.toLong() }
+        val bytes = input.use { readImage(it, existing) }
         images.add(
             JSONObject()
                 .put("name", "image-${images.size + 1}")
                 .put("mime", mime)
                 .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
         )
+    }
+
+    private fun readImage(input: java.io.InputStream, existing: Long): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = existing
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            // Count the entire stream for an accurate error without retaining oversized data.
+            if (total <= AttachmentImageLimits.BYTES) output.write(buffer, 0, count)
+        }
+        AttachmentImageLimits.validateTotal(total)
+        return output.toByteArray()
     }
 }

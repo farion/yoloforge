@@ -26,9 +26,12 @@ Werkzeugzugriff sollen die Untersuchung an einen ausführenden Worker routen.
 Kleine Textdateien und PDFs werden zusätzlich wie bisher nativ angehängt.
 Bilder behalten ihren bisherigen nativen Übertragungsweg.
 
-Dateien: höchstens 16, zusammen **64 MiB**; Bilder unverändert höchstens vier,
-zusammen **4 MiB**. Die betroffenen HTTP-Eingänge erlauben 96 MiB für
-Base64/JSON inklusive Bildern und Prompt. Der Transport benutzt weiterhin
+Dateien: höchstens 16, zusammen **64 MiB**; Bilder höchstens vier,
+zusammen **32 MiB** auf Desktop und Android. Die betroffenen HTTP-Eingänge
+(einschließlich Frageantworten und Model-Gateway) erlauben die Base64-Daten
+beider Budgets zusammen (128 MiB plus Padding) und 8 MiB für JSON und Prompt.
+Strengere Modellanbieter-Grenzen gelten separat vom YoloForge-Bildlimit.
+Der Transport benutzt weiterhin
 die vorhandenen dauerhaften JSON-Auftragspayloads, kein Streaming.
 Die Android-Dateiauswahl begrenzt neue Dateien weiterhin auf 4 MiB.
 

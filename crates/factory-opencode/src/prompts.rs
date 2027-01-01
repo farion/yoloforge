@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(test)]
+#[path = "../tests/unit/large_prompt_images.rs"]
+mod large_prompt_images;
+
 impl OpenCodeClient {
     pub async fn prompt(&self, session: &str, id: &str, text: &str) -> Result<()> {
         self.prompt_with_images(session, id, text, &[]).await
@@ -102,7 +106,7 @@ impl OpenCodeClient {
                                     f.mime.as_str(),
                                     "application/pdf" | "application/json"
                                 ))
-                                && f.data.len() <= factory_core::IMAGE_BYTES * 4 / 3 + 4))
+                                && f.data.len() <= 4 * 1024 * 1024 * 4 / 3 + 4))
                         .map(|f| serde_json::json!({"uri":f.uri(),"name":f.name}))
                 )
                 .collect::<Vec<_>>());

@@ -1,4 +1,45 @@
 #[tokio::test]
+async fn stateless_mixed_image_and_file_input_passes_http_without_byte_changes() {
+    use factory_core::{
+        validate_files, validate_images, PromptFile, PromptImage, TASK_INPUT_BODY_BYTES,
+    };
+    use sha2::{Digest, Sha256};
+    let mut image_bytes = vec![37; 32 * 1024 * 1024];
+    image_bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    let images = vec![PromptImage::from_bytes("screenshot.png".into(), &image_bytes).unwrap()];
+    let files =
+        vec![PromptFile::from_bytes("data.bin".into(), &vec![13; 64 * 1024 * 1024]).unwrap()];
+    let body = serde_json::to_vec(&serde_json::json!({"images":images,"files":files})).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&body));
+    let router = axum::Router::new().route(
+        "/input",
+        axum::routing::post(|body: axum::body::Bytes| async move {
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let images: Vec<PromptImage> = serde_json::from_value(value["images"].clone()).unwrap();
+            let files: Vec<PromptFile> = serde_json::from_value(value["files"].clone()).unwrap();
+            validate_images(&images).unwrap();
+            validate_files(&files).unwrap();
+            format!("{:x}", Sha256::digest(&body))
+        })
+        .layer::<_, std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(
+            TASK_INPUT_BODY_BYTES,
+        )),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/input", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let response = reqwest::Client::new()
+        .post(url)
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.text().await.unwrap(), digest);
+    server.abort();
+}
+
+#[tokio::test]
 async fn stateless_intent_validation_reuses_only_an_exact_document_across_encodings() {
     let mut headers = axum::http::HeaderMap::new();
     headers.insert("if-none-match", "\"older\", \"current\"".parse().unwrap());

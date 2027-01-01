@@ -344,7 +344,7 @@ fn submit_with_reasoning(
             "Prompt enthält ungültige Steuerzeichen",
         ));
     }
-    validate_images(&b.images).map_err(StoreError::Invalid)?;
+    validate_images(&b.images).map_err(StoreError::ValueInput)?;
     validate_files(&submission.files).map_err(StoreError::Invalid)?;
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",

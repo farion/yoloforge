@@ -72,8 +72,8 @@ impl TaskDialog {
             self.error = Some(crate::tr!("Bitte Text oder Anhänge angeben.").into());
             return;
         }
-        if let Err(error) =
-            validate_images(&self.draft.images).and_then(|()| validate_files(&self.draft.files))
+        if let Err(error) = validate_images(&self.draft.images)
+            .and_then(|()| validate_files(&self.draft.files).map_err(str::to_string))
         {
             self.error = Some(error.into());
             return;
@@ -428,9 +428,10 @@ impl TaskDialog {
                 && app.dialog.is_none())
         {
             let validation = if !self.has_prompt_content() {
-                Err(crate::tr!("Bitte Text oder Anhänge angeben."))
+                Err(crate::tr!("Bitte Text oder Anhänge angeben.").to_owned())
             } else {
-                validate_images(&self.draft.images).and_then(|()| validate_files(&self.draft.files))
+                validate_images(&self.draft.images)
+                    .and_then(|()| validate_files(&self.draft.files).map_err(str::to_string))
             };
             if let Err(error) = validation {
                 app.project_notice(ToastKind::Error, Some(self.draft.project), error);

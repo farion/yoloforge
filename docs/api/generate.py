@@ -563,7 +563,7 @@ def document(gateway=False):
                     }
                 )
                 op["description"] += (
-                    " Stateless Responses only: previous_response_id and conversation are rejected; store=false and stream=true are enforced; max_output_tokens is removed. Maximum body: 4 MiB."
+                    " Stateless Responses only: previous_response_id and conversation are rejected; store=false and stream=true are enforced; max_output_tokens is removed. Body limit accommodates 32 MiB images plus 64 MiB files, Base64 and JSON overhead."
                 )
         if gateway and method == "get":
             if path.endswith("/native"):

@@ -315,13 +315,7 @@ pub(super) async fn relay(
             StatusCode::TOO_MANY_REQUESTS,
             "GitHub Copilot request limit reached",
         ),
-        Ok(response) => error(
-            StatusCode::BAD_GATEWAY,
-            &format!(
-                "GitHub Copilot rejected the request (HTTP {})",
-                response.status().as_u16()
-            ),
-        ),
+        Ok(response) => super::provider_errors::rejected(response, "GitHub Copilot").await,
         Err(_) => error(StatusCode::BAD_GATEWAY, "GitHub Copilot unavailable"),
     }
 }

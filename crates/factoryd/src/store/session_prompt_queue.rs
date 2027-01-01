@@ -94,7 +94,7 @@ impl Store {
             {
                 return Err(StoreError::Invalid("Invalid agent prompt"));
             }
-            validate_images(&body.images).map_err(StoreError::Invalid)?;
+            validate_images(&body.images).map_err(StoreError::ValueInput)?;
             validate_files(&body.files).map_err(StoreError::Invalid)?;
             let mut direct = super::workflow_storage::direct_by_root(tx, root)?
                 .map(|direct| super::workflow_storage::load_direct(tx, direct.id))

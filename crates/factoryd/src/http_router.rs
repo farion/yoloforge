@@ -404,7 +404,8 @@ pub fn router_with_shutdown(
         )
         .route(
             "/v1/questions/{id}/answer",
-            post(answer_question).layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)),
+            post(answer_question)
+                .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)),
         )
         .route("/v1/questions/{id}", get(scoped_question_detail))
         .route("/v1/questions/{id}/retry", post(retry_form_answer))

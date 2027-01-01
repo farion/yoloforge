@@ -1,11 +1,13 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-pub const IMAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const IMAGE_BYTES: usize = 32 * 1024 * 1024;
 pub const TASK_FILES_CAPABILITY: &str = "task-files-v2";
 pub const TASK_FILE_BYTES: usize = 64 * 1024 * 1024;
-/// Base64 file payload, four images, and JSON/prompt overhead.
-pub const TASK_INPUT_BODY_BYTES: usize = 96 * 1024 * 1024;
+/// Base64 for 64 MiB files + 32 MiB images, padding per attachment,
+/// and 8 MiB for JSON, prompts and transport envelopes.
+pub const TASK_INPUT_BODY_BYTES: usize =
+    (TASK_FILE_BYTES + IMAGE_BYTES) / 3 * 4 + 20 * 4 + 8 * 1024 * 1024;
 
 /// Explicit user-provided input, never an arbitrary path on a runner host.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -97,12 +99,12 @@ pub struct PromptImage {
     pub data: String,
 }
 impl PromptImage {
-    pub fn from_bytes(name: String, bytes: &[u8]) -> Result<Self, &'static str> {
+    pub fn from_bytes(name: String, bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > IMAGE_BYTES {
-            return Err("Bilder insgesamt hoechstens 4 MiB");
+            return Err(image_size_error(bytes.len()));
         }
         if name.len() > 255 || name.chars().any(char::is_control) {
-            return Err("Ungueltiger Bildname");
+            return Err("Ungueltiger Bildname".into());
         }
         let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             "image/png"
@@ -113,7 +115,7 @@ impl PromptImage {
         } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
             "image/webp"
         } else {
-            return Err("PNG, JPEG, GIF oder WebP erforderlich");
+            return Err("PNG, JPEG, GIF oder WebP erforderlich".into());
         };
         Ok(Self {
             name,
@@ -125,24 +127,40 @@ impl PromptImage {
         format!("data:{};base64,{}", self.mime, self.data)
     }
 }
-pub fn validate_images(images: &[PromptImage]) -> Result<(), &'static str> {
+fn image_size_error(size: usize) -> String {
+    format!(
+        "YoloForge-Bildlimit überschritten: {size} Bytes ({:.2} MiB) insgesamt; maximal {} Bytes (32 MiB)",
+        size as f64 / (1024.0 * 1024.0),
+        IMAGE_BYTES
+    )
+}
+
+pub fn validate_images(images: &[PromptImage]) -> Result<(), String> {
     if images.len() > 4 {
-        return Err("Hoechstens vier Bilder pro Aufgabe");
+        return Err("Hoechstens vier Bilder pro Aufgabe".into());
     }
-    let mut size = 0;
+    // Count decoded bytes across the complete input before rejecting its size.
+    // Base64 padding must not make the reported total larger than the original.
+    let size = images.iter().fold(0usize, |total, image| {
+        let padding = image
+            .data
+            .as_bytes()
+            .iter()
+            .rev()
+            .take_while(|&&b| b == b'=')
+            .count()
+            .min(2);
+        total.saturating_add((image.data.len() / 4 * 3).saturating_sub(padding))
+    });
+    if size > IMAGE_BYTES {
+        return Err(image_size_error(size));
+    }
     for image in images {
-        if image.data.len() > IMAGE_BYTES * 4 / 3 + 4 {
-            return Err("Bild zu gross");
-        }
         let bytes = STANDARD
             .decode(&image.data)
             .map_err(|_| "Ungueltige Bilddaten")?;
-        size += bytes.len();
-        if size > IMAGE_BYTES {
-            return Err("Bilder insgesamt hoechstens 4 MiB");
-        }
         if PromptImage::from_bytes(image.name.clone(), &bytes)? != *image {
-            return Err("Bildtyp oder Kodierung stimmt nicht");
+            return Err("Bildtyp oder Kodierung stimmt nicht".into());
         }
     }
     Ok(())
@@ -151,7 +169,7 @@ pub fn validate_images(images: &[PromptImage]) -> Result<(), &'static str> {
 /// A Factory execution may combine several independently admitted user inputs.
 /// Submission count/aggregate limits belong to each input, not their combined
 /// transport snapshot. Still validate every image's size, name, encoding and MIME.
-pub fn validate_assembled_images(images: &[PromptImage]) -> Result<(), &'static str> {
+pub fn validate_assembled_images(images: &[PromptImage]) -> Result<(), String> {
     for image in images {
         validate_images(std::slice::from_ref(image))?;
     }

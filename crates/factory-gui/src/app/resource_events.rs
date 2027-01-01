@@ -102,11 +102,11 @@ impl App {
                         InputAttachment::File(v) => task.draft.files.push(v),
                     }
                     let error = validate_images(&task.draft.images)
-                        .and_then(|()| validate_files(&task.draft.files))
+                        .and_then(|()| validate_files(&task.draft.files).map_err(str::to_string))
                         .err();
                     let project = task.draft.project;
                     if !session_prompt {
-                        task.error = error.map(str::to_string);
+                        task.error = error.clone();
                     }
                     task.dirty = true;
                     task.refocus_prompt();

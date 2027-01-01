@@ -205,7 +205,7 @@ impl QuestionAnswer {
     }
 
     pub(super) fn payload(&self) -> Result<AnswerQuestion, String> {
-        validate_images(&self.images).map_err(str::to_string)?;
+        validate_images(&self.images)?;
         let q = &self.question;
         let answer = if q.external.kind == QuestionKind::Permission {
             if self.decision.is_empty() {

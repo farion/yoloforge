@@ -130,7 +130,7 @@
           "model-gateway"
         ],
         "summary": "Responses",
-        "description": "Implemented by `responses` in `crates/factoryd/src/model_gateway.rs`. Stateless Responses only: previous_response_id and conversation are rejected; store=false and stream=true are enforced; max_output_tokens is removed. Maximum body: 4 MiB.",
+        "description": "Implemented by `responses` in `crates/factoryd/src/model_gateway.rs`. Stateless Responses only: previous_response_id and conversation are rejected; store=false and stream=true are enforced; max_output_tokens is removed. Body limit accommodates 32 MiB images plus 64 MiB files, Base64 and JSON overhead.",
         "x-rust-handler": "responses",
         "x-rust-source": "crates/factoryd/src/model_gateway.rs",
         "parameters": [

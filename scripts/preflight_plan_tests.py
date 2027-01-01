@@ -1,6 +1,7 @@
 """Preflight plan, integration policy and quick-check execution tests."""
 
 import io
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import tempfile
@@ -8,6 +9,15 @@ import unittest
 from unittest.mock import patch
 
 import preflight
+
+
+@contextmanager
+def quick_source(rust_files=("fixture.rs",)):
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        for name in rust_files:
+            (root / name).write_text("fn syntax_is_checked() {}\n", encoding="utf-8")
+        yield root
 
 
 class PreflightPlanTests:
@@ -25,7 +35,7 @@ class PreflightPlanTests:
                 "scripts/test-loc-histogram.py",
                 "scripts/loc-histogram.py",
                 "scripts/test-event-replay-rust.py",
-                "scripts/generate-event-replay-storage.py",
+                "scripts/generate-native-archive.py",
                 "scripts/test-read-boundaries.py",
                 "docs/api/generate.py",
                 "-m",
@@ -336,7 +346,7 @@ class PreflightPlanTests:
 
     def test_quick_plan_has_no_build_tests_or_network(self):
         with (
-            tempfile.TemporaryDirectory() as raw,
+            quick_source() as root,
             patch.object(
                 preflight.subprocess,
                 "run",
@@ -344,7 +354,7 @@ class PreflightPlanTests:
             ) as run,
             patch("sys.stdout", new_callable=io.StringIO),
         ):
-            self.assertEqual(preflight.run_quick(Path(raw), {}), 0)
+            self.assertEqual(preflight.run_quick(root, {}), 0)
         commands = [call.args[0] for call in run.call_args_list]
         cargo = next(cmd for cmd in commands if cmd[0] == "cargo")
         self.assertIn("--offline", cargo)
@@ -370,15 +380,15 @@ class PreflightPlanTests:
             return preflight.subprocess.CompletedProcess(command, 0)
 
         with (
-            tempfile.TemporaryDirectory() as raw,
+            quick_source() as root,
             patch.object(preflight.subprocess, "run", side_effect=run),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
-            self.assertEqual(preflight.run_quick(Path(raw), {}), 0)
+            self.assertEqual(preflight.run_quick(root, {}), 0)
         self.assertEqual(len(commands), len(preflight.source_checks()) + 2)
         self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 1)
         for command in preflight.source_checks():
-            self.assertIn(preflight.source_command(command, Path(raw)), commands)
+            self.assertIn(preflight.source_command(command, root), commands)
         self.assertIn(
             ["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"],
             commands,
@@ -386,7 +396,7 @@ class PreflightPlanTests:
 
     def test_every_quick_command_uses_the_native_tool_working_directory(self):
         with (
-            tempfile.TemporaryDirectory() as raw,
+            quick_source() as root,
             patch.object(preflight, "command_directory", return_value="native-cwd") as cwd,
             patch.object(
                 preflight.subprocess,
@@ -395,16 +405,35 @@ class PreflightPlanTests:
             ) as run,
             patch("sys.stdout", new_callable=io.StringIO),
         ):
-            root = Path(raw)
             self.assertEqual(preflight.run_quick(root, {}), 0)
-        cwd.assert_called_once_with(root)
+        self.assertTrue(cwd.call_args_list)
+        for call in cwd.call_args_list:
+            self.assertEqual(call.args, (root,))
         self.assertEqual(run.call_count, len(preflight.source_checks()) + 2)
         for call in run.call_args_list:
-            self.assertEqual(
-                call.kwargs["cwd"],
-                preflight.io_path(root) if preflight.python_tool(call.args[0]) else "native-cwd",
-            )
+            self.assertEqual(call.kwargs["cwd"], "native-cwd")
             self.assertEqual(call.kwargs["stdin"], preflight.subprocess.DEVNULL)
+
+    def test_quick_source_without_rust_still_runs_every_other_check(self):
+        with (
+            quick_source(rust_files=()) as root,
+            patch.object(
+                preflight.subprocess,
+                "run",
+                return_value=preflight.subprocess.CompletedProcess([], 0),
+            ) as run,
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            self.assertEqual(preflight.run_quick(root, {}), 0)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(len(commands), len(preflight.source_checks()) + 1)
+        self.assertFalse(any(command[0] == "rustfmt" for command in commands))
+        for command in preflight.source_checks():
+            self.assertIn(preflight.source_command(command, root), commands)
+        self.assertIn(
+            ["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"],
+            commands,
+        )
 
     def test_quick_failure_or_missing_tool_never_skips_another_check(self):
         command_count = len(preflight.source_checks()) + 2
@@ -420,11 +449,11 @@ class PreflightPlanTests:
                         else preflight.subprocess.CompletedProcess([], 7, stderr="failure\n")
                     )
                     with (
-                        tempfile.TemporaryDirectory() as raw,
+                        quick_source() as root,
                         patch.object(preflight.subprocess, "run", side_effect=results) as run,
                         patch("sys.stdout", new_callable=io.StringIO) as log,
                     ):
-                        self.assertEqual(preflight.run_quick(Path(raw), {}), 1 if missing else 7)
+                        self.assertEqual(preflight.run_quick(root, {}), 1 if missing else 7)
                     self.assertEqual(run.call_count, command_count)
                     self.assertIn("QUICK CHECK FAILED:", log.getvalue())
                     self.assertIn("missing tool" if missing else "failure", log.getvalue())
@@ -455,10 +484,7 @@ class PreflightPlanTests:
                 code = 42 if "source7.rs" in command else 0
             return preflight.subprocess.CompletedProcess(command, code)
 
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            for name in names:
-                (root / name).write_text("fn syntax_is_checked() {}\n")
+        with quick_source(names) as root:
             with (
                 patch.object(preflight.subprocess, "run", side_effect=run),
                 patch("sys.stdout", new_callable=io.StringIO) as log,

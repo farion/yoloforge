@@ -551,7 +551,7 @@ impl Store {
                 images.extend(t.images);
                 files.extend(t.files);
             }
-            validate_images(&images).map_err(StoreError::Invalid)?;
+            validate_images(&images).map_err(StoreError::ValueInput)?;
             validate_files(&files).map_err(StoreError::Invalid)?;
             let factory_handoff = !supervised
                 && !direct
