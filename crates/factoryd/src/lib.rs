@@ -410,6 +410,10 @@ fn db_error(error: StoreError, request_id: RequestId) -> Response {
             value_error = message;
             (StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, value_error.as_str(), None)
         }
+        StoreError::DatabaseBug { code, .. } => {
+            value_error = format!("Factory bug detected (PostgreSQL {code}); a software fix is required");
+            (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal, value_error.as_str(), None)
+        }
         StoreError::Invalid(message) => (
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,

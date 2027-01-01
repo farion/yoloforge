@@ -129,7 +129,8 @@ enum class IntentState(
     IntegrationCheckPreparing("integration_check_preparing","in_progress","Validation","Validierung wird vorbereitet","Preparing validation","cancel",false,"info","working",3,true,-1,"Der Runner stellt den zusammengeführten Projektstand für die einmalige Validierung bereit.","The runner is preparing the merged project for its single validation attempt.",-1L,IntentHistoryPolicy.Mode.LOCKED),
     IntegrationCheckRunning("integration_check_running","in_progress","Validation","Validierung läuft","Validation running","cancel",false,"info","working",3,true,-1,"Der Runner prüft den zusammengeführten Stand vor der Übernahme in main.","The runner is checking the merged candidate before integration into main.",-1L,IntentHistoryPolicy.Mode.LOCKED),
     IntegrationRepairQueued("integration_repair_queued","in_progress","Validation","Wartet auf Reparatur","Waiting for repair","cancel",false,"info","technical",3,false,-1,"Die Validierung war nicht erfolgreich. Die Factory plant die automatische Reparatur ohne zweiten Prüflauf.","Validation did not succeed. The Factory is scheduling automatic repair without a second check.",300000L,IntentHistoryPolicy.Mode.LOCKED),
-    IntegrationRepairRunning("integration_repair_running","in_progress","Validation","Reparatur läuft","Repair running","cancel",false,"info","working",3,true,-1,"Der Integrator bearbeitet den Fehler aus der Validierung. Die Factory übernimmt die Reparatur ohne zweiten Prüflauf.","The integrator is fixing the validation failure. The Factory will integrate the repair without a second check.",-1L,IntentHistoryPolicy.Mode.LOCKED);
+    IntegrationRepairRunning("integration_repair_running","in_progress","Validation","Reparatur läuft","Repair running","cancel",false,"info","working",3,true,-1,"Der Integrator bearbeitet den Fehler aus der Validierung. Die Factory übernimmt die Reparatur ohne zweiten Prüflauf.","The integrator is fixing the validation failure. The Factory will integrate the repair without a second check.",-1L,IntentHistoryPolicy.Mode.LOCKED),
+    IntegrationBug("integration_bug","in_progress","Validation","Bug erkannt","Bug detected","cancel",true,"error","error",3,false,-1,"Ein interner Softwarefehler verhindert die Integrationsprüfung. Der konkrete Fehler steht im Statusdetail. Nach der Behebung läuft der Auftrag automatisch weiter.","An internal software bug prevents the integration check. The status detail identifies the error. The request resumes automatically once it is fixed.",-1L,IntentHistoryPolicy.Mode.LOCKED);
 
     fun label(german: Boolean) = if (german) de else en
     fun explanation(german: Boolean) = if (german) detailDe else detailEn
@@ -144,7 +145,7 @@ enum class IntentState(
     fun permits(action: String?) = actions.split(',').any { it == action }
 
     companion object {
-        const val CAPABILITY = "typed-intent-state-v6"
+        const val CAPABILITY = "typed-intent-state-v7"
         fun parse(code: String?): IntentState = entries.firstOrNull { it.code == code }
             ?: throw IllegalArgumentException("Unsupported Intent state: $code")
     }

@@ -38756,7 +38756,8 @@
           "integration_check_preparing",
           "integration_check_running",
           "integration_repair_queued",
-          "integration_repair_running"
+          "integration_repair_running",
+          "integration_bug"
         ],
         "x-intent-state-contract": [
           {
@@ -40192,6 +40193,17 @@
             "labels": {
               "de": "Reparatur läuft",
               "en": "Repair running"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_bug",
+            "overview": "Validation",
+            "labels": {
+              "de": "Bug erkannt",
+              "en": "Bug detected"
             },
             "actions": [
               "cancel"

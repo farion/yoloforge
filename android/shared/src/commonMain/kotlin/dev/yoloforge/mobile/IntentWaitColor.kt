@@ -13,6 +13,7 @@ val IntentState.isCandidatePhase: Boolean
     get() =
         when (this) {
             IntentState.IntegrationCheckQueued,
+            IntentState.IntegrationBug,
             IntentState.IntegrationCheckPreparing,
             IntentState.IntegrationCheckRunning,
             IntentState.IntegrationRepairQueued,

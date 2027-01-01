@@ -7,6 +7,19 @@ impl Store {
         registration: RegistrationId,
         start_protocol: bool,
     ) -> Result<(Option<wire::Job>, Option<u64>)> {
+        let result = self.try_project_check_queue(runner, registration, start_protocol);
+        if let Err(error) = &result {
+            self.report_validation_queue_bug(error);
+        }
+        result
+    }
+
+    fn try_project_check_queue(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        start_protocol: bool,
+    ) -> Result<(Option<wire::Job>, Option<u64>)> {
         let (ready, deadline) = {
             let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
             let db = db_lease

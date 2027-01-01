@@ -26,8 +26,8 @@ include!(concat!(env!("OUT_DIR"), "/intent_states.rs"));
 #[path = "../tests/unit/intent_state/wait_presentation_tests.rs"]
 mod wait_presentation_tests;
 
-// V5 clients cannot decode candidate validation and repair phases.
-pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v5";
+// V6 clients cannot decode the explicit integration bug state.
+pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v6";
 
 pub fn supports_intent_state_capability(capability: &str) -> bool {
     capability == INTENT_STATE_CAPABILITY
@@ -40,6 +40,7 @@ impl TicketState {
         matches!(
             self,
             Self::IntegrationCheckQueued
+                | Self::IntegrationBug
                 | Self::IntegrationCheckPreparing
                 | Self::IntegrationCheckRunning
                 | Self::IntegrationRepairQueued

@@ -14,6 +14,7 @@ mod agent_policy;
 mod checkpoint_storage;
 mod controller_lifecycle;
 mod desktop_observations;
+mod failures;
 mod intent_knowledge;
 pub(crate) mod settings_values;
 mod termination_storage;
@@ -28,6 +29,7 @@ pub enum StoreError {
     RequestConflict,
     RevisionConflict(Revision),
     Internal,
+    DatabaseBug { code: String, message: String },
     UsageEvaluation(String),
     WorkConflict,
     WorkState(&'static str),
@@ -39,8 +41,18 @@ pub enum StoreError {
 type Result<T> = std::result::Result<T, StoreError>;
 pub const SCHEMA_VERSION: u32 = 208;
 impl From<pg::Error> for StoreError {
-    fn from(_error: pg::Error) -> Self {
-        eprintln!("Store database operation failed: {_error:?}");
+    fn from(error: pg::Error) -> Self {
+        eprintln!("Store database operation failed: {error:?}");
+        if let pg::Error::Driver(driver) = &error {
+            if let Some(error) = driver.as_db_error() {
+                if failures::sql_is_bug(error.code()) {
+                    return Self::DatabaseBug {
+                        code: error.code().code().into(),
+                        message: error.message().into(),
+                    };
+                }
+            }
+        }
         Self::Internal
     }
 }

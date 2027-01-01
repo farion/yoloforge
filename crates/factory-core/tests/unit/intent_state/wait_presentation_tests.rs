@@ -2,6 +2,20 @@ use super::TicketState;
 use super::TicketState::*;
 
 #[test]
+fn integration_bug_is_red_without_a_wait_deadline_or_an_invented_user_question() {
+    assert_eq!(IntegrationBug.label_de(), "Bug erkannt");
+    assert_eq!(IntegrationBug.label_en(), "Bug detected");
+    assert_eq!(IntegrationBug.pill_status(), "error");
+    assert_eq!(IntegrationBug.presentation_status(100, 100), "error");
+    assert_eq!(IntegrationBug.presentation_status(100, u64::MAX), "error");
+    assert!(IntegrationBug.requires_attention());
+    assert!(IntegrationBug.is_candidate_phase());
+    assert!(!IntegrationBug.milestone_working());
+    assert!(!IntegrationBug.permits("answer"));
+    assert_eq!(IntegrationBug.lifecycle(), InProgress);
+}
+
+#[test]
 fn every_wait_uses_the_requested_boundary_without_changing_work_semantics() {
     let groups: &[(u64, &[TicketState])] = &[
         (

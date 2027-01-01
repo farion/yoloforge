@@ -33,7 +33,7 @@ Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.
 Lokale Änderungen werden ausschließlich
 nach ausdrücklichem Einreichen zur Factory übertragen.
 
-Erforderliches koordiniertes Update: Factory/API (typed-intent-state-v6), Runner,
+Erforderliches koordiniertes Update: Factory/API (typed-intent-state-v7), Runner,
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
@@ -187,3 +187,4 @@ den aktuellen Schritt; sie bestimmt weder Spalte noch Farbe.
 | `integration_check_running` | InProgress | Validierung läuft | Validation running | Validierung | working | — | Der Runner prüft den zusammengeführten Stand vor der Übernahme in main. |
 | `integration_repair_queued` | InProgress | Wartet auf Reparatur | Waiting for repair | Validierung | technical | 5 min | Die Validierung war nicht erfolgreich. Die Factory plant die automatische Reparatur ohne zweiten Prüflauf. |
 | `integration_repair_running` | InProgress | Reparatur läuft | Repair running | Validierung | working | — | Der Integrator bearbeitet den Fehler aus der Validierung. Die Factory übernimmt die Reparatur ohne zweiten Prüflauf. |
+| `integration_bug` | InProgress | Bug erkannt | Bug detected | Validierung | error | — | Ein interner Softwarefehler verhindert die Integrationsprüfung. Der konkrete Fehler steht im Statusdetail. Nach der Behebung läuft der Auftrag automatisch weiter. |

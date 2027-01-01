@@ -380,6 +380,44 @@ fn stateless_candidate_reports_the_check_then_repair_until_main_receipt() {
 }
 
 #[test]
+fn stateless_database_bug_overrides_queue_wait_and_successful_admission_clears_it() {
+    use factory_protocol::project_sync::{Integration, IntegrationStatus};
+    use TicketState::*;
+    let mut row: Integration = serde_json::from_value(serde_json::json!({
+        "sequence":14,"source":"intent","oid":"a".repeat(40),"status":"proposed",
+        "blocker":"database_bug",
+        "delivery_reason":"PostgreSQL 42P08: inconsistent types deduced for parameter $4"
+    }))
+    .unwrap();
+    assert_eq!(
+        candidate_state(&row, Some("queued"), false, None),
+        IntegrationBug
+    );
+    assert_eq!(
+        integration_note(&row, IntegrationBug),
+        "PostgreSQL 42P08: inconsistent types deduced for parameter $4"
+    );
+    row.blocker = None;
+    row.delivery_reason = None;
+    assert_eq!(
+        candidate_state(&row, Some("running"), false, None),
+        IntegrationCheckPreparing
+    );
+    assert_eq!(
+        candidate_state(&row, Some("running"), true, None),
+        IntegrationCheckRunning
+    );
+    row.status = IntegrationStatus::Integrated;
+    row.result = Some("b".repeat(40));
+    row.blocker = Some("database_bug".into());
+    assert_eq!(
+        candidate_state(&row, Some("queued"), false, None),
+        TargetMainConfirmed,
+        "late error observations must never downgrade a completed integration"
+    );
+}
+
+#[test]
 fn stateless_integration_recovery_replaces_current_error_but_never_claims_early_success() {
     use factory_protocol::project_sync::{Integration, IntegrationStatus};
     for blocker in [

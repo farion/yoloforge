@@ -561,6 +561,32 @@ pub(super) fn integration_transition(
     };
     let (row, state) =
         project_integrations::intent_progress(tx, source)?.ok_or(StoreError::Internal)?;
+    apply_integration_transition(tx, project, source, &row, state)
+}
+
+pub(super) fn integration_bug(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    sequence: u64,
+    detail: &str,
+) -> Result<()> {
+    let mut row = project_integrations::entry(tx, project, sequence)?;
+    let Some(source) = row.command.filter(|_| !row.factory_integrated()) else {
+        return Ok(());
+    };
+    row.delivery_reason = Some(detail.into());
+    row.blocker = Some("database_bug".into());
+    let state = integration_state(&row);
+    apply_integration_transition(tx, project, source, &row, state)
+}
+
+fn apply_integration_transition(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    source: CommandId,
+    row: &factory_protocol::project_sync::Integration,
+    state: TicketState,
+) -> Result<()> {
     let ids=tx.prepare("SELECT t.id, c.state, a.role, a.direct_merge_prompt
         FROM tickets t JOIN commands c ON c.id=t.execution_command
         LEFT JOIN command_agents a ON a.command_id=c.id
@@ -572,7 +598,7 @@ pub(super) fn integration_transition(
            'integration_repair_queued','integration_repair_running',
            'integration_checkout_resume','target_main_pending',
            'target_main_confirmed','legacy_factory_confirmed','validation_git_failure',
-           'integration_model_problem','integration_failure','integration_reconnecting')
+            'integration_model_problem','integration_failure','integration_bug','integration_reconnecting')
         AND NOT t.draft
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
         .query_map(params![project.to_string(),source.to_string()],|r|Ok((r.get::<_,String>(0)?,
@@ -586,7 +612,7 @@ pub(super) fn integration_transition(
         }
         let mut ticket =
             relational::load_ticket(tx, raw.parse().map_err(|_| StoreError::Internal)?)?;
-        let note = integration_note(&row, state);
+        let note = integration_note(row, state);
         if ticket.status != state || ticket.routing_note != note {
             ticket.status = state;
             ticket.routing_note = note;
@@ -682,6 +708,7 @@ pub(super) fn integration_state(row: &factory_protocol::project_sync::Integratio
         TicketState::TargetMainPending
     } else {
         match row.blocker.as_deref() {
+            Some("database_bug") => TicketState::IntegrationBug,
             Some("git_failed") => TicketState::ValidationGitFailure,
             Some("model_missing" | "claude_agent_unconfigured") => {
                 TicketState::IntegrationModelProblem

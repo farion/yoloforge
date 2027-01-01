@@ -515,65 +515,6 @@ pub(super) fn excerpt(bytes: &[u8]) -> String {
 }
 
 impl Store {
-    pub(crate) fn claim_project_check(
-        &self,
-        runner: RunnerId,
-        registration: RegistrationId,
-        start_protocol: bool,
-    ) -> Result<Option<wire::Job>> {
-        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = connection.transaction()?;
-        if !super::runner_identities::accepts_intents(&db, runner)? {
-            return Ok(None);
-        }
-        // Reconcile leases before allocation. Only delivery interrupted before
-        // script admission can reuse the same durable Intent budget.
-        expire_leases(&db, None)?;
-        let row = db
-            .query_row(CLAIM_CHECK, [], |r| {
-                Ok((
-                    wire::Job {
-                        id: r
-                            .get::<_, String>(0)?
-                            .parse()
-                            .map_err(|_| pg::Error::Conversion)?,
-                        project: r
-                            .get::<_, String>(1)?
-                            .parse()
-                            .map_err(|_| pg::Error::Conversion)?,
-                        commit: r.get(2)?,
-                        branch: r.get(3)?,
-                        lease_token: start_protocol.then(RequestId::new),
-                    },
-                    r.get::<_, u64>(4)?,
-                ))
-            })
-            .optional()?;
-        if let Some((job, integration)) = &row {
-            db.execute(
-                "UPDATE project_validation_runs SET state='running',runner_id=$1,registration=$2,
-                 lease_until=$3,queued_ms=COALESCE(queued_ms,started_ms),started_ms=$4,
-                 integration=$6,commit_oid=$7,lease_token=$8,start_protocol=$9,
-                 script_started_ms=CASE WHEN $9 THEN NULL ELSE $4 END WHERE id=$5",
-                params![
-                    runner.to_string(),
-                    registration.to_string(),
-                    crate::unix_ms() + LEASE,
-                    crate::unix_ms(),
-                    job.id.to_string(),
-                    integration,
-                    job.commit,
-                    job.lease_token.map(|id| id.to_string()),
-                    start_protocol
-                ],
-            )?;
-            super::intent_state::integration_transition(&db, job.project, *integration)?;
-            super::sync_targets::changed(&db, job.project)?;
-        }
-        db.commit()?;
-        Ok(row.map(|(job, _)| job))
-    }
-
     pub(crate) fn update_project_check(
         &self,
         runner: RunnerId,
@@ -849,4 +790,5 @@ impl Store {
 #[path = "../../tests/unit/store/project_checks/tests.rs"]
 mod tests;
 
+mod claims;
 mod reads;

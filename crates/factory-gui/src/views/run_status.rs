@@ -18,6 +18,7 @@ impl App {
                 | IntegrationRepairRunning
                 | IntegrationModelProblem
                 | IntegrationFailure
+                | IntegrationBug
                 | IntegrationReconnecting
                 | IntegrationRetry
                 | IntegrationAgentMerge

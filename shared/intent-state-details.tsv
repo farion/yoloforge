@@ -27,6 +27,7 @@ LegacyFactoryConfirmed	Der frühere Abschluss enthält keinen zugehörigen Integ
 StateUnresolved	Die Factory konnte den gespeicherten Auftrag seiner Ausführung nicht zuordnen.	The Factory could not match the saved request to its execution.
 InternalFailure	Bei der Verarbeitung des Implementer-Auftrags ist ein interner Fehler aufgetreten.	An internal error occurred while processing the Implementer request.
 IntegrationFailure	Die Factory konnte die Übernahme des freigegebenen Ergebnisses in main nicht abschließen.	The Factory could not finish integrating the approved result into main.
+IntegrationBug	Ein interner Softwarefehler verhindert die Integrationsprüfung. Der konkrete Fehler steht im Statusdetail. Nach der Behebung läuft der Auftrag automatisch weiter.	An internal software bug prevents the integration check. The status detail identifies the error. The request resumes automatically once it is fixed.
 WaitingRunner	Die Ausführung wartet auf die Verbindung mit dem zugeordneten Runner.	Execution is waiting for the assigned Runner to connect.
 WaitingSource,WaitingSynchronization	Der benötigte Projektstand wird mit dem Runner synchronisiert.	The required project state is being synchronized with the Runner.
 WaitingSession	Die Session verarbeitet noch den vorherigen Auftrag.	The session is still processing the previous request.
