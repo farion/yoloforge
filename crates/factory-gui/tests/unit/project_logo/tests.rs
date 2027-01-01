@@ -56,14 +56,27 @@ fn missing_logos_paint_initials_in_selected_and_unselected_rows_and_previews() {
 
 #[test]
 fn rail_logo_fills_the_adjacent_button_with_matching_corners() {
-    for uploaded in [false, true] {
+    for (uploaded, hovered) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut app = fixture();
         app.settings.sidebar_collapsed = true;
         app.fixture_snapshot_mut().projects[0].logo = uploaded.then(logo);
         let ctx = app.backend.context().clone();
+        crate::tests::shell_frame(&mut app, egui::vec2(820.0, 560.0), vec![]);
+        let (selector, _): (Rect, Rect) = ctx
+            .data(|d| d.get_temp(egui::Id::new("test-project-controls")))
+            .unwrap();
+        let pointer = if hovered {
+            selector.center()
+        } else {
+            egui::pos2(800.0, 540.0)
+        };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
-            let output = crate::tests::shell_frame(&mut app, egui::vec2(820.0, 560.0), vec![]);
+            let output = crate::tests::shell_frame(
+                &mut app,
+                egui::vec2(820.0, 560.0),
+                vec![egui::Event::PointerMoved(pointer)],
+            );
             let (selector, menu): (Rect, Rect) = ctx
                 .data(|d| d.get_temp(egui::Id::new("test-project-controls")))
                 .unwrap();
@@ -76,11 +89,11 @@ fn rail_logo_fills_the_adjacent_button_with_matching_corners() {
                         && shape.brush.is_some() == uploaded
                         && (uploaded || shape.fill == design::SEPARATOR_COLOR) =>
                 {
-                    Some(shape)
+                    Some((item, shape))
                 }
                 _ => None,
             });
-            if let Some(logo_shape) = logo_shape {
+            if let Some((item, logo_shape)) = logo_shape {
                 let button_shape = output
                     .shapes
                     .iter()
@@ -91,6 +104,32 @@ fn rail_logo_fills_the_adjacent_button_with_matching_corners() {
                     .unwrap();
                 assert_eq!(logo_shape.corner_radius, button_shape.corner_radius);
                 assert!(logo_shape.corner_radius.nw > 0);
+                assert!(logo_shape.stroke.is_empty(), "Logos must not have a border");
+                if let Some(brush) = &logo_shape.brush {
+                    assert_eq!(
+                        brush.uv,
+                        Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        "The whole uploaded image must fill the button"
+                    );
+                }
+                let primitives = ctx.tessellate(vec![item.clone()], output.pixels_per_point);
+                let mut painted = Rect::NOTHING;
+                for primitive in primitives {
+                    if let egui::epaint::Primitive::Mesh(mesh) = primitive.primitive {
+                        assert!(primitive.clip_rect.contains_rect(selector));
+                        for vertex in mesh.vertices {
+                            if vertex.color.a() > 0 {
+                                painted.extend_with(vertex.pos);
+                            }
+                        }
+                    }
+                }
+                let tolerance = 1.0 / output.pixels_per_point;
+                assert!(
+                    (painted.min - selector.min).abs().max_elem() <= tolerance
+                        && (painted.max - selector.max).abs().max_elem() <= tolerance,
+                    "The painted logo must reach every button edge: {painted:?} vs {selector:?}"
+                );
                 if !uploaded {
                     let initial = app.available_projects()[0]
                         .name
