@@ -33,6 +33,7 @@ mod archive_blobs;
 mod archive_files;
 mod attach;
 mod background_imports;
+mod build_cache;
 mod checkout_repair;
 mod checkpoint;
 mod claude_usage;
@@ -368,6 +369,8 @@ async fn run(
         return Ok(());
     }
     let health = health::Health::default();
+    let _build_cache_stop =
+        build_cache::start(args.clone(), journal.maintenance_lane()?, health.clone());
     let managed_server = opencode_supervisor::Supervisor::spawn(&args, &health);
     let instance_id = args.instance_id.unwrap_or_else(InstanceId::new);
     let mut registration: Option<heartbeat::Lease> = None;

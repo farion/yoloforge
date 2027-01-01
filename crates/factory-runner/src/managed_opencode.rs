@@ -564,6 +564,7 @@ pub(crate) async fn start(
             // Agent workspaces otherwise accumulate full debug information and
             // incremental state independently for every job.
             .envs(cargo_build_env(std::env::var_os("CARGO_TARGET_DIR")))
+            .envs(crate::build_cache::compiler_environment(&cache))
             .envs(build_budget_env(|key| std::env::var_os(key)))
             .envs(workspace_policy::toolchain_env(|key| std::env::var_os(key)))
             .envs(rustup_env(|key| std::env::var_os(key)))
@@ -784,10 +785,10 @@ mod workspace_policy;
 use configuration::cached_values_grant_matches;
 #[cfg(test)]
 use configuration::configure_claude_agent;
-pub(crate) use configuration::register_build_cache;
 pub(crate) use configuration::sync_project_knowledge;
 pub(crate) use configuration::sync_values_grant;
 use configuration::write_config;
+pub(crate) use configuration::{build_cache_root, register_build_cache};
 use workspace_policy::build_budget_env;
 use workspace_policy::cargo_build_env;
 use workspace_policy::parse_jsonc;

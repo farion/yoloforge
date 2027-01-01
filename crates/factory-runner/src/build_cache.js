@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { createHash } from "node:crypto"
-import { mkdir, readFile, realpath } from "node:fs/promises"
+import { mkdir, open, readFile, realpath, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -28,17 +28,19 @@ export default Plugin.define({
       await mkdir(npm, { recursive: true })
       env.npm_config_cache = npm
 
-      // Cargo can treat another checkout of the same package as fresh even
-      // when its sources differ. Keep build artifacts scoped to the worktree;
-      // Cargo still checks compiler, flags, target and profile changes there.
-      const key = createHash("sha256").update(`${process.platform}\0${process.arch}\0${workspaceKey}`)
-      for (const name of ["Cargo.lock", "rust-toolchain", "rust-toolchain.toml"]) {
-        const content = await readFile(path.join(workspace, name))
-          .catch(error => { if (error.code !== "ENOENT") throw error; return Buffer.alloc(0) })
-        key.update(`\0${name}\0${digest(content)}`)
-      }
-      const cargo = path.join(cache, "c", key.digest("hex").slice(0, 32))
+      // Isolate checkouts, not lockfile/toolchain revisions: Cargo already
+      // invalidates those. Extra generations used to accumulate indefinitely.
+      const key = digest(`${process.platform}\0${process.arch}\0${workspaceKey}`).slice(0, 32)
+      const cargo = path.join(cache, "c", key)
       await mkdir(cargo, { recursive: true })
+      await writeFile(path.join(cargo, ".worktree"), workspaceKey)
+      const used = await open(path.join(cargo, ".last-used"), "a")
+      try {
+        const now = new Date()
+        await used.utimes(now, now)
+      } finally {
+        await used.close()
+      }
       env.CARGO_TARGET_DIR = cargo
     })
   },

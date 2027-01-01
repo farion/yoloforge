@@ -41,7 +41,7 @@ struct Worktree {
     key: String,
 }
 
-fn identity(branch: &str) -> Option<(StreamId, u64, String)> {
+pub(crate) fn identity(branch: &str) -> Option<(StreamId, u64, String)> {
     let key = branch.strip_prefix("factory/")?;
     let (stream, epoch) = match key.split_once("-epoch-") {
         Some((stream, epoch)) => (stream, epoch.parse::<u64>().ok()?),

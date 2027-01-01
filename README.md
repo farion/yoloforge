@@ -82,6 +82,30 @@ den Ausgabepfad; vor dem Start immer den gewünschten Stand bauen.
 Bei einem gemeinsamen Ordner betrifft ein unbeschränktes `cargo clean` auch
 Builddateien anderer Projekte. Nicht während fremder Builds bereinigen.
 
+Verwaltete Runner warten ihre eigenen Rust-Build-Caches automatisch im Hintergrund,
+beim Start und danach alle fünf Minuten, auch ohne Factory-Verbindung:
+
+- Pro Arbeitsverzeichnis bleibt ein stabiler Buildpfad erhalten. Lockfile- oder
+  Toolchain-Wechsel erzeugen keine zusätzlichen Cache-Generationen.
+- Das Budget beträgt **40 GiB**. Bei weniger als **30 GiB freiem Speicher** werden
+  ebenfalls die ältesten ruhenden Builds entfernt. Nach einer Shell-Nutzung gilt
+  eine Ruhefrist von 15 Minuten; nach sieben Tagen werden unbenutzte Builds auch
+  ohne Speicherdruck entfernt. Caches entfernter Arbeitsverzeichnisse werden beim
+  nächsten Wartungslauf geleert. Historische Cache-Generationen sind eingeschlossen.
+- Aktive Runner-Aufträge und Cargos native Build-Sperren schützen laufende Builds.
+  Gesperrte Caches werden ohne Warten übersprungen und später erneut geprüft.
+  Arbeitsdateien, Git-Daten und fremde Buildpfade werden nicht bereinigt.
+- Ein installiertes `sccache` wird automatisch als Compiler-Cache verwendet, mit
+  eigenem Runner-Verzeichnis, eigenem Server-Endpunkt und **20 GiB Limit**.
+  Ohne Installation wird normal kompiliert; ein ausdrücklich gesetzter
+  `RUSTC_WRAPPER` bleibt erhalten. Es werden keine Werkzeuge automatisch installiert.
+
+Die Budgets betreffen wiederverwendbare Rust-Builddateien, nicht Quellcode,
+Archive, Cargo-Downloads oder andere Werkzeug-Caches. Aktive Builds und frisch
+benutzte Ausgaben können das Build-Budget vorübergehend überschreiten; sie werden
+nicht mitten in der Arbeit gelöscht. Die Funktion wird mit dem aktualisierten
+Runner aktiv, ohne zusätzliche Befehle oder Einstellungen in Desktop oder Android.
+
 Dark Theme, Aufgaben-/Fragenverwaltung, schreibgeschützte OpenCode-Tabs,
 Instanzpräsenz, Orchestrator, Runner, Diagnose und globale Benachrichtigungen.
 

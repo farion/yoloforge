@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -43,6 +43,10 @@ test("shell reuses compatible cache paths without exposing them to other project
   const second = await run(b)
   assert.notEqual(second.CARGO_TARGET_DIR, first.CARGO_TARGET_DIR)
   assert.equal(second.npm_config_cache, first.npm_config_cache)
+  const usage = path.join(second.CARGO_TARGET_DIR, ".last-used")
+  await utimes(usage, new Date("2000-01-01"), new Date("2000-01-01"))
+  await run(b)
+  assert.ok((await stat(usage)).mtimeMs > Date.parse("2000-01-02"))
   for (const dir of [c, d]) {
     const other = await run(dir)
     assert.notEqual(other.CARGO_TARGET_DIR, first.CARGO_TARGET_DIR)
@@ -50,8 +54,12 @@ test("shell reuses compatible cache paths without exposing them to other project
   }
   await writeFile(path.join(b, "rust-toolchain.toml"), '[toolchain]\nchannel="stable"\n')
   const changed = await run(b)
-  assert.notEqual(changed.CARGO_TARGET_DIR, second.CARGO_TARGET_DIR)
+  assert.equal(changed.CARGO_TARGET_DIR, second.CARGO_TARGET_DIR)
   assert.equal(changed.npm_config_cache, first.npm_config_cache)
+  await writeFile(path.join(b, "Cargo.lock"), "changed dependency graph")
+  assert.equal((await run(b)).CARGO_TARGET_DIR, second.CARGO_TARGET_DIR)
+  assert.equal(await readFile(path.join(second.CARGO_TARGET_DIR, ".worktree"), "utf8"),
+    process.platform === "win32" ? b.replaceAll("\\", "/") : b)
   assert.deepEqual(await run(a, b), {})
   assert.deepEqual(await run(tmp), {})
 
@@ -69,6 +77,7 @@ test("shell reuses compatible cache paths without exposing them to other project
     // Both worktrees get the same lockfile but different Cargo output paths:
     // without worktree isolation the second run can execute the first binary.
     await rm(path.join(b, "rust-toolchain.toml"))
+    await rm(path.join(b, "Cargo.lock"))
     for (const [dir, value] of [[a, "first"], [b, "second"], [c, "other-project"]]) {
       await mkdir(path.join(dir, "src"))
       await writeFile(path.join(dir, "Cargo.toml"), '[package]\nname="cache_probe"\nversion="0.1.0"\nedition="2021"\n')
@@ -81,6 +90,9 @@ test("shell reuses compatible cache paths without exposing them to other project
       const env = await run(dir)
       assert.equal(exec("cargo", ["run", "--offline", "--quiet"], dir, env), value)
     }
+    // Reusing a worktree's stable target must still rebuild changed sources.
+    await writeFile(path.join(a, "src", "main.rs"), 'fn main() { println!("updated"); }\n')
+    assert.equal(exec("cargo", ["run", "--offline", "--quiet"], a, await run(a)), "updated")
 
     const packageDir = path.join(tmp, "package")
     await mkdir(packageDir)

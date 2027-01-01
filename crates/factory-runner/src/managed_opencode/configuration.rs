@@ -151,23 +151,29 @@ pub(super) async fn write_config(
     replace_private(output, &content)
 }
 
+fn build_cache_base(root: &Path, runner: factory_core::RunnerId) -> &Path {
+    // Desktop runners already have a private UUID directory. Keep the cache
+    // beside even legacy workspaces there, outside any Git checkout.
+    root.parent()
+        .filter(|parent| {
+            parent.file_name() == Some(std::ffi::OsStr::new(&runner.to_string()))
+                && (root.ends_with("w") || root.ends_with(format!("workspaces-{runner}")))
+        })
+        .unwrap_or(root)
+}
+
+pub(crate) fn build_cache_root(root: &Path, runner: factory_core::RunnerId) -> PathBuf {
+    crate::paths::group(build_cache_base(root, runner), ".build-cache")
+}
+
 pub(super) fn build_cache_path(
     root: &Path,
     runner: factory_core::RunnerId,
     project: factory_core::ProjectId,
 ) -> Result<PathBuf> {
-    // Desktop runners already have a private UUID directory. Keep the cache
-    // beside even legacy workspaces there, outside any Git checkout.
-    let base = root
-        .parent()
-        .filter(|parent| {
-            parent.file_name() == Some(std::ffi::OsStr::new(&runner.to_string()))
-                && (root.ends_with("w") || root.ends_with(format!("workspaces-{runner}")))
-        })
-        .unwrap_or(root);
+    let base = build_cache_base(root, runner);
     let key = Sha256::digest(format!("{runner}/{project}").as_bytes());
-    Ok(crate::paths::group(base, ".build-cache")
-        .join(crate::paths::name(base, &format!("{key:x}")[..32])?))
+    Ok(build_cache_root(root, runner).join(crate::paths::name(base, &format!("{key:x}")[..32])?))
 }
 
 pub(crate) fn register_build_cache(
