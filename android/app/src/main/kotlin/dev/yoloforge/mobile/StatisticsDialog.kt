@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,12 +20,17 @@ internal class StatisticsDialog(
     kind: String,
     private val id: String,
     private val api: Api,
-) : OutputDialogWindow(context, "Statistik", "Schließen", 720) {
+) :
+    OutputDialogWindow(
+        context,
+        context.getString(R.string.statistics_title),
+        context.getString(R.string.statistics_close),
+        720,
+    ) {
     private val path = "/v1/${if (kind == "intent") "tickets" else "directs"}/$id/statistics"
     private val reads = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var result by mutableStateOf<StatisticsData?>(null)
     private var failure by mutableStateOf<String?>(null)
-    private var expanded by mutableStateOf<Set<String>>(emptySet())
     private var loading = false
     private var dirty = false
 
@@ -38,17 +42,7 @@ internal class StatisticsDialog(
                 )
                 setContent {
                     YoloTheme {
-                        StatisticsScreen(
-                            result,
-                            failure,
-                            expanded,
-                            stringResource(R.string.statistics_details_expanded),
-                            stringResource(R.string.statistics_details_collapsed),
-                            { stringResource(R.string.statistics_section_details, it) },
-                            { SkeletonScreen(SkeletonKind.ROWS) },
-                        ) { key ->
-                            expanded = if (key in expanded) expanded - key else expanded + key
-                        }
+                        StatisticsScreen(result, failure, { SkeletonScreen(SkeletonKind.ROWS) })
                     }
                 }
             },

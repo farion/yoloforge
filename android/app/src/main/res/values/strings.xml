@@ -48,9 +48,8 @@
     <string name="intent_prompt_rework">Nacharbeit anfordern</string>
     <string name="intent_prompt_send">Senden</string>
     <string name="local_copy_countdown">Lokale Änderungen – automatische Übernahme in %1$s, sofern keine weiteren Änderungen erfolgen.</string>
-    <string name="statistics_details_expanded">− Details</string>
-    <string name="statistics_details_collapsed">+ Details</string>
-    <string name="statistics_section_details">%1$s: Details</string>
+    <string name="statistics_title">Statistik</string>
+    <string name="statistics_close">Schließen</string>
     <string name="content_loading">Inhalte werden geladen …</string>
     <string name="engineer_reset_saved">Engineer-Kontext zurückgesetzt. Workspace und bisherige Sessions bleiben erhalten.</string>
     <string name="engineer_reset_failed">Neue Engineer-Session konnte nicht angefordert werden: </string>

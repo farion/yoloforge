@@ -13,6 +13,22 @@ Die Projektion hat Version 2, die Dateitypzuordnung Version 1. Dezimalwerte
 werden im Transport als Strings erhalten; fehlende Werte sind von gemessenen
 Nullwerten unterscheidbar.
 
+## Kompakte Statistikansicht
+
+Desktop und Android zeigen dieselben sechs Kategorien ohne aufklappbare Details:
+Tokens, Zeit, Nettoänderungen, Tool-Aufrufe, Ablauf und Prompts. Nur gelesene
+Cache-Tokens werden separat angezeigt. Der vorhandene Token-Gesamtwert enthält
+weiterhin alle gemeldeten Komponenten, einschließlich Reasoning und Cache-Schreiben.
+LLM und Tools zeigen ausschließlich ihre summierten Dauern. Zahlen sind lokalisiert,
+Zeiten verwenden `HH:MM:SS` ohne Tagesumbruch; fehlende Werte erscheinen als `–`.
+Erklärungen sind per Tooltip beziehungsweise Antippen erreichbar.
+
+Die vorhandene Projektion enthält keine kategorienübergreifende Intervallvereinigung.
+Deshalb erscheint die Gesamtzeit als `–`: Weder die Summe paralleler LLM-/Tool-Dauern
+noch die Addition getrennt vereinigter Aktiv-/Wartezeiten ergibt eine
+überschneidungsfreie Gesamtzeit. Die Ansicht führt dafür keine neue Erfassung,
+Berechnung auf dem Server oder zusätzliche Abfrage ein.
+
 ## Quellen und Verarbeitung
 
 - Archivänderungen und Command-Änderungen werden transaktional in
