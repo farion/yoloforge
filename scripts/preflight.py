@@ -6,7 +6,7 @@ import ast
 import errno
 import json
 import ntpath
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import re
 from pathlib import Path
@@ -64,8 +64,9 @@ def source_checks():
         [python, "-m", "unittest", "discover", "-s", "android/tools", "-p", "test_*.py"],
         [python, "scripts/test-loc-histogram.py"],
         [python, "scripts/loc-histogram.py", "--languages", "Rust", "Python", "--check-limit"],
+        # This suite runs generate-event-replay-storage.py --check in its setup.
         [python, "scripts/test-event-replay-rust.py"],
-        [python, "scripts/generate-event-replay-storage.py", "--check"],
+        [python, "scripts/generate-native-archive.py", "--check"],
         [python, "scripts/test-read-boundaries.py"],
         [python, "docs/api/generate.py", "--check"],
         [python, "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],
@@ -238,6 +239,8 @@ def checks(scopes, target=None, *, packages=None, release=False):
 
 def check_environment():
     env = dict(os.environ)
+    # Source files and generated contracts are UTF-8, independent of the host code page.
+    env["PYTHONUTF8"] = "1"
     # Never accidentally use an operator's or a developer's real database.
     for key in (
         "DATABASE_URL",
@@ -307,7 +310,12 @@ def source_command(command, source):
 
 
 def source_directory(command, source):
-    return io_path(source, windows=True) if python_tool(command) else command_directory(source)
+    directory = command_directory(source)
+    # Absolute Python entrypoints carry the verbatim prefix separately. A short
+    # ordinary cwd lets Python checks launch rustfmt and other native tools too.
+    if python_tool(command) and len(directory.encode("utf-16-le")) // 2 >= 260:
+        return io_path(source, windows=True)
+    return directory
 
 
 def integration_source(source, env):
@@ -544,41 +552,44 @@ def run_checks(source, scopes, target, env):
     return 0
 
 
+def quick_rustfmt_commands(files):
+    prefix = ["rustfmt", "--edition", "2021", "--emit", "stdout", "--config", "skip_children=true"]
+    # Rustfmt is single-threaded. Partition without recursively parsing modules
+    # and keep each Windows invocation below CreateProcess's command-line limit.
+    workers = min(4, len(files))
+    for index in range(workers):
+        batch = prefix.copy()
+        length = len(subprocess.list2cmdline(prefix))
+        for path in files[index::workers]:
+            arg_length = 1 + len(subprocess.list2cmdline([path]).encode("utf-16-le")) // 2
+            if os.name == "nt" and length + arg_length > 30_000:
+                yield batch
+                batch = prefix.copy()
+                length = len(subprocess.list2cmdline(prefix))
+            batch.append(path)
+            length += arg_length
+        yield batch
+
+
 def run_quick(source, env):
     """Syntax/contracts only: no compilation, network, JVM, or test services."""
     cwd = command_directory(source)
     if (source / ".git").exists():
         tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=cwd).decode().split("\0")
-        files = [source / name for name in tracked if name and (source / name).is_file()]
+        files = [
+            source / name
+            for name in tracked
+            if name.endswith((".py", ".toml", ".rs")) and (source / name).is_file()
+        ]
     else:
         # An immutable git archive contains only versioned files.
         files = [path for path in source.rglob("*") if path.is_file()]
-    for path in files:
-        if path.suffix == ".py":
-            ast.parse(path.read_bytes(), filename=str(path))
-        elif path.suffix == ".toml":
-            tomllib.loads(path.read_text(encoding="utf-8"))
     rust_files = [str(path.relative_to(source)) for path in files if path.suffix == ".rs"]
-    # rustfmt is single-threaded. Partition its inputs without excluding any
-    # tracked Rust file or recursively parsing modules a second time.
-    rust_batches = [rust_files[index::4] for index in range(min(4, len(rust_files)) or 1)]
     commands = [
         *source_checks(),
         ["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"],
         # Parse Rust without requiring rustc, dependencies, linking, or formatting changes.
-        *[
-            [
-                "rustfmt",
-                "--edition",
-                "2021",
-                "--emit",
-                "stdout",
-                "--config",
-                "skip_children=true",
-                *batch,
-            ]
-            for batch in rust_batches
-        ],
+        *quick_rustfmt_commands(rust_files),
     ]
     commands = [source_command(command, source) for command in commands]
     # These commands only read the checkout. Run every check concurrently:
@@ -586,29 +597,31 @@ def run_quick(source, env):
     # nine-second watchdog on Windows even when each check succeeds.
     failed = 0
     with ThreadPoolExecutor(max_workers=len(commands)) as pool:
-        pending = []
+        pending = {}
         for command in commands:
             print("QUICK CHECK:", shlex.join(command[:8]), flush=True)
-            pending.append(
-                (
-                    command,
-                    pool.submit(
-                        subprocess.run,
-                        command,
-                        cwd=io_path(source, windows=True) if python_tool(command) else cwd,
-                        env=env,
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL
-                        if command[0] in ("cargo", "rustfmt")
-                        else subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                    ),
-                )
+            future = pool.submit(
+                subprocess.run,
+                command,
+                cwd=source_directory(command, source),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL
+                if command[0] in ("cargo", "rustfmt")
+                else subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
-        for command, future in pending:
+            pending[future] = command
+        for path in files:
+            if path.suffix == ".py":
+                ast.parse(path.read_bytes(), filename=str(path))
+            elif path.suffix == ".toml":
+                tomllib.loads(path.read_text(encoding="utf-8"))
+        for future in as_completed(pending):
+            command = pending[future]
             try:
                 result = future.result()
                 for output in (result.stdout, result.stderr):

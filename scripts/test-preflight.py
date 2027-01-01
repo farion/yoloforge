@@ -405,6 +405,18 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
         with patch.object(preflight.os, "name", "posix"):
             self.assertEqual(preflight.command_directory(r"\\?\literal"), r"\\?\literal")
 
+    def test_windows_quick_rustfmt_keeps_all_inputs_within_the_command_line_limit(self):
+        paths = [f"crates/a long directory/{'detail-' * 20}{index}.rs" for index in range(1200)]
+        with patch.object(preflight.os, "name", "nt"):
+            commands = list(preflight.quick_rustfmt_commands(paths))
+        self.assertCountEqual(
+            paths, [path for command in commands for path in command if path.endswith(".rs")]
+        )
+        self.assertGreater(len(commands), 4)
+        for command in commands:
+            length = len(preflight.subprocess.list2cmdline(command).encode("utf-16-le")) // 2
+            self.assertLess(length, 32_767)
+
     def test_windows_python_sources_keep_extended_paths_and_discovery_patterns(self):
         python = preflight.sys.executable
         root = r"C:\runner\deep worktree"
@@ -441,9 +453,9 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
             self.assertEqual(
                 preflight.source_command(["rustfmt", "source.rs"], root), ["rustfmt", "source.rs"]
             )
-            self.assertEqual(
-                preflight.source_directory(script, root), r"\\?\C:\runner\deep worktree"
-            )
+            self.assertEqual(preflight.source_directory(script, root), root)
+            long_root = root + "\\nested" * 40
+            self.assertEqual(preflight.source_directory(script, long_root), "\\\\?\\" + long_root)
             self.assertEqual(preflight.source_directory(["rustfmt"], root), root)
         with patch.object(preflight.os, "name", "posix"):
             self.assertEqual(preflight.source_command(script, root), script)
