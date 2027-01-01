@@ -269,7 +269,11 @@ pub(super) fn draw_card(
         .interact(
             rect,
             ui.id().with(("flow-task", c.ticket.id)),
-            Sense::click(),
+            if ordering::movable(s, c.ticket) {
+                Sense::click_and_drag()
+            } else {
+                Sense::click()
+            },
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let at = |x, y| rect.min + egui::vec2(x, y);
@@ -438,6 +442,13 @@ pub(super) fn draw_card(
     #[cfg(test)]
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(("test-flow-task", c.ticket.id)), rect));
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new(("test-flow-task-response", c.ticket.id)),
+            response.id,
+        );
+    });
     response
 }
 

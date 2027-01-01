@@ -39,7 +39,7 @@ pub(super) const HISTORY_PROJECT_LOCAL_MCPS: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_LOCAL_MCPS_REQUIRED: Table = Table {
     name: "history_project_local_mcps_required",
-    parent: Some(105),
+    parent: Some(106),
     path: &["required"],
     depth: 1,
     named: false,
@@ -47,7 +47,7 @@ pub(super) const HISTORY_PROJECT_LOCAL_MCPS_REQUIRED: Table = Table {
 };
 pub(super) const HISTORY_PROJECT_LOCAL_MCPS_OPTIONAL: Table = Table {
     name: "history_project_local_mcps_optional",
-    parent: Some(105),
+    parent: Some(106),
     path: &["optional"],
     depth: 1,
     named: false,

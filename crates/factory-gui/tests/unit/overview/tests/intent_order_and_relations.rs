@@ -1,0 +1,132 @@
+#[test]
+fn waiting_order_roundtrips_and_direct_relations_do_not_expand_transitively() {
+    let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+    s.streams.clear();
+    s.commands.clear();
+    s.questions.clear();
+    let mut a = s.tickets[0].clone();
+    a.status = TicketState::Backlog;
+    a.execution_command = None;
+    a.draft = false;
+    a.depends_on.clear();
+    let mut b = a.clone();
+    b.id = TicketId::new();
+    b.depends_on = vec![a.id];
+    let mut c = a.clone();
+    c.id = TicketId::new();
+    c.depends_on = vec![b.id];
+    let mut d = a.clone();
+    d.id = TicketId::new();
+    d.depends_on = vec![c.id];
+    s.tickets = vec![a.clone(), b.clone(), c.clone(), d.clone()];
+    s.scheduler_policies = vec![SchedulerPolicy {
+        project_id: a.project_id,
+        revision: Revision(2),
+        enabled: true,
+        runner_ids: vec![],
+        max_parallel: 2,
+        intent_order: vec![c.id, b.id, a.id, d.id],
+    }];
+    let s: Snapshot = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+    let state = FlowState::default();
+    let order: Vec<_> = lanes(&s, &state, Some(a.project_id))[0]
+        .cards
+        .iter()
+        .map(|card| card.ticket.id)
+        .collect();
+    assert_eq!(order, [c.id, b.id, a.id, d.id]);
+    assert_eq!(
+        relationships::direct(&s, b.id),
+        [(a.id, true), (c.id, false)]
+    );
+    assert!(ordering::movable(&s, &b));
+    b.status = TicketState::Dispatching;
+    assert!(!ordering::movable(&s, &b));
+    assert_eq!(s.tickets[1].depends_on, [a.id]);
+}
+
+#[test]
+fn hovered_and_keyboard_focused_cards_select_the_same_direct_relationships() {
+    let mut app = crate::tests::fixture();
+    app.set_page(Page::Overview);
+    let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
+    let size = egui::vec2(1800.0, 1000.0);
+    frame(&mut app, size, vec![]);
+    let ctx = app.backend.context().clone();
+    let rect = ctx
+        .data(|data| data.get_temp::<Rect>(egui::Id::new(("test-flow-task", ticket))))
+        .unwrap();
+    frame(
+        &mut app,
+        size,
+        vec![egui::Event::PointerMoved(rect.center())],
+    );
+    assert_eq!(app.factory_flow.relations, Some(ticket));
+    let response = ctx
+        .data(|data| data.get_temp::<egui::Id>(egui::Id::new(("test-flow-task-response", ticket))))
+        .unwrap();
+    ctx.memory_mut(|memory| memory.request_focus(response));
+    frame(&mut app, size, vec![egui::Event::PointerGone]);
+    assert_eq!(app.factory_flow.relations, Some(ticket));
+}
+
+#[test]
+fn keyboard_ordering_moves_only_a_waiting_card_and_keeps_running_slots() {
+    let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+    s.streams.clear();
+    let mut first = s.tickets[0].clone();
+    first.status = TicketState::Backlog;
+    first.execution_command = None;
+    first.draft = false;
+    let mut second = first.clone();
+    second.id = TicketId::new();
+    let mut running = first.clone();
+    running.id = TicketId::new();
+    running.status = TicketState::Dispatching;
+    s.tickets = vec![first.clone(), running.clone(), second.clone()];
+    let ctx = egui::Context::default();
+    let mut response_id = None;
+    let mut change = None;
+    for focused in [false, true] {
+        let mut input = egui::RawInput::default();
+        if focused {
+            ctx.memory_mut(|memory| memory.request_focus(response_id.unwrap()));
+            input.events.push(egui::Event::Key {
+                key: egui::Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::ALT,
+            });
+        }
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let response = ui.button("waiting");
+                response_id = Some(response.id);
+                change =
+                    ordering::controls(ui, &response, &s, &second, &[first.id, second.id], true);
+            });
+        });
+    }
+    assert_eq!(change, Some((second.id, Some(first.id))));
+    assert!(!ordering::movable(&s, &running));
+    let before = lanes(&s, &FlowState::default(), Some(first.project_id))[0]
+        .cards
+        .iter()
+        .position(|card| card.ticket.id == running.id)
+        .unwrap();
+    s.scheduler_policies = vec![SchedulerPolicy {
+        project_id: first.project_id,
+        revision: Revision(1),
+        enabled: true,
+        runner_ids: vec![],
+        max_parallel: 2,
+        intent_order: vec![second.id, first.id],
+    }];
+    let after = lanes(&s, &FlowState::default(), Some(first.project_id))[0]
+        .cards
+        .iter()
+        .position(|card| card.ticket.id == running.id)
+        .unwrap();
+    assert_eq!(before, after);
+}

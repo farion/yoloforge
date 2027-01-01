@@ -4,6 +4,7 @@ include!(
     "tests/unreachable_publication_runner_has_short_pill_and_full_blocker_not_git_activity.rs"
 );
 include!("tests/waiting_and_visibility.rs");
+include!("tests/intent_order_and_relations.rs");
 include!("tests/overview_cards_are_in_place_on_reflow_and_on_return.rs");
 include!("tests/overview_loading_and_attention.rs");
 include!("tests/overview_scrolls_at_the_edges_with_compact_canvas_insets.rs");

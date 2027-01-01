@@ -59,6 +59,7 @@ private fun MainActivity.renderOverview(reopenMenu: Boolean, previous: OverviewM
     val lanes: Array<OverviewLane?> = arrayOfNulls<OverviewLane>(count)
     overviewScrolls = arrayOfNulls<ScrollView>(count)
     val board = FrameLayout(this)
+    val relationControls = collectionContent(labels = emptyList()) {}
     val motion = OverviewMotion(board, count)
     overviewMotion = motion
     val pager: ViewPager =
@@ -139,6 +140,7 @@ private fun MainActivity.renderOverview(reopenMenu: Boolean, previous: OverviewM
         }
     )
     board.addView(pager, FrameLayout.LayoutParams(-1, -1))
+    OverviewRelationsHost(this, board, relationControls)
     page.addView(board, LinearLayout.LayoutParams(-1, -1))
     val render: () -> Unit = { renderStages(lanes.requireNoNulls(), motion) }
     cardPreviewToggle(header, overviewPreview) {
@@ -233,6 +235,10 @@ internal fun MainActivity.intentCard(
         if (presentation.state.isCandidatePhase) "Factory"
         else actor + (if (model.isEmpty()) "" else " · " + model)
     val card = WorkCardView(this)
+    if (overview) {
+        card.tag = "intent-relation-${ticket.optString("id")}"
+        card.inspect = { selectOverviewRelation(card, ticket.optString("id")) }
+    }
     val state =
         WorkCard(
             title = IntentText.title(ticket),

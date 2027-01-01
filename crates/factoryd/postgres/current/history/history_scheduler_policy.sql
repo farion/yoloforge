@@ -27,7 +27,8 @@ CREATE TABLE history_scheduler_policy (
     max_parallel_value numeric(20,0),
     CHECK(max_parallel_present IS TRUE OR max_parallel_value IS NULL),
     CHECK(max_parallel_present IS NOT TRUE OR max_parallel_value IS NOT NULL),
-    CHECK(max_parallel_value BETWEEN 0 AND 18446744073709551615)
+    CHECK(max_parallel_value BETWEEN 0 AND 18446744073709551615),
+    intent_order_present boolean
 );
 CREATE FUNCTION history_scheduler_policy_sources_valid() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

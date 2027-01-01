@@ -1,4 +1,12 @@
 <resources>
+    <string name="overview_relations_select">Abhängigkeiten auswählen</string>
+    <string name="overview_relations_hint">Kachel lange drücken oder fokussieren: direkte Abhängigkeiten</string>
+    <string name="overview_relations_prerequisite">Gestrichelt: Voraussetzung → Auswahl</string>
+    <string name="overview_relations_dependent">Durchgezogen: Auswahl → abhängig</string>
+    <string name="overview_relations_outside">Außerhalb des sichtbaren Bereichs</string>
+    <string name="overview_order_up">Weiter nach oben</string>
+    <string name="overview_order_down">Weiter nach unten</string>
+    <string name="overview_relations_close">Auswahl aufheben</string>
     <string name="clipboard_image_preparing">Zwischenablagebild wird vorbereitet …</string>
     <string name="clipboard_image_dimensions">Bildgröße ungültig (maximal 8192 × 8192).</string>
     <string name="clipboard_image_decode">Das Bild in der Zwischenablage konnte nicht gelesen werden.</string>

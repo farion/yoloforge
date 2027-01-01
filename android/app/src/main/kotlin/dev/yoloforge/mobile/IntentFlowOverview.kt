@@ -148,12 +148,23 @@ internal fun IntentFlow.sortOverviewLane(stage: Int, tickets: MutableList<JSONOb
         compareBy<JSONObject> { it.optLong("created_unix_ms") }.thenBy { it.optString("id") }
     // Match the server page order so older results cannot jump ahead on refill.
     if (stage == RESULT) tickets.sortWith(createdOrder.reversed())
-    else
+    else {
         tickets.sortWith(
             compareBy<JSONObject> { overviewOrder(it) }
                 .thenByDescending { it.optInt("priority") }
                 .then(createdOrder)
         )
+    }
+    if (stage == ROUTING) {
+        val project = tickets.firstOrNull()?.optString("project_id")
+        val policy = list("scheduler_policies").find { it.optString("project_id") == project }
+        val positions =
+            stringList(policy, "intent_order").withIndex().associate { it.value to it.index }
+        val slots = tickets.indices.filter { queuedForOrdering(tickets[it]) }
+        val waiting =
+            slots.map { tickets[it] }.sortedBy { positions[it.optString("id")] ?: Int.MAX_VALUE }
+        slots.zip(waiting).forEach { (index, ticket) -> tickets[index] = ticket }
+    }
 }
 
 internal fun IntentFlow.overviewOrder(ticket: JSONObject): Int {

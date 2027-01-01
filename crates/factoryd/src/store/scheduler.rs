@@ -58,6 +58,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/scheduler/suppor
 use std::collections::{BTreeMap, BTreeSet};
 mod capacity;
 mod logic;
+mod order;
 mod tick;
 pub(super) use capacity::capacity_available;
 use capacity::*;
@@ -73,20 +74,22 @@ struct ReadyIntent {
     id: TicketId,
     ordinary: bool,
     inverse_priority: i32,
+    queue_position: i32,
     created_ms: u64,
     assigned: bool,
 }
 
 fn ready_page_sql() -> String {
     format!("SELECT t.id,NOT (t.id=ANY($2::text[])) AS ordinary,-t.priority AS inverse_priority,t.created_ms,
+        COALESCE(array_position($9::text[],t.id),2147483647) AS queue_position,
         EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id) AS assigned
         FROM tickets t WHERE t.project_id=$1 AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
             AND {ready}
             AND (($8::boolean AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id))
                 OR (t.execution_command IS NULL AND t.requested_session IS NOT NULL AND t.session_prompt_request IS NOT NULL))
-            AND ($3::boolean IS NULL OR (NOT (t.id=ANY($2::text[])),-t.priority,t.created_ms,t.id)
-                >($3::boolean,$4::smallint,$5::bigint,$6::text))
-        ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7 FOR NO KEY UPDATE OF t SKIP LOCKED",ready=ready_predicate())
+            AND ($3::boolean IS NULL OR (NOT (t.id=ANY($2::text[])),COALESCE(array_position($9::text[],t.id),2147483647),-t.priority,t.created_ms,t.id)
+                >($3::boolean,$10::integer,$4::smallint,$5::bigint,$6::text))
+        ORDER BY ordinary,queue_position,inverse_priority,t.created_ms,t.id LIMIT $7 FOR NO KEY UPDATE OF t SKIP LOCKED",ready=ready_predicate())
 }
 
 fn ready_intent_row(row: &pg::Row) -> pg::Result<ReadyIntent> {
@@ -97,6 +100,7 @@ fn ready_intent_row(row: &pg::Row) -> pg::Result<ReadyIntent> {
             .map_err(|_| pg::Error::Conversion)?,
         ordinary: row.get("ordinary")?,
         inverse_priority: row.get("inverse_priority")?,
+        queue_position: row.get("queue_position")?,
         created_ms: row.get("created_ms")?,
         assigned: row.get("assigned")?,
     })
@@ -108,6 +112,7 @@ fn ready_page(
     priority: &BTreeSet<TicketId>,
     before: Option<&ReadyIntent>,
     slots: usize,
+    order: &[TicketId],
 ) -> Result<Vec<ReadyIntent>> {
     let mut statement = tx.prepare(&ready_page_sql())?;
     Ok(statement
@@ -120,7 +125,9 @@ fn ready_page(
                 before.map(|c| c.created_ms),
                 before.map(|c| c.id.to_string()),
                 slots.clamp(1, WORK_PAGE_SIZE),
-                slots > 0
+                slots > 0,
+                order.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                before.map(|c| c.queue_position)
             ],
             ready_intent_row,
         )?
@@ -680,6 +687,7 @@ impl Store {
         id: ProjectId,
         b: &SetScheduler,
     ) -> Result<SchedulerPolicy> {
+        order::lock(tx, id)?;
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
             [id.to_string()],
@@ -719,6 +727,7 @@ impl Store {
             enabled: b.enabled,
             runner_ids: b.runner_ids.clone(),
             max_parallel: b.max_parallel,
+            intent_order: policy(tx, id)?.map_or_else(Vec::new, |p| p.intent_order),
         };
         save_policy(tx, &p)?;
         let mut project = super::relational::load_project(tx, id)?;

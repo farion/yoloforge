@@ -67,7 +67,7 @@ pub(super) const HISTORY_FACTORY_SKILL_SUMMARY: Table = Table {
 };
 pub(super) const HISTORY_FACTORY_SKILL_SUMMARY_FILES: Table = Table {
     name: "history_factory_skill_summary_files",
-    parent: Some(109),
+    parent: Some(110),
     path: &["files"],
     depth: 1,
     named: false,
@@ -75,7 +75,7 @@ pub(super) const HISTORY_FACTORY_SKILL_SUMMARY_FILES: Table = Table {
 };
 pub(super) const HISTORY_FACTORY_SKILL_SUMMARY___YOLOFORGE_DELETED_INPUTS_V1: Table = Table {
     name: "history_factory_skill_summary___yoloforge_deleted_inputs_v1",
-    parent: Some(109),
+    parent: Some(110),
     path: &["__yoloforge_deleted_inputs_v1"],
     depth: 1,
     named: false,

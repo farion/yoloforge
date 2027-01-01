@@ -242,7 +242,7 @@ pub(super) const HISTORY_CHECKPOINT_SPEC: Table = Table {
 };
 pub(super) const HISTORY_CHECKPOINT_SPEC_SOURCE_COMMANDS: Table = Table {
     name: "history_checkpoint_spec_source_commands",
-    parent: Some(121),
+    parent: Some(122),
     path: &["source_commands"],
     depth: 1,
     named: false,
@@ -250,7 +250,7 @@ pub(super) const HISTORY_CHECKPOINT_SPEC_SOURCE_COMMANDS: Table = Table {
 };
 pub(super) const HISTORY_CHECKPOINT_SPEC_STOPPED_RUNTIMES: Table = Table {
     name: "history_checkpoint_spec_stopped_runtimes",
-    parent: Some(121),
+    parent: Some(122),
     path: &["stopped_runtimes"],
     depth: 1,
     named: false,
@@ -301,7 +301,7 @@ pub(super) const HISTORY_CHECKPOINT_SPEC_STOPPED_RUNTIMES: Table = Table {
 };
 pub(super) const HISTORY_CHECKPOINT_SPEC_CONTEXT_TICKET_IDS: Table = Table {
     name: "history_checkpoint_spec_context_ticket_ids",
-    parent: Some(121),
+    parent: Some(122),
     path: &["context", "ticket_ids"],
     depth: 1,
     named: false,

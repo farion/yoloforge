@@ -172,7 +172,7 @@ pub(super) const HISTORY_STREAM_HANDOFF_EVIDENCE: Table = Table {
 };
 pub(super) const HISTORY_STREAM_HANDOFF_EVIDENCE_STREAM_TICKET_IDS: Table = Table {
     name: "history_stream_handoff_evidence_stream_ticket_ids",
-    parent: Some(162),
+    parent: Some(163),
     path: &["stream", "ticket_ids"],
     depth: 1,
     named: false,

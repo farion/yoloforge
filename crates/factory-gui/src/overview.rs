@@ -210,6 +210,10 @@ pub struct FlowState {
     returning: BTreeMap<TicketId, (u64, f32)>,
     accepted: BTreeSet<TicketId>,
     dismissal_lanes: [bool; 4],
+    relations: Option<TicketId>,
+    relation_offscreen: BTreeSet<TicketId>,
+    order_request:
+        Option<tokio::sync::oneshot::Receiver<Result<serde_json::Value, crate::backend::Failure>>>,
 }
 
 #[derive(Clone)]
@@ -256,6 +260,9 @@ impl Default for FlowState {
             returning: BTreeMap::new(),
             accepted: BTreeSet::new(),
             dismissal_lanes: [false; 4],
+            relations: None,
+            relation_offscreen: BTreeSet::new(),
+            order_request: None,
         }
     }
 }
@@ -738,6 +745,8 @@ mod canvas;
 mod cards;
 #[path = "overview/lanes.rs"]
 mod lanes;
+mod ordering;
+mod relationships;
 #[cfg(test)]
 use canvas::missing_validation;
 pub use canvas::show;

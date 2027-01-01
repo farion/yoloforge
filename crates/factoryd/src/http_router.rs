@@ -423,6 +423,10 @@ pub fn router_with_shutdown(
         .route("/v1/tickets", get(scoped_tickets).post(create_ticket))
         .route("/v1/tickets/{id}", patch(update_ticket))
         .route(
+            "/v1/projects/{id}/intent-order",
+            post(scheduler_routes::reorder),
+        )
+        .route(
             "/v1/tickets/{id}/reconcile-publication",
             post(reconcile_publication),
         )

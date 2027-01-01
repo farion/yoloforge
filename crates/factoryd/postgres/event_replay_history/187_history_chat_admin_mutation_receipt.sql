@@ -510,6 +510,7 @@ CREATE TABLE IF NOT EXISTS history_chat_admin_mutation_receipt (
     CHECK(result_max_parallel_present IS TRUE OR result_max_parallel_value IS NULL),
     CHECK(result_max_parallel_present IS NOT TRUE OR result_max_parallel_value IS NOT NULL),
     CHECK(result_max_parallel_value BETWEEN 0 AND 18446744073709551615),
+    result_intent_order_present boolean,
     result_default_model_present boolean,
     result_default_model_access_id_present boolean,
     result_default_model_access_id_value bytea,

@@ -27655,6 +27655,107 @@
         }
       }
     },
+    "/v1/projects/{id}/intent-order": {
+      "post": {
+        "operationId": "post_v1_projects_id_intent_order",
+        "tags": [
+          "scheduler_routes"
+        ],
+        "summary": "Reorder",
+        "description": "Implemented by `scheduler_routes::reorder` in `crates/factoryd/src/scheduler_routes.rs`.",
+        "x-rust-handler": "scheduler_routes::reorder",
+        "x-rust-source": "crates/factoryd/src/scheduler_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ],
+              "default": "2"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/core.SchedulerPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 2 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.MoveQueuedIntent"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/tickets/{id}/reconcile-publication": {
       "post": {
         "operationId": "post_v1_tickets_id_reconcile_publication",
@@ -38134,6 +38235,12 @@
           "max_parallel": {
             "type": "integer",
             "minimum": 0
+          },
+          "intent_order": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.TicketId"
+            }
           }
         },
         "required": [
@@ -42991,6 +43098,37 @@
           "optional"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.MoveQueuedIntent": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "expected_revision": {
+            "$ref": "#/components/schemas/core.Revision"
+          },
+          "intent": {
+            "$ref": "#/components/schemas/core.TicketId"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision",
+          "intent"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/intent_order.rs"
       },
       "protocol.ObserveAgentReport": {
         "type": "object",

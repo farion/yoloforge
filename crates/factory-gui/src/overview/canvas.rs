@@ -38,6 +38,7 @@ pub(super) fn validation_notice(ui: &mut egui::Ui) -> bool {
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
+    ordering::poll(app);
     let Some(project) = app.settings.project else {
         return;
     };
@@ -138,6 +139,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let columns = lanes.len() as f32;
     let mut task = None;
     let mut sync_project = None;
+    let mut reorder = None;
+    let waiting: Vec<_> = lanes[0]
+        .cards
+        .iter()
+        .filter(|card| ordering::movable(&s, card.ticket))
+        .map(|card| card.ticket.id)
+        .collect();
+    relationships::legend(ui, &s, &app.factory_flow);
+    let mut selected = None;
+    let mut relation_rects = BTreeMap::new();
     let _scroll = egui::ScrollArea::both()
         .id_salt(("factory-flow", project))
         .auto_shrink([false, false])
@@ -365,8 +376,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         ));
                     }
                     if !ui.is_rect_visible(rect) {
+                        relation_rects.insert(c.ticket.id, rect);
                         continue;
                     }
+                    relation_rects.insert(c.ticket.id, rect);
                     visible_animation |= c.has_continuous_animation();
                     cards.push((position.x != target.x, c, rect));
                 }
@@ -491,6 +504,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     animate,
                     clock,
                 );
+                if response.hovered() || response.has_focus() {
+                    selected = Some(c.ticket.id);
+                }
+                if let Some(change) = ordering::controls(
+                    &mut card_ui,
+                    &response,
+                    &s,
+                    c.ticket,
+                    &waiting,
+                    app.online && app.factory_flow.order_request.is_none(),
+                ) {
+                    reorder = Some(change);
+                }
                 if let Some(visual) = app.factory_flow.visible.get_mut(&c.ticket.id) {
                     visual.activity = visual_activity;
                 }
@@ -541,6 +567,25 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     task = Some(c.ticket.id);
                 }
             }
+            relationships::paint(
+                ui,
+                &s,
+                selected,
+                &relation_rects,
+                canvas.top() + CANVAS_TOP + 64.0,
+            );
+            app.factory_flow.relations = selected;
+            app.factory_flow.relation_offscreen = selected.map_or_else(BTreeSet::new, |id| {
+                relationships::direct(&s, id)
+                    .into_iter()
+                    .filter(|(id, _)| {
+                        relation_rects
+                            .get(id)
+                            .is_none_or(|rect| !rect.intersects(ui.clip_rect()))
+                    })
+                    .map(|(id, _)| id)
+                    .collect()
+            });
             for ghost in app.factory_flow.departures.values() {
                 let progress = app.factory_flow.progress(ghost.since);
                 let rect = Rect::from_min_size(
@@ -602,6 +647,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         data.insert_temp(egui::Id::new("test-flow-scroll-rect"), _scroll.inner_rect)
     });
     poll_activity(ui, app, &s, activity_runs);
+    if let Some((intent, before)) = reorder {
+        ordering::send(app, &s, intent, before);
+    }
     if design::animations_enabled(ui.ctx()) && !app.factory_flow.returning.is_empty() {
         ui.ctx().request_repaint();
     }

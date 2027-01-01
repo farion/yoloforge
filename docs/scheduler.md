@@ -35,6 +35,29 @@ Zum Deaktivieren dieselbe Konfiguration mit aktueller Revision und ohne
 `--enabled` senden. Bereits eingereihte Aufträge werden dadurch nicht abgebrochen.
 `--request-id` ermöglicht unverändertes Replay.
 
+## Projektweite Reihenfolge und direkte Beziehungen
+
+Desktop und Android zeigen in der Overview die gespeicherte Reihenfolge wartender
+Orchestrator-Intents. Desktop unterstützt Drag & Drop mit Einfügemarkierung,
+Alt+Pfeil hoch/runter und das Kontextmenü. Auf Touch wählt langes Drücken eine
+Kachel aus; die gemeinsamen Compose-Aktionen verschieben sie nach oben oder unten.
+Laufende Kacheln behalten ihre Position und können nicht umsortiert werden.
+
+`POST /v1/projects/{id}/intent-order` erwartet `request_id`,
+`expected_revision` (Revision der Scheduler-Policy), `intent` und `before`.
+`before: null` hängt den Intent an die wartende Reihe an. Eine veraltete Revision
+oder inzwischen gestartete Endpunkte weisen die Mutation zurück. Wiederholungen
+derselben Anfrage verwenden den bestehenden Receipt-Mechanismus.
+Die relationale Reihenfolge bleibt über Neustarts und Clientwechsel erhalten;
+Scheduler und Umsortierung sperren dieselbe Policy. Voraussetzungen werden
+weiterhin vor jeder Zulassung geprüft, unabhängig von der Position.
+
+Hover, Fokus oder Touch-Auswahl zeigen ausschließlich direkte Voraussetzungen
+(cyan, gestrichelt, Pfeil zur Auswahl) und direkte abhängige Intents
+(sandfarben, durchgezogen, Pfeil von der Auswahl). Statusfarben bleiben erhalten.
+Hinweise nennen außerhalb des sichtbaren Bereichs liegende Endpunkte mit Titel;
+die Auswahl löst weder Navigation noch automatisches Scrollen aus.
+
 Der Scheduler priorisiert dringende Tickets und verteilt sie auf die konfigurierten
 Runner mit den wenigsten aktiven Streams. Eine Zuweisung legt atomar einen
 Stream und Worktree-Auftrag an und setzt das Ticket auf

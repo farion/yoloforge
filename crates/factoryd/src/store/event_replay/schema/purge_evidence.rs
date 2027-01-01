@@ -32,7 +32,7 @@ pub(super) const HISTORY_PURGE_EVIDENCE: Table = Table {
 };
 pub(super) const HISTORY_PURGE_EVIDENCE_COMMANDS: Table = Table {
     name: "history_purge_evidence_commands",
-    parent: Some(152),
+    parent: Some(153),
     path: &["commands"],
     depth: 1,
     named: false,

@@ -322,6 +322,38 @@ pub(super) fn lanes<'a>(
                 c.ticket.id,
             )
         });
+        if lane.stage == Stage::Routing {
+            let order = s
+                .scheduler_policies
+                .iter()
+                .find(|policy| Some(policy.project_id) == project)
+                .map_or(&[][..], |policy| policy.intent_order.as_slice());
+            let slots: Vec<_> = lane
+                .cards
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| ordering::movable(s, c.ticket))
+                .map(|(index, _)| index)
+                .collect();
+            let mut waiting: Vec<_> = slots
+                .iter()
+                .map(|index| lane.cards[*index].ticket.id)
+                .collect();
+            waiting.sort_by_key(|id| factory_core::intent_order::position(order, *id));
+            let positions: BTreeMap<_, _> = waiting.into_iter().zip(slots).collect();
+            let original: BTreeMap<_, _> = lane
+                .cards
+                .iter()
+                .enumerate()
+                .map(|(index, card)| (card.ticket.id, index))
+                .collect();
+            lane.cards.sort_by_key(|card| {
+                positions
+                    .get(&card.ticket.id)
+                    .copied()
+                    .unwrap_or(original[&card.ticket.id])
+            });
+        }
     }
     result
 }

@@ -5,7 +5,7 @@ object OverviewLaneLayout {
     const val TOP_MARGIN = 12
     const val HEADING_HEIGHT = 54
     const val HEADING_GAP = 16
-    const val SIDE_INSET = 20
+    const val SIDE_INSET = 28
     const val BOTTOM_PADDING = 14
 }
 

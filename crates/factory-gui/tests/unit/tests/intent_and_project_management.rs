@@ -500,6 +500,7 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
         enabled: true,
         runner_ids: vec![RunnerId::new()],
         max_parallel: 6,
+        intent_order: Vec::new(),
     }];
     assert_eq!(
         task_status(&s, &ticket),

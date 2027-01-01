@@ -84,8 +84,9 @@ fn stateless_scheduler_candidate_query_is_bounded_and_metadata_only() {
         );
     }
     assert!(sql.contains(&ready_predicate()));
-    assert!(sql.contains("ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7"));
-    assert!(sql.contains(">($3::boolean,$4::smallint,$5::bigint,$6::text)"));
+    assert!(sql
+        .contains("ORDER BY ordinary,queue_position,inverse_priority,t.created_ms,t.id LIMIT $7"));
+    assert!(sql.contains(">($3::boolean,$10::integer,$4::smallint,$5::bigint,$6::text)"));
     assert!(sql.contains("$8::boolean AND NOT EXISTS(SELECT 1 FROM stream_tickets"));
     assert!(sql.contains("t.session_prompt_request IS NOT NULL"));
     assert!(CAPACITY_SQL.contains("SELECT id,runner_id,linked,retained,intent_origin FROM active"));
