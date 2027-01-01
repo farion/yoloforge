@@ -25,7 +25,7 @@ class PreflightPlanTests:
                 "scripts/test-loc-histogram.py",
                 "scripts/loc-histogram.py",
                 "scripts/test-event-replay-rust.py",
-                "scripts/generate-event-replay-storage.py",
+                "scripts/generate-native-archive.py",
                 "scripts/test-read-boundaries.py",
                 "docs/api/generate.py",
                 "-m",
@@ -374,6 +374,7 @@ class PreflightPlanTests:
             patch.object(preflight.subprocess, "run", side_effect=run),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
+            (Path(raw) / "lib.rs").touch()
             self.assertEqual(preflight.run_quick(Path(raw), {}), 0)
         self.assertEqual(len(commands), len(preflight.source_checks()) + 2)
         self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 1)
@@ -384,10 +385,10 @@ class PreflightPlanTests:
             commands,
         )
 
-    def test_every_quick_command_uses_the_native_tool_working_directory(self):
+    def test_quick_commands_use_a_short_native_working_directory(self):
         with (
             tempfile.TemporaryDirectory() as raw,
-            patch.object(preflight, "command_directory", return_value="native-cwd") as cwd,
+            patch.object(preflight, "command_directory", return_value="native-cwd"),
             patch.object(
                 preflight.subprocess,
                 "run",
@@ -396,14 +397,11 @@ class PreflightPlanTests:
             patch("sys.stdout", new_callable=io.StringIO),
         ):
             root = Path(raw)
+            (root / "lib.rs").touch()
             self.assertEqual(preflight.run_quick(root, {}), 0)
-        cwd.assert_called_once_with(root)
         self.assertEqual(run.call_count, len(preflight.source_checks()) + 2)
         for call in run.call_args_list:
-            self.assertEqual(
-                call.kwargs["cwd"],
-                preflight.io_path(root) if preflight.python_tool(call.args[0]) else "native-cwd",
-            )
+            self.assertEqual(call.kwargs["cwd"], "native-cwd")
             self.assertEqual(call.kwargs["stdin"], preflight.subprocess.DEVNULL)
 
     def test_quick_failure_or_missing_tool_never_skips_another_check(self):
@@ -424,6 +422,7 @@ class PreflightPlanTests:
                         patch.object(preflight.subprocess, "run", side_effect=results) as run,
                         patch("sys.stdout", new_callable=io.StringIO) as log,
                     ):
+                        (Path(raw) / "lib.rs").touch()
                         self.assertEqual(preflight.run_quick(Path(raw), {}), 1 if missing else 7)
                     self.assertEqual(run.call_count, command_count)
                     self.assertIn("QUICK CHECK FAILED:", log.getvalue())

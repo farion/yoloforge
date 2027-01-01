@@ -163,7 +163,8 @@ impl FileChanges {
             }
         }
         let mut wanted = BTreeMap::new();
-        for (root, _) in &requested {
+        let mut resolved = Vec::new();
+        for (root, metadata) in &requested {
             let mut existing = root.as_path();
             while !existing.exists() {
                 existing = existing
@@ -178,6 +179,11 @@ impl FileChanges {
                     .parent()
                     .context("Kein Elternverzeichnis für Dateiüberwachung")?;
             }
+            // macOS reports real paths, so a root behind a symbolic link (/var) also needs that spelling.
+            resolved.push((
+                existing.canonicalize()?.join(root.strip_prefix(existing)?),
+                *metadata,
+            ));
             let mode = if existing == root {
                 RecursiveMode::Recursive
             } else {
@@ -192,6 +198,7 @@ impl FileChanges {
                 })
                 .or_insert(mode);
         }
+        requested.extend(resolved);
         *self.requested.lock().unwrap() = requested;
         let removed = self
             .watched

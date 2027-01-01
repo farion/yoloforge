@@ -63,6 +63,12 @@ fn porcelain_hash_keeps_staged_content_renames_deletions_and_untracked_paths() {
     );
     std::fs::remove_file(dir.path().join("after")).unwrap();
     let deleted = changes(path).unwrap();
-    std::fs::write(dir.path().join("new\nfile"), "untracked").unwrap();
+    // Windows does not allow line breaks in file names.
+    let untracked = if cfg!(windows) {
+        "new file"
+    } else {
+        "new\nfile"
+    };
+    std::fs::write(dir.path().join(untracked), "untracked").unwrap();
     assert_ne!(changes(path).unwrap(), deleted);
 }

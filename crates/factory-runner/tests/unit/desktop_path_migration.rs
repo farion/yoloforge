@@ -6,9 +6,12 @@ use factory_core::ProjectId;
 fn desktop_root_rename_rebinds_settings_and_retries_locked_files() -> Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     let temp = tempfile::tempdir()?;
+    // An ordinary DOS path like the launcher's, but without the short names of a Windows temp root.
+    let base = temp.path().canonicalize()?;
+    let base = Path::new(base.to_str().unwrap().trim_start_matches(r"\\?\"));
     let runner = RunnerId::new();
     let project = ProjectId::new();
-    let previous = temp.path().join("runners").join(runner.to_string());
+    let previous = base.join("runners").join(runner.to_string());
     let workspace = previous.join("w");
     let old = workspace.join(".project-main").join(project.to_string());
     fs::create_dir_all(&old)?;
@@ -38,7 +41,7 @@ fn desktop_root_rename_rebinds_settings_and_retries_locked_files() -> Result<()>
         )?;
     }
     drop(journal);
-    let root = temp.path().join("yf/r/abcdef12");
+    let root = base.join("yf/r/abcdef12");
     fs::create_dir_all(root.parent().unwrap())?;
     fs::rename(&previous, &root)?;
     let root = root.canonicalize()?;

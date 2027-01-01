@@ -117,7 +117,7 @@ object ComponentLogProjection {
             get() = server.size + local.size
 
         override fun get(index: Int): ComponentLogEntry {
-            val position = positions.binarySearch(index)
+            val position = positions.asList().binarySearch(index)
             return if (position >= 0) local[position] else server[index - position.inv()]
         }
     }
