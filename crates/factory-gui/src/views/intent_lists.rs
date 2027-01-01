@@ -271,9 +271,14 @@ impl App {
                                         );
                                     }
                                 });
-                                ui.colored_label(
-                                    offline.color(color),
-                                    crate::model::intent_status_description(&s, t),
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(
+                                            crate::model::intent_status_description(&s, t),
+                                        )
+                                        .color(offline.color(color)),
+                                    )
+                                    .selectable(false),
                                 );
                                 if let Some(stats) =
                                     design::acceptance_stats(ui, &s, t, ui.available_width())

@@ -32,6 +32,9 @@ mod image_render_stability;
 #[path = "../tests/unit/app/indexed_context_tests.rs"]
 mod indexed_context_tests;
 #[cfg(test)]
+#[path = "../tests/unit/app/intent_deletion_tests.rs"]
+mod intent_deletion_tests;
+#[cfg(test)]
 #[path = "../tests/unit/app/intent_loading_tests.rs"]
 mod intent_loading_tests;
 

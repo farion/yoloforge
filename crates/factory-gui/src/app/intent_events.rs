@@ -49,6 +49,9 @@ impl App {
         request: u64,
         result: Result<Ticket, String>,
     ) {
+        if self.confirmed_intent_deletions.contains(&id) {
+            return;
+        }
         if self.task_loading.get(&id) != Some(&request) {
             return;
         }
@@ -79,6 +82,9 @@ impl App {
         id: TicketId,
         result: Result<factory_protocol::desktop_reads::IntentContext, String>,
     ) {
+        if self.confirmed_intent_deletions.contains(&id) {
+            return;
+        }
         self.intent_context_pending.remove(&id);
         match result {
             Ok(context) => {
@@ -191,6 +197,9 @@ impl App {
         id: TicketId,
         result: Result<Box<factory_protocol::desktop_reads::IntentContext>, String>,
     ) {
+        if self.confirmed_intent_deletions.contains(&id) {
+            return;
+        }
         self.intent_context_pending.remove(&id);
         // The initial read can also be started by restored tabs.
         if !self.indexed_contexts.contains(&id) {

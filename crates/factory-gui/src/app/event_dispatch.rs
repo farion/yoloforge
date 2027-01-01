@@ -24,7 +24,11 @@ impl App {
             };
             let event = match raw_event {
                 Event::DesktopView(query, view, pages) => {
-                    if !self.backend.desktop_query_is_current(&query) {
+                    if !self.backend.desktop_query_is_current(&query)
+                        || query
+                            .intent
+                            .is_some_and(|id| self.confirmed_intent_deletions.contains(&id))
+                    {
                         continue;
                     }
                     self.backend.desktop_loaded();
@@ -134,7 +138,11 @@ impl App {
                     self.connection_lost(error);
                 }
                 Event::DesktopViewFailed(query, failure) => {
-                    if !self.backend.desktop_query_is_current(&query) {
+                    if !self.backend.desktop_query_is_current(&query)
+                        || query
+                            .intent
+                            .is_some_and(|id| self.confirmed_intent_deletions.contains(&id))
+                    {
                         continue;
                     }
                     self.backend.desktop_loaded();

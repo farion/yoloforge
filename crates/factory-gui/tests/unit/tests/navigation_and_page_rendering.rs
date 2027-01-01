@@ -160,7 +160,8 @@ fn overview_header_has_no_integrator_action() {
 fn draft_cards_open_the_prefilled_editor_without_optional_editable_task_metadata() {
     for target in [
         "test-task-row-title",
-        "test-task-row-prompt",
+        "status-pill",
+        "status-description",
         "test-task-card",
     ] {
         assert_draft_card_opens_editor(target);
@@ -194,12 +195,35 @@ fn assert_draft_card_opens_editor(target: &str) {
             app.draw_dialog(ctx);
         })
     };
-    for _ in 0..4 {
+    for _ in 0..3 {
         let _ = draw(&mut app, vec![]);
     }
-    let rect: egui::Rect = ctx
-        .data(|d| d.get_temp(egui::Id::new((target, id))))
-        .unwrap();
+    let output = draw(&mut app, vec![]);
+    assert!(
+        !frame_text(&output).contains(&"This is the draft prompt".into()),
+        "Intent lists show the title and status, not a prompt preview"
+    );
+    let rect: egui::Rect = if matches!(target, "status-pill" | "status-description") {
+        let label = if target == "status-pill" {
+            crate::overview::intent_status_label(app.snapshot.as_ref().unwrap(), &ticket)
+                .into_owned()
+        } else {
+            crate::model::intent_status_description(app.snapshot.as_ref().unwrap(), &ticket)
+        };
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing visible {target}: {label}"))
+    } else {
+        ctx.data(|d| d.get_temp(egui::Id::new((target, id))))
+            .unwrap()
+    };
     let pos = if target == "test-task-card" {
         rect.left_center() + egui::vec2(6.0, 0.0)
     } else {

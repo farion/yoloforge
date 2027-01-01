@@ -480,14 +480,7 @@ impl App {
             if result.as_ref().is_ok_and(|value| {
                 value["id"] == serde_json::json!(ticket_id) && value["status"] == "cancelled"
             }) {
-                self.confirmed_intent_deletions.insert(ticket_id);
-                self.intent_archive.remove(ticket_id);
-                self.task_payloads.remove(&ticket_id);
-                if let Some(snapshot) = &mut self.snapshot {
-                    std::sync::Arc::make_mut(snapshot)
-                        .tickets
-                        .retain(|t| t.id != ticket_id);
-                }
+                self.forget_deleted_intent(ticket_id);
                 self.notice(crate::tr!("Intent gelöscht."));
             } else {
                 if result.is_ok() {

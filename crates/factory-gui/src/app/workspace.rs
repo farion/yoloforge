@@ -6,6 +6,58 @@ fn same_server(a: &str, b: &str) -> bool {
 }
 
 impl App {
+    pub(super) fn forget_deleted_intent(&mut self, id: TicketId) {
+        self.confirmed_intent_deletions.insert(id);
+        self.intent_archive.remove(id);
+        self.task_payloads.remove(&id);
+        self.task_loading.remove(&id);
+        self.task_errors.remove(&id);
+        self.intent_context_pending.remove(&id);
+        self.intent_context_errors.remove(&id);
+        self.intent_context_next.remove(&id);
+        self.indexed_contexts.remove(&id);
+        self.intent_phase_poll.remove(&id);
+        self.intent_integrations.remove(&id);
+        self.intent_integration_pending.remove(&id);
+        self.intent_review_outcomes.remove(&id);
+        self.intent_archive_refs.remove(&id);
+        self.kept_active_intents.remove(&id);
+        self.offline_restart_revisions.remove(&id);
+        if self.detail == Some(id) {
+            self.detail = None;
+        }
+        for view in self.view_states.values_mut() {
+            if view.detail == Some(id) {
+                view.detail = None;
+            }
+        }
+        if self
+            .opening_archived_intent
+            .is_some_and(|open| open.1 == id)
+        {
+            self.opening_archived_intent = None;
+            self.backend.cancel_intent_archive_read();
+        }
+        for index in (0..self.tabs.len()).rev() {
+            if self.tabs[index].intent == Some(id) {
+                self.close_tab(index);
+            }
+        }
+        if let Some(snapshot) = &mut self.snapshot {
+            let snapshot = std::sync::Arc::make_mut(snapshot);
+            snapshot.tickets.retain(|t| t.id != id);
+            snapshot.intent_archive_context.retain(|t| t.id != id);
+            snapshot.intent_problems.retain(|p| p.ticket_id != id);
+        }
+        if self
+            .desktop_view_error
+            .as_ref()
+            .is_some_and(|(query, _)| query.intent == Some(id))
+        {
+            self.desktop_view_error = None;
+        }
+    }
+
     /// A deletion receipt and a missing restored chat invalidate the same
     /// navigation target. Neither should trigger another empty-chat DELETE.
     pub(crate) fn forget_direct(&mut self, id: CommandId) -> bool {

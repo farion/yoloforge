@@ -55,25 +55,33 @@ fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt(
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", original.id))))
         .unwrap();
+    let card = ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-card", original.id))))
+        .unwrap();
+    assert!(card.contains_rect(title) && card.contains_rect(ticket_rect));
     assert!(
-        number.pos.x < title.left(),
-        "Ticket pill must precede task text"
+        title.bottom() <= ticket_rect.top(),
+        "The title must occupy its own row above the ticket/status pill: {title:?}, {ticket_rect:?}"
+    );
+    assert!(
+        (title.left() - ticket_rect.left()).abs() < 1.0,
+        "Title and ticket/status pill must align at the card's content edge"
     );
     let summary = task_text(app.snapshot.as_ref().unwrap(), &original);
-    let title_center = output
+    let painted_title = output
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::epaint::Shape::Text(text) if text.galley.job.text == summary => {
-                Some(text.pos.y + text.galley.size().y / 2.0)
-            }
+            egui::epaint::Shape::Text(text) if text.galley.job.text == summary => Some(text),
             _ => None,
         })
         .expect("Expected a visible task title");
     assert!(
-        (title_center - ticket_rect.center().y).abs() <= 1.0,
-        "Title and reference must be vertically centered: {title_center}, {ticket_rect:?}"
+        painted_title.pos.y + painted_title.galley.size().y <= ticket_rect.top(),
+        "Painted title and ticket/status pill must not overlap"
     );
+    assert_eq!(painted_title.galley.rows.len(), 1);
+    assert!((painted_title.pos.x - title.left()).abs() < 1.0);
     assert_eq!(
         app.snapshot.as_ref().unwrap().tickets[0].prompt,
         original.prompt

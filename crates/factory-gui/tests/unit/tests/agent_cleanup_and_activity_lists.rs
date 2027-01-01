@@ -462,9 +462,10 @@ fn legacy_activity_list_filters_the_selected_background_role() {
         assert_eq!((card.left(), card.right()), (other.left(), other.right()));
     }
     assert!(row("test-session-row", reviewer).is_none());
+    assert!(card.contains_rect(title), "{card:?} must contain {title:?}");
     assert!(
-        card.contains_rect(title)
-            && title.left() > card.left() + f32::from(design::FLOW_CARD_INSET)
+        (title.left() - card.left() - f32::from(design::FLOW_CARD_INSET)).abs() < 1.0,
+        "The title uses the shared card inset without a legacy icon column: {card:?}, {title:?}"
     );
     let rect = |id| {
         ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(id)))
