@@ -89,8 +89,8 @@
         <item quantity="other">%1$s (%2$d Intents) · Limit %3$d</item>
     </plurals>
     <plurals name="overview_lane_capacity">
-        <item quantity="one">%1$s (%2$d/%3$d) · %4$d Intent wartend</item>
-        <item quantity="other">%1$s (%2$d/%3$d) · %4$d Intents wartend</item>
+        <item quantity="one">%1$s (%2$d/%3$d) · %4$d Intent wartet auf freien Platz</item>
+        <item quantity="other">%1$s (%2$d/%3$d) · %4$d Intents warten auf freien Platz</item>
     </plurals>
     <string name="value_unknown">Unbekannt</string>
     <string name="values_load_failed">Werte und Secrets konnten nicht geladen werden.</string>

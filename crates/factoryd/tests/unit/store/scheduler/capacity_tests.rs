@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn stateless_removed_intent_releases_capacity_even_after_memberships_are_removed() {
+    assert!(!reserves_slot(false, false, true));
+    assert!(!reserves_slot(true, false, true));
+    assert!(reserves_slot(true, true, true));
+    assert!(reserves_slot(false, false, false));
+    assert!(!reserves_slot(true, false, false));
+
+    let orphan = StreamId::new();
+    let ready = StreamId::new();
+    let slots = [(orphan, false, false, true), (ready, true, true, true)];
+    let retained = || {
+        slots
+            .into_iter()
+            .filter_map(|(id, linked, retained, origin)| {
+                reserves_slot(linked, retained, origin).then_some(id)
+            })
+    };
+    assert!(admission_for_slots(retained(), 2, None));
+    assert!(!admission_for_slots(retained(), 1, None));
+    assert!(!admission_for_slots(retained(), 1, Some(orphan)));
+    assert!(admission_for_slots(retained(), 1, Some(ready)));
+}
+
+#[test]
 fn stateless_empty_admission_never_calculates_capacity() {
     assert_eq!(
         capacity_for_pending_work::<usize>(false, || panic!(

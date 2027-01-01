@@ -44,6 +44,20 @@ Leere oder ältere Sessions verursachen dadurch keinen globalen Archivscan.
 
 ### Scheduler, Löschplanung und Desktop-Leseprojektionen
 
+Die Kapazitätsentscheidung berücksichtigt die erhaltene Intent-Herkunft offener
+Commands auch dann, wenn die Intent-Zuordnung bereits entfernt wurde. Solche
+verwaisten Aufträge reservieren keinen Implementer-Platz mehr. Die vorhandene
+Runner-Stoppverarbeitung bleibt unabhängig davon erhalten; gemeinsam zugeordnete
+Arbeit mit mindestens einem verbleibenden Intent behält ihren Platz.
+
+Fehlt eine Archiv-Empfangsbestätigung, obwohl native Nachrichten bereits
+gespeichert sind, kann die Factory die nächste erhaltene Runner-Outbox oberhalb
+der letzten gespeicherten Revision wieder annehmen. Nachrichten und Revisionen
+werden nicht neu nummeriert. Bestehende Empfangsbestätigungen, Reihenfolge,
+Eigentümerprüfung und die Sperre abgeschlossener Archivscans bleiben wirksam.
+Die Korrekturen gehören zum Factory-Server. Nach dessen regulärem Update laufen
+erhaltene Runner-Outboxes ohne erneutes Absenden des Nutzerauftrags weiter.
+
 Schema 173 ergänzt indexgestützte Zugriffe auf aktuelle Scheduler-Zuordnungen
 und die letzten Events einer betroffenen Lösch-Scope. Die Kapazitätsberechnung
 beginnt bei offenen Commands und aktiven Intent-Zuordnungen, nicht bei allen

@@ -1,4 +1,5 @@
 //! Canonical transactional capacity and runner load.
+use super::logic::reserves_slot;
 use super::*;
 
 const ADMISSION_NEEDED_SQL: &str = "SELECT EXISTS(SELECT 1 FROM tickets t
@@ -85,7 +86,8 @@ mod tests;
 pub(super) const CAPACITY_SQL: &str = "WITH live_commands AS MATERIALIZED (
     SELECT c.stream_id,
         bool_or(COALESCE(a.role,'') NOT IN ($2,'orchestrator')) AS execution,
-        bool_or(COALESCE(a.role IN ($2,'orchestrator'),false)) AS controller
+        bool_or(COALESCE(a.role IN ($2,'orchestrator'),false)) AS controller,
+        bool_or(NULLIF(c.intent_key,'') IS NOT NULL) AS intent_origin
     FROM commands c JOIN streams s ON s.id=c.stream_id
     LEFT JOIN command_agents a ON a.command_id=c.id
     WHERE c.state IN ('pending','accepted') AND ($1::text IS NULL OR s.project_id=$1)
@@ -104,18 +106,52 @@ pub(super) const CAPACITY_SQL: &str = "WITH live_commands AS MATERIALIZED (
     SELECT stream_id FROM live_commands WHERE execution
     UNION SELECT stream_id FROM reservations
     ), eligible AS (
-    SELECT s.id,s.runner_id FROM candidates candidate JOIN streams s ON s.id=candidate.stream_id
+     SELECT s.id,s.runner_id FROM candidates candidate JOIN streams s ON s.id=candidate.stream_id
     WHERE ($1::text IS NULL OR s.project_id=$1)
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)
         AND NOT EXISTS(SELECT 1 FROM orchestrators o WHERE o.stream_id=s.id)
         AND NOT EXISTS(SELECT 1 FROM supervisor_policies p WHERE p.stream_id=s.id)
-        AND NOT EXISTS(SELECT 1 FROM validation_controllers v WHERE v.stream_id=s.id)
-        AND (NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)
-             OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id
-                 AND NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)))
-    ), active AS (
-    SELECT s.id,s.runner_id FROM eligible s
-    ) SELECT runner_id,count(*) AS active,string_agg(id,',') AS streams FROM active GROUP BY runner_id";
+         AND NOT EXISTS(SELECT 1 FROM validation_controllers v WHERE v.stream_id=s.id)
+     ), active AS (
+     SELECT s.id,s.runner_id,
+         EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id) AS linked,
+         EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id
+             AND NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)) AS retained,
+         COALESCE(live.intent_origin,false) AS intent_origin
+     FROM eligible s LEFT JOIN live_commands live ON live.stream_id=s.id
+     ) SELECT id,runner_id,linked,retained,intent_origin FROM active";
+
+fn capacity_slots(
+    tx: &Transaction<'_>,
+    project: Option<ProjectId>,
+) -> Result<Vec<(RunnerId, StreamId)>> {
+    let rows = tx
+        .prepare(CAPACITY_SQL)?
+        .query_map(
+            params![project.map(|id| id.to_string()), MERGER_ROLE],
+            |row| {
+                Ok((
+                    row.get::<_, String>("runner_id")?,
+                    row.get::<_, String>("id")?,
+                    reserves_slot(
+                        row.get("linked")?,
+                        row.get("retained")?,
+                        row.get("intent_origin")?,
+                    ),
+                ))
+            },
+        )?
+        .collect::<pg::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .filter(|(_, _, retained)| *retained)
+        .map(|(runner, stream, _)| {
+            Ok((
+                runner.parse().map_err(|_| StoreError::Internal)?,
+                stream.parse().map_err(|_| StoreError::Internal)?,
+            ))
+        })
+        .collect()
+}
 
 /// Serialize only contenders for a NEW slot on the max_sessions setting.
 /// NO KEY UPDATE remains compatible with foreign key checks on project_id.
@@ -127,45 +163,37 @@ pub(in crate::store) fn capacity_available(
     stream: Option<StreamId>,
 ) -> Result<bool> {
     if let Some(stream) = stream {
-        let reserved = tx.query_row(
-            &format!(
-                "SELECT EXISTS(SELECT 1 FROM ({CAPACITY_SQL}) slots
-            WHERE $3=ANY(string_to_array(streams,',')))"
-            ),
-            params![project.to_string(), MERGER_ROLE, stream.to_string()],
-            |r| r.get::<_, bool>(0),
-        )?;
+        let reserved = capacity_slots(tx, Some(project))?
+            .iter()
+            .any(|(_, id)| *id == stream);
         if reserved {
             return Ok(true);
         }
     }
     let limit: usize = tx.query_row(LOCK_CAPACITY, [project.to_string()], |r| r.get(0))?;
-    let mut statement = tx.prepare(CAPACITY_SQL)?;
-    let slots = statement.query_map(params![project.to_string(), MERGER_ROLE], |r| {
-        Ok((r.get::<_, usize>("active")?, r.get::<_, String>("streams")?))
-    })?;
-    admission_for_slots(slots, limit, stream)
+    let slots = capacity_slots(tx, Some(project))?;
+    Ok(admission_for_slots(
+        slots.iter().map(|(_, id)| *id),
+        limit,
+        stream,
+    ))
 }
 
 pub(super) const LOCK_CAPACITY: &str =
     "SELECT max_sessions FROM projects WHERE id=$1 AND NOT deleted FOR NO KEY UPDATE";
 
 pub(super) fn admission_for_slots(
-    slots: impl IntoIterator<Item = pg::Result<(usize, String)>>,
+    slots: impl IntoIterator<Item = StreamId>,
     limit: usize,
     stream: Option<StreamId>,
-) -> Result<bool> {
-    let stream = stream.map(|id| id.to_string());
+) -> bool {
     let mut active = 0;
     let mut reserved = false;
-    for row in slots {
-        let (count, streams) = row?;
-        active += count;
-        reserved |= stream
-            .as_deref()
-            .is_some_and(|id| streams.split(',').any(|stream| stream == id));
+    for id in slots {
+        active += 1;
+        reserved |= stream == Some(id);
     }
-    Ok(admit_capacity(active, limit, reserved))
+    admit_capacity(active, limit, reserved)
 }
 
 pub(super) fn admit_capacity(active: usize, limit: usize, reserved: bool) -> bool {
@@ -173,14 +201,7 @@ pub(super) fn admit_capacity(active: usize, limit: usize, reserved: bool) -> boo
 }
 
 pub(super) fn capacity(tx: &Transaction<'_>, project: ProjectId) -> Result<usize> {
-    let mut active = 0;
-    let mut statement = tx.prepare(CAPACITY_SQL)?;
-    for row in statement.query_map(params![project.to_string(), MERGER_ROLE], |row| {
-        row.get::<_, usize>("active")
-    })? {
-        active += row?;
-    }
-    Ok(active)
+    Ok(capacity_slots(tx, Some(project))?.len())
 }
 
 // Only executing chat turns supplement Intent occupancy, never idle chat roots.
@@ -197,24 +218,8 @@ pub(super) fn chat_load_sql() -> String {
 pub(super) fn runner_load(tx: &Transaction<'_>) -> Result<BTreeMap<RunnerId, logic::Load>> {
     let mut slots = Vec::new();
     // Same reservations as project admission, but across ALL projects.
-    for row in tx
-        .prepare(CAPACITY_SQL)?
-        .query_map(params![None::<String>, MERGER_ROLE], |row| {
-            Ok((
-                row.get::<_, String>("runner_id")?,
-                row.get::<_, String>("streams")?,
-            ))
-        })?
-    {
-        let (runner, streams) = row?;
-        let runner = runner.parse().map_err(|_| StoreError::Internal)?;
-        for stream in streams.split(',') {
-            slots.push((
-                runner,
-                stream.parse().map_err(|_| StoreError::Internal)?,
-                true,
-            ));
-        }
+    for (runner, stream) in capacity_slots(tx, None)? {
+        slots.push((runner, stream, true));
     }
     for row in tx.prepare(&chat_load_sql())?.query_map([], |row| {
         Ok((

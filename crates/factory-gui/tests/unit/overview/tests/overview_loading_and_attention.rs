@@ -283,11 +283,13 @@ fn overview_capacity_header_does_not_count_or_hide_waiting_session_cards() {
     let project = app.settings.project.unwrap();
     let snapshot = app.fixture_snapshot_mut();
     let template = snapshot.tickets[0].clone();
-    snapshot.tickets = (0..4)
+    snapshot.tickets = (0..13)
         .map(|i| Ticket {
             id: TicketId::new(),
             project_id: project,
-            status: if i == 3 {
+            status: if i >= 4 {
+                TicketState::WaitingSource
+            } else if i == 3 {
                 TicketState::ExecutionWaitingCapacity
             } else {
                 TicketState::InProgress
@@ -308,9 +310,18 @@ fn overview_capacity_header_does_not_count_or_hide_waiting_session_cards() {
         .shapes
         .iter()
         .any(|entry| matches!(&entry.shape,egui::Shape::Text(t)
-        if t.galley.job.text=="Implementer (3/3) · 1 wartend")));
+        if t.galley.job.text=="Implementer (3/3) · 1 auf Platz wartend")));
     let snapshot = app.snapshot.as_ref().unwrap();
     let lanes = lanes(snapshot, &app.factory_flow, Some(project));
+    assert_eq!(
+        lanes
+            .iter()
+            .find(|lane| lane.stage == Stage::Routing)
+            .unwrap()
+            .cards
+            .len(),
+        9
+    );
     assert_eq!(
         lanes
             .iter()

@@ -281,7 +281,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 let count = lane.cards.len();
                 let title = match (lane.stage, implementation_capacity) {
                     (Stage::Execution, Some(capacity)) => crate::tr!(
-                        "{} ({}/{}) · {} wartend",
+                        "{} ({}/{}) · {} auf Platz wartend",
                         lane.title,
                         capacity.occupied,
                         capacity.limit,

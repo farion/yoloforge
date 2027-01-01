@@ -184,7 +184,7 @@
   "In einem neuen Chat erstellen": ["In einem neuen Chat erstellen", "Create in a new Chat"],
   "Bitte einen Chat, einen Release-Ablauf zu erstellen.": ["Bitte einen Chat, einen Release-Ablauf zu erstellen.", "Ask a Chat to create a release workflow."],
   "{} ({} Intents) · Limit {}": ["{} ({} Intents) · Limit {}", "{} ({} Intents) · limit {}"],
-  "{} ({}/{}) · {} wartend": ["{} ({}/{}) · {} wartend", "{} ({}/{}) · {} waiting"],
+  "{} ({}/{}) · {} auf Platz wartend": ["{} ({}/{}) · {} auf Platz wartend", "{} ({}/{}) · {} waiting for a free slot"],
   "Leeren Chat löschen": ["Leeren Chat löschen", "Delete empty chat"],
   "Integrationsprüfung fehlgeschlagen": ["Integrationsprüfung fehlgeschlagen", "Integration check failed"],
   "Warte auf Integration": ["Warte auf Integration", "Waiting for integration"],
