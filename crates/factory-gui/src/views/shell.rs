@@ -292,6 +292,7 @@ impl App {
                                 .with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        crate::project_sync_view::cli::header_toggle(ui, self);
                                         let color = crate::project_agents::navigation_role_working(
                                             self, project, "merger",
                                         )

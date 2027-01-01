@@ -9,8 +9,11 @@ Verbindungen und konkurrierende Schreibvorgänge können die Übernahme verzöge
 lokale Arbeit muss dabei erhalten bleiben. Ein erfolgreicher Abgleich sagt
 nichts über den Ausgang von Tests aus.
 
-Der Schalter **Live-CLI** zeigt die letzten Ausgabezeilen und einen aufklappbaren
-Verlauf mit Gerätefilter. Die Anzeige liest mit; sie führt keine Befehle aus.
+Der Toggle-Button **Live-CLI** rechts oben im Header zeigt die letzten Ausgabezeilen
+und einen aufklappbaren Verlauf mit Gerätefilter. Der aktive Button ist hervorgehoben;
+die Einstellung bleibt lokal gespeichert. Commitmeldungen lokaler Kopien und Runner
+verwenden dieselbe jeweilige Statusfarbe, bei erfolgreichem Abgleich also Grün.
+Die Anzeige liest mit; sie führt keine Befehle aus.
 Die Factory sammelt die Ausgabe von Factory, Runnern und Desktop-Kopien je
 Projekt in Empfangsreihenfolge. Der Zeitstempel bezeichnet den Eingang bei
 der Factory. Die Clients lesen ab ihrer letzten Position über

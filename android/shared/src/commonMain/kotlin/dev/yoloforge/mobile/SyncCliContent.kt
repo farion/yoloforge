@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,12 +23,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,7 +34,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun SyncCliContent(
     enabled: Boolean,
-    changeEnabled: (Boolean) -> Unit,
     feed: SyncCliFeed,
     message: String,
     copyOutput: (String) -> Unit = {},
@@ -46,14 +41,6 @@ fun SyncCliContent(
     var expanded by remember { mutableStateOf(false) }
     var source by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Live-CLI", Modifier.weight(1f), color = Color(FactoryColors.TEXT))
-            Switch(
-                checked = enabled,
-                onCheckedChange = changeEnabled,
-                modifier = Modifier.semantics { contentDescription = "Live-CLI" },
-            )
-        }
         if (enabled) {
             if (message.isNotEmpty()) Text(message, color = Color(FactoryColors.MUTED))
             if (feed.truncated)

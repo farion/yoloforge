@@ -109,6 +109,7 @@ internal fun MainActivity.projectSync() {
         sectionScreen("Synchronisierung", true, find("projects", projectId))
         val header = AgentNavigationView(this).apply { tag = "sync-header-integrator" }
         screenHeader.addView(header, LinearLayout.LayoutParams(dp(48), -2))
+        syncCliHeader()
         syncPage = page
         syncPageProject = projectId
     }

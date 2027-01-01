@@ -1,8 +1,16 @@
 package dev.yoloforge.mobile
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -48,11 +56,29 @@ class SyncCliComposeTest {
                 )
         compose.setContent {
             YoloTheme {
-                SyncCliContent(enabled.value, { enabled.value = it }, feed, "", { copied = it })
+                Column {
+                    Row(Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.weight(1f))
+                        NavigationActionScreen(
+                            "Live-CLI",
+                            painterResource(R.drawable.ic_terminal_window),
+                            null,
+                            enabled.value,
+                        ) {
+                            enabled.value = !enabled.value
+                        }
+                    }
+                    SyncCliContent(enabled.value, feed, "", { copied = it })
+                }
             }
         }
         compose.onNodeWithText("Desktop · push").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Live-CLI").performClick()
+        val toggle = compose.onNodeWithContentDescription("Live-CLI")
+        toggle.assertIsOff().performClick().assertIsOn()
+        val toggleBounds = toggle.getUnclippedBoundsInRoot()
+        val previewBounds = compose.onNodeWithText("Desktop · push").getUnclippedBoundsInRoot()
+        assertTrue(toggleBounds.bottom <= previewBounds.top)
+        assertTrue(toggleBounds.left > previewBounds.left)
         compose.onNodeWithText("Desktop · fetch").assertDoesNotExist()
         compose.onNodeWithText("Runner Linux · merge").assertExists()
         compose.onNodeWithText("Runner Linux · done").assertExists()
@@ -77,7 +103,7 @@ class SyncCliComposeTest {
         }
         compose.onNodeWithText("Protokoll einklappen").performClick()
         compose.onNodeWithText("Runner Linux · merge").assertExists()
-        compose.onNodeWithContentDescription("Live-CLI").performClick()
+        toggle.performClick().assertIsOff()
         compose.onNodeWithText("Protokoll aufklappen").assertDoesNotExist()
     }
 
@@ -94,7 +120,7 @@ class SyncCliComposeTest {
                         )
                     )
             )
-        compose.setContent { YoloTheme { SyncCliContent(true, {}, feed.value, "") } }
+        compose.setContent { YoloTheme { SyncCliContent(true, feed.value, "") } }
         compose.onNodeWithText("Protokoll aufklappen").performClick()
         val output = compose.onNodeWithTag("sync-cli-output")
         compose.waitForIdle()
@@ -135,7 +161,7 @@ class SyncCliComposeTest {
             (1..4000).map { SyncCliLine("Runner", "Ausgabe $it " + "x".repeat(80), it.toLong()) }
         val feed = SyncCliFeed().append(SyncCliBatch(4000u, rows, false))
         var copied = ""
-        compose.setContent { YoloTheme { SyncCliContent(true, {}, feed, "", { copied = it }) } }
+        compose.setContent { YoloTheme { SyncCliContent(true, feed, "", { copied = it }) } }
         compose.onNodeWithText("Protokoll aufklappen").performClick()
         compose.onNodeWithText("Ausgabe 4000 ", substring = true).assertExists()
         compose.onNodeWithText("Ausgabe 1 ", substring = true).assertDoesNotExist()
