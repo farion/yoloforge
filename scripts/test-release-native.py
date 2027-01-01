@@ -46,11 +46,15 @@ class NativeTests(unittest.TestCase):
                 self.assertIn("linux/amd64", command)
             else:
                 target = Path(kwargs["env"]["CARGO_TARGET_DIR"])
-                self.assertEqual(command[-4:], ["-p", "factory-runner", "--target", "fixture-host"])
+                self.assertEqual(command[-2:], ["--target", "fixture-host"])
+                for package in native.PRODUCTS[product]:
+                    self.assertIn(package, command)
+                self.assertNotIn("factoryd", command)
+                self.assertNotIn("YOLOFORGE_BUNDLE_DIR", kwargs["env"])
                 target = target / "fixture-host"
                 target.mkdir(exist_ok=True)
             (target / "release").mkdir(exist_ok=True)
-            for name in native.PRODUCTS[product]:
+            for name in native.binaries(product):
                 (target / "release" / name).write_bytes((name + str(len(calls))).encode())
             return subprocess.CompletedProcess(command, 0)
 
@@ -145,7 +149,8 @@ class NativeTests(unittest.TestCase):
                 native.verify(receipt, "a" * 40, "server")
         self.assertEqual(len(calls), 5)
 
-    def test_local_runner_build_uses_host_toolchain_and_only_runner(self):
+    def test_local_desktop_build_uses_host_toolchain_and_runner_and_gui(self):
+        self.env["YOLOFORGE_BUNDLE_DIR"] = "unrelated-old-runtime"
         source, calls, run = self.fixture_build("local-runner")
         with (
             patch.object(
@@ -155,7 +160,35 @@ class NativeTests(unittest.TestCase):
         ):
             receipt = native.build(source, self.directory, "a" * 40, "local-runner", self.env)
         self.assertEqual(calls[0][0], "cargo")
-        self.assertEqual(set(receipt["files"]), {"factory-runner"})
+        self.assertEqual(set(receipt["files"]), {"factory-runner", "yoloforge-gui"})
+        self.assertEqual(native.PRODUCTS["local-runner"], ("factory-runner", "factory-gui"))
+
+    def test_old_runner_only_artifacts_cannot_authorize_a_desktop_update(self):
+        source, _, _ = self.fixture_build()
+        binary = source / "factory-runner"
+        binary.write_bytes(b"old runner")
+        receipt = {
+            "policy": native.POLICY,
+            "commit": "a" * 40,
+            "product": "local-runner",
+            "directory": str(source),
+            "files": {"factory-runner": native.digest(binary)},
+        }
+        with self.assertRaises(ValueError):
+            native.verify(receipt, "a" * 40, "local-runner")
+
+    def test_desktop_release_gate_keeps_gui_tests_without_adding_unselected_server_tests(self):
+        commands = [
+            command
+            for _, command in preflight.checks(
+                ["native"], packages=["factory-runner", "factory-gui"], release=True
+            )
+        ]
+        tests = [command for command in commands if command[:2] == ["cargo", "test"]]
+        self.assertTrue(any("factory-gui" in command for command in tests))
+        self.assertFalse(
+            any("factoryd" in command or "factory-cli" in command for command in tests)
+        )
 
     def test_container_image_is_pulled_only_when_missing(self):
         for missing in (False, True):

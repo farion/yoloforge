@@ -77,10 +77,16 @@ struct Args {
     exit_after_ms: Option<u64>,
     #[arg(long, hide = true)]
     verify_local_runtime: Option<std::path::PathBuf>,
+    /// Deployment uses the same authenticated restart as the infrastructure view.
+    #[arg(long, hide = true)]
+    restart_local_runners: bool,
 }
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    if args.restart_local_runners {
+        return local_runners::restart_after_update();
+    }
     if let Some(path) = args.verify_local_runtime {
         return persistence::verify_local_runtime(&path);
     }

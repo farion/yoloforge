@@ -190,6 +190,8 @@ class ReleaseSetupTests(unittest.TestCase):
         github_only=False,
         pass_gate=False,
         rs9tm=False,
+        windows=False,
+        local=False,
     ):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -220,6 +222,8 @@ esac
 """,
             )
             executable(tools / "cargo", "#!/bin/bash\nexit 99\n")
+            for tool in ("ssh", "scp"):
+                executable(tools / tool, "#!/bin/bash\nexit 99\n")
             if rs9tm:
                 # The shared temp can create directories but cannot store key data.
                 executable(
@@ -268,6 +272,13 @@ elif args[0] == "scripts/release-check.py":
         sys.exit(73)
     if "--binaries" in args:
         print("/fixture/runner")
+elif args[0] == "scripts/release_gui_local.py":
+    pass
+elif args[0] == "scripts/release_windows.py":
+    if os.environ["FAIL"] == "windows-check" and "--check" in args:
+        sys.exit(47)
+    if os.environ["FAIL"] == "windows-install" and "--binaries" in args:
+        sys.exit(48)
 elif args[0] == "scripts/push-github-release.py":
     assert os.environ["FACTORY_INPUT_GITHUB_USERNAME"] == "fixture-user"
     assert os.environ["FACTORY_INPUT_GITHUB_TOKEN"] == "fixture-token"
@@ -323,6 +334,7 @@ fi
                 FACTORY_INPUT_SSH_RS9TM_USER="fixture",
                 FACTORY_INPUT_SSH_RS9TM_PORT="22",
                 FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL="false",
+                FACTORY_RELEASE_DEPLOY_WINDOWS=str(windows).lower(),
                 FACTORY_RELEASE_PUSH_GITHUB=push,
                 FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL=str(play).lower(),
                 FACTORY_RELEASE_SKIP_TESTS=skip_tests,
@@ -346,7 +358,7 @@ fi
                 if env[name] is None:
                     env.pop(name)
             # Select local instead of Play to exercise the non-Play path.
-            if not play and not github_only and not rs9tm:
+            if local or (not play and not github_only and not rs9tm and not windows):
                 env["FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL"] = "true"
                 executable(
                     root / "scripts/release-runner-local.sh",
@@ -361,6 +373,47 @@ fi
             )
             self.assertEqual(list(cache.iterdir()), [], "release scratch must be removed")
             return result, log.read_text()
+
+    def test_windows_only_and_combined_targets_verify_the_same_new_or_resumed_commit(self):
+        for resume in (False, True):
+            for local in (False, True):
+                with self.subTest(resume=resume, local=local):
+                    result, calls = self.run_fixture(
+                        False,
+                        resume=resume,
+                        windows=True,
+                        local=local,
+                        pass_gate=True,
+                        skip_tests="true",
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("scripts/release_windows.py --check\n", calls)
+                    self.assertIn("--product windows-desktop", calls)
+                    self.assertIn("--skip-tests", calls)
+                    install = (
+                        "scripts/release_windows.py --binaries /fixture/runner --commit " + "a" * 40
+                    )
+                    self.assertIn(install, calls)
+                    self.assertNotIn("android-release.py", calls)
+                    self.assertNotIn("--product server", calls)
+                    self.assertEqual("local-runner --check" in calls, local)
+                    if local:
+                        self.assertLess(calls.index(install), calls.index("local-runner /fixture"))
+                        self.assertIn(
+                            "scripts/release_gui_local.py --binaries /fixture/runner", calls
+                        )
+
+    def test_failed_windows_setup_or_install_never_schedules_a_local_restart(self):
+        for failure, code in (("windows-check", 47), ("windows-install", 48)):
+            with self.subTest(failure=failure):
+                result, calls = self.run_fixture(
+                    False, windows=True, local=True, pass_gate=True, failure=failure
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertNotIn("local-runner /fixture", calls)
+                self.assertNotIn("release_gui_local.py --binaries", calls)
+                if failure == "windows-check":
+                    self.assertNotIn("prepare\n", calls)
 
     @unittest.skipUnless(Path("/dev/full").exists(), "requires a device that refuses writes")
     def test_rs9tm_key_and_child_tools_use_project_cache_when_system_temp_refuses_writes(self):

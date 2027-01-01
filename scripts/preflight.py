@@ -44,6 +44,7 @@ POSIX_SOURCE_TESTS = (
     "scripts/test-push-github-release.py",
     "scripts/test-release-runner-local.py",
     "scripts/test-release-native.py",
+    "scripts/test-release-desktop.py",
     "scripts/test-android-signing.py",
 )
 CORE_RUST_CHECK = ["cargo", "check", "--locked", "-p", "factory-core", "--all-targets"]
@@ -99,12 +100,28 @@ def checks(scopes, target=None, *, packages=None, release=False):
                 [python, "scripts/test-push-github-release.py"],
                 [python, "scripts/test-release-runner-local.py"],
                 [python, "scripts/test-release-native.py"],
+                [python, "scripts/test-release-desktop.py"],
                 [python, "scripts/test-reuse-ci-packages.py"],
                 [python, "scripts/test-android-signing.py"],
                 [python, "scripts/test-app-icons.py"],
                 *source_checks(),
             ]
         )
+        if os.name == "nt":
+            result.append(
+                (
+                    False,
+                    [
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        "scripts/test-release-windows.ps1",
+                    ],
+                )
+            )
     if "native" in scopes:
         result.extend(
             (False, command)
@@ -141,7 +158,8 @@ def checks(scopes, target=None, *, packages=None, release=False):
                     "factory-client-core",
                     "-p",
                     "factory-opencode",
-                    *([] if packages else ["-p", "factory-cli", "-p", "factory-gui"]),
+                    *([] if packages else ["-p", "factory-cli"]),
+                    *(["-p", "factory-gui"] if not packages or "factory-gui" in packages else []),
                     "--all-targets",
                 ],
                 [

@@ -67,12 +67,58 @@ recreate or delete existing sessions.
 
 ## Releases
 
+### YoloForge deployment targets
+
+Start YoloForge releases on the **Laptop/Linux** Runner, not on Windows.
+The shared manifest supplies Desktop and Android with these checkboxes, in order:
+
+- **Deploy Factory on RS9TM**
+- **Deploy Runner and GUI on Laptop/Linux**
+- **Deploy Runner and GUI on Windows**
+- **Deploy on Google Play**
+- **Push to Github**
+- **Skip Tests**
+
+Existing attribute keys remain compatible. The optional `RESUME_TAG` field
+continues to retry a selected release without creating a new version.
+
+The Linux desktop target builds both `factory-runner` and `yoloforge-gui`.
+It updates the executing Runner through the existing direct-process/systemd
+handoff and updates the actual running GUI installation. SDL's normal quit
+event preserves GUI settings and drafts; the GUI is reopened with its original
+arguments, working directory and desktop environment. If the GUI is closed,
+its installed executable beside the Runner (or in `~/.local/bin`) is updated
+without opening it. Local updates are scheduled last, after remote deployment
+has finished, so the executing Runner stays available for the release.
+
+The Windows target uses the Laptop account's existing **`ssh win`** setup
+(noninteractive authentication and a trusted host key must already work).
+Git, Rust x64 MSVC, Visual Studio C++ Build Tools, Windows SDK and PowerShell's
+ScheduledTasks module must be available on Windows. The GUI must be open in the
+same Windows user's interactive desktop and manage the Windows Runner.
+The release transfers the exact commit using native Git into a dedicated bare
+repository under `%LOCALAPPDATA%/YoloForge/releases`, then builds from a private
+checkout using the existing Windows toolchain setup. It never checks out,
+cleans or changes the personal Windows repository. Cargo outputs, logs and
+immutable release artifacts stay outside the source checkout. Both executable
+hashes are checked during the release gate and again before installation.
+
+An interactive, non-elevated scheduled task closes the Windows GUI normally,
+replaces the two installed executables, and invokes the new GUI's
+`--restart-local-runners` deployment entry point. That entry point reuses the
+normal authenticated Runner control, catalog locking, draining and confirmed
+restart, preserving Runner identity, credentials, journals and workspaces.
+It does not restart a local Factory or bypass a failed restart. The GUI is
+reopened in the interactive desktop, not in the SSH session. The temporary
+scheduled task is unregistered; job results remain in the release cache for
+diagnosis. Windows deployment finishes before any local self-update is queued.
+
 YoloForge stages temporary release files and credentials in a private,
 per-run directory under `FACTORY_PROJECT_CACHE`, not in the host's shared
 temporary filesystem. Release tooling uses that directory as its temporary
 root, and the release script removes it on exit.
 
-YoloForge also offers **Push release commit and tag to GitHub** (`PUSH_GITHUB`,
+YoloForge also offers **Push to Github** (`PUSH_GITHUB`,
 off by default), usable alone or alongside deployment targets. It atomically
 pushes the selected release commit to `main` and its exact `vX.Y.Z` tag to
 `https://github.com/farion/yoloforge.git`; it does not push other local tags,
@@ -87,7 +133,7 @@ and merge conflicts stop before versioning/tagging. Resuming never merges or cha
 selected release. A conflicting remote branch or tag at push time (including
 concurrent publication) fails rather than overwriting it.
 The push always runs `python3 scripts/preflight.py --commit <release-commit>`,
-even when **skipTests** is selected. Push happens before deployment.
+even when **Skip Tests** is selected. Push happens before deployment.
 
 The manifest declares `GITHUB_USERNAME` as a value and `GITHUB_TOKEN` as a
 secret. Grant the release workflow access to both (and the project access
@@ -99,7 +145,7 @@ out of Git arguments, persistent Git configuration and logs; temporary
 credential files are removed on success or failure. Missing credentials fail
 before release preparation only when the push option is selected.
 
-YoloForge's release form offers **skipTests** (off by default). Selecting it
+YoloForge's release form offers **Skip Tests** (off by default). Selecting it
 skips the local preflight checks and Android release lint, not compilation,
 artifact integrity checks or Android signing/certificate checks. The selection
 also applies when resuming an existing tag. A release gate run with skipped tests
@@ -108,7 +154,7 @@ cannot satisfy a later request that requires tests.
 Only selected deployment products are built. Google Play builds only the signed
 AAB, not an unused APK or debug APK. Native release checks keep domain tests and
 the core warning gate without an additional all-targets metadata compilation.
-Runner-only releases do not compile server tests. Packaging and deployment reuse
+Desktop-only releases do not compile server tests. Packaging and deployment reuse
 the native gate's immutable artifacts; host and container Runner builds remain
 separate because their toolchains and ABIs can differ.
 

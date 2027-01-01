@@ -7,11 +7,12 @@ param(
     [switch]$CheckAllTargets,
     [string]$Package = 'factory-gui',
     [switch]$Library,
-    [string]$Features
+    [string]$Features,
+    [switch]$BuildRelease
 )
 
 $ErrorActionPreference = 'Stop'
-if (!$CheckAllTargets -and !$TestFilter) { throw 'Specify -TestFilter or -CheckAllTargets.' }
+if (!$CheckAllTargets -and !$TestFilter -and !$BuildRelease) { throw 'Specify -TestFilter, -CheckAllTargets or -BuildRelease.' }
 $root = Split-Path $PSScriptRoot -Parent
 $location = Get-Location
 $mounts = @{}
@@ -147,12 +148,14 @@ public static class GuiBuildDrives {
     }
     if ($flags) { $flags += [char]31 }
     $env:CARGO_ENCODED_RUSTFLAGS = $flags + '-C' + [char]31 + "linker=$linker"
+    if ($BuildRelease) { $env:CARGO_ENCODED_RUSTFLAGS += [char]31 + '-Dwarnings' }
     Set-Location $workspaceDrive
     $testArgs = @('test', '--locked', '-p', $Package)
     if ($CheckAllTargets) { $testArgs = @('check', '--locked', '-p', $Package, '--all-targets') }
+    if ($BuildRelease) { $testArgs = @('build', '--locked', '--release', '-p', 'factory-runner', '-p', 'factory-gui') }
     if ($Library) { $testArgs += '--lib' }
     if ($Features) { $testArgs += @('--features', $Features) }
-    if (!$CheckAllTargets) {
+    if (!$CheckAllTargets -and !$BuildRelease) {
         $testArgs += '--'
         $testArgs += $TestFilter
     }

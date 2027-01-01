@@ -33,12 +33,13 @@ esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
 gate=(--scope source)
-if [[ ${YOLOFORGE_RELEASE_SERVER:-true} == true || ${YOLOFORGE_RELEASE_LOCAL_RUNNER:-false} == true ]]; then
+if [[ ${YOLOFORGE_RELEASE_SERVER:-true} == true || ${YOLOFORGE_RELEASE_LOCAL_RUNNER:-false} == true || ${YOLOFORGE_RELEASE_WINDOWS:-false} == true ]]; then
     gate+=(--scope native)
 fi
 if [[ ${YOLOFORGE_RELEASE_ANDROID:-true} == true ]]; then gate+=(--scope android); fi
 if [[ ${YOLOFORGE_RELEASE_SERVER:-true} == true ]]; then gate+=(--product server); fi
 if [[ ${YOLOFORGE_RELEASE_LOCAL_RUNNER:-false} == true ]]; then gate+=(--product local-runner); fi
+if [[ ${YOLOFORGE_RELEASE_WINDOWS:-false} == true ]]; then gate+=(--product windows-desktop); fi
 if [[ ${YOLOFORGE_RELEASE_SKIP_TESTS:-false} == true ]]; then gate+=(--skip-tests); fi
 
 if [[ $mode == resume || $mode == queue ]]; then

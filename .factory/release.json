@@ -2,32 +2,38 @@
   "runner_selection": true,
   "attributes": [
     {
-      "key": "PUSH_GITHUB",
-      "label": "Push release commit and tag to GitHub",
-      "kind": "checkbox",
-      "default": false
-    },
-    {
       "key": "DEPLOY_RS9TM",
-      "label": "Deploy factory and runner on rs9tm",
+      "label": "Deploy Factory on RS9TM",
       "kind": "checkbox",
       "default": false
     },
     {
       "key": "DEPLOY_RUNNER_LOCAL",
-      "label": "Deploy runner local",
+      "label": "Deploy Runner and GUI on Laptop/Linux",
+      "kind": "checkbox",
+      "default": false
+    },
+    {
+      "key": "DEPLOY_WINDOWS",
+      "label": "Deploy Runner and GUI on Windows",
       "kind": "checkbox",
       "default": false
     },
     {
       "key": "DEPLOY_PLAY_INTERNAL",
-      "label": "Deploy android app to google play",
+      "label": "Deploy on Google Play",
+      "kind": "checkbox",
+      "default": false
+    },
+    {
+      "key": "PUSH_GITHUB",
+      "label": "Push to Github",
       "kind": "checkbox",
       "default": false
     },
     {
       "key": "SKIP_TESTS",
-      "label": "skipTests",
+      "label": "Skip Tests",
       "kind": "checkbox",
       "default": false
     },

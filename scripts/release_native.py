@@ -10,7 +10,19 @@ import sys
 import tempfile
 
 POLICY = "native-artifacts-v1"
-PRODUCTS = {"server": ("factoryd", "factory-runner"), "local-runner": ("factory-runner",)}
+PRODUCTS = {
+    "server": ("factoryd", "factory-runner"),
+    "local-runner": ("factory-runner", "factory-gui"),
+    "windows-desktop": ("factory-runner", "factory-gui"),
+}
+
+
+def binaries(product):
+    suffix = ".exe" if product == "windows-desktop" else ""
+    return tuple(
+        ("yoloforge-gui" if package == "factory-gui" else package) + suffix
+        for package in PRODUCTS[product]
+    )
 
 
 def digest(path):
@@ -74,7 +86,7 @@ def verify(receipt, commit, product):
         or receipt.get("commit") != commit
         or receipt.get("product") != product
         or not isinstance(receipt.get("files"), dict)
-        or set(receipt.get("files", {})) != set(PRODUCTS[product])
+        or set(receipt.get("files", {})) != set(binaries(product))
     ):
         raise ValueError("Release artifact receipt does not match commit/product")
     if not isinstance(receipt.get("directory"), str):
@@ -93,6 +105,11 @@ def build(source, common, commit, product, env):
     # Linux release runners: flock fences shared Cargo output and artifact
     # publication across concurrent releases. No daemon or test DB is needed.
     import fcntl
+
+    if product == "windows-desktop":
+        import release_windows
+
+        return release_windows.build(source, common, commit, env)
 
     builder = identity(product, env, source)
     key = hashlib.sha256(
@@ -154,6 +171,9 @@ def build(source, common, commit, product, env):
             # Keep the host Runner distinct from the deployment container:
             # their ABI and architecture need not match.
             build_env = dict(env, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0")
+            # Desktop deployment uses the newly built sibling runner, never a
+            # runtime bundle inherited from an unrelated packaging invocation.
+            build_env.pop("YOLOFORGE_BUNDLE_DIR", None)
             command.extend(["--target", builder["target"]])
         # Git archives retain old commit timestamps. A shared target directory
         # must not mistake an older/different snapshot for unchanged source.
@@ -165,25 +185,25 @@ def build(source, common, commit, product, env):
         destination.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="publish-", dir=destination.parent) as raw:
             staged = Path(raw)
-            binaries = (
+            output = (
                 target / "release"
                 if product == "server"
                 else target / builder["target"] / "release"
             )
-            for name in PRODUCTS[product]:
-                shutil.copy2(binaries / name, staged / name)
+            for name in binaries(product):
+                shutil.copy2(output / name, staged / name)
             receipt = {
                 "policy": POLICY,
                 "commit": commit,
                 "product": product,
                 "builder": builder,
                 "directory": str(destination),
-                "files": {name: digest(staged / name) for name in PRODUCTS[product]},
+                "files": {name: digest(staged / name) for name in binaries(product)},
             }
             # Replacing a broken, known artifact set is safe under the lock.
             destination.mkdir(exist_ok=True)
             receipt_path.unlink(missing_ok=True)
-            for name in PRODUCTS[product]:
+            for name in binaries(product):
                 os.replace(staged / name, destination / name)
             (staged / "receipt.json").write_text(json.dumps(receipt))
             os.replace(staged / "receipt.json", receipt_path)

@@ -13,6 +13,28 @@ from preflight_plan_tests import PreflightPlanTests
 
 
 class PreflightTests(PreflightPlanTests, unittest.TestCase):
+    def test_desktop_fixtures_use_wsl_and_the_native_windows_worker(self):
+        source = Path("checkout with spaces")
+        command = preflight.source_command(
+            [preflight.sys.executable, "scripts/test-release-desktop.py"], source, windows=True
+        )
+        self.assertEqual(command[0], "wsl.exe")
+        self.assertEqual(command[-1], "scripts/test-release-desktop.py")
+        with patch.object(preflight.os, "name", "nt"):
+            commands = [command for _, command in preflight.checks(["source"])]
+        self.assertIn(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "scripts/test-release-windows.ps1",
+            ],
+            commands,
+        )
+
     def test_posix_source_fixtures_use_wsl_with_separate_arguments(self):
         source = Path("checkout with spaces")
         for script in (

@@ -14,6 +14,8 @@ unset FACTORY_INPUT_SSH_RS9TM_KEY FACTORY_INPUT_ANDROID_PLAY_PUBLISHING
 unset FACTORY_INPUT_ANDROID_KEYSTORE_BASE64 FACTORY_INPUT_ANDROID_STORE_PASSWORD FACTORY_INPUT_ANDROID_KEY_ALIAS
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
+[[ $(uname -s) == Linux ]] ||
+    die 'YoloForge-Releases auf Laptop/Linux starten; Windows ist ein Deployment-Ziel über ssh win.'
 
 # Factory executes the committed script from a temporary file, with the
 # target checkout as its current directory.
@@ -36,15 +38,16 @@ fi
 deploy=scripts/deploy-local-main.sh
 rs9tm=${FACTORY_RELEASE_DEPLOY_RS9TM-false}
 local_runner=${FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL-false}
+windows=${FACTORY_RELEASE_DEPLOY_WINDOWS-false}
 play=${FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL-false}
 push_github=${FACTORY_RELEASE_PUSH_GITHUB-false}
 skip_tests=${FACTORY_RELEASE_SKIP_TESTS-false}
 [[ $skip_tests == true || $skip_tests == false ]] || die 'skipTests muss true oder false sein.'
 export YOLOFORGE_RELEASE_SKIP_TESTS=$skip_tests
-for choice in "$rs9tm" "$local_runner" "$play" "$push_github"; do
+for choice in "$rs9tm" "$local_runner" "$windows" "$play" "$push_github"; do
     [[ $choice == true || $choice == false ]] || die 'Release-Ziele müssen true oder false sein.'
 done
-[[ $rs9tm == true || $local_runner == true || $play == true || $push_github == true ]] || die 'Mindestens ein Release-Ziel auswählen.'
+[[ $rs9tm == true || $local_runner == true || $windows == true || $play == true || $push_github == true ]] || die 'Mindestens ein Release-Ziel auswählen.'
 if [[ $push_github == true ]]; then
     [[ -n $github_username ]] || die 'Factory-Wert GITHUB_USERNAME fehlt.'
     [[ -n $github_token ]] || die 'Factory-Secret GITHUB_TOKEN fehlt.'
@@ -52,11 +55,13 @@ fi
 export YOLOFORGE_RELEASE_ANDROID=$play
 export YOLOFORGE_RELEASE_SERVER=$rs9tm
 export YOLOFORGE_RELEASE_LOCAL_RUNNER=$local_runner
+export YOLOFORGE_RELEASE_WINDOWS=$windows
 gate=(--scope source)
-if [[ $rs9tm == true || $local_runner == true ]]; then gate+=(--scope native); fi
+if [[ $rs9tm == true || $local_runner == true || $windows == true ]]; then gate+=(--scope native); fi
 if [[ $play == true ]]; then gate+=(--scope android); fi
 if [[ $rs9tm == true ]]; then gate+=(--product server); fi
 if [[ $local_runner == true ]]; then gate+=(--product local-runner); fi
+if [[ $windows == true ]]; then gate+=(--product windows-desktop); fi
 if [[ $skip_tests == true ]]; then gate+=(--skip-tests); fi
 tag=${FACTORY_RELEASE_RESUME_TAG:-}
 if [[ -n $tag ]]; then
@@ -66,8 +71,9 @@ if [[ -n $tag ]]; then
 fi
 
 tools=(python3)
-if [[ $rs9tm == true || $local_runner == true ]]; then tools+=(cargo); fi
+if [[ $rs9tm == true || $local_runner == true || $windows == true ]]; then tools+=(cargo); fi
 if [[ $rs9tm == true ]]; then tools+=(docker ssh scp); fi
+if [[ $windows == true ]]; then tools+=(ssh scp); fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "Auf diesem Runner fehlt $tool. Installieren oder einen anderen Runner auswählen."
 done
@@ -128,6 +134,10 @@ unset ssh_key play_json
 if [[ $local_runner == true ]]; then
     export YOLOFORGE_RELEASE_RUNNER_PID=$PPID
     bash scripts/release-runner-local.sh --check
+    python3 scripts/release_gui_local.py --check
+fi
+if [[ $windows == true ]]; then
+    python3 scripts/release_windows.py --check
 fi
 
 if [[ -z $tag ]]; then
@@ -163,6 +173,10 @@ if [[ $local_runner == true ]]; then
     runner_binaries=$(python3 scripts/release-check.py "${gate[@]}" --require \
         --commit "$commit" --binaries local-runner)
 fi
+if [[ $windows == true ]]; then
+    windows_binaries=$(python3 scripts/release-check.py "${gate[@]}" --require \
+        --commit "$commit" --binaries windows-desktop)
+fi
 if [[ $play == true ]]; then
     mkdir "$scratch/source"
     git archive "$commit" | tar -x -C "$scratch/source"
@@ -180,6 +194,11 @@ if [[ $rs9tm == true ]]; then
     printf 'Rollout von %s auf rs9tm einplanen\n' "$tag"
     bash "$deploy" --queue "$tag"
 fi
+if [[ $windows == true ]]; then
+    python3 scripts/release_windows.py --binaries "$windows_binaries" --commit "$commit"
+fi
+# The executing runner must stay alive until all remote deployments have ended.
 if [[ $local_runner == true ]]; then
+    python3 scripts/release_gui_local.py --binaries "$runner_binaries"
     bash scripts/release-runner-local.sh "$runner_binaries/factory-runner"
 fi

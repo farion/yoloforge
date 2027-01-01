@@ -13,6 +13,9 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+mod update;
+pub(crate) use update::restart_after_update;
+use update::restart_confirmed;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalRunner {
@@ -338,15 +341,6 @@ async fn restart(runner: &LocalRunner) -> Result<()> {
     start_instance(runner, Some(instance))?;
     confirm_start(runner, Some(instance)).await?;
     Ok(())
-}
-
-fn restart_confirmed(
-    endpoint: &factory_platform::runner_control::Endpoint,
-    expected: Option<InstanceId>,
-) -> bool {
-    expected.is_none_or(|expected| {
-        endpoint.instance_id.as_deref() == Some(expected.to_string().as_str())
-    })
 }
 
 async fn create(client: &FactoryClient, runner: &mut LocalRunner) -> Result<()> {
