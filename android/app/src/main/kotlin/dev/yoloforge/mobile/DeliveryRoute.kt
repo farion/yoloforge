@@ -7,6 +7,7 @@ internal class DeliveryRoute(private val method: String, private val path: Strin
     val create = path == "/v1/projects"
     val releaseMutation = releaseMutationPath(path)
     val directArchive = method == "POST" && path.matches(Regex("/v1/directs/[^/]+/archive"))
+    val deletedIntent = intentDeletionTarget(method, path)
     val mergerPrompt = ProjectAutomation.mergerPrompt(path)
     val mergerRetry = ProjectAutomation.mergerRetry(path)
     val agentCleanup =
@@ -41,6 +42,7 @@ internal class DeliveryRoute(private val method: String, private val path: Strin
             path.endsWith("/session-options") ->
                 "Session-Einstellungen wurden nicht gespeichert: $message"
             directArchive -> "Chat-Archiv konnte nicht geändert werden: $message"
+            deletedIntent != null -> "Intent konnte nicht gelöscht werden: $message"
             method == "DELETE" && path.startsWith("/v1/directs/") ->
                 "Chat konnte nicht gelöscht werden: $message"
             sessionPromptPath(path) ->
@@ -51,3 +53,8 @@ internal class DeliveryRoute(private val method: String, private val path: Strin
                 "Öffne den betroffenen Intent oder die Session erneut und prüfe den aktuellen Status. Entwürfe bleiben erhalten."
         }
 }
+
+private val intentDeletionPath = Regex("/v1/tasks/([^/]+)(?:/intent|/inactive)?")
+
+internal fun intentDeletionTarget(method: String, path: String): String? =
+    if (method == "DELETE") intentDeletionPath.matchEntire(path)?.groupValues?.get(1) else null

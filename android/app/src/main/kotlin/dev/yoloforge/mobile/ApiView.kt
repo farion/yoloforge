@@ -82,6 +82,15 @@ internal class ApiView(val response: JSONObject, query: JSONObject) {
         return entries
     }
 
+    fun removeIntent(id: String) {
+        if (fullIntent?.optString("id") == id) fullIntent = null
+        for (entries in listOfNotNull(rows, snapshot.optJSONArray("tickets"))) {
+            for (index in entries.length() - 1 downTo 0) {
+                if (entries.optJSONObject(index)?.optString("id") == id) entries.remove(index)
+            }
+        }
+    }
+
     fun validate() {
         IntentFlow.validate(snapshot)
         rows?.let { values ->

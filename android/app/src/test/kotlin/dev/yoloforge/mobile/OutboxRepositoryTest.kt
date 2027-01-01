@@ -139,6 +139,38 @@ class OutboxRepositoryTest {
     }
 
     @Test
+    fun intentDeletionClearsTheOutboxOnlyForTheMatchingCancelledIntent() {
+        for (suffix in listOf("/intent", "/inactive", "")) {
+            val store = MemoryRecords()
+            val outbox = Outbox(store)
+            val path = "/v1/tasks/archived$suffix"
+            outbox.prepare(pending(path = path).copy(method = "DELETE"))
+            for ((id, status) in listOf("other" to "cancelled", "archived" to "done")) {
+                assertThrows(IllegalStateException::class.java) {
+                    outbox.send(
+                        transport { _, _, _ -> JSONObject().put("id", id).put("status", status) },
+                        false,
+                    )
+                }
+                assertEquals("once", store.pendingId())
+            }
+            val confirmed = JSONObject().put("id", "archived").put("status", "cancelled")
+            assertEquals(
+                confirmed,
+                outbox.send(
+                    transport { method, target, _ ->
+                        assertEquals("DELETE", method)
+                        assertEquals(path, target)
+                        confirmed
+                    },
+                    true,
+                ),
+            )
+            assertNull(store.get("pending"))
+        }
+    }
+
+    @Test
     fun queuedPromptsSurviveRestartAndAdvanceInOrderWithoutWaitingForAgentCompletion() {
         val store = MemoryRecords()
         Outbox(store).prepare(pending("first"))
