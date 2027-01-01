@@ -196,11 +196,15 @@ internal fun WorkCardTooltip(card: WorkCard, lines: List<WorkPreviewLine>, motio
             card.tooltipPrompt.orEmpty(),
             color = Color(FactoryColors.TEXT),
             fontFamily = FontFamily.Monospace,
-            fontSize = 14.sp,
+            fontSize = WorkCardFontSize,
             maxLines = 5,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(card.tooltipDependencies, color = Color(FactoryColors.TEXT))
+        Text(
+            card.tooltipDependencies,
+            color = Color(FactoryColors.TEXT),
+            fontSize = WorkCardFontSize,
+        )
         if (lines.isNotEmpty()) WorkCardPreview(lines.takeLast(10), motionEnabled, 10)
     }
 }
@@ -219,8 +223,8 @@ private fun WorkCardPreview(lines: List<WorkPreviewLine>, motionEnabled: Boolean
                 line?.text ?: AnnotatedString(""),
                 Modifier.alpha(workAlpha(line?.active == true, motionEnabled)),
                 color = Color(line?.color ?: FactoryColors.TEXT),
-                fontSize = if (rows == 3) WorkCardFontSize else 14.sp,
-                lineHeight = if (rows == 3) 15.sp else 18.sp,
+                fontSize = WorkCardFontSize,
+                lineHeight = 15.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 softWrap = false,

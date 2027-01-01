@@ -23,7 +23,7 @@ class IntentTooltipDependenciesTest {
                 )
             )
         assertEquals(
-            "Dependencies\nTEST-6 · Prerequisite · Completed",
+            "Dependencies: TEST-6 · Prerequisite · Completed",
             RuntimeEnvironment.getApplication()
                 .intentTooltipDependencies(flow, JSONObject("""{"depends_on":["known"]}""")),
         )
@@ -42,7 +42,7 @@ class IntentTooltipDependenciesTest {
         val ticket = JSONObject("""{"depends_on":["known","missing"]}""")
         val context = RuntimeEnvironment.getApplication()
         assertEquals(
-            "Abhängigkeiten\nTEST-6 · Voraussetzung · Abgeschlossen\nmissing",
+            "Abhängigkeiten: TEST-6 · Voraussetzung · Abgeschlossen, missing",
             context.intentTooltipDependencies(flow, ticket),
         )
     }
@@ -51,7 +51,7 @@ class IntentTooltipDependenciesTest {
     fun emptyDependenciesAreExplicitAndLocalized() {
         val context = RuntimeEnvironment.getApplication()
         for (ticket in listOf(JSONObject(), JSONObject("""{"depends_on":[]}"""))) assertEquals(
-            "Abhängigkeiten\nKeine",
+            "Abhängigkeiten: Keine",
             context.intentTooltipDependencies(IntentFlow(null), ticket),
         )
     }

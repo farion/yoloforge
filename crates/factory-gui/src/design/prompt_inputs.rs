@@ -301,7 +301,7 @@ pub fn task_prompt_preview(ui: &mut egui::Ui, text: &str, rows: usize) {
             ui.set_min_width(width);
             let job = elided_text_job(
                 text.to_owned(),
-                egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE),
+                egui::FontId::monospace(CARD_TEXT_SIZE),
                 ui.visuals().text_color(),
                 width,
                 rows,

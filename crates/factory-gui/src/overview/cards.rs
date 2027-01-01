@@ -246,7 +246,7 @@ pub(crate) fn inline_activity(ui: &mut egui::Ui, lines: &[PreviewLine]) {
 }
 
 pub(super) fn tooltip_log(ui: &mut egui::Ui, lines: &[PreviewLine]) {
-    let font = FontId::monospace(crate::conversation::CLI_FONT_SIZE);
+    let font = activity_font();
     let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
     let (panel, _) = ui.allocate_exact_size(
         egui::vec2(
@@ -389,28 +389,37 @@ pub(super) fn draw_card(
             prompt
         };
         design::task_prompt_preview(ui, prompt, TOOLTIP_ROWS);
-        design::tooltip_section(ui, crate::tr!("Abhängigkeiten"));
-        if c.ticket.depends_on.is_empty() {
-            ui.label(crate::tr!("Keine"));
-        }
-        for id in &c.ticket.depends_on {
-            let label = s
-                .tickets
-                .iter()
-                .find(|ticket| ticket.id == *id)
-                .map_or_else(
-                    || id.to_string(),
-                    |ticket| {
-                        format!(
-                            "{} · {} · {}",
-                            ticket.key,
-                            task_intent_text(ticket),
-                            intent_status_label(s, ticket)
-                        )
-                    },
-                );
-            ui.add(egui::Label::new(label).wrap());
-        }
+        let dependencies = c
+            .ticket
+            .depends_on
+            .iter()
+            .map(|id| {
+                s.tickets
+                    .iter()
+                    .find(|ticket| ticket.id == *id)
+                    .map_or_else(
+                        || id.to_string(),
+                        |ticket| {
+                            format!(
+                                "{} · {} · {}",
+                                ticket.key,
+                                task_intent_text(ticket),
+                                intent_status_label(s, ticket)
+                            )
+                        },
+                    )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let dependencies = if dependencies.is_empty() {
+            crate::tr!("Keine")
+        } else {
+            &dependencies
+        };
+        ui.label(
+            egui::RichText::new(format!("{}: {dependencies}", crate::tr!("Abhängigkeiten")))
+                .size(design::CARD_TEXT_SIZE),
+        );
         if let Some(activity) = tooltip_activity {
             tooltip_log(ui, activity);
         }
