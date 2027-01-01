@@ -8,7 +8,14 @@ import androidx.compose.runtime.setValue
 
 /** Thumbnail work belongs to the attachment, not to one projection of the transcript. */
 internal class TranscriptThumbnailCache {
-    private val requests = LruCache<Pair<String, Int>, ThumbnailRequest>(128)
+    // Reserve the largest sampled ARGB image up front, including in-flight requests.
+    private val requests =
+        object : LruCache<Pair<String, Int>, ThumbnailRequest>(8 * 1024 * 1024) {
+            override fun sizeOf(key: Pair<String, Int>, value: ThumbnailRequest): Int {
+                val side = 2L * key.second + 1
+                return (side * side * 4).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+            }
+        }
 
     fun request(identity: String, size: Int): ThumbnailRequest {
         val key = identity to size

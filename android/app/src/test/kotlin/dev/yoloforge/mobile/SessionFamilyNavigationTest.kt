@@ -80,9 +80,19 @@ class SessionFamilyNavigationTest {
                 )
                 .put("next_before", before)
         val newest = page("answer", 20, "Final answer", 10)
-        val older = mergeChildPage(newest, page("order", 1, "Original task", 0), true)
         val refreshed =
-            mergeChildPage(older, page("answer", 21, "Final answer continued", 10), false)
+            ArchiveHttpFixture().use { http ->
+                val path = "/v1/commands/run/subagents/child"
+                http.reply(path, json = newest.toString())
+                http.reply(
+                    "$path?before=10",
+                    json = page("order", 1, "Original task", 0).toString(),
+                )
+                val older = http.client.readSubsessionHistory("run", "child", null)
+                assertEquals(2, older.getJSONArray("entries").length())
+                http.reply(path, json = page("answer", 21, "Final answer continued", 20).toString())
+                http.client.readSubsessionHistory("run", "child", older)
+            }
         val rows = IntentFlow.records(refreshed.getJSONArray("entries"))
         assertEquals(
             listOf("Original task", "Final answer continued"),

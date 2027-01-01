@@ -27,10 +27,12 @@ internal class OpenCodeTranscript(
 ) {
     private val context = rows.context
     private var messageKey = ""
+    private var files = emptyList<JSONObject>()
     private var blockOrdinal = 0
-    private var answerFooter: TranscriptFooterView? = null
-    private var turnFooter: TranscriptFooterView? = null
-    private val transientNotices = ArrayList<TranscriptNoticeView>()
+    private val document = (rows as? TranscriptRows)?.takeIf { it.collecting }
+    private var answerFooter: FooterSlot? = null
+    private var turnFooter: FooterSlot? = null
+    private val transientNotices = ArrayList<() -> Unit>()
     private var thinking = false
     private var executionEnded = false
     private var activityTurn = ActivityTurn()
@@ -162,7 +164,7 @@ internal class OpenCodeTranscript(
     ) {
         val role = message.optString("type", message.optString("role"))
         if (TranscriptNoticeProjection.recovered(message)) {
-            transientNotices.forEach(rows::removeView)
+            transientNotices.forEach { it() }
             transientNotices.clear()
         }
         if (role == "user" && TranscriptSubagentResult.parse(message) == null) {
@@ -173,6 +175,12 @@ internal class OpenCodeTranscript(
         }
         val completed = TranscriptNativeProjection.activityTurnComplete(message)
         if (completed) activityTurn.complete()
+        files =
+            if (preview == null) emptyList()
+            else
+                (document?.files(message) ?: transcriptFiles(message)).filter {
+                    context is MainActivity || MainActivity.previewableImage(it)
+                }
         appendMessage(message, key, forms, prompt, followUp)
         if (completed) {
             flushTools()
@@ -198,25 +206,20 @@ internal class OpenCodeTranscript(
             }
         }
         val openPreview = preview ?: return
-        try {
-            for (file in ArchiveContent.files(message)) {
-                if (file.optString("status") != "captured" || !MainActivity.previewableImage(file))
-                    continue
-                flushTools()
-                val image =
-                    ImageAttachments.thumbnail(
-                        context,
-                        file,
-                        { ArchiveContent.bytes(file) },
-                        { openPreview(file) },
-                    )
-                val strip = LinearLayout(context)
-                val size = FactoryStyle.dp(context, 80)
-                strip.addView(image, LinearLayout.LayoutParams(size, size))
-                addBlock(strip, LOG_INSET_DP)
+        for (file in files) {
+            flushTools()
+            block(message to file.optString("name"), inset = LOG_INSET_DP) {
+                if (MainActivity.previewableImage(file))
+                    ImageAttachments.strip(context, file, openPreview)
+                else
+                    ConversationActionView(context, link = true).apply {
+                        show(
+                            "Anhang speichern: ${file.optString("name")}",
+                            null,
+                            action = { (context as MainActivity).chooseArchiveFile(file) },
+                        )
+                    }
             }
-        } catch (_: Exception) {
-            // A malformed attachment does not hide the rest of the message.
         }
     }
 
@@ -235,35 +238,34 @@ internal class OpenCodeTranscript(
         val subagent = TranscriptSubagentResult.parse(message)
         if (subagent != null) {
             flushTools()
-            addBlock(TranscriptPanelView.subagent(context, subagent, fileDialog))
+            block(subagent) { TranscriptPanelView.subagent(context, subagent, fileDialog) }
             return
         }
         if (role == "idle") {
             flushTools()
             if (TranscriptFooterProjection.turnOutcome(message) != null) {
                 if (!TranscriptNoticeProjection.isInterruption(message.opt("error"))) {
-                    val target =
-                        turnFooter ?: TranscriptFooterView(context, "").also { addLogBlock(it) }
+                    val target = turnFooter ?: footerSlot("")
                     target.markOutcome(TranscriptFooterProjection.turnOutcome(message))
                 }
                 message
                     .opt("error")
                     ?.takeUnless { it == JSONObject.NULL }
                     ?.let { failure(it, R.string.open_code_turn_failed) }
-            } else addLogBlock(mono(message.toString(), MUTED))
+            } else literal(message)
             turnFooter = null
             return
         }
         // A bounded excerpt has only kind/text, not the native status fields.
         if (role == "compaction" && (!message.isNull("type") || !message.isNull("role"))) {
             flushTools()
-            addBlock(
+            block(message) {
                 TranscriptPanelView.compaction(
                     context,
                     TranscriptCompaction.project(message),
                     fileDialog,
                 )
-            )
+            }
             return
         }
         if (role == "factory_publication") {
@@ -385,7 +387,7 @@ internal class OpenCodeTranscript(
                         if (TranscriptToolHeading.name(part) == "subagent") {
                             flushTools()
                             val activity = toolActivity(part, key, index)
-                            val block =
+                            block(part) {
                                 TranscriptPanelView.subagentStart(
                                     context,
                                     activity,
@@ -393,7 +395,7 @@ internal class OpenCodeTranscript(
                                         { callback(requireNotNull(activity.toolKey), activity) }
                                     },
                                 )
-                            addBlock(block)
+                            }
                         } else addActivity(toolActivity(part, key, index))
                         val question = OpenCodeQuestion.archivedText(part)
                         if (
@@ -412,7 +414,7 @@ internal class OpenCodeTranscript(
                             answered = true
                         } else if (body.isEmpty()) {
                             flushTools()
-                            addLogBlock(mono(part.toString(), MUTED))
+                            literal(part)
                         }
                     }
                     "reasoning" -> {
@@ -431,12 +433,12 @@ internal class OpenCodeTranscript(
                                     message.isNull("error")
                         } else {
                             flushTools()
-                            addLogBlock(mono(part.toString(), MUTED))
+                            literal(part)
                         }
                     }
                     else -> {
                         flushTools()
-                        addLogBlock(mono(part.toString(), MUTED))
+                        literal(part)
                     }
                 }
             }
@@ -451,7 +453,7 @@ internal class OpenCodeTranscript(
         val retryShown = role == "assistant" && showRetry(message)
         if (literalFallback && !retryShown) {
             flushTools()
-            addLogBlock(mono(message.toString(), MUTED))
+            literal(message)
         } else if (!retryShown && role == "assistant" && !message.isNull("retry")) {
             flushTools()
             addLogBlock(mono(message.opt("retry")?.toString() ?: "null", MUTED))
@@ -461,11 +463,8 @@ internal class OpenCodeTranscript(
             if (footer.isNotEmpty()) {
                 thinking = false
                 flushTools()
-                val view = TranscriptFooterView(context, footer)
+                val view = footerSlot(footer)
                 answerFooter = view
-                rows.addView(view, LinearLayout.LayoutParams(-1, -2))
-                insetLog(view)
-                view.tag = blockKey()
                 turnFooter = view
                 if (TranscriptFooterProjection.turnOutcome(marker) != null) {
                     if (!TranscriptNoticeProjection.isInterruption(marker?.opt("error")))
@@ -488,7 +487,8 @@ internal class OpenCodeTranscript(
         feedback: Boolean,
     ) {
         flushTools()
-        val (body, instructions) = TranscriptPrompt.messageParts(message, text, parts, prompt)
+        fun project() = TranscriptPrompt.messageParts(message, text, parts, prompt, files)
+        val (body, instructions) = document?.prompt(message, prompt, ::project) ?: project()
         if (feedback) {
             user(body.substringAfter("\n\n", ""), body.substringBefore("\n\n") + instructions, true)
         } else if (prompt == null && body.isNotEmpty()) userPrompt(body)
@@ -498,22 +498,33 @@ internal class OpenCodeTranscript(
     private fun showRetry(message: JSONObject): Boolean {
         val notice = TranscriptNoticeProjection.retry(message) ?: return false
         flushTools()
-        addNotice(TranscriptNoticeView.create(context, notice))
+        addNotice(notice)
         return true
     }
 
     private fun failure(error: Any, title: Int) {
         flushTools()
-        addNotice(
-            TranscriptNoticeView.create(context, TranscriptNoticeProjection.failure(error, title))
-        )
+        addNotice(TranscriptNoticeProjection.failure(error, title))
     }
 
-    private fun addNotice(view: TranscriptNoticeView) {
-        insetLog(view)
-        view.tag = blockKey()
-        rows.addView(view, LinearLayout.LayoutParams(-1, -2))
-        if (view.resolvedByModelOutput()) transientNotices.add(view)
+    private fun addNotice(notice: TranscriptNotice) {
+        val key = blockKey()
+        fun create() =
+            TranscriptNoticeView.create(context, notice).also {
+                insetLog(it)
+                it.tag = key
+            }
+        val remove: () -> Unit
+        if (document != null) {
+            val entry = document.defer(key, notice, ::create)
+            remove = { document.discard(entry) }
+        } else {
+            val view = create()
+            rows.addView(view, LinearLayout.LayoutParams(-1, -2))
+            remove = { rows.removeView(view) }
+        }
+        if ((notice.payload as? JSONObject)?.optString("message") != "Step interrupted")
+            transientNotices.add(remove)
     }
 
     fun finish(showThinking: Boolean = true) {
@@ -542,13 +553,13 @@ internal class OpenCodeTranscript(
         blockOrdinal = 0
         val note = string(row, "orchestration_note")
         val completed = transferred && string(command, "state") == "succeeded"
-        addBlock(
+        block(listOf(row, command, transferred)) {
             TranscriptHandoffView(
                 context,
                 IntentFlow.factoryHandoffReceipt(context, row, command, transferred),
                 if (completed) "" else note,
             )
-        )
+        }
     }
 
     fun question(
@@ -559,10 +570,12 @@ internal class OpenCodeTranscript(
         automatic: Pair<String, String>? = null,
     ) {
         startQuestion(id)
-        addBlock(TranscriptPanelView.question(context, text, status == "Beantwortet", fileDialog))
+        block(text to status) {
+            TranscriptPanelView.question(context, text, status == "Beantwortet", fileDialog)
+        }
         if (answer.isNotEmpty()) user(answer)
         if (automatic != null) {
-            addBlock(
+            block(automatic) {
                 TranscriptPanelView.plain(
                     context,
                     context.getString(R.string.question_answer_by_agent, automatic.first) +
@@ -571,15 +584,14 @@ internal class OpenCodeTranscript(
                     MUTED,
                     true,
                 )
-            )
+            }
         }
-        if (status.isNotEmpty() && status != "Beantwortet")
-            line(rows, status, MUTED).tag = blockKey()
+        if (status.isNotEmpty() && status != "Beantwortet") block(status) { mono(status, MUTED) }
     }
 
     fun questionPlaintext(id: String, text: String) {
         startQuestion(id)
-        addLogBlock(mono(text, TEXT))
+        block(text, log = true) { mono(text, TEXT) }
     }
 
     private fun startQuestion(id: String) {
@@ -626,7 +638,7 @@ internal class OpenCodeTranscript(
         bluePromptRendered = null
         if (text.isEmpty() && instructions.isEmpty() && attachments == null) return
         val key = blockKey()
-        val view =
+        block(listOf(text, instructions, factoryOrder, color, attachments, role), key) {
             TranscriptPromptView(
                 context,
                 TranscriptPromptUi.create(
@@ -643,8 +655,7 @@ internal class OpenCodeTranscript(
                 preview,
                 delivery,
             )
-        view.tag = key
-        addBlock(view)
+        }
         if (color == BLUE) rendered?.invoke()
     }
 
@@ -657,7 +668,7 @@ internal class OpenCodeTranscript(
         if (review != null) {
             if (answered) return
             flushTools()
-            addLogBlock(
+            block(review, log = true) {
                 TranscriptPanelView.review(
                     context,
                     review.status,
@@ -667,14 +678,14 @@ internal class OpenCodeTranscript(
                     review.evidence,
                     review.followup,
                 )
-            )
+            }
             return
         }
         flushTools()
         if (orchestratorReply) {
             TranscriptOrchestratorTitle.parse(body, spec?.optString("prompt").orEmpty(), mcpChoices)
                 ?.let {
-                    addLogBlock(TranscriptPanelView.orchestratorTitle(context, it))
+                    block(it, log = true) { TranscriptPanelView.orchestratorTitle(context, it) }
                     return
                 }
         }
@@ -682,18 +693,18 @@ internal class OpenCodeTranscript(
             markdown(body)
             return
         }
-        val block = column()
-        block.addView(
-            TranscriptRichTextView.code(context, body, TEXT, true, "json", true),
-            LinearLayout.LayoutParams(-1, -2),
-        )
-        addLogBlock(block)
+        block("json" to body, log = true) {
+            column().apply {
+                addView(
+                    TranscriptRichTextView.code(context, body, TEXT, true, "json", true),
+                    LinearLayout.LayoutParams(-1, -2),
+                )
+            }
+        }
     }
 
     private fun markdown(body: String) {
-        val block = column()
-        markdown(block, body)
-        addLogBlock(block)
+        block("markdown" to body, log = true) { column().also { markdown(it, body) } }
     }
 
     fun markdown(block: LinearLayout, body: String) {
@@ -710,19 +721,15 @@ internal class OpenCodeTranscript(
         if (activities.isEmpty()) return
         val group = activities.toList()
         activities.clear()
-        val commands = group.count { it.kind == "command" }
-        val instructions = group.count { it.kind == "instruction" }
-        val tools = group.size - commands - instructions
-        val counts = ArrayList<String>()
-        if (commands > 0) counts.add(activityCount(R.plurals.open_code_commands, commands))
-        if (tools > 0) counts.add(activityCount(R.plurals.open_code_tools, tools))
-        if (instructions > 0)
-            counts.add(activityCount(R.plurals.open_code_instructions, instructions))
         val key = "activity/" + group.first().key
-        val block =
+        if (document != null) {
+            document.activities(key, group, expanded, toolDialog)
+            return
+        }
+        block(group, key) {
             TranscriptDisclosure(
                 context,
-                counts.joinToString(", "),
+                activityHeading(context, group),
                 false,
                 key,
                 group,
@@ -732,15 +739,11 @@ internal class OpenCodeTranscript(
             ) { details ->
                 for (activity in group) renderActivity(details, activity, CELL)
             }
-        block.tag = key
-        addBlock(block)
+        }
     }
 
-    private fun activityCount(resource: Int, count: Int): String =
-        context.resources.getQuantityString(resource, count, count.toLong())
-
     fun taskGroup(caption: CharSequence, key: String, fill: (LinearLayout) -> Unit): LinearLayout =
-        TranscriptDisclosure(context, caption, true, key, null, expanded, null, true, fill)
+        TranscriptDisclosure(context, caption, true, key, null, expanded, null, true, fill = fill)
 
     fun taskGroup(
         caption: CharSequence,
@@ -748,7 +751,7 @@ internal class OpenCodeTranscript(
         state: Int,
         fill: (LinearLayout) -> Unit,
     ): LinearLayout =
-        TranscriptDisclosure(context, caption, true, key, null, expanded, state, false, fill)
+        TranscriptDisclosure(context, caption, true, key, null, expanded, state, false, fill = fill)
 
     fun renderActivity(target: LinearLayout, activity: Activity, background: Int) {
         target.addView(
@@ -764,6 +767,47 @@ internal class OpenCodeTranscript(
     private fun addLogBlock(view: View) {
         insetLog(view)
         addBlock(view)
+    }
+
+    private fun literal(value: JSONObject) {
+        val attachments = files
+        block(value, log = true) { mono(ArchiveContent.literal(value, attachments), MUTED) }
+    }
+
+    private fun block(
+        content: Any,
+        key: String = blockKey(),
+        log: Boolean = false,
+        inset: Int = 0,
+        create: () -> View,
+    ) {
+        thinking = false
+        fun build() =
+            create().also {
+                it.tag = key
+                if (log) insetLog(it)
+                if (inset != 0)
+                    it.layoutParams =
+                        LinearLayout.LayoutParams(-1, -2).apply {
+                            marginStart = dp(inset)
+                            marginEnd = dp(inset)
+                        }
+            }
+        if (document != null) document.defer(key, content, ::build) else addBlock(build(), inset)
+    }
+
+    private fun footerSlot(text: String): FooterSlot {
+        val key = blockKey()
+        val slot = FooterSlot(TranscriptFooter(text))
+        fun build() =
+            TranscriptFooterView(context).also {
+                it.show(slot.content)
+                it.tag = key
+                insetLog(it)
+            }
+        if (document != null) document.defer(key, slot, ::build)
+        else slot.view = build().also { rows.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        return slot
     }
 
     private fun addBlock(view: View, insetDp: Int = 0) {

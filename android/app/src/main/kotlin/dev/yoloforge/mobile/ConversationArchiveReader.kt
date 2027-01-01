@@ -39,26 +39,27 @@ internal class ConversationArchiveReader(
                 previous?.before ?: 0,
                 archive.optJSONObject("status")?.optBoolean("final_scan_complete")
                     ?: (previous?.complete == true),
-                if (changes.isEmpty()) previous?.messages.orEmpty()
-                else
-                    ConversationHistory.orderedWindow(listOf(previous?.messages.orEmpty(), changes)),
+                ConversationOrdering.applyChanges(previous?.messages.orEmpty(), changes),
             )
         }
         emptyWindowExcerpts.remove(id)
         if (liveSource == id) liveTail = emptyList()
     }
 
-    private fun merge(id: String, window: Window) {
+    private fun merge(id: String, window: Window, deltaBase: Window? = null) {
         cache.compute(id) { _, pushed ->
-            if (pushed == null) window
+            if (pushed == null)
+                window.copy(messages = ConversationHistory.orderedWindow(listOf(window.messages)))
             else
                 Window(
                     maxOf(window.sequence, pushed.sequence),
                     window.before,
                     window.complete || pushed.complete,
                     when {
-                        window.messages === pushed.messages || pushed.messages.isEmpty() ->
+                        pushed === deltaBase || window.messages === pushed.messages ->
                             window.messages
+                        pushed.messages.isEmpty() ->
+                            ConversationHistory.orderedWindow(listOf(window.messages))
                         window.messages.isEmpty() -> pushed.messages
                         else ->
                             ConversationHistory.orderedWindow(
@@ -131,6 +132,7 @@ internal class ConversationArchiveReader(
                                 previous.sequence < 0 -> excerpt(client, id)
                                 else -> delta(client, id, previous)
                             },
+                            previous.takeIf { it.sequence >= 0 && !emptyArchive(it) },
                         )
                     emptyArchive(previous) && !emptyWindowExcerpts.containsKey(id) ->
                         remember(client, id, previous)
@@ -167,14 +169,33 @@ internal class ConversationArchiveReader(
         val sampled = cache[liveSource]
         if (sampled != null && (sampled.complete || emptyArchive(sampled))) liveTail = emptyList()
         if (failure != null && cache.isEmpty() && liveTail.isEmpty()) throw failure
-        if (unified) {
-            while (olderTarget() != null) older(client)
-        }
+        if (unified) for (id in sources) completeWindow(client, id)
         return page(client, failure == null)
     }
 
-    private fun remember(client: Api, id: String, window: Window) {
-        merge(id, window)
+    // Older servers return bounded chat windows. Collect the missing prefix before publishing;
+    // sort once, and preserve live changes received during the read.
+    private fun completeWindow(client: Api, id: String) {
+        var before = cache.getValue(id).before
+        if (before == 0L) return
+        val seen = HashSet<Long>()
+        val prefix = ArrayList<List<Message>>()
+        while (before != 0L) {
+            checkCancelled()
+            check(before > 0 && seen.add(before)) { "Conversation cursor did not advance" }
+            val reply = client.request("GET", "${endpoint(id)}&before=$before", null)
+            prefix.add(messages(id, reply))
+            before = reply.optLong("next_before")
+        }
+        prefix.reverse()
+        cache.computeIfPresent(id) { _, latest ->
+            prefix.add(latest.messages)
+            latest.copy(before = 0, messages = ConversationHistory.orderedWindow(prefix))
+        }
+    }
+
+    private fun remember(client: Api, id: String, window: Window, deltaBase: Window? = null) {
+        merge(id, window, deltaBase)
         if (cache[id]?.let(::emptyArchive) == true) {
             val sample =
                 try {
@@ -250,12 +271,16 @@ internal class ConversationArchiveReader(
             sources.mapNotNull { id ->
                 cache[id]?.takeIf { !emptyWindowExcerpts.containsKey(id) }?.messages
             }
+        val hasOlder = olderTarget() != null
+        if (batches.size == 1 && emptyWindowExcerpts.isEmpty() && liveTail.isEmpty()) {
+            val rows = batches.single()
+            return Page(rows, hasOlder, readSucceeded && !hasOlder && rows.isEmpty(), prompts)
+        }
         val rows = ConversationHistory.ordered(batches)
         for (id in sources) emptyWindowExcerpts[id]?.let { mergeSample(rows, it) }
         if (liveTail.isNotEmpty() && liveSource in sources) {
             mergeSample(rows, liveTail)
         }
-        val hasOlder = olderTarget() != null
         return Page(
             rows,
             hasOlder,
@@ -304,5 +329,7 @@ internal class ConversationArchiveReader(
 
     private fun sameExcerpt(left: List<Message>, right: List<Message>): Boolean =
         left.size == right.size &&
-            left.indices.all { left[it].value.toString() == right[it].value.toString() }
+            left.indices.all {
+                ConversationOrdering.sameNativeValue(left[it].value, right[it].value)
+            }
 }
