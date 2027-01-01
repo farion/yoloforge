@@ -1,30 +1,5 @@
 use super::*;
 
-#[derive(Clone, Copy)]
-pub(crate) enum IntentOrigin {
-    Archive(u64),
-    Chat(CommandId),
-}
-
-impl IntentOrigin {
-    pub(super) fn active(self, app: &App, project: ProjectId) -> bool {
-        match self {
-            Self::Archive(generation) => {
-                app.active_tab == 0
-                    && app.page() == Page::Tasks
-                    && app.task_filter == 2
-                    && app.settings.project == Some(project)
-                    && app.intent_archive.generation == generation
-            }
-            Self::Chat(chat) => app
-                .active_tab
-                .checked_sub(1)
-                .and_then(|i| app.tabs.get(i))
-                .is_some_and(|tab| tab.direct_id == Some(chat) && tab.project == project),
-        }
-    }
-}
-
 impl App {
     pub fn task_data(&mut self, ticket: &Ticket) -> Option<std::sync::Arc<Ticket>> {
         if let Some(data) = self
@@ -118,12 +93,7 @@ impl App {
         let request = self.next_request;
         self.next_request += 1;
         if self.backend.open_archived_intent(id, request) {
-            let origin = self
-                .active_tab
-                .checked_sub(1)
-                .and_then(|i| self.tabs.get(i)?.direct_id)
-                .map(IntentOrigin::Chat)
-                .unwrap_or(IntentOrigin::Archive(self.intent_archive.generation));
+            let origin = IntentOrigin::current(self);
             self.opening_archived_intent = Some((request, id, project, origin));
         }
     }

@@ -403,6 +403,7 @@ mod remembered_connection_tests;
 #[path = "app/connection.rs"]
 mod connection;
 mod delivery_feedback;
+mod intent_origin;
 #[path = "app/intents.rs"]
 mod intents;
 #[path = "app/navigation.rs"]
@@ -414,7 +415,7 @@ mod session_tabs;
 mod workspace;
 #[path = "app/writes.rs"]
 mod writes;
-pub(crate) use intents::IntentOrigin;
+pub(crate) use intent_origin::IntentOrigin;
 #[path = "app/archive_poll.rs"]
 mod archive_poll;
 mod archive_stream;
