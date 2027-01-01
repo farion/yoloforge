@@ -122,7 +122,8 @@ class SigningTests(unittest.TestCase):
                 with self.subTest(explicit=explicit):
                     result = signing_environment(explicit, env)
                     self.assertEqual(
-                        result["YOLOFORGE_ANDROID_KEYSTORE"], str(directory / "release.p12")
+                        result["YOLOFORGE_ANDROID_KEYSTORE"],
+                        str((directory / "release.p12").resolve()),
                     )
                     self.assertEqual(result["YOLOFORGE_ANDROID_STORE_PASSWORD"], "fixture-secret")
                     self.assertEqual(result["YOLOFORGE_ANDROID_KEY_PASSWORD"], "fixture-secret")
@@ -151,7 +152,9 @@ class SigningTests(unittest.TestCase):
             directory = Path(raw)
             self.fixture(directory)
             result = signing_environment(directory, {"YOLOFORGE_ANDROID_KEYSTORE": "invalid"})
-            self.assertEqual(result["YOLOFORGE_ANDROID_KEYSTORE"], str(directory / "release.p12"))
+            self.assertEqual(
+                result["YOLOFORGE_ANDROID_KEYSTORE"], str((directory / "release.p12").resolve())
+            )
 
     def test_relative_environment_keystore_cannot_change_identity_in_archive(self):
         with self.assertRaisesRegex(ValueError, "must be absolute"):

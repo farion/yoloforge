@@ -79,7 +79,7 @@ class CleanupTests(unittest.TestCase):
                     path.mkdir(parents=True)
                     (path / binary).touch()
                     os.utime(path, (n * 86400, n * 86400))
-            active = releases / "v0.2.0-x86_64-000000000000"
+            active = (releases / "v0.2.0-x86_64-000000000000").resolve()
             obsolete = releases / "v0.2.1-x86_64-000000000001"
             self.assertEqual(cleanup.obsolete_releases(root, 10 * 86400, {active}), [obsolete])
             self.assertEqual(cleanup.obsolete_releases(root, 86400 + 1, {active}), [])

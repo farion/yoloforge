@@ -354,7 +354,7 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
             },
             clear=True,
         ):
-            self.assertEqual(preflight.check_environment(), {"PATH": "/tools"})
+            self.assertEqual(preflight.check_environment(), {"PATH": "/tools", "PYTHONUTF8": "1"})
 
     def test_native_release_receipt_does_not_authorize_android(self):
         spec = importlib.util.spec_from_file_location(
