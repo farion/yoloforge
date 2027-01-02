@@ -150,6 +150,55 @@ function Invoke-Build {
     }
 }
 
+function Close-DesktopWindows($process, [int]$timeoutMilliseconds = 30000) {
+    if ($process.HasExited) { return }
+    if (!('YoloForge.Release.DesktopWindows' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace YoloForge.Release {
+    public static class DesktopWindows {
+        private delegate bool EnumWindow(IntPtr window, IntPtr parameter);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool EnumWindows(EnumWindow callback, IntPtr parameter);
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+        public static void Close(int process) {
+            int error = 0;
+            bool enumerated = EnumWindows(delegate(IntPtr window, IntPtr parameter) {
+                uint owner;
+                GetWindowThreadProcessId(window, out owner);
+                if (owner == process && IsWindowVisible(window) &&
+                    !PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero)) {
+                    error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            if (!enumerated) {
+                throw new Win32Exception(error != 0 ? error : Marshal.GetLastWin32Error());
+            }
+        }
+    }
+}
+'@
+    }
+    # CloseMainWindow targets only one HWND. SDL's project windows are independent:
+    # each must receive WM_CLOSE so every window saves through its normal exit path.
+    # Ignore hidden helper windows and never send a close to another process.
+    [YoloForge.Release.DesktopWindows]::Close($process.Id)
+    if (!$process.WaitForExit($timeoutMilliseconds)) {
+        throw 'Windows GUI did not close normally; installed binaries remain unchanged.'
+    }
+}
+
 function Install-Desktop {
     Assert-Artifacts $Artifacts $Expected
     $files = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Expected)) | ConvertFrom-Json
@@ -171,9 +220,7 @@ function Install-Desktop {
             Assert-FileHash $target $files.$name
         }
         # Close normally so the GUI saves drafts/settings. Never force-terminate it.
-        if (!$process.CloseMainWindow() -or !$process.WaitForExit(30000)) {
-            throw 'Windows GUI did not close normally; installed binaries remain unchanged.'
-        }
+        Close-DesktopWindows $process
         # Keep the original GUI arguments, without ever printing credentials.
         $arguments = $gui.CommandLine -replace '^\s*(?:"[^"]*"|\S+)\s*', ''
         try {

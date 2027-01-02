@@ -30,6 +30,18 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
+                "scripts/test-release-windows-close.ps1",
+            ],
+            commands,
+        )
+        self.assertIn(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
                 "scripts/test-release-windows.ps1",
             ],
             commands,

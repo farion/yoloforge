@@ -123,6 +123,7 @@ def checks(scopes, target=None, *, packages=None, release=False):
                 )
                 for script in (
                     "scripts/test-release-windows.ps1",
+                    "scripts/test-release-windows-close.ps1",
                     "scripts/test-gui-windows-paths.ps1",
                 )
             )
