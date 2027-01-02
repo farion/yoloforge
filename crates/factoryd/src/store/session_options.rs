@@ -140,7 +140,7 @@ pub(super) fn implementation_continuation(
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/session_options/support/stateless_rework_preserves_yolo_702_session_model_instead_of_original_intent_pin.rs"));
 
-fn optional(db: &Connection, root: CommandId) -> Result<Option<Vec<String>>> {
+pub(super) fn optional(db: &Connection, root: CommandId) -> Result<Option<Vec<String>>> {
     if !db.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_mcp_overrides WHERE root_id=$1)",
         [root.to_string()],
@@ -170,7 +170,10 @@ pub(super) fn mcps(
     Ok(Some(super::mcp::resolve(db, project, &ids)?))
 }
 
-fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Workstream)> {
+fn context(
+    tx: &Transaction<'_>,
+    root: CommandId,
+) -> Result<(RunnerCommand, Workstream, Option<Ticket>)> {
     if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
         super::workflow_storage::load_direct(tx, direct.id)?;
         if direct.state == DirectState::Archived {
@@ -186,7 +189,7 @@ fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Work
         if command.session_root() != root || super::sessions::closed(tx, root)? {
             return Err(StoreError::WorkConflict);
         }
-        Ok((command, owner))
+        Ok((command, owner, None))
     } else if let Some(command) = super::command_storage::select(
         tx,
         "SELECT c.id FROM project_mergers m
@@ -201,7 +204,7 @@ fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Work
         if super::sessions::closed(tx, root)? {
             return Err(StoreError::WorkConflict);
         }
-        Ok((command, owner))
+        Ok((command, owner, None))
     } else {
         let (command, owner, ticket) = super::manual_sessions::context(tx, root)?;
         if ticket.status.blocks_implementation_prompt()
@@ -209,7 +212,7 @@ fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Work
         {
             return Err(StoreError::WorkConflict);
         }
-        Ok((command, owner))
+        Ok((command, owner, Some(ticket)))
     }
 }
 
@@ -257,8 +260,12 @@ impl Store {
     pub fn session_options(&self, root: CommandId) -> Result<SessionOptions> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let (command, owner) = context(&tx, root)?;
-        options(&tx, &command, owner.project_id)
+        let (command, owner, ticket) = context(&tx, root)?;
+        let mut settings = options(&tx, &command, owner.project_id)?;
+        if let Some(ticket) = ticket {
+            settings.optional_mcps = super::mcp::task_optional(&tx, ticket.id)?;
+        }
+        Ok(settings)
     }
 
     pub fn set_session_options(
@@ -268,7 +275,7 @@ impl Store {
         supported: &[RunnerId],
     ) -> Result<bool> {
         self.mutate(body.request_id,&format!("session.options/{root}"),&body,|tx| {
-            let (command, owner) = context(tx,root)?;
+            let (command, owner, ticket) = context(tx,root)?;
             if owner.runner_id != super::factory_merger::actor() && !supported.contains(&owner.runner_id) {
                 return Err(StoreError::Invalid("The session runner is offline or does not support session settings"));
             }
@@ -302,6 +309,10 @@ impl Store {
                     }
                     let grants = super::mcp::project(tx, owner.project_id)?;
                     let ids = super::mcp::reconcile_optional(&grants, ids, &[])?;
+                    if let Some(mut ticket) = ticket {
+                        super::mcp::intent_selection::save_selection(tx, &mut ticket, ids)?;
+                        return Ok(true);
+                    }
                     tx.execute("INSERT INTO session_mcp_overrides(root_id) VALUES($1) ON CONFLICT DO NOTHING",[root.to_string()])?;
                     tx.execute("DELETE FROM session_optional_mcps WHERE root_id=$1",[root.to_string()])?;
                     for id in ids {

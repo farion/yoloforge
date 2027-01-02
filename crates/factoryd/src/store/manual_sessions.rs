@@ -456,8 +456,7 @@ impl Store {
             .ok_or(StoreError::Invalid(
                 "Previous session skills are no longer available",
             ))?;
-        let mcps = super::session_options::mcps(tx, root, owner.project_id)?
-            .unwrap_or_else(|| McpProfile::from_agent(spec));
+        let mcps = super::mcp::for_ticket(tx, ticket.id, owner.project_id)?;
         let mut command = Store::enqueue_manual_turn(
             tx,
             owner.id,

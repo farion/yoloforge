@@ -3,3 +3,4 @@ include!("tests/chat_turns.rs");
 include!("tests/chat_badges_and_lists.rs");
 include!("tests/manual_session_create_explains_missing_server_support.rs");
 include!("tests/queued_intent_model.rs");
+include!("tests/intent_mcps.rs");

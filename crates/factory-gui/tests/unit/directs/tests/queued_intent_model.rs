@@ -10,7 +10,7 @@ fn queued_intent_model_dialog_updates_only_selection_using_the_loaded_revision()
     assert!(!dialog.loaded);
     assert!(dialog.read.is_some());
     assert!(app.settings.pending.is_empty());
-    let options = dialog
+    dialog
         .receive_options(json!({
             "revision": 42, "include_project_knowledge": true, "grill_me": false,
             "local_mcps":["retain-this-tool"], "models":{
@@ -21,12 +21,11 @@ fn queued_intent_model_dialog_updates_only_selection_using_the_loaded_revision()
             }
         }))
         .unwrap();
-    assert_eq!(options.model.model_id, "old");
+    assert_eq!(dialog.model.as_ref().unwrap().model_id, "old");
     dialog.model = Some(ModelSelection {
         access_id: "openai".into(),
         model_id: "gpt-6.2-sol".into(),
     });
-    dialog.reasoning = options.reasoning;
     let body = dialog.intent_body().unwrap();
     assert_eq!(dialog.path(), format!("/v1/tasks/{}/models", ticket.id));
     assert_eq!(body["expected_revision"], 42);

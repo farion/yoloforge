@@ -1,6 +1,18 @@
 use super::*;
 use factory_protocol::mcp::*;
 
+pub(super) async fn intent(State(app): State<App>, Path(id): Path<TicketId>) -> Response {
+    db_call(RequestId::new(), move || app.store.intent_mcps(id)).await
+}
+
+pub(super) async fn save_intent(
+    State(app): State<App>,
+    Path(id): Path<TicketId>,
+    Json(body): Json<SetIntentMcps>,
+) -> Response {
+    db_call(body.request_id, move || app.store.set_intent_mcps(id, body)).await
+}
+
 pub(super) async fn catalog(
     State(app): State<App>,
     axum::Extension(principal): axum::Extension<Principal>,

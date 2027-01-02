@@ -53,6 +53,19 @@ fn stateless_runner_checkout_submission_and_remote_manual_admission_are_separate
 use super::*;
 
 #[test]
+fn stateless_intent_mcp_selection_keeps_existing_client_authorization() {
+    let path = format!("/v1/tasks/{}/mcps", TicketId::new());
+    for role in [DeviceRole::Admin, DeviceRole::Operator, DeviceRole::Runner] {
+        let principal = Principal {
+            role,
+            runner_id: Some(RunnerId::new()),
+            device_id: None,
+        };
+        assert_eq!(principal.allows(&path), role != DeviceRole::Runner);
+    }
+}
+
+#[test]
 fn stateless_release_result_access_is_scoped_to_the_original_runner() {
     let runner = RunnerId::new();
     let other = RunnerId::new();

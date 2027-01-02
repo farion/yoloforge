@@ -122,6 +122,17 @@ impl App {
         };
         let draft = t.status == TicketState::Draft;
         let offline = design::offline(self.online);
+        if server_supports(s, factory_protocol::mcp::INTENT_MCP_SELECTION_CAPABILITY)
+            && item(ui, crate::tr!("MCPs ändern"), offline).clicked()
+        {
+            self.dialog = Some(Dialog::SessionOptions(
+                crate::directs::OptionsDialog::open_intent_options(
+                    self,
+                    t,
+                    crate::directs::OptionKind::Mcps,
+                ),
+            ));
+        }
         if factory_protocol::models::task_model_editable(t)
             && server_supports(
                 s,
@@ -307,6 +318,11 @@ impl App {
             crate::directs::OptionKind::Model,
             crate::directs::OptionKind::Mcps,
         ] {
+            if matches!(kind, crate::directs::OptionKind::Mcps) && self.tabs[index].intent.is_some()
+            {
+                // Intent-wide preferences never target the currently visible run.
+                continue;
+            }
             let queued_intent_model = matches!(kind, crate::directs::OptionKind::Model)
                 && self.tabs[index].intent.is_some_and(|id| {
                     self.snapshot.as_ref().is_some_and(|s| {

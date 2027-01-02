@@ -355,6 +355,14 @@ internal fun MainActivity.intentActionMenu(
     includeAccept: Boolean,
     includeModel: Boolean = true,
 ) {
+    if (includeModel && flow.supports(IntentMcps.CAPABILITY))
+        menu.action(
+            "MCPs ändern",
+            0,
+            if (!online) "Keine Verbindung zur Factory." else pendingIntentWriteBlocker(),
+        ) {
+            openIntentMcps(ticket)
+        }
     if (includeModel && flow.supports(IntentModels.CAPABILITY) && IntentModels.editable(ticket))
         menu.action(
             "Modell ändern",
