@@ -104,6 +104,33 @@ fn stateless_chat_admin_permissions_fail_closed_and_never_imply_other_capabiliti
         }
     ));
 }
+
+#[test]
+fn stateless_chat_deletion_is_project_scoped_and_explicit_grants_remain_revocable() {
+    let id = TicketId::new();
+    let operation = Operation::DeleteIntent {
+        resource: id,
+        body: DeleteTask {
+            request_id: RequestId::new(),
+        },
+    };
+    let mut grant = ChatAdminGrant {
+        revision: Revision(0),
+        permissions: vec![],
+    };
+    assert!(authorized(&grant, &operation));
+    grant.revision = Revision(1);
+    assert!(!authorized(&grant, &operation));
+    grant.permissions.push(Permission {
+        capability: Capability::Intents,
+        resource: TicketId::new().to_string(),
+    });
+    assert!(!authorized(&grant, &operation));
+    grant.permissions.push(operation.permission());
+    assert!(authorized(&grant, &operation));
+    grant.permissions.clear();
+    assert!(!authorized(&grant, &operation));
+}
 #[test]
 fn stateless_chat_admin_delegation_cannot_escalate_or_modify_self() {
     let root = CommandId::new();

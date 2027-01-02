@@ -51,6 +51,7 @@ fn authorized(own: &ChatAdminGrant, op: &Operation) -> bool {
             | Operation::EditIntent { .. }
             | Operation::RetryIntent { .. }
             | Operation::CancelIntent { .. }
+            | Operation::DeleteIntent { .. }
     ) || matches!(op, Operation::IntentAction {body,..}
             if matches!(body.action,IntentAction::Requeue|IntentAction::Implement))
 }
@@ -318,6 +319,7 @@ fn operation_scope(db: &Connection, project: ProjectId, op: &Operation) -> Resul
         | Operation::IntentAction { resource, .. }
         | Operation::RetryIntent { resource, .. }
         | Operation::CancelIntent { resource, .. }
+        | Operation::DeleteIntent { resource, .. }
         | Operation::ReleaseOrphan { resource, .. } => {
             intent_no_release(db, *resource)?;
         }
@@ -733,6 +735,9 @@ fn apply(
         }
         Operation::CancelIntent { resource, body } => {
             serde_json::to_value(Store::cancel_intent_in(tx, *resource, body)?)?
+        }
+        Operation::DeleteIntent { resource, .. } => {
+            serde_json::to_value(Store::delete_task_in(tx, *resource)?)?
         }
         Operation::ReleaseOrphan { resource, body } => {
             intent_questions(tx, *resource)?;

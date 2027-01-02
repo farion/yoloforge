@@ -24,7 +24,7 @@ Nur auf ausdrücklichen Nutzerauftrag im laufenden Chat. Vorschläge weiterhin �
 ## Freigabe
 
 Bestehende und neue Chats dürfen auf ausdrücklichen Nutzerauftrag im eigenen Projekt
-`create_intent`, `set_dependencies`, `message_intent`, `control_intent`, `edit_intent`, `cancel_intent`, `retry_intent`
+`create_intent`, `set_dependencies`, `message_intent`, `control_intent`, `edit_intent`, `cancel_intent`, `delete_intent`, `retry_intent`
 und `intent_action` mit `requeue` oder `implement` verwenden (`default_intent_access`).
 Ein explizit konfigurierter Grant ersetzt diesen Standard, auch bei Widerruf.
 Für zusätzliche Rechte oder Einschränkungen gilt: Ein Factory-Admin
@@ -126,6 +126,7 @@ Alle vier Werte von `expected_proof` unverändert aus dem gespeicherten
 | `edit_intent` | Intent | `SubmitTask`: vorhandene `task.id`, fixes `task.project_id`, `task.request_id`, `task.expected_revision`; Anhänge und Entwurfsfreigabe wie im normalen Editor. Keine Chat-Konvertierung. |
 | `retry_intent` | Intent | `RetryTask`: `request_id`, `expected_revision`, `previous_command`. Tatsächlicher Wiederanlauf über die vorhandene Retry-Logik. |
 | `cancel_intent` | Intent | `request_id`, `expected_revision`. Abbruch und reguläre Runner-Stoppanforderung; kein Löschen/Purgen von Eingaben. |
+| `delete_intent` | Intent | `DeleteTask`: `request_id`. Nur auf ausdrücklichen Löschauftrag: reguläres Löschen wie in Desktop und Android, einschließlich dauerhafter Eingabenbereinigung und Runner-Stoppanforderung. Abbruch ist kein Ersatz. Wiederholungen mit identischer Eingabe und Request-ID liefern das gespeicherte Ergebnis. |
 | `release_orphan` | Intent | `request_id`, `expected_revision`, `stream`, `expected_stream_revision`. Sicheres Lösen einer verwaisten Zuordnung durch reguläres Neu-Einreihen. |
 | `retry_transition` | Stream | `RetryControl`: gleicher Eigentümer/Command, vorheriger Request und identischer Containerbeleg. Runner führt den echten Pause-/Resume-Übergang erneut aus. |
 | `control_stream` | Stream | `SetControl`: `request_id`, `expected_revision`, `action` = `pause` oder `resume`. Reguläre Einschränkung gegen manuelles Intent-Pausieren bleibt wirksam. |
