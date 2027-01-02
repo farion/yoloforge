@@ -81,6 +81,7 @@ function Update-ReleaseSource([string]$source) {
 
 function Invoke-Build {
     $lock = [IO.File]::Open((Join-Path $cache 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    $previousToolchain = $env:RUSTUP_TOOLCHAIN
     try {
         $source = Join-Path $cache "source\$Commit"
         if (!(Test-Path -LiteralPath $source)) {
@@ -94,6 +95,9 @@ function Invoke-Build {
         $changes = & git -C $source status --porcelain --untracked-files=normal
         if ($LASTEXITCODE -or $changes) { throw 'Private Windows release checkout contains changes.' }
         Update-ReleaseSource $source
+        # SSH inherits the user's default (possibly GNU). Pin this process and
+        # its build child without changing rustup defaults or checkout overrides.
+        $env:RUSTUP_TOOLCHAIN = '1.98.0-x86_64-pc-windows-msvc'
         $compiler = (& rustc -vV) -join "`n"
         if ($LASTEXITCODE -or $compiler -notmatch 'host: x86_64-pc-windows-msvc') {
             throw 'Windows release requires the native x64 MSVC Rust toolchain.'
@@ -117,7 +121,10 @@ function Invoke-Build {
         }
         return @{ commit = $Commit; directory = $directory; files = $files; builder = $compiler }
     }
-    finally { $lock.Dispose() }
+    finally {
+        $env:RUSTUP_TOOLCHAIN = $previousToolchain
+        $lock.Dispose()
+    }
 }
 
 function Install-Desktop {

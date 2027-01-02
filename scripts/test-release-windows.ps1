@@ -20,6 +20,10 @@ $script:buildFailure = $false
 $script:taskFailure = $false
 $script:registered = 0
 $script:unregistered = 0
+$script:compilerFailure = $false
+$script:compilerHost = 'x86_64-pc-windows-msvc'
+$originalToolchain = $env:RUSTUP_TOOLCHAIN
+$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
 
 function Assert($condition, [string]$message) {
     if (!$condition) { throw $message }
@@ -52,10 +56,12 @@ function git {
     elseif ($args -contains 'status' -and $script:dirty) { return ' M fixture.rs' }
 }
 function rustc {
-    $global:LASTEXITCODE = 0
-    return 'host: x86_64-pc-windows-msvc'
+    Assert ($env:RUSTUP_TOOLCHAIN -eq '1.98.0-x86_64-pc-windows-msvc') 'The release must explicitly select the pinned native MSVC toolchain.'
+    $global:LASTEXITCODE = [int]$script:compilerFailure
+    return "host: $script:compilerHost"
 }
 function powershell.exe {
+    Assert ($env:RUSTUP_TOOLCHAIN -eq '1.98.0-x86_64-pc-windows-msvc') 'The build subprocess must inherit the verified MSVC toolchain.'
     $script:builds++
     [IO.Directory]::CreateDirectory((Join-Path $env:CARGO_TARGET_DIR 'release')) | Out-Null
     foreach ($name in $names) {
@@ -92,6 +98,7 @@ try {
         ConvertTo-Json | Set-Content -LiteralPath $catalog -Encoding UTF8
     Assert (@(Get-ConfiguredRunners $catalog).Count -eq 1) 'A single-runner catalog must also work.'
     $built = Invoke-Build
+    Assert ($env:RUSTUP_TOOLCHAIN -eq 'stable-x86_64-pc-windows-gnu') 'A successful build changed the caller toolchain.'
     Assert ($script:builds -eq 1) 'The native build was not requested.'
     Assert ($built.commit -eq $Commit) 'The builder returned a different commit.'
     Assert ($built.files.Count -eq 2) 'The GUI or runner artifact is missing.'
@@ -116,9 +123,25 @@ try {
     Assert-Throws { Invoke-Build } 'contains changes'
     $script:dirty = $false
     Assert ($script:builds -eq 1) 'An invalid source was built.'
+    $script:compilerFailure = $true
+    Assert-Throws { Invoke-Build } 'native x64 MSVC Rust toolchain'
+    Assert ($script:builds -eq 1) 'A failed compiler probe started a build.'
+    Assert ($env:RUSTUP_TOOLCHAIN -eq 'stable-x86_64-pc-windows-gnu') 'A failed compiler probe changed the caller toolchain.'
+    $script:compilerFailure = $false
+    foreach ($hostTriple in @('x86_64-pc-windows-gnu', 'aarch64-pc-windows-msvc')) {
+        $script:compilerHost = $hostTriple
+        Assert-Throws { Invoke-Build } 'native x64 MSVC Rust toolchain'
+        Assert ($script:builds -eq 1) 'A non-x64-MSVC compiler started a build.'
+        Assert ($env:RUSTUP_TOOLCHAIN -eq 'stable-x86_64-pc-windows-gnu') 'A rejected compiler changed the caller toolchain.'
+    }
+    $script:compilerHost = 'x86_64-pc-windows-msvc'
     $script:buildFailure = $true
     Assert-Throws { Invoke-Build } 'release build failed'
+    Assert ($env:RUSTUP_TOOLCHAIN -eq 'stable-x86_64-pc-windows-gnu') 'A failed build changed the caller toolchain.'
     $script:buildFailure = $false
+    $env:RUSTUP_TOOLCHAIN = $null
+    $null = Invoke-Build
+    Assert ($null -eq $env:RUSTUP_TOOLCHAIN) 'The build did not restore an unset toolchain.'
     $script:WorkerScript = $WorkerScript
     $result = Start-InteractiveInstall
     Assert ($result.installed -eq $Commit) 'A successful interactive task was not returned.'
@@ -128,8 +151,9 @@ try {
     Assert ($script:registered -eq 2 -and $script:unregistered -eq 2) 'A failed task was not cleaned up.'
     [IO.File]::WriteAllText((Join-Path $Artifacts 'yoloforge-gui.exe'), 'changed')
     Assert-Throws { Assert-Artifacts $Artifacts $Expected } 'missing or changed'
-    Write-Output 'PASS: Windows build, exact commit, dirty source, artifact integrity, task success/failure and cleanup.'
+    Write-Output 'PASS: Windows toolchain selection/restoration, build, exact commit, dirty source, artifact integrity, task success/failure and cleanup.'
 }
 finally {
+    $env:RUSTUP_TOOLCHAIN = $originalToolchain
     Remove-Item -LiteralPath $testRoot -Recurse -Force
 }
