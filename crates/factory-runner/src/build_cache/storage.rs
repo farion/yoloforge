@@ -90,6 +90,7 @@ fn measure(directory: &Path, bytes: &mut u64, newest: &mut SystemTime) -> Result
 pub(super) fn inspect(directory: &Path) -> Result<Option<Candidate>> {
     if !directory.join(".rustc_info.json").is_file()
         && !directory.join(".rustc-info.json").is_file()
+        && !cargo_temp_cache(directory)
     {
         return Ok(None);
     }
@@ -120,6 +121,38 @@ pub(super) fn inspect(directory: &Path) -> Result<Option<Candidate>> {
         owner,
         project_worktrees: Vec::new(),
     }))
+}
+
+fn cargo_temp_cache(directory: &Path) -> bool {
+    ["debug", "release"]
+        .iter()
+        .any(|name| directory.join(name).join(".cargo-lock").is_file())
+        && fs::read(directory.join("CACHEDIR.TAG"))
+            .is_ok_and(|tag| tag.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55"))
+}
+
+// Older shells shared TEMP. Only prune recognizable Cargo outputs, under
+// the same locks as normal builds. Other temporary files have no owner here.
+pub(super) fn cleanup_temp_builds(runtime: &Path, now: SystemTime) -> Result<u64> {
+    let runtime = runtime.canonicalize()?;
+    let Some(parent) = owned_directory(&runtime, &runtime.join("tmp/opencode"))? else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for entry in entries(&parent)? {
+        let metadata = entry.metadata()?;
+        if !regular(&metadata) || !metadata.is_dir() || !cargo_temp_cache(&entry.path()) {
+            continue;
+        }
+        if let Some(candidate) = inspect(&entry.path())? {
+            if now.duration_since(candidate.used).unwrap_or_default() >= Policy::default().idle
+                && prune(&candidate)?
+            {
+                removed += candidate.bytes;
+            }
+        }
+    }
+    Ok(removed)
 }
 
 fn remove(path: &Path) -> Result<()> {

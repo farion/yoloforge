@@ -27,6 +27,15 @@ enum CleanupStep {
 }
 
 mod retention;
+pub(crate) use retention::cleanup_previous_outputs;
+
+pub(crate) fn scratch_path(path: &Path) -> Result<PathBuf> {
+    Ok(path
+        .parent()
+        .context("Missing Intent workspace parent")?
+        .join(".intent-tmp")
+        .join(path.file_name().context("Missing Intent workspace name")?))
+}
 
 fn retry_delay(result: &Result<CleanupStep>) -> Option<Duration> {
     (result.is_err() || matches!(result, Ok(CleanupStep::Deferred(..))))
@@ -235,12 +244,13 @@ fn snapshot(path: &Path, tree: &str, head: &str) -> Result<String> {
     )
 }
 
-fn working_tree(path: &Path, root: &Path) -> Result<String> {
+fn working_tree(path: &Path, root: &Path, lfs: &[String]) -> Result<String> {
     let directory = tempfile::tempdir_in(root)?;
     let index = directory.path().join("index");
     let index = git_path(&index)?;
     let env = [("GIT_INDEX_FILE", index.as_ref())];
     crate::input_files::stage_snapshot(path, &env)?;
+    retention::verify_lfs(path, directory.path(), &env, lfs)?;
     ensure!(
         !git_env(path, &["ls-files", "--stage", "-z"], &env)?
             .split('\0')
@@ -316,7 +326,25 @@ fn generated_cache(path: &Path) -> Result<bool> {
     })
 }
 
+fn asset_outputs(rules: &str) -> bool {
+    rules.lines().any(|rule| rule.trim() == "/.moebel/")
+}
+
 fn cleanup_generated(path: &Path) -> Result<()> {
+    // Let Git select only ignored outputs, including individual generated
+    // files in build folders containing tracked sources and local edits.
+    if fs::read_to_string(path.join(".gitignore")).is_ok_and(|rules| asset_outputs(&rules)) {
+        git_bulk(
+            path,
+            &[
+                "clean",
+                "-fdX",
+                "--",
+                ".moebel",
+                ":(glob)sources/*/build/**",
+            ],
+        )?;
+    }
     // Enumerate ignored directories without walking millions of build-output
     // files. Only tool-defined output/cache locations are disposable; arbitrary
     // ignored content (e.g. .env) is neither deleted nor committed into Git.
@@ -381,23 +409,24 @@ fn clean(path: &Path) -> Result<bool> {
 
 // Unlike publication, retirement never checks out an incoming tree. Only
 // filters applicable to the paths we would actually stage can lose data.
-fn check_retirement_filters(path: &Path) -> Result<()> {
+fn check_retirement_filters(path: &Path) -> Result<Vec<String>> {
+    let mut lfs = Vec::new();
     let drivers = crate::publication::configured_filters(path)?;
     if drivers.is_empty() {
-        return Ok(());
+        return Ok(lfs);
     }
-    let paths = git(
-        path,
-        &[
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
+    // Include both layers, even if an unstaged edit cancels a staged one.
+    // Unchanged assets already belong to HEAD and require no new snapshot.
+    let mut paths = git(path, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    for cached in [false, true] {
+        let mut args = vec!["diff", "--no-renames", "--name-only", "-z"];
+        if cached {
+            args.push("--cached");
+        }
+        paths.push_str(&git_bulk(path, &args)?);
+    }
     if paths.is_empty() {
-        return Ok(());
+        return Ok(lfs);
     }
     let attrs = crate::workspace::git_input(
         path,
@@ -411,10 +440,20 @@ fn check_retirement_filters(path: &Path) -> Result<()> {
             "Git-Attribute konnten nicht vollständig geprüft werden"
         );
         let driver = fields.next().context("Git-Filterattribut fehlt")?;
+        if driver == "lfs" {
+            if path.join(file).try_exists()?
+                && !Path::new(file).starts_with(crate::input_files::ROOT)
+            {
+                lfs.push(file.to_owned());
+            }
+            continue;
+        }
         ensure!(!drivers.iter().any(|name|name==driver),
             "Git-Filter „{driver}“ betrifft „{file}“. Lokale Änderungen außerhalb des Arbeitsverzeichnisses sichern und die Filterregel in .gitattributes prüfen.");
     }
-    Ok(())
+    lfs.sort();
+    lfs.dedup();
+    Ok(lfs)
 }
 
 fn registered_worktree(worktree: &Worktree) -> Result<bool> {
@@ -468,7 +507,6 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
             "Git-Index gesperrt: {}",
             metadata.join("index.lock").display()
         );
-        check_retirement_filters(path)?;
         ensure!(!git(path,&["ls-files","-v","-z"])?.split('\0').any(|entry|
             entry.starts_with('S') || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)),
             "Skip-worktree or assume-unchanged index entries prevent lossless Intent worktree removal");
@@ -478,6 +516,7 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
                 .any(|entry| entry.starts_with("160000 ")),
             "Submodules prevent lossless Intent worktree removal"
         );
+        let lfs = check_retirement_filters(path)?;
         // A historical commit can already own .factory-inputs. A clean
         // checkout can be removed normally: the branch retains the originals.
         // Never delete those files as cache or copy them into new snapshots.
@@ -499,7 +538,7 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
         let head_tree = git(path, &["rev-parse", "HEAD^{tree}"])?;
         let staged = git(path, &["write-tree"])
             .context("Intent index has unresolved conflicts or cannot be read")?;
-        let work = working_tree(path, root)?;
+        let work = working_tree(path, root, &lfs)?;
         let sanitized = |tree: String| {
             if tracked {
                 retention::without_inputs(path, root, &tree)
@@ -521,11 +560,21 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
         // Never publish cancelled/draft contents into main just to delete a folder.
         ensure!(
             git(path, &["rev-parse", "HEAD"])? == head
-                && git(path, &["symbolic-ref", "HEAD"])? == branch
-                && git(path, &["write-tree"])? == staged
-                && working_tree(path, root)? == work,
-            "Intent worktree changed during cleanup: {}",
+                && git(path, &["symbolic-ref", "HEAD"])? == branch,
+            "Intent branch changed during cleanup: {}",
             path.display()
+        );
+        ensure!(
+            git(path, &["write-tree"])? == staged,
+            "Intent index changed during cleanup: {}",
+            path.display()
+        );
+        let current = working_tree(path, root, &lfs)?;
+        ensure!(
+            current == work,
+            "Intent worktree changed during cleanup: {}: {}",
+            path.display(),
+            git(path, &["diff", "--name-only", &work, &current])?
         );
         retention::verify(path)?;
         git_bulk(
@@ -627,6 +676,7 @@ async fn step(
         let unavailable = allowed.is_err();
         let result: Result<()> = allowed.map_err(anyhow::Error::from).and_then(|allowed| {
             if allowed {
+                retention::remove_scratch(&worktree.path)?;
                 retire(journal, &root, &worktree)?;
             }
             Ok(())

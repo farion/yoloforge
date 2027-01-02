@@ -106,6 +106,18 @@ benutzte Ausgaben können das Build-Budget vorübergehend überschreiten; sie we
 nicht mitten in der Arbeit gelöscht. Die Funktion wird mit dem aktualisierten
 Runner aktiv, ohne zusätzliche Befehle oder Einstellungen in Desktop oder Android.
 
+Verwaltete Intent-Shells erhalten ein eigenes temporäres Verzeichnis über
+`TEMP`, `TMP` und `TMPDIR`. Der Runner entfernt es nach Freigabe der Arbeitskopie
+durch die Factory. Eine Archivierung ist dafür nicht erforderlich. Im früheren
+gemeinsamen Temp-Ordner werden nur markierte, ruhende Cargo-Builds bereinigt.
+
+Beim Entfernen einer Intent-Arbeitskopie prüft der Runner geänderte LFS-Dateien
+durch Wiederherstellung aus dem Ergebnis und Vergleich der Dateiinhalte.
+Bei Projekten mit der Regel `/.moebel/` in der obersten `.gitignore` verwirft
+er ignorierte Ausgaben in `.moebel/` und `sources/*/build/`. Die Wartung
+bereinigt diese Ausgaben auch in zuordenbaren alten `.retained`-Ordnern.
+Andere private Dateien und bearbeitete Anhänge bleiben geschützt.
+
 Dark Theme, Aufgaben-/Fragenverwaltung, schreibgeschützte OpenCode-Tabs,
 Instanzpräsenz, Orchestrator, Runner, Diagnose und globale Benachrichtigungen.
 

@@ -506,8 +506,17 @@ fn git_bytes_with_input(
         );
     #[cfg(not(windows))]
     command.current_dir(repository);
+    // Git LFS resolves /dev/null as a checkout-relative directory on Windows
+    // and installs hooks into the files that we are about to snapshot.
     command
-        .args(["-c", "core.hooksPath=/dev/null"])
+        .args([
+            "-c",
+            if cfg!(windows) {
+                "core.hooksPath=NUL"
+            } else {
+                "core.hooksPath=/dev/null"
+            },
+        ])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(env.iter().copied())

@@ -20,8 +20,11 @@ export default Plugin.define({
       const entry = await readFile(path.join(registry, `${digest(workspaceKey)}.json`), "utf8")
         .catch(error => { if (error.code !== "ENOENT") throw error })
       if (!entry) return
-      const { cache, worktree } = JSON.parse(entry)
+      const { cache, worktree, scratch } = JSON.parse(entry)
       if (worktree !== workspaceKey || !path.isAbsolute(cache)) return
+      if (scratch && path.resolve(scratch) === path.join(path.dirname(workspace), ".intent-tmp", path.basename(workspace))) {
+        env.TEMP = env.TMP = env.TMPDIR = path.resolve(scratch)
+      }
 
       // Only npm's download cache is shared: npm still installs node_modules in the worktree.
       const npm = path.join(cache, "npm")

@@ -451,7 +451,7 @@ fn ignored_user_files_and_foreign_input_folders_are_moved_outside_git() {
 fn interruption_after_result_pinning_is_idempotent() {
     let f = fixture();
     fs::write(f.worktree.path.join("draft"), "preserve").unwrap();
-    let tree = working_tree(&f.worktree.path, &f.root).unwrap();
+    let tree = working_tree(&f.worktree.path, &f.root, &[]).unwrap();
     let oid = snapshot(&f.worktree.path, &tree, &f.head).unwrap();
     let reference = format!("refs/yoloforge/workspace-results/{}/{oid}", f.worktree.key);
     git(&f.repository, &["update-ref", &reference, &oid]).unwrap();

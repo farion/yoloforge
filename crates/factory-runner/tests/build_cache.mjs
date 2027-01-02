@@ -22,7 +22,9 @@ test("shell reuses compatible cache paths without exposing them to other project
     await mkdir(directory)
     const worktree = process.platform === "win32" ? directory.replaceAll("\\", "/") : directory
     const key = createHash("sha256").update(worktree).digest("hex")
-    await writeFile(path.join(registry, `${key}.json`), JSON.stringify({ worktree, cache }))
+    const scratch = path.join(tmp, ".intent-tmp", name)
+    await mkdir(scratch, { recursive: true })
+    await writeFile(path.join(registry, `${key}.json`), JSON.stringify({ worktree, cache, scratch }))
     return directory
   }
   const run = async (directory, cwd = directory) => {
@@ -38,9 +40,12 @@ test("shell reuses compatible cache paths without exposing them to other project
   const d = await register("intent-d", "project-a", "runner-b")
   const first = await run(a)
   assert.match(path.basename(first.CARGO_TARGET_DIR), /^[a-f0-9]{32}$/)
-  assert.deepEqual(Object.keys(first).sort(), ["CARGO_TARGET_DIR", "npm_config_cache"])
+  for (const key of ["TEMP", "TMP", "TMPDIR"]) {
+    assert.equal(first[key], path.join(tmp, ".intent-tmp", "intent-a"))
+  }
   assert.deepEqual(await run(a), first)
   const second = await run(b)
+  assert.notEqual(first.TEMP, second.TEMP)
   assert.notEqual(second.CARGO_TARGET_DIR, first.CARGO_TARGET_DIR)
   assert.equal(second.npm_config_cache, first.npm_config_cache)
   const usage = path.join(second.CARGO_TARGET_DIR, ".last-used")

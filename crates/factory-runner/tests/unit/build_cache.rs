@@ -86,6 +86,30 @@ impl Fixture {
 const HOUR: Duration = Duration::from_secs(3600);
 
 #[test]
+fn shared_temp_only_reclaims_idle_tagged_cargo_profiles() {
+    let f = Fixture::new();
+    let tmp = f.allowed.join("tmp/opencode");
+    fs::create_dir_all(&tmp).unwrap();
+    let old = tmp.join("old");
+    fs::rename(f.cache('a', 100, HOUR, false), &old).unwrap();
+    fs::remove_file(old.join(".rustc_info.json")).unwrap();
+    fs::write(
+        old.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    fs::write(old.join("notes"), "keep").unwrap();
+    fs::rename(f.cache('b', 100, HOUR, false), tmp.join("unknown")).unwrap();
+    assert_eq!(
+        storage::cleanup_temp_builds(&f.allowed, f.now).unwrap(),
+        100
+    );
+    assert!(old.join("notes").exists());
+    assert!(tmp.join("unknown/debug/deps/build.rlib").exists());
+    assert!(!old.join("debug/deps").exists());
+}
+
+#[test]
 fn cache_budget_evicts_oldest_idle_outputs_and_preserves_checkout_and_locks() {
     let f = Fixture::new();
     fs::write(f.worktree.join("uncommitted.rs"), "my changes").unwrap();

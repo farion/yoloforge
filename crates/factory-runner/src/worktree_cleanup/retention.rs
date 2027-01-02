@@ -1,6 +1,134 @@
 use super::*;
 use crate::input_files::ROOT;
 
+// A changed LFS asset is safe to retire only if Git can restore its exact
+// bytes from the private snapshot index. Never write into the live checkout.
+pub(super) fn verify_lfs(
+    path: &Path,
+    temp: &Path,
+    env: &[(&str, &str)],
+    files: &[String],
+) -> Result<()> {
+    let restored = temp.join("restored");
+    for file in files {
+        let prefix = format!("--prefix={}/", git_path(&restored)?);
+        git_env(path, &["checkout-index", &prefix, "--", file], env)?;
+        let copy = restored.join(file);
+        let hashes = git_bulk(
+            path,
+            &["hash-object", "--no-filters", "--", file, &git_path(&copy)?],
+        )?;
+        let mut lines = hashes.lines();
+        let original = lines.next().context("Missing original asset hash")?;
+        ensure!(
+            lines.next() == Some(original) && lines.next().is_none(),
+            "Git LFS konnte die Datei nicht bytegleich wiederherstellen: {file}"
+        );
+        fs::remove_file(copy)?;
+    }
+    Ok(())
+}
+
+// Historical retention folders contain only the ignored portion of mixed
+// source trees. Never follow links or touch other files (especially inputs).
+pub(crate) fn cleanup_previous_outputs(root: &Path) -> Result<()> {
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    let root = root.canonicalize()?;
+    let base = root.join(".retained");
+    if !base.is_dir() || base.canonicalize()? != base {
+        return Ok(());
+    }
+    for dir in directories(&base)? {
+        let Some((owner, suffix)) = dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.rsplit_once('-'))
+        else {
+            continue;
+        };
+        if suffix.len() != 6
+            || !suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+            || !owner.starts_with('i')
+            || !owner[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            || owner.len() < 9
+            || dir.canonicalize()? != dir
+        {
+            continue;
+        }
+        let id = root.join(".ids").join(&owner[1..]);
+        let Ok(key) = fs::read_to_string(id) else {
+            continue;
+        };
+        if identity(&format!("factory/{key}")).is_none() {
+            continue;
+        }
+        let sources = dir.join("sources");
+        let mut outputs = vec![dir.join(".moebel")];
+        if sources.try_exists()? && sources.canonicalize()? == sources {
+            for model in directories(&sources)? {
+                if model.canonicalize()? == model {
+                    outputs.push(model.join("build"));
+                }
+            }
+        }
+        if outputs.iter().any(|output| output.is_dir())
+            && !directories(&crate::paths::group(&root, ".project-sync"))?
+                .into_iter()
+                .any(|repo| {
+                    repo.join("HEAD").is_file()
+                        && repo.canonicalize().is_ok_and(|canonical| canonical == repo)
+                        && git(
+                            &repo,
+                            &["show", &format!("refs/heads/factory/{key}:.gitignore")],
+                        )
+                        .is_ok_and(|rules| super::asset_outputs(&rules))
+                })
+        {
+            continue;
+        }
+        for output in outputs {
+            if output.is_dir() && output.canonicalize()? == output {
+                fs::remove_dir_all(&output)?;
+            }
+            if let Some(model) = output
+                .parent()
+                .filter(|parent| parent.starts_with(&sources))
+            {
+                remove_empty(model)?;
+            }
+        }
+        remove_empty(&sources)?;
+        remove_empty(&dir)?;
+    }
+    Ok(())
+}
+
+fn remove_empty(path: &Path) -> Result<()> {
+    if path.is_dir() && path.canonicalize()? == path && fs::read_dir(path)?.next().is_none() {
+        fs::remove_dir(path)?;
+    }
+    Ok(())
+}
+
+pub(super) fn remove_scratch(path: &Path) -> Result<()> {
+    let scratch = super::scratch_path(path)?;
+    if scratch.try_exists()? {
+        ensure!(
+            scratch.canonicalize()? == scratch,
+            "Invalid Intent temporary directory"
+        );
+        fs::remove_dir_all(&scratch).with_context(|| {
+            format!(
+                "Cannot remove Intent temporary files: {}",
+                scratch.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
 // Keep private data outside both the checkout and Git. A fresh destination
 // per pass prevents retries from overwriting earlier moves.
 fn private_dir(path: &Path) -> Result<tempfile::TempDir> {

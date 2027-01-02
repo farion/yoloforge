@@ -276,6 +276,115 @@ fn assumed_unchanged_files_are_not_silently_deleted_by_clean_status() {
 }
 
 #[test]
+fn changed_lfs_asset_requires_lossless_checkout_before_retirement() {
+    let f = fixture();
+    let path = &f.worktree.path;
+    fs::write(path.join(".gitattributes"), "*.glb filter=asset\n").unwrap();
+    fs::write(path.join("new mesh.glb"), "original").unwrap();
+    git(path, &["config", "filter.asset.clean", "cat"]).unwrap();
+    git(path, &["config", "filter.asset.smudge", "echo broken"]).unwrap();
+    let error = working_tree(path, &f.root, &["new mesh.glb".into()]).unwrap_err();
+    assert!(error.to_string().contains("bytegleich"), "{error:#}");
+    assert_eq!(
+        fs::read_to_string(path.join("new mesh.glb")).unwrap(),
+        "original"
+    );
+    if git(path, &["lfs", "version"]).is_err() {
+        return;
+    }
+    git(path, &["lfs", "install", "--local", "--skip-repo"]).unwrap();
+    fs::write(path.join(".gitattributes"), "*.glb filter=lfs\n").unwrap();
+    assert_eq!(check_retirement_filters(path).unwrap(), ["new mesh.glb"]);
+    retire(&f.journal, &f.root, &f.worktree).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn unchanged_filtered_assets_allow_retirement_with_and_without_other_edits() {
+    for edited in [false, true] {
+        let f = fixture();
+        let path = &f.worktree.path;
+        fs::write(path.join(".gitattributes"), "*.glb filter=asset\n").unwrap();
+        fs::write(path.join("mesh.glb"), "original").unwrap();
+        git(path, &["add", "--all"]).unwrap();
+        let head = snapshot(path, &git(path, &["write-tree"]).unwrap(), &f.head).unwrap();
+        git(path, &["reset", "--soft", &head]).unwrap();
+        git(path, &["config", "filter.asset.clean", "cat"]).unwrap();
+        if edited {
+            fs::write(path.join("notes"), "unfinished").unwrap();
+        }
+        retire(&f.journal, &f.root, &f.worktree).unwrap();
+        assert!(!path.exists());
+        assert_eq!(
+            git(&f.repository, &["show", &format!("{head}:mesh.glb")]).unwrap(),
+            "original"
+        );
+    }
+}
+
+#[test]
+fn previous_outputs_and_intent_scratch_leave_attachments_and_other_workspaces_alone() {
+    let f = fixture();
+    let base = f.root.join(".retained/i12345678-abcdef");
+    fs::create_dir(f.root.join(".ids")).unwrap();
+    fs::write(f.root.join(".ids/12345678"), &f.worktree.key).unwrap();
+    for file in [
+        ".moebel/test.png",
+        "sources/lisa/build/atlas.png",
+        "sources/lisa/input/a",
+        ".factory-inputs/edited",
+        ".env",
+    ] {
+        fs::create_dir_all(base.join(file).parent().unwrap()).unwrap();
+        fs::write(base.join(file), "data").unwrap();
+    }
+    let scratch = scratch_path(&f.worktree.path).unwrap();
+    let mut args = f.args();
+    args.managed_opencode = Some(f.root.join("managed-opencode.json"));
+    args.opencode_registration = Some(f.root.join("registration.json"));
+    let registry = f
+        .root
+        .join("config/opencode/yoloforge-build-cache/worktrees");
+    fs::create_dir_all(&registry).unwrap();
+    crate::managed_opencode::register_build_cache(
+        &args,
+        f.worktree.candidate.project,
+        &f.worktree.path,
+    )
+    .unwrap();
+    assert!(scratch.is_dir());
+    let file = fs::read_dir(registry)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let entry: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(entry["scratch"], git_path(&scratch).unwrap().as_ref());
+    let other = scratch_path(&f.root.join("other")).unwrap();
+    for dir in [&scratch, &other] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("test"), "tmp").unwrap();
+    }
+    retention::cleanup_previous_outputs(&f.root).unwrap();
+    assert!(base.join("sources/lisa/build/atlas.png").exists());
+    let path = &f.worktree.path;
+    fs::write(path.join(".gitignore"), "/.moebel/\n").unwrap();
+    git(path, &["add", ".gitignore"]).unwrap();
+    let head = snapshot(path, &git(path, &["write-tree"]).unwrap(), &f.head).unwrap();
+    git(path, &["reset", "--soft", &head]).unwrap();
+    retention::cleanup_previous_outputs(&f.root).unwrap();
+    retention::remove_scratch(&f.worktree.path).unwrap();
+    assert!(!scratch.exists());
+    assert!(other.join("test").exists());
+    assert!(!base.join(".moebel").exists());
+    assert!(!base.join("sources/lisa/build").exists());
+    for file in ["sources/lisa/input/a", ".factory-inputs/edited", ".env"] {
+        assert_eq!(fs::read_to_string(base.join(file)).unwrap(), "data");
+    }
+}
+
+#[test]
 fn configured_filter_only_blocks_paths_it_transforms() {
     for staged in [false, true] {
         let f = fixture();
@@ -341,10 +450,11 @@ fn historical_build_outputs_and_mixed_directories_retire_in_one_pass() {
     let path = &f.worktree.path;
     fs::write(
         path.join(".gitignore"),
-        ".build-cache/\ntarget/\nsources/*/build/*.log\nsources/*/build/*.png\n",
+        "/.moebel/\n.build-cache/\ntarget/\nsources/*/build/*.log\nsources/*/build/*.png\n",
     )
     .unwrap();
     for file in [
+        ".moebel/test.png",
         ".build-cache/output",
         "scripts/preflight.py",
         "crates/factory-runner/Cargo.toml",
@@ -370,7 +480,7 @@ fn historical_build_outputs_and_mixed_directories_retire_in_one_pass() {
     let old = discover(&f.journal, &f.root).unwrap().pop_front().unwrap();
     retire(&f.journal, &f.root, &old).unwrap();
     assert!(discover(&f.journal, &f.root).unwrap().is_empty());
-    assert_eq!(retained(&f, "sources/lisa/build/body.png"), "content");
+    assert!(!f.root.join(".retained").exists());
     let oid = git(
         &f.repository,
         &[
@@ -382,14 +492,6 @@ fn historical_build_outputs_and_mixed_directories_retire_in_one_pass() {
     .unwrap();
     assert_eq!(git(&f.repository,&["ls-tree","-r","--name-only",&oid]).unwrap(),
         ".gitignore\ncrates/factory-runner/Cargo.toml\nscripts/preflight.py\nsources/lisa/build/source");
-    for dir in fs::read_dir(f.root.join(".retained")).unwrap() {
-        let dir = dir.unwrap().path();
-        assert!(
-            !dir.join("target").exists()
-                && !dir.join(".ruff_cache").exists()
-                && !dir.join(".build-cache").exists()
-        );
-    }
 }
 
 #[test]

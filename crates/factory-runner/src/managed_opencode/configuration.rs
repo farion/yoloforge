@@ -200,11 +200,20 @@ pub(crate) fn register_build_cache(
         .context("Missing managed runtime directory")?
         .join("config/opencode/yoloforge-build-cache/worktrees");
     let worktree = worktree.canonicalize()?;
+    let scratch = crate::worktree_cleanup::scratch_path(&worktree)?;
+    let parent = scratch
+        .parent()
+        .context("Missing temporary directory parent")?;
+    ensure!(
+        owned_dir(parent)? == parent && owned_dir(&scratch)? == scratch,
+        "Invalid Intent temporary directory"
+    );
     let worktree = crate::workspace::git_path(&worktree)?;
     let key = format!("{:x}", Sha256::digest(worktree.as_bytes()));
     let file = entries.join(format!("{key}.json"));
     let bytes = serde_json::to_vec(
-        &serde_json::json!({"worktree": worktree, "cache": crate::workspace::git_path(&cache)?}),
+        &serde_json::json!({"worktree": worktree, "cache": crate::workspace::git_path(&cache)?,
+            "scratch": crate::workspace::git_path(&scratch)?}),
     )?;
     if fs::read(&file).ok().as_deref() != Some(&bytes) {
         replace_private(&file, &bytes)?;

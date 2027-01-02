@@ -229,6 +229,12 @@ pub(crate) fn start(
                     _ = &mut stopped => break,
                     _ = interval.tick() => {}
                 }
+                if let Some(root) = args.workspace_root.as_deref() {
+                    let result = crate::worktree_cleanup::cleanup_previous_outputs(root);
+                    if let Err(error) = health.deferred("Intent output cleanup", result) {
+                        eprintln!("Intent output cleanup: {error:#}");
+                    }
+                }
                 let result = maintain(&args, &journal);
                 if let Err(error) = health.deferred("Rust build-cache cleanup", result) {
                     eprintln!("Rust build-cache cleanup: {error:#}");
@@ -260,11 +266,11 @@ fn maintain(args: &crate::Args, journal: &crate::Journal) -> Result<()> {
         allowed.display()
     );
     let allowed = allowed.canonicalize()?;
-    let registry = registration
+    let runtime = registration
         .parent()
-        .context("Missing OpenCode runtime directory")?
-        .join("config/opencode/yoloforge-build-cache/worktrees");
-    let removed = sweep(
+        .context("Missing OpenCode runtime directory")?;
+    let registry = runtime.join("config/opencode/yoloforge-build-cache/worktrees");
+    let mut removed = sweep(
         &registry,
         &allowed,
         &Policy::default(),
@@ -273,6 +279,9 @@ fn maintain(args: &crate::Args, journal: &crate::Journal) -> Result<()> {
         || Ok(fs2::available_space(&allowed)?),
         |candidate| prune_claimed(journal, candidate),
     )?;
+    if active_worktrees(journal)?.is_empty() {
+        removed += storage::cleanup_temp_builds(runtime, SystemTime::now())?;
+    }
     if removed > 0 {
         eprintln!(
             "Rust build-cache cleanup reclaimed {} MiB of build files",
