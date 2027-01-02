@@ -122,6 +122,41 @@ function Start-ScheduledTask {
 }
 
 try {
+    $installed = Join-Path $testRoot 'desktop with spaces'
+    [IO.Directory]::CreateDirectory($installed) | Out-Null
+    foreach ($existing in @($true, $false)) {
+        $pending = @{}
+        foreach ($name in $names) {
+            $target = Join-Path $installed $name
+            if ($existing) { [IO.File]::WriteAllText($target, "old $name") }
+            elseif (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target }
+            $pending[$name] = $target + '.release-fixture'
+            [IO.File]::WriteAllText($pending[$name], "new $name")
+        }
+        Install-DesktopBinaries $pending $installed
+        foreach ($name in $names) {
+            Assert ([IO.File]::ReadAllText((Join-Path $installed $name)) -eq "new $name") "Incorrect installed binary: $name"
+            Assert (!(Test-Path -LiteralPath $pending[$name])) "Staged binary was not consumed: $name"
+        }
+        Assert (@(Get-ChildItem -LiteralPath $installed).Count -eq 2) 'Installation created unexpected backup files.'
+    }
+    $pending = @{}
+    foreach ($name in $names) {
+        $target = Join-Path $installed $name
+        $pending[$name] = $target + '.release-fixture'
+        [IO.File]::WriteAllText($pending[$name], "blocked $name")
+    }
+    $locked = [IO.File]::Open((Join-Path $installed $names[0]), 'Open', 'Read', 'None')
+    $failure = $null
+    try {
+        try { Install-DesktopBinaries $pending $installed } catch { $failure = $_ }
+        Assert ($failure -and $failure.Exception.InnerException -is [IO.IOException]) 'A locked destination must report an I/O failure.'
+    }
+    finally { $locked.Dispose() }
+    foreach ($name in $names) {
+        Assert ([IO.File]::ReadAllText((Join-Path $installed $name)) -eq "new $name") 'A failed replacement changed an installed binary.'
+        Assert ([IO.File]::ReadAllText($pending[$name]) -eq "blocked $name") 'A failed replacement lost a staged binary.'
+    }
     $catalog = Join-Path $cache 'catalog.json'
     @(
         @{ id = 'local'; server = 'http://127.0.0.1:17433'; removed = $false },
@@ -221,7 +256,7 @@ try {
     Assert ($script:registered -eq 2 -and $script:unregistered -eq 2) 'A failed task was not cleaned up.'
     [IO.File]::WriteAllText((Join-Path $Artifacts 'yoloforge-gui.exe'), 'changed')
     Assert-Throws { Assert-Artifacts $Artifacts $Expected } 'missing or changed'
-    Write-Output 'PASS: Native child stderr/exit handling, diagnostics, Windows toolchain selection/restoration, build, exact commit, dirty source, artifact integrity, task success/failure and cleanup.'
+    Write-Output 'PASS: Existing/missing desktop binaries, locked replacement preservation, native child stderr/exit handling, diagnostics, Windows toolchain selection/restoration, build, exact commit, dirty source, artifact integrity, task success/failure and cleanup.'
 }
 finally {
     $env:RUSTUP_TOOLCHAIN = $originalToolchain

@@ -199,6 +199,18 @@ namespace YoloForge.Release {
     }
 }
 
+function Install-DesktopBinaries([hashtable]$staged, [string]$directory) {
+    foreach ($name in $names) {
+        $target = Join-Path $directory $name
+        if (Test-Path -LiteralPath $target) {
+            # PowerShell 5.1 coerces $null to an empty string for .NET string
+            # parameters. File.Replace needs a real null to omit the backup.
+            [IO.File]::Replace($staged[$name], $target, [Management.Automation.Language.NullString]::Value)
+        }
+        else { [IO.File]::Move($staged[$name], $target) }
+    }
+}
+
 function Install-Desktop {
     Assert-Artifacts $Artifacts $Expected
     $files = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Expected)) | ConvertFrom-Json
@@ -224,13 +236,7 @@ function Install-Desktop {
         # Keep the original GUI arguments, without ever printing credentials.
         $arguments = $gui.CommandLine -replace '^\s*(?:"[^"]*"|\S+)\s*', ''
         try {
-            foreach ($name in $names) {
-                $target = Join-Path $directory $name
-                if (Test-Path -LiteralPath $target) {
-                    [IO.File]::Replace($staged[$name], $target, $null)
-                }
-                else { [IO.File]::Move($staged[$name], $target) }
-            }
+            Install-DesktopBinaries $staged $directory
             $restart = Start-Process -FilePath $gui.ExecutablePath -ArgumentList '--restart-local-runners' -WorkingDirectory $directory -Wait -PassThru
             if ($restart.ExitCode) { throw 'The desktop-managed Windows runner could not restart.' }
         }
