@@ -35,7 +35,9 @@ def io_path(path, *, windows=os.name == "nt"):
 PREFLIGHT = Path(io_path(__file__)).resolve()
 ROOT = PREFLIGHT.parents[1]
 SCOPES = ("source", "native", "android")
-QUICK_TIMEOUT = 9
+# Includes process startup and all source checks on cold Windows runners.
+# Keep a finite watchdog without treating normal host contention as a failed check.
+QUICK_TIMEOUT = 60
 # These fixtures exercise Linux deployment tools, Unix permissions and shell
 # executables. Run them in WSL on Windows, not with a partial POSIX emulation.
 POSIX_SOURCE_TESTS = (
@@ -645,8 +647,8 @@ def run_quick(source, env):
     ]
     commands = [source_command(command, source) for command in commands]
     # These commands only read the checkout. Run every check concurrently:
-    # serial API generation, contract tests and Rust parsing exceed the shared
-    # nine-second watchdog on Windows even when each check succeeds.
+    # serial API generation, contract tests and Rust parsing unnecessarily spend
+    # the shared watchdog budget on Windows even when each check succeeds.
     failed = 0
     with ThreadPoolExecutor(max_workers=len(commands)) as pool:
         pending = {}
@@ -695,7 +697,7 @@ def run_quick(source, env):
 
 
 def bounded_quick(arguments):
-    """The budget includes commit export and all checks, not nine seconds per check."""
+    """The budget includes commit export and all checks, not a budget per check."""
     command = [sys.executable, str(PREFLIGHT), "--quick-worker", *arguments]
     process = subprocess.Popen(command, start_new_session=os.name != "nt")
     try:
@@ -816,7 +818,7 @@ def main():
         "--scope",
         action="append",
         choices=SCOPES,
-        help="Explicit CI partition; default: syntax/contracts only (9s total)",
+        help=f"Explicit CI partition; default: syntax/contracts only ({QUICK_TIMEOUT}s total)",
     )
     parser.add_argument("--target", help="Native Rust target, as used by the CI matrix")
     args = parser.parse_args()

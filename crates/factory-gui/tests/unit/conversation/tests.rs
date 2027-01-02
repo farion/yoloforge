@@ -17,3 +17,4 @@ include!("tests/session_model_selection.rs");
 include!("tests/mixed_tool_json.rs");
 include!("tests/mcp_tool_names.rs");
 include!("tests/horizontal_scroll.rs");
+include!("tests/reasoning_tail.rs");

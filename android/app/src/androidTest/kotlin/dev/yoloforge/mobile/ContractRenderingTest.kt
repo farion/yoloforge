@@ -63,7 +63,7 @@ class ContractRenderingTest : ContractFixture() {
     // Rich prose, prompt and compaction rendering contracts now run against
     // Compose semantics in TranscriptIntegrationComposeTest, not TextView internals.
     @Test
-    fun encryptedReasoningRendersOnlyANonExpandableLabel() {
+    fun encryptedReasoningRendersNothing() {
         val message =
             JSONObject(
                 """
@@ -83,15 +83,7 @@ class ContractRenderingTest : ContractFixture() {
                     val renderer = OpenCodeTranscript(rows)
                     renderer.append(message)
                     renderer.finish()
-                    assertEquals(1, rows.getChildCount().toLong())
-                    val status = rows.getChildAt(0) as TranscriptPanelView
-                    assertEquals(
-                        context.getString(R.string.open_code_thinking),
-                        status.textBlocks().get(0),
-                    )
-                    assertFalse(status.isClickable())
-                    assertFalse(status.performClick())
-                    assertEquals(1, rows.getChildCount().toLong())
+                    assertEquals(0, rows.getChildCount().toLong())
                     assertEquals(original, message.toString())
                 } catch (error: Throwable) {
                     failure[0] = error
@@ -152,16 +144,9 @@ class ContractRenderingTest : ContractFixture() {
                         renderer.append(message)
                         if (answered) renderer.append(replyMessage)
                         renderer.finish()
-                        assertEquals(3, rows.getChildCount().toLong())
+                        assertEquals(if (answered) 3 else 1, rows.getChildCount())
                         val group = rows.getChildAt(0) as TranscriptDisclosure
                         assertTrue(group.state().caption.text.contains("2"))
-                        if (!answered) {
-                            val status = rows.getChildAt(2) as TranscriptPanelView
-                            assertEquals(
-                                rows.getContext().getString(R.string.open_code_thinking),
-                                status.textBlocks().get(0),
-                            )
-                        }
                     }
                     val group = rows.getChildAt(0) as LinearLayout
                     val toggle = group.getChildAt(0) as TranscriptDisclosureView

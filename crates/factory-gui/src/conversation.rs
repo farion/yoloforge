@@ -321,6 +321,7 @@ pub(crate) enum DisplayRow<'a> {
     Original(&'a TranscriptRow),
     MessageSlice(CommandId, &'a Arc<ArchivedMessage>, Range<usize>, bool),
     Activity(Vec<Activity<'a>>),
+    Reasoning(&'a Arc<ArchivedMessage>, &'a str),
 }
 
 pub struct Activity<'a> {
@@ -382,7 +383,7 @@ pub(crate) struct ExecutionOutcome {
 pub enum Part<'a> {
     Text(&'a str),
     Reasoning(&'a str),
-    EncryptedReasoning,
+    HiddenReasoning,
     Tool(&'a Value),
     Other(&'a Value),
 }

@@ -217,7 +217,9 @@ fn mixed_native_shapes_keep_legacy_parts_and_malformed_known_parts() {
     let parts = parts(&value);
     assert_eq!(parts.len(), 4);
     assert!(matches!(parts[0], Part::Text("Native text")));
-    assert!(parts[1..].iter().all(|part| matches!(part, Part::Other(_))));
+    assert!(matches!(parts[1], Part::Other(_)));
+    assert_eq!(parts[2], Part::HiddenReasoning);
+    assert!(matches!(parts[3], Part::Other(_)));
     let legacy =
         json!({"content":[],"parts":[{"type":"text","text":"Not hidden by empty content"}]});
     assert_eq!(
@@ -239,7 +241,7 @@ fn encrypted_reasoning_stays_out_of_transcript_without_mutating_native_message()
         ],
         "snapshot":{"start":"message-snapshot"}
     });
-    assert_eq!(parts(&native), vec![Part::EncryptedReasoning]);
+    assert_eq!(parts(&native), vec![Part::HiddenReasoning]);
     let mut mixed = native.clone();
     let content = mixed["content"].as_array_mut().unwrap();
     content.insert(0, json!({"type":"text","text":"Before reasoning"}));
@@ -248,7 +250,7 @@ fn encrypted_reasoning_stays_out_of_transcript_without_mutating_native_message()
         parts(&mixed),
         vec![
             Part::Text("Before reasoning"),
-            Part::EncryptedReasoning,
+            Part::HiddenReasoning,
             Part::Text("After reasoning"),
         ]
     );

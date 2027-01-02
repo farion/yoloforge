@@ -189,6 +189,12 @@ pub fn show_display_row(
                 .inner;
         }
         DisplayRow::Activity(items) => return activity_group(ui, items).clicked(),
+        DisplayRow::Reasoning(_, text) => {
+            ui.scope(|ui| {
+                transcript_style(ui);
+                log_line(ui, LOG_INSET, |ui| markdown(ui, app, text));
+            });
+        }
     }
     false
 }

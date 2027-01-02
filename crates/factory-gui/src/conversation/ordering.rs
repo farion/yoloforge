@@ -72,9 +72,7 @@ impl TranscriptCache {
         for value in [&entry.message, &last.1.message] {
             if !native_blocks::recovered(value)
                 || activity_turn_complete(value)
-                || !parts(value)
-                    .iter()
-                    .all(|p| matches!(p, Part::Text(_) | Part::Reasoning(_)))
+                || !parts(value).iter().all(|p| matches!(p, Part::Text(_)))
             {
                 return false;
             }
@@ -188,6 +186,9 @@ impl DisplayRow<'_> {
                 Self::MessageSlice(a, first, range, last),
                 Self::MessageSlice(b, second, other_range, other_last),
             ) => a == b && Arc::ptr_eq(first, second) && range == other_range && last == other_last,
+            (Self::Reasoning(first, text), Self::Reasoning(second, other)) => {
+                Arc::ptr_eq(first, second) && text == other
+            }
             (Self::Activity(first), Self::Activity(second)) => {
                 first.len() == second.len()
                     && first.iter().zip(second).all(|(a, b)| {
@@ -212,7 +213,7 @@ impl DisplayRow<'_> {
     pub(crate) fn source_key(&self) -> egui::Id {
         match self {
             Self::Original(_) => self.anchor_key(false),
-            Self::MessageSlice(_, entry, _, _) => {
+            Self::MessageSlice(_, entry, _, _) | Self::Reasoning(entry, _) => {
                 egui::Id::new(("message", message_identity(entry)))
             }
             Self::Activity(items) => egui::Id::new(("message", message_identity(items[0].entry))),
@@ -238,6 +239,7 @@ impl DisplayRow<'_> {
             Self::MessageSlice(_, entry, range, _) => {
                 egui::Id::new(("slice", message_identity(entry), range.start))
             }
+            Self::Reasoning(entry, _) => egui::Id::new(("reasoning", message_identity(entry))),
             Self::Activity(items) => {
                 // Prepending can extend a group at its beginning, not its end.
                 let last = items.last().unwrap();
@@ -497,7 +499,7 @@ pub(super) fn display_rows_at_boundaries<'a>(
             if versions {
                 if message["type"].as_str().or(message["role"].as_str()) == Some("assistant") {
                     let parts = parts(message);
-                    if encrypted_reasoning_only(&parts) && !has_response_tail(message, &parts) {
+                    if reasoning_only(&parts) && !has_response_tail(message, &parts) {
                         continue;
                     }
                 }
@@ -547,7 +549,7 @@ pub(super) fn display_rows_at_boundaries<'a>(
                                         merged: false,
                                     });
                                 }
-                            } else if !matches!(part, Part::EncryptedReasoning) {
+                            } else if !matches!(part, Part::HiddenReasoning | Part::Reasoning(_)) {
                                 start.get_or_insert(index);
                             }
                         }
@@ -560,7 +562,7 @@ pub(super) fn display_rows_at_boundaries<'a>(
                                 true,
                             ));
                         }
-                    } else if has_tail || !encrypted_reasoning_only(&parts) {
+                    } else if has_tail || !reasoning_only(&parts) {
                         flush(&mut display, &mut pending);
                         display.push(DisplayRow::Original(row));
                     }
@@ -579,6 +581,26 @@ pub(super) fn display_rows_at_boundaries<'a>(
         }
     }
     display.retain(|row| !matches!(row, DisplayRow::Activity(items) if items.is_empty()));
+    for row in rows.iter().rev() {
+        let TranscriptRow::Message(_, entry) = row else {
+            break;
+        };
+        let content = parts(&entry.message);
+        if has_response_tail(&entry.message, &content) {
+            break;
+        }
+        match content.iter().rev().find(|part| {
+            !matches!(part, Part::HiddenReasoning)
+                && !matches!(part, Part::Text(text) if text.trim().is_empty())
+        }) {
+            Some(Part::Reasoning(text)) => {
+                display.push(DisplayRow::Reasoning(entry, text));
+                break;
+            }
+            None if !content.is_empty() => continue,
+            _ => break,
+        }
+    }
     display
 }
 
@@ -736,11 +758,11 @@ pub(super) fn completed_activity_turns(rows: &[TranscriptRow]) -> Vec<bool> {
     completed
 }
 
-pub(super) fn encrypted_reasoning_only(parts: &[Part<'_>]) -> bool {
+pub(super) fn reasoning_only(parts: &[Part<'_>]) -> bool {
     !parts.is_empty()
         && parts
             .iter()
-            .all(|part| matches!(part, Part::EncryptedReasoning))
+            .all(|part| matches!(part, Part::HiddenReasoning | Part::Reasoning(_)))
 }
 
 pub(super) fn has_response_tail(message: &Value, parts: &[Part<'_>]) -> bool {

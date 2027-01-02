@@ -33,7 +33,7 @@ internal class OpenCodeTranscript(
     private var answerFooter: FooterSlot? = null
     private var turnFooter: FooterSlot? = null
     private val transientNotices = ArrayList<() -> Unit>()
-    private var thinking = false
+    private var pendingReasoning: String? = null
     private var executionEnded = false
     private var activityTurn = ActivityTurn()
     private val backgroundShells = TranscriptBackgroundShells()
@@ -126,6 +126,7 @@ internal class OpenCodeTranscript(
         ActivityTurn().also { if (executionEnded) it.complete() }
 
     private fun addActivity(activity: Activity) {
+        pendingReasoning = null
         if (
             activity.value.optString("type", activity.value.optString("role")) == "synthetic" &&
                 activity.kind == "command" &&
@@ -230,7 +231,6 @@ internal class OpenCodeTranscript(
         prompt: TranscriptPrompt.Metadata?,
         followUp: ((DirectAction.Offer) -> TranscriptActionView?)?,
     ) {
-        thinking = false
         messageKey = key
         blockOrdinal = 0
         val role = message.optString("type", message.optString("role", message.optString("kind")))
@@ -372,7 +372,7 @@ internal class OpenCodeTranscript(
                     "tool_call",
                     "tool-result",
                     "tool_result" -> {
-                        thinking = false
+                        pendingReasoning = null
                         if (
                             projectedScripts && ProjectAutomation.scriptCommand(part).isNotEmpty()
                         ) {
@@ -413,23 +413,9 @@ internal class OpenCodeTranscript(
                         }
                     }
                     "reasoning" -> {
-                        if (
-                            part.opt("text") == "" &&
-                                string(part.optJSONObject("native"), "reasoningEncryptedContent")
-                                    .isNotEmpty()
-                        ) {
-                            // Only the final pending indicator is rendered; it never splits tool
-                            // groups.
-                            val time = message.optJSONObject("time")
-                            thinking =
-                                role == "assistant" &&
-                                    message.isNull("finish") &&
-                                    (time == null || time.isNull("completed")) &&
-                                    message.isNull("error")
-                        } else {
-                            flushTools()
-                            literal(part)
-                        }
+                        string(part, "text")
+                            .takeIf { it.isNotBlank() }
+                            ?.let { pendingReasoning = it }
                     }
                     else -> {
                         flushTools()
@@ -456,7 +442,7 @@ internal class OpenCodeTranscript(
         if (answered && role == "assistant" && message.isNull("error")) {
             val footer = TranscriptFooterProjection.footer(message)
             if (footer.isNotEmpty()) {
-                thinking = false
+                pendingReasoning = null
                 flushTools()
                 val view = footerSlot(footer)
                 answerFooter = view
@@ -510,6 +496,7 @@ internal class OpenCodeTranscript(
     }
 
     private fun addNotice(notice: TranscriptNotice) {
+        pendingReasoning = null
         val key = blockKey()
         fun create() =
             TranscriptNoticeView.create(context, notice).also {
@@ -529,19 +516,11 @@ internal class OpenCodeTranscript(
             transientNotices.add(remove)
     }
 
-    fun finish(showThinking: Boolean = true) {
-        val showStatus = showThinking && thinking
+    fun finish(showReasoning: Boolean = true) {
+        val reasoning = pendingReasoning
         flushTools()
-        if (showStatus)
-            addLogBlock(
-                TranscriptPanelView.plain(
-                    context,
-                    context.getString(R.string.open_code_thinking),
-                    MUTED,
-                    false,
-                )
-            )
-        thinking = false
+        if (showReasoning && reasoning != null) markdown(reasoning)
+        pendingReasoning = null
     }
 
     fun factoryControl(
@@ -779,7 +758,7 @@ internal class OpenCodeTranscript(
         inset: Int = 0,
         create: () -> View,
     ) {
-        thinking = false
+        pendingReasoning = null
         fun build() =
             create().also {
                 it.tag = key
@@ -809,7 +788,7 @@ internal class OpenCodeTranscript(
     }
 
     private fun addBlock(view: View, insetDp: Int = 0) {
-        thinking = false
+        pendingReasoning = null
         if (view.tag == null) view.tag = blockKey()
         if (rows.isNotEmpty() && !boxed(view) && !boxed(rows.getChildAt(rows.childCount - 1)))
             line(rows, " ", TEXT)

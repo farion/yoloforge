@@ -378,13 +378,7 @@ pub(super) fn message_content(
                         }
                     }
                     Part::Text(_) => {}
-                    Part::Reasoning(text) => log_line(ui, log_inset, |ui| {
-                        egui::CollapsingHeader::new(
-                            RichText::new(crate::tr!("Überlegungen")).color(MUTED),
-                        )
-                        .show(ui, |ui| markdown(ui, app, text));
-                    }),
-                    Part::EncryptedReasoning => {}
+                    Part::Reasoning(_) | Part::HiddenReasoning => {}
                     Part::Tool(tool) => render_tool_row_active(
                         ui,
                         tool,

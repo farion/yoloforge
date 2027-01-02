@@ -519,6 +519,9 @@ OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
 steht **Überlege …** mit laufender Animation. Antwortfragmente, Zwischentexte
 und Tool-Aufrufe erscheinen bereits während der Bearbeitung, auf Desktop und
 Android. Danach steht **Eingabe nötig** in Lila.
+Native Reasoning-Parts zeigen ausschließlich ihren lesbaren Text und nur am Ende
+des Verlaufs. Sobald weiterer Inhalt folgt, entfällt dieser Text. JSON-Metadaten
+und verschlüsseltes Reasoning erzeugen weder Rohdatenblöcke noch Ersatzlabels.
 Solange ein Folgeprompt noch auf seine native Verlaufsnachricht wartet, bleibt
 sein Marker grau und der Status lautet **Sende Prompt an OpenCode** statt
 **Überlege …**. Meldet der aktuelle Serverstatus bereits laufende Bearbeitung,

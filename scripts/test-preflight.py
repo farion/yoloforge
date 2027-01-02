@@ -6,13 +6,64 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import preflight
 from preflight_plan_tests import PreflightPlanTests
 
 
 class PreflightTests(PreflightPlanTests, unittest.TestCase):
+    def test_quick_watchdog_allows_cold_runner_checks_and_preserves_the_result(self):
+        for result in (0, 1, 2):
+            process = Mock()
+            process.wait.return_value = result
+            with (
+                self.subTest(result=result),
+                patch.object(preflight.subprocess, "Popen", return_value=process) as start,
+            ):
+                self.assertEqual(preflight.bounded_quick(["--commit", "fixture"]), result)
+            process.wait.assert_called_once_with(timeout=60)
+            self.assertEqual(
+                start.call_args.args[0],
+                [
+                    preflight.sys.executable,
+                    str(preflight.PREFLIGHT),
+                    "--quick-worker",
+                    "--commit",
+                    "fixture",
+                ],
+            )
+
+    def test_quick_watchdog_still_terminates_and_reaps_timed_out_workers(self):
+        for windows in (False, True):
+            process = Mock(pid=1234)
+            process.wait.side_effect = [
+                preflight.subprocess.TimeoutExpired("fixture", 60),
+                1,
+            ]
+            with (
+                self.subTest(windows=windows),
+                patch.object(preflight.os, "name", "nt" if windows else "posix"),
+                patch.object(preflight.subprocess, "Popen", return_value=process),
+                patch.object(preflight.subprocess, "run") as terminate_tree,
+                patch.object(preflight.os, "killpg", create=True) as kill_group,
+                patch.object(preflight.signal, "SIGKILL", 9, create=True),
+                patch("sys.stdout", new_callable=io.StringIO) as log,
+            ):
+                self.assertEqual(preflight.bounded_quick([]), 124)
+                self.assertEqual(process.wait.call_count, 2)
+                self.assertEqual(process.wait.call_args_list[-1].args, ())
+                self.assertIn("exceeded 60s", log.getvalue())
+                if windows:
+                    self.assertEqual(
+                        terminate_tree.call_args.args[0],
+                        ["taskkill", "/F", "/T", "/PID", "1234"],
+                    )
+                    kill_group.assert_not_called()
+                else:
+                    kill_group.assert_called_once_with(1234, preflight.signal.SIGKILL)
+                    terminate_tree.assert_not_called()
+
     def test_desktop_fixtures_use_wsl_and_the_native_windows_worker(self):
         source = Path("checkout with spaces")
         command = preflight.source_command(

@@ -33,18 +33,12 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
                     }
                 }
                 Some("reasoning") => {
-                    match part["text"].as_str() {
-                        Some("") | None
-                            if part["native"]["reasoningEncryptedContent"]
-                                .as_str()
-                                .is_some_and(|encrypted| !encrypted.is_empty()) =>
-                        {
-                            // Keep the index for slicing and avoid the raw-message fallback.
-                            out.push(Part::EncryptedReasoning);
-                        }
-                        Some("") => {}
-                        Some(text) => out.push(Part::Reasoning(text)),
-                        None => out.push(Part::Other(part)),
+                    if let Some(text) = part["text"].as_str().filter(|text| !text.trim().is_empty())
+                    {
+                        out.push(Part::Reasoning(text));
+                    } else {
+                        // Keep the index for slicing without a raw-message fallback.
+                        out.push(Part::HiddenReasoning);
                     }
                 }
                 Some("tool" | "tool-call" | "tool_call" | "tool-result" | "tool_result") => {

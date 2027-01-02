@@ -151,7 +151,6 @@
     <string name="milestone_open">Offen</string>
     <string name="milestone_summary">%1$s: %2$s</string>
     <string name="page_title">YoloForge · %1$s</string>
-    <string name="open_code_thinking">Überlege …</string>
     <string name="open_code_retry_scheduled">Modellanfrage: Wiederholung geplant (Versuch %1$d)</string>
     <string name="open_code_model_request_failed">Modellanfrage fehlgeschlagen</string>
     <string name="open_code_turn_failed">Turn fehlgeschlagen</string>
