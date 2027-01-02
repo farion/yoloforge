@@ -143,6 +143,8 @@ pub(super) fn selected(db: &Connection, id: ProjectId) -> Result<McpProfile> {
     resolve(db, id, &[])
 }
 
+pub(super) mod intent_selection;
+
 pub(super) fn resolve(db: &Connection, id: ProjectId, optional: &[String]) -> Result<McpProfile> {
     let grants = project(db, id)?;
     let wanted = selected_ids(&grants, optional)?;
@@ -151,15 +153,23 @@ pub(super) fn resolve(db: &Connection, id: ProjectId, optional: &[String]) -> Re
     }
     let available = catalog(db)?;
     let remote = super::remote_mcp::entries(db)?;
+    Ok(profile_for_ids(&wanted, &available, &remote))
+}
+
+fn profile_for_ids(
+    wanted: &[String],
+    available: &LocalMcpCatalog,
+    remote: &[RemoteMcp],
+) -> McpProfile {
     let mut result = McpProfile::default();
     for id in wanted {
-        if let Some(m) = available.entries.iter().find(|e| e.id == id) {
+        if let Some(m) = available.entries.iter().find(|e| &e.id == id) {
             result.local.push(m.clone());
-        } else if let Some(m) = remote.iter().find(|e| e.reference.id == id) {
+        } else if let Some(m) = remote.iter().find(|e| &e.reference.id == id) {
             result.remote.push(m.reference.clone());
         }
     }
-    Ok(result)
+    result
 }
 
 fn selected_ids(grants: &ProjectLocalMcps, optional: &[String]) -> Result<Vec<String>> {
@@ -227,6 +237,9 @@ pub(super) fn for_ticket(
     ticket: TicketId,
     project_id: ProjectId,
 ) -> Result<McpProfile> {
+    if let Some(ids) = intent_selection::legacy_optional(db, ticket)? {
+        return resolve(db, project_id, &ids);
+    }
     let mut profile = match super::catalog_storage::load_task_mcps(db, ticket)? {
         Some((profile, _)) => profile,
         None => selected(db, project_id)?,
@@ -311,6 +324,14 @@ pub(super) const TASK_OPTIONAL_IDS: &str = "ARRAY(
     ORDER BY selected)";
 
 pub(super) fn task_optional(db: &Connection, ticket: TicketId) -> Result<Vec<String>> {
+    if let Some(ids) = intent_selection::legacy_optional(db, ticket)? {
+        let project_id = db.query_row(
+            "SELECT project_id FROM tickets WHERE id=$1",
+            [ticket.to_string()],
+            |row| relational::parsed(row, 0),
+        )?;
+        return reconcile_optional(&project(db, project_id)?, &ids, &[]);
+    }
     Ok(db.query_row(
         &format!("SELECT {TASK_OPTIONAL_IDS} FROM tickets t WHERE t.id=$1"),
         [ticket.to_string()],

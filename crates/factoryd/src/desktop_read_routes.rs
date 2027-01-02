@@ -506,6 +506,9 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         .push(factory_protocol::models::INTENT_MODEL_SELECTION_CAPABILITY.into());
     snapshot
         .server_capabilities
+        .push(factory_protocol::mcp::INTENT_MCP_SELECTION_CAPABILITY.into());
+    snapshot
+        .server_capabilities
         .push(factory_protocol::subagents::CAPABILITY.into());
     snapshot
         .server_capabilities

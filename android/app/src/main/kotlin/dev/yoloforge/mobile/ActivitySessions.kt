@@ -345,7 +345,15 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
             if (queuedModel != null) openIntentModel(queuedModel)
             else openSessionOptions(live, true)
         }
-        menu.action("MCPs ändern", 0, optionsBlocked) { openSessionOptions(live, false) }
+        val intentMcps = live.ticket
+        val mcpBlocked =
+            if (intentMcps == null) optionsBlocked
+            else if (!online) "Keine Verbindung zur Factory."
+            else if (!intentFlow().supports(IntentMcps.CAPABILITY)) "Factory aktualisieren."
+            else pendingIntentWriteBlocker()
+        menu.action("MCPs ändern", 0, mcpBlocked) {
+            if (intentMcps != null) openIntentMcps(intentMcps) else openSessionOptions(live, false)
+        }
         menu.action("Aktualisieren") { live.request(true) }
         live.ticket?.let { intentDependencyMenu(menu, intentFlow(), it) }
         val editor = live.editor
@@ -478,6 +486,7 @@ internal fun MainActivity.showSessionOptions(
     current: JSONObject?,
     stillActive: () -> Boolean,
     intentRevision: Long? = null,
+    mcpProject: String? = null,
 ) {
     val initial = current == null
     val note =
@@ -572,8 +581,21 @@ internal fun MainActivity.showSessionOptions(
                         live.initialMcps.addAll(chosen)
                     } else {
                         val body: JSONObject =
-                            newRequest()
-                                .put("change", JSONObject().put("optional_mcps", JSONArray(chosen)))
+                            if (intentRevision != null)
+                                JSONObject(
+                                    IntentMcps.selectionRequest(
+                                            newRequest().getString("request_id"),
+                                            intentRevision,
+                                            chosen,
+                                        )
+                                        .toString()
+                                )
+                            else
+                                newRequest()
+                                    .put(
+                                        "change",
+                                        JSONObject().put("optional_mcps", JSONArray(chosen)),
+                                    )
                         write("PUT", requireNotNull(path), body)
                     }
                 } catch (e: Exception) {
@@ -583,8 +605,9 @@ internal fun MainActivity.showSessionOptions(
         )
     picker.show()
     val project =
-        (if (live?.direct != null) live.direct!!.optString("project_id")
-        else if (live?.ticket != null) live.ticket!!.optString("project_id") else projectId)!!
+        (mcpProject
+            ?: if (live?.direct != null) live.direct!!.optString("project_id")
+            else if (live?.ticket != null) live.ticket!!.optString("project_id") else projectId)!!
     watchMcps(
         project,
         { picker.isShowing() && stillActive() },

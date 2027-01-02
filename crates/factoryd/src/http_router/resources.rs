@@ -67,6 +67,10 @@ pub(super) fn routes() -> Router<App> {
         )
         .route("/v1/tasks/{id}/settings", get(desktop::intent_settings))
         .route(
+            "/v1/tasks/{id}/mcps",
+            get(mcp_routes::intent).put(mcp_routes::save_intent),
+        )
+        .route(
             "/v1/tasks/{id}/inactive",
             axum::routing::delete(desktop::delete_inactive_task),
         )

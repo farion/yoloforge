@@ -4,6 +4,21 @@ use serde::{Deserialize, Serialize};
 pub const LOCAL_MCP_CAPABILITY: &str = "local-mcp-v1";
 pub const REMOTE_MCP_CAPABILITY: &str = "remote-mcp-v1";
 pub const LOCAL_MCP_PROBE_CAPABILITY: &str = "local-mcp-probe-v1";
+pub const INTENT_MCP_SELECTION_CAPABILITY: &str = "intent-mcp-selection-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentMcps {
+    pub revision: Revision,
+    pub optional_mcps: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetIntentMcps {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub optional_mcps: Vec<String>,
+}
 pub const MCP_OAUTH_LOOPBACK_PORT: u16 = 52818;
 pub const MCP_OAUTH_LOOPBACK_REDIRECT: &str = "http://127.0.0.1:52818/mcp-oauth/callback";
 

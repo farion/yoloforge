@@ -83,3 +83,37 @@ internal fun MainActivity.openIntentModel(ticket: JSONObject) {
         }
     }
 }
+
+internal fun MainActivity.openIntentMcps(ticket: JSONObject) {
+    val started = generation
+    val path = IntentMcps.path(ticket.getString("id"))
+    contentLoading("Session-Einstellungen werden geladen …")
+    background {
+        try {
+            val client = api()
+            val current = client.request("GET", path, null)
+            val options = DirectOptions.loadMcps(client, ticket.getString("project_id"))
+            ui {
+                if (generation != started) return@ui
+                loading(false)
+                showSessionOptions(
+                    null,
+                    false,
+                    options,
+                    path,
+                    current,
+                    { generation == started },
+                    current.getLong("revision"),
+                    ticket.getString("project_id"),
+                )
+            }
+        } catch (e: Exception) {
+            ui {
+                if (generation == started) {
+                    loading(false)
+                    toast("Session-Einstellungen konnten nicht geladen werden: " + e.message)
+                }
+            }
+        }
+    }
+}

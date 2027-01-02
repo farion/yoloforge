@@ -396,7 +396,11 @@ impl OptionsDialog {
 
     fn path(&self) -> String {
         if let Some((id, _)) = self.intent {
-            return format!("/v1/tasks/{id}/models");
+            let resource = match self.kind {
+                OptionKind::Model => "models",
+                OptionKind::Mcps => "mcps",
+            };
+            return format!("/v1/tasks/{id}/{resource}");
         }
         format!("/v1/commands/{}/session-options", self.root)
     }
@@ -425,12 +429,8 @@ impl OptionsDialog {
                 .ok()
                 .and_then(|value| self.receive_options(value.clone()))
             {
-                Some(options) => {
+                Some(()) => {
                     self.loaded = true;
-                    self.mcp_editable = options.mcp_editable;
-                    self.model = Some(options.model);
-                    self.reasoning = options.reasoning;
-                    self.mcps = Some(options.optional_mcps);
                 }
                 None => {
                     self.error = Some(
