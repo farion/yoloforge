@@ -45599,6 +45599,25 @@
             "type": "object",
             "properties": {
               "action": {
+                "const": "delete_intent"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.DeleteTask"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
                 "const": "release_orphan"
               },
               "resource": {

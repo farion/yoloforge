@@ -111,6 +111,10 @@ pub enum Operation {
         resource: TicketId,
         body: RevisionRequest,
     },
+    DeleteIntent {
+        resource: TicketId,
+        body: DeleteTask,
+    },
     ReleaseOrphan {
         resource: TicketId,
         body: ReleaseOrphan,
@@ -162,6 +166,7 @@ impl Operation {
             Self::EditIntent { body, .. } => body.task.request_id,
             Self::RetryIntent { body, .. } => body.request_id,
             Self::CancelIntent { body, .. } => body.request_id,
+            Self::DeleteIntent { body, .. } => body.request_id,
             Self::ReleaseOrphan { body, .. } => body.request_id,
             Self::RetryTransition { body, .. } => body.request_id,
             Self::ControlStream { body, .. } => body.request_id,
@@ -183,6 +188,7 @@ impl Operation {
             | Self::EditIntent { resource, .. }
             | Self::RetryIntent { resource, .. }
             | Self::CancelIntent { resource, .. }
+            | Self::DeleteIntent { resource, .. }
             | Self::ReleaseOrphan { resource, .. } => (Capability::Intents, resource.to_string()),
             Self::RetryTransition { resource, .. } | Self::ControlStream { resource, .. } => {
                 (Capability::Transitions, resource.to_string())

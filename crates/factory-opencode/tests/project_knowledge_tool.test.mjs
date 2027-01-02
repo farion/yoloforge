@@ -311,6 +311,20 @@ test("Chat administration uses native scoped transport, concrete errors and iden
     await tools.factory_admin_manage.execute({ request }, { sessionID: "child" })
     assert.equal(calls.length, before)
   }
+  const deletion = { request: { reason: "Alten Auftrag ausdrücklich löschen", operation: {
+    action: "delete_intent", resource: intent, body: { request_id: message },
+  } } }
+  assert.ok(tools.factory_admin_manage.input.properties.request.properties.operation.properties.action.enum.includes("delete_intent"))
+  response = () => Response.json({ request_id: message, result: { id: intent, status: "cancelled", files: [], images: [] } })
+  const deleted = JSON.parse((await tools.factory_admin_manage.execute(deletion, { sessionID: root })).content)
+  assert.equal(deleted.result.id, intent)
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "admin_manage", ...deletion })
+  const deletionBody = calls.at(-1).options.body
+  await tools.factory_admin_manage.execute(deletion, { sessionID: root })
+  assert.equal(calls.at(-1).options.body, deletionBody)
+  const beforeDeletion = calls.length
+  await tools.factory_admin_manage.execute(deletion, { sessionID: "child" })
+  assert.equal(calls.length, beforeDeletion)
   response = () => Response.json({ intent: { delivery: { delivered_ms: 42, processed_ms: null } } })
   const receipt = await tools.factory_admin_context.execute({ intent, message }, { sessionID: root })
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "admin_context", intent, message })

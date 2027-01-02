@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn stateless_chat_receipt_upgrade_repairs_existing_tables_before_publishing_schema_211() {
+    // Schema evolution is an architectural contract: an IF NOT EXISTS CREATE
+    // cannot add the missing collection column on a deployed receipt table.
+    let repair = include_str!("../../../postgres/211_chat_admin_intent_order_history.sql");
+    let (version, step) = pending_steps(210).next().unwrap();
+    assert_eq!(version, 210);
+    assert_eq!(step.batches(false), &[repair]);
+    let statements = repair
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        statements.split_whitespace().collect::<Vec<_>>().join(" "),
+        "ALTER TABLE history_chat_admin_mutation_receipt ADD COLUMN IF NOT EXISTS result_intent_order_present boolean;"
+    );
+    assert!(pending_steps(211).next().is_none());
+}
+
+#[test]
 fn stateless_task_model_receipts_are_installed_when_upgrading_the_deployed_schema() {
     let (version, step) = pending_steps(206).next().unwrap();
     assert_eq!(version, 206);

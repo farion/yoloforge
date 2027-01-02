@@ -195,6 +195,24 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
                 paths.append(directory / "event_replay_history/187_unregistered.sql")
                 self.assertNotEqual(expected, migration_relative_paths(paths, directory))
 
+    def test_embedded_scheduler_collection_extension_reaches_existing_admin_receipts(self):
+        # Schema compatibility is the requirement here, so compare actual DDL,
+        # not Rust source spelling or a second implementation of business logic.
+        postgres = ROOT / "crates/factoryd/postgres"
+        policy = (postgres / "current/history/history_scheduler_policy.sql").read_text()
+        receipt = (postgres / "current/history/history_chat_admin_mutation_receipt.sql").read_text()
+        repair = (postgres / "211_chat_admin_intent_order_history.sql").read_text()
+        self.assertIn("intent_order_present boolean", policy)
+        self.assertIn("result_intent_order_present boolean", receipt)
+        self.assertIn(
+            "ALTER TABLE history_chat_admin_mutation_receipt\n"
+            "    ADD COLUMN IF NOT EXISTS result_intent_order_present boolean;",
+            repair,
+        )
+        self.assertNotRegex(
+            re.sub(r"--[^\n]*", "", repair), r"\b(?:UPDATE|DELETE|DROP|INSERT|DEFAULT)\b"
+        )
+
     def test_generated_history_migration_is_registered_and_uses_no_json_columns(self):
         manifest = (SCHEMA / "history_migration.rs").read_text()
         files = re.findall(r'"/postgres/([^"]+)"', manifest)

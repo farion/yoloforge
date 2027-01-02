@@ -45,26 +45,30 @@ impl Store {
 
     pub fn delete_task(&self, id: TicketId, body: DeleteTask) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("task.delete/{id}"), &body, |tx| {
-            let mut ticket = super::super::relational::load_ticket(tx, id)?;
-            let already_deleted = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM deleted_intents WHERE ticket_id=$1)",
-                [id.to_string()],
-                |row| row.get::<_, bool>(0),
-            )?;
-            if !already_deleted {
-                tombstone_intent(tx, &mut ticket)?;
-                stop_deleted_intent(tx, &ticket)?;
-            }
-            // Do not put originals back into the deletion receipt. Historical copies
-            // are removed by the durable, runner-confirmed purge.
-            ticket.files.clear();
-            ticket.images.clear();
-            Ok(ticket)
+            Self::delete_task_in(tx, id)
         });
         if result.is_ok() {
             self.wake_scheduler();
         }
         result
+    }
+
+    pub(in crate::store) fn delete_task_in(tx: &Transaction<'_>, id: TicketId) -> Result<Ticket> {
+        let mut ticket = super::super::relational::load_ticket(tx, id)?;
+        let already_deleted = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM deleted_intents WHERE ticket_id=$1)",
+            [id.to_string()],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !already_deleted {
+            tombstone_intent(tx, &mut ticket)?;
+            stop_deleted_intent(tx, &ticket)?;
+        }
+        // Do not put originals back into the deletion receipt. Historical copies
+        // are removed by the durable, runner-confirmed purge.
+        ticket.files.clear();
+        ticket.images.clear();
+        Ok(ticket)
     }
 
     pub fn delete_failed_task(&self, id: TicketId, body: DeleteFailedTask) -> Result<Ticket> {

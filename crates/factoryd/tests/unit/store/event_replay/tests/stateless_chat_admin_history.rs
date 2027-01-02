@@ -75,6 +75,8 @@ fn stateless_chat_admin_audit_keeps_each_operation_body_in_typed_relations() {
             "request_id":request,"settings":{"revision":3,"default_model":null,"roles":{},"accesses":[]}}}),
         serde_json::json!({"action":"cancel_intent","resource":TicketId::new(),"body":{
             "request_id":request,"expected_revision":u64::MAX}}),
+        serde_json::json!({"action":"delete_intent","resource":TicketId::new(),"body":{
+            "request_id":request}}),
         serde_json::json!({"action":"intent_action","resource":TicketId::new(),"body":{
             "request_id":request,"expected_revision":1,"action":"requeue"}}),
         serde_json::json!({"action":"edit_intent","resource":TicketId::new(),"body":{

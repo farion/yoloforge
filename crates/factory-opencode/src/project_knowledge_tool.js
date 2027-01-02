@@ -215,7 +215,7 @@ export async function registerChatAnalysisTools(ctx, { grantFor = loadValuesGran
       request: { type: "object", properties: {
         reason: { type: "string", minLength: 1, maxLength: 512 },
         operation: { type: "object", properties: {
-          action: { type: "string", enum: ["create_intent", "set_dependencies", "message_intent", "control_intent", "intent_action", "edit_intent", "retry_intent", "cancel_intent",
+          action: { type: "string", enum: ["create_intent", "set_dependencies", "message_intent", "control_intent", "intent_action", "edit_intent", "retry_intent", "cancel_intent", "delete_intent",
             "release_orphan", "retry_transition", "control_stream", "interrupt_session", "terminate_command",
             "prompt_session", "pause_project", "session_limit", "configure_scheduler", "factory_models", "set_grant"] },
           resource: uuid,
