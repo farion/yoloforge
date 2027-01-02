@@ -108,7 +108,7 @@ def checks(scopes, target=None, *, packages=None, release=False):
             ]
         )
         if os.name == "nt":
-            result.append(
+            result.extend(
                 (
                     False,
                     [
@@ -118,8 +118,12 @@ def checks(scopes, target=None, *, packages=None, release=False):
                         "-ExecutionPolicy",
                         "Bypass",
                         "-File",
-                        "scripts/test-release-windows.ps1",
+                        script,
                     ],
+                )
+                for script in (
+                    "scripts/test-release-windows.ps1",
+                    "scripts/test-gui-windows-paths.ps1",
                 )
             )
     if "native" in scopes:

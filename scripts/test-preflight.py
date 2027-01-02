@@ -34,6 +34,18 @@ class PreflightTests(PreflightPlanTests, unittest.TestCase):
             ],
             commands,
         )
+        self.assertIn(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "scripts/test-gui-windows-paths.ps1",
+            ],
+            commands,
+        )
 
     def test_posix_source_fixtures_use_wsl_with_separate_arguments(self):
         source = Path("checkout with spaces")

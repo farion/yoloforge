@@ -8,11 +8,12 @@ param(
     [string]$Package = 'factory-gui',
     [switch]$Library,
     [string]$Features,
-    [switch]$BuildRelease
+    [switch]$BuildRelease,
+    [switch]$PathLibrary
 )
 
 $ErrorActionPreference = 'Stop'
-if (!$CheckAllTargets -and !$TestFilter -and !$BuildRelease) { throw 'Specify -TestFilter, -CheckAllTargets or -BuildRelease.' }
+if (!$CheckAllTargets -and !$TestFilter -and !$BuildRelease -and !$PathLibrary) { throw 'Specify -TestFilter, -CheckAllTargets or -BuildRelease.' }
 $root = Split-Path $PSScriptRoot -Parent
 $location = Get-Location
 $mounts = @{}
@@ -28,8 +29,17 @@ function Native-Path([string]$path) {
 
 function Mount-BuildPath([string]$path) {
     $path = Native-Path $path
+    $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
     $target = '\??\' + $path
-    if ($path.StartsWith('\\')) { $target = '\??\UNC\' + $path.Substring(2) }
+    $directory = '\\?\' + $path
+    if ($path.StartsWith('\\')) {
+        $target = '\??\UNC\' + $path.Substring(2)
+        $directory = '\\?\UNC\' + $path.Substring(2)
+    }
+    # DefineDosDevice accepts nonexistent targets. Cargo cannot create a missing
+    # drive root (it has no parent/file name), so prepare the physical directory
+    # before exposing the alias. This also covers fresh externally set caches.
+    [IO.Directory]::CreateDirectory($directory) | Out-Null
     foreach ($number in 90..68) {
         $drive = ([char]$number).ToString() + ':'
         if ([GuiBuildDrives]::GetLogicalDrives() -band (1 -shl ($number - 65))) { continue }
@@ -42,6 +52,8 @@ function Mount-BuildPath([string]$path) {
     }
     throw 'No free drive letter for Windows native tests.'
 }
+
+if ($PathLibrary) { return }
 
 try {
     # VS discovery also needs ProgramData in an isolated runner environment.
@@ -121,7 +133,6 @@ public static class GuiBuildDrives {
     $target = $env:CARGO_TARGET_DIR
     if (!$target) {
         $target = Join-Path $root 'target'
-        [IO.Directory]::CreateDirectory($target) | Out-Null
     }
     if (![IO.Path]::IsPathRooted($target)) { $target = Join-Path $root $target }
 
