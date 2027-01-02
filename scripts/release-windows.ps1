@@ -79,6 +79,23 @@ function Update-ReleaseSource([string]$source) {
     }
 }
 
+function Invoke-ReleaseBuildProcess([string]$scriptPath, [string]$log) {
+    # Windows PowerShell 5.1 turns redirected native stderr into ErrorRecords.
+    # With Stop, even a blank progress line aborts before LASTEXITCODE is read.
+    # Redirect at the process boundary instead; only the exit code decides.
+    $stderr = $log + '.stderr'
+    $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @(
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', ('"' + $scriptPath + '"'), '-BuildRelease'
+    ) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError $stderr
+    if ($process.ExitCode -ne 0) {
+        foreach ($path in @($log, $stderr)) {
+            Get-Content -LiteralPath $path -Tail 60 | ForEach-Object { [Console]::Error.WriteLine($_) }
+        }
+        throw "Native Windows release build failed (exit $($process.ExitCode)). Logs: $log, $stderr"
+    }
+}
+
 function Invoke-Build {
     $lock = [IO.File]::Open((Join-Path $cache 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     $previousToolchain = $env:RUSTUP_TOOLCHAIN
@@ -105,12 +122,7 @@ function Invoke-Build {
         $env:CARGO_TARGET_DIR = Join-Path $cache 'target'
         $env:YOLOFORGE_BUNDLE_DIR = $null
         $log = Join-Path $cache "build-$Commit.log"
-        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (
-            Join-Path $source 'scripts\test-gui-windows.ps1') -BuildRelease *> $log
-        if ($LASTEXITCODE) {
-            Get-Content -LiteralPath $log -Tail 60 | ForEach-Object { [Console]::Error.WriteLine($_) }
-            throw "Native Windows release build failed. Log: $log"
-        }
+        Invoke-ReleaseBuildProcess (Join-Path $source 'scripts\test-gui-windows.ps1') $log
         $directory = Join-Path $cache "artifacts\$Commit"
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $files = @{}

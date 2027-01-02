@@ -1,4 +1,4 @@
-# Offline worker behavior fixtures. Never builds, signals processes or registers tasks.
+# Offline worker behavior fixtures. Only inert child scripts run; no real builds or tasks.
 param([string]$WorkerScript)
 $ErrorActionPreference = 'Stop'
 if (!$WorkerScript) { $WorkerScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-windows.ps1') -Raw }
@@ -7,7 +7,7 @@ $parseErrors = $null
 $null = [Management.Automation.Language.Parser]::ParseInput($WorkerScript, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 . ([ScriptBlock]::Create($WorkerScript)) -Mode Library
-$testRoot = Join-Path ([IO.Path]::GetTempPath()) ('yf-release-test-' + [Guid]::NewGuid().ToString('N'))
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) ('yf release test-' + [Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($testRoot) | Out-Null
 $cache = $testRoot
 $repository = Join-Path $cache 'source.git'
@@ -17,6 +17,7 @@ $script:builds = 0
 $script:wrongCommit = $false
 $script:dirty = $false
 $script:buildFailure = $false
+$script:silentBuildFailure = $false
 $script:taskFailure = $false
 $script:registered = 0
 $script:unregistered = 0
@@ -48,6 +49,24 @@ function git {
         $file = Join-Path $metadata 'config'
         [IO.File]::WriteAllText($file, 'git fixture')
         [IO.File]::SetLastWriteTimeUtc($file, [DateTime]::new(2001, 1, 1))
+        $scripts = Join-Path $args[-1] 'scripts'
+        [IO.Directory]::CreateDirectory($scripts) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $scripts 'test-gui-windows.ps1'), @'
+param([switch]$BuildRelease)
+$ErrorActionPreference = 'Stop'
+if (!$BuildRelease) { throw 'Missing release argument.' }
+if ($env:RUSTUP_TOOLCHAIN -ne '1.98.0-x86_64-pc-windows-msvc') { throw 'Wrong child toolchain.' }
+if ($env:YOLOFORGE_TEST_BUILD_EXIT_CODE -eq '24') { exit 24 }
+[Console]::Out.WriteLine('fixture build stdout')
+[Console]::Error.WriteLine('')
+[Console]::Error.WriteLine('fixture compiler stderr')
+if ($env:YOLOFORGE_TEST_BUILD_EXIT_CODE -ne '0') { exit ([int]$env:YOLOFORGE_TEST_BUILD_EXIT_CODE) }
+[IO.Directory]::CreateDirectory((Join-Path $env:CARGO_TARGET_DIR 'release')) | Out-Null
+foreach ($name in @('factory-runner.exe', 'yoloforge-gui.exe')) {
+    [IO.File]::WriteAllText((Join-Path $env:CARGO_TARGET_DIR "release\$name"), "fixture $name")
+}
+exit 0
+'@)
     }
     elseif ($args -contains 'rev-parse') {
         if ($script:wrongCommit) { return ('b' * 40) }
@@ -60,14 +79,25 @@ function rustc {
     $global:LASTEXITCODE = [int]$script:compilerFailure
     return "host: $script:compilerHost"
 }
-function powershell.exe {
+function Start-Process {
+    param(
+        $FilePath, $ArgumentList, [switch]$NoNewWindow, [switch]$Wait, [switch]$PassThru,
+        $RedirectStandardOutput, $RedirectStandardError
+    )
     Assert ($env:RUSTUP_TOOLCHAIN -eq '1.98.0-x86_64-pc-windows-msvc') 'The build subprocess must inherit the verified MSVC toolchain.'
     $script:builds++
-    [IO.Directory]::CreateDirectory((Join-Path $env:CARGO_TARGET_DIR 'release')) | Out-Null
-    foreach ($name in $names) {
-        [IO.File]::WriteAllText((Join-Path $env:CARGO_TARGET_DIR "release\$name"), "fixture $name")
+    $previous = $env:YOLOFORGE_TEST_BUILD_EXIT_CODE
+    try {
+        $env:YOLOFORGE_TEST_BUILD_EXIT_CODE = '0'
+        if ($script:buildFailure) { $env:YOLOFORGE_TEST_BUILD_EXIT_CODE = '23' }
+        if ($script:silentBuildFailure) { $env:YOLOFORGE_TEST_BUILD_EXIT_CODE = '24' }
+        # Exercise the real native process and stream handling, not a PowerShell
+        # function pretending to be powershell.exe (which cannot reproduce it).
+        Microsoft.PowerShell.Management\Start-Process @PSBoundParameters
     }
-    $global:LASTEXITCODE = [int]$script:buildFailure
+    finally {
+        $env:YOLOFORGE_TEST_BUILD_EXIT_CODE = $previous
+    }
 }
 function Get-Desktop { return @{ ExecutablePath = 'C:\fixture\yoloforge-gui.exe' } }
 function New-ScheduledTaskAction { return @{} }
@@ -102,6 +132,9 @@ try {
     Assert ($script:builds -eq 1) 'The native build was not requested.'
     Assert ($built.commit -eq $Commit) 'The builder returned a different commit.'
     Assert ($built.files.Count -eq 2) 'The GUI or runner artifact is missing.'
+    $buildLog = Join-Path $cache "build-$Commit.log"
+    Assert ((Get-Content -LiteralPath $buildLog -Raw) -match 'fixture build stdout') 'Native stdout was not retained.'
+    Assert ((Get-Content -LiteralPath ($buildLog + '.stderr') -Raw) -match 'fixture compiler stderr') 'Native stderr was not retained.'
     $source = Join-Path $cache "source\$Commit"
     Assert ((Get-Item -LiteralPath (Join-Path $source 'fixture.rs')).LastWriteTimeUtc.Year -gt 2001) 'Cached source timestamps were not refreshed.'
     Assert ((Get-Item -LiteralPath (Join-Path $source '.git\config')).LastWriteTimeUtc.Year -eq 2001) 'Git metadata was modified.'
@@ -136,9 +169,27 @@ try {
     }
     $script:compilerHost = 'x86_64-pc-windows-msvc'
     $script:buildFailure = $true
-    Assert-Throws { Invoke-Build } 'release build failed'
+    $previousError = [Console]::Error
+    $diagnosticWriter = [IO.StringWriter]::new()
+    try {
+        [Console]::SetError($diagnosticWriter)
+        Assert-Throws { Invoke-Build } 'release build failed \(exit 23\)'
+    }
+    finally {
+        [Console]::SetError($previousError)
+        $diagnostics = $diagnosticWriter.ToString()
+        $diagnosticWriter.Dispose()
+    }
+    Assert ($diagnostics -match 'fixture build stdout') 'Build failure did not report stdout.'
+    Assert ($diagnostics -match 'fixture compiler stderr') 'Build failure did not report stderr.'
+    Assert-Artifacts $Artifacts $Expected
     Assert ($env:RUSTUP_TOOLCHAIN -eq 'stable-x86_64-pc-windows-gnu') 'A failed build changed the caller toolchain.'
     $script:buildFailure = $false
+    $script:silentBuildFailure = $true
+    Assert-Throws { Invoke-Build } 'release build failed \(exit 24\)'
+    Assert-Artifacts $Artifacts $Expected
+    Assert ($env:RUSTUP_TOOLCHAIN -eq 'stable-x86_64-pc-windows-gnu') 'A silent failure changed the caller toolchain.'
+    $script:silentBuildFailure = $false
     $env:RUSTUP_TOOLCHAIN = $null
     $null = Invoke-Build
     Assert ($null -eq $env:RUSTUP_TOOLCHAIN) 'The build did not restore an unset toolchain.'
@@ -151,7 +202,7 @@ try {
     Assert ($script:registered -eq 2 -and $script:unregistered -eq 2) 'A failed task was not cleaned up.'
     [IO.File]::WriteAllText((Join-Path $Artifacts 'yoloforge-gui.exe'), 'changed')
     Assert-Throws { Assert-Artifacts $Artifacts $Expected } 'missing or changed'
-    Write-Output 'PASS: Windows toolchain selection/restoration, build, exact commit, dirty source, artifact integrity, task success/failure and cleanup.'
+    Write-Output 'PASS: Native child stderr/exit handling, diagnostics, Windows toolchain selection/restoration, build, exact commit, dirty source, artifact integrity, task success/failure and cleanup.'
 }
 finally {
     $env:RUSTUP_TOOLCHAIN = $originalToolchain
