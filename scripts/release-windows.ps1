@@ -87,12 +87,23 @@ function Invoke-ReleaseBuildProcess([string]$scriptPath, [string]$log) {
     $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @(
         '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
         '-File', ('"' + $scriptPath + '"'), '-BuildRelease'
-    ) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError $stderr
-    if ($process.ExitCode -ne 0) {
+    ) -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError $stderr
+    try {
+        # Start-Process -Wait waits for the entire process tree on Windows,
+        # including persistent MSVC helpers such as mspdbsrv and vctip.
+        # Retain the process handle and wait only for the build script itself.
+        $null = $process.Handle
+        $process.WaitForExit()
+        $exitCode = $process.ExitCode
+    }
+    finally {
+        $process.Dispose()
+    }
+    if ($exitCode -ne 0) {
         foreach ($path in @($log, $stderr)) {
             Get-Content -LiteralPath $path -Tail 60 | ForEach-Object { [Console]::Error.WriteLine($_) }
         }
-        throw "Native Windows release build failed (exit $($process.ExitCode)). Logs: $log, $stderr"
+        throw "Native Windows release build failed (exit $exitCode). Logs: $log, $stderr"
     }
 }
 

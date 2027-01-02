@@ -24,6 +24,7 @@ $script:unregistered = 0
 $script:compilerFailure = $false
 $script:compilerHost = 'x86_64-pc-windows-msvc'
 $originalToolchain = $env:RUSTUP_TOOLCHAIN
+$originalDescendant = $env:YOLOFORGE_TEST_BUILD_DESCENDANT
 $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
 
 function Assert($condition, [string]$message) {
@@ -64,6 +65,12 @@ if ($env:YOLOFORGE_TEST_BUILD_EXIT_CODE -ne '0') { exit ([int]$env:YOLOFORGE_TES
 [IO.Directory]::CreateDirectory((Join-Path $env:CARGO_TARGET_DIR 'release')) | Out-Null
 foreach ($name in @('factory-runner.exe', 'yoloforge-gui.exe')) {
     [IO.File]::WriteAllText((Join-Path $env:CARGO_TARGET_DIR "release\$name"), "fixture $name")
+}
+if ($env:YOLOFORGE_TEST_BUILD_DESCENDANT) {
+    $child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @(
+        '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 30'
+    ) -NoNewWindow -PassThru -RedirectStandardOutput ($env:YOLOFORGE_TEST_BUILD_DESCENDANT + '.stdout') -RedirectStandardError ($env:YOLOFORGE_TEST_BUILD_DESCENDANT + '.stderr')
+    [IO.File]::WriteAllText($env:YOLOFORGE_TEST_BUILD_DESCENDANT, [string]$child.Id)
 }
 exit 0
 '@)
@@ -127,7 +134,19 @@ try {
     @{ id = 'single'; server = 'https://factory.example' } |
         ConvertTo-Json | Set-Content -LiteralPath $catalog -Encoding UTF8
     Assert (@(Get-ConfiguredRunners $catalog).Count -eq 1) 'A single-runner catalog must also work.'
-    $built = Invoke-Build
+    $descendantFile = Join-Path $testRoot 'descendant.pid'
+    $env:YOLOFORGE_TEST_BUILD_DESCENDANT = $descendantFile
+    try {
+        $built = Invoke-Build
+        $descendantId = [int](Get-Content -LiteralPath $descendantFile -Raw)
+        Assert ($null -ne (Get-Process -Id $descendantId -ErrorAction SilentlyContinue)) 'Build completion waited for the persistent compiler helper.'
+    }
+    finally {
+        $env:YOLOFORGE_TEST_BUILD_DESCENDANT = $originalDescendant
+        if (Test-Path -LiteralPath $descendantFile) {
+            Stop-Process -Id ([int](Get-Content -LiteralPath $descendantFile -Raw)) -Force -ErrorAction SilentlyContinue
+        }
+    }
     Assert ($env:RUSTUP_TOOLCHAIN -eq 'stable-x86_64-pc-windows-gnu') 'A successful build changed the caller toolchain.'
     Assert ($script:builds -eq 1) 'The native build was not requested.'
     Assert ($built.commit -eq $Commit) 'The builder returned a different commit.'
